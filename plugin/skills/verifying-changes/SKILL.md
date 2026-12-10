@@ -8,6 +8,11 @@ description: The QA runbook for a claimed canopy QA stage — execute each accep
 You hold a **qa** claim: the change passed review; your job is to check it **does what the spec
 says**, by running it — not by reading it again. You don't fix what you find.
 
+If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does this
+step: run the command in the brief's learning block, and follow
+`working-with-the-learning-suite`. Until the suite's verify ships the block names no command for
+QA: verify as below.
+
 ## 1. Build the test plan from the spec
 
 - One case per acceptance criterion in `brief.intent.criteria` (use its `verification` hint when

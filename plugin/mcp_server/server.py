@@ -61,6 +61,7 @@ from tools import (  # noqa: E402
     scenarios,
     specs,
     sprints,
+    learning_suite,
     team,
     tracking,
     work,
@@ -88,6 +89,10 @@ Delegated work — the agent work queue (skill: working-the-queue):
 7. Need a decision? ask_human (it ends the claim). Can't finish? release_work with a note.
 8. Before you stop: hand off, ask, or release. Never leave a claim dangling.
 Deciding gates, delegating and changing policy are for people, in the canopy UI.
+
+The learning suite: get_workspace_context.learning_suite says whether canopy works with it
+(connected) or alone (standalone). Connected, a brief's learning block names the suite's
+command for your role; follow the skill working-with-the-learning-suite.
 """
 
 mcp = FastMCP("canopy", instructions=INSTRUCTIONS)
@@ -109,6 +114,7 @@ outcomes.register(mcp, client)
 sprints.register(mcp, client)
 tracking.register(mcp, client)
 work.register(mcp, client)
+learning_suite.register(mcp, client)
 
 
 class BearerGuard:

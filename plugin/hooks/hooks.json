@@ -8,6 +8,7 @@
             "type": "mcp_tool",
             "server": "plugin:canopy:canopy",
             "tool": "session_context",
+            "input": { "session_id": "${session_id}" },
             "timeout": 20
           }
         ]

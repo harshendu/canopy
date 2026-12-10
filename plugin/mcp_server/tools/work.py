@@ -64,6 +64,27 @@ HINTS: dict[str, str] = {
 }
 
 
+# The session's id, as the SessionStart hook last passed it after a compaction or a clear (a
+# clear starts a new id while this server keeps running). None until then.
+_hook_session_id: str | None = None
+
+
+def session_ref(client) -> str | None:
+    """Which session this server serves, for a claim's `session_ref` and the handshake
+    (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first; else the id the
+    SessionStart hook last passed; else `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in
+    the environment of the server it starts for a session. A per-caller server serves many
+    sessions, so it sends none."""
+    if getattr(client, "per_caller", False):
+        return None
+    for value in (os.environ.get("CANOPY_SESSION_REF"), _hook_session_id,
+                  os.environ.get("CLAUDE_CODE_SESSION_ID")):
+        value = (value or "").strip()
+        if value:
+            return value[:2000]
+    return None
+
+
 def _agent_info(client) -> dict:
     """How this session identifies itself on a claim (shown on the board and the timeline).
     A per-caller server serves many sessions, so it stamps none of its own: the backend falls
@@ -74,7 +95,7 @@ def _agent_info(client) -> dict:
     info = {
         "label": (os.environ.get("CANOPY_AGENT_LABEL") or "").strip()[:120] or None,
         "runner": runner if runner in RUNNERS else None,
-        "session_ref": (os.environ.get("CANOPY_SESSION_REF") or "").strip()[:2000] or None,
+        "session_ref": session_ref(client),
     }
     return {k: v for k, v in info.items() if v}
 
@@ -105,6 +126,20 @@ def _clean(body: dict) -> dict:
 _HOOK_SECONDS = 60.0
 _last_beat: dict[int, float] = {}
 _claims_seen: dict[str, tuple[float, list[dict]]] = {}
+# Callers whose first heartbeat has run: it carries the resume reminder, since Claude Code runs
+# no hook of type mcp_tool when a session starts or resumes (one server per session over stdio,
+# so for the plugin this is the first heartbeat of the server's life).
+_reminded: set[str] = set()
+
+
+def _resume_lines(claims: list[dict]) -> list[str]:
+    return [
+        f"canopy: this session holds claim {c.get('id')} ({c.get('role')}, column "
+        f"{c.get('stage')}) on task {c.get('task_id')} — call get_work_brief("
+        f"{c.get('task_id')}) and continue it; report_progress regularly; hand off, "
+        "ask_human or release_work before you stop."
+        for c in claims
+    ]
 
 
 def _caller_key(client) -> str:
@@ -527,30 +562,35 @@ def register(mcp, client) -> None:
     # ------------------------------------------------------------------ hook tools
 
     @mcp.tool
-    async def session_context() -> dict:
-        """(For the plugin's SessionStart hook.) If this session's token holds an active claim,
-        a reminder to resume it. Returns hook output JSON."""
+    async def session_context(session_id: str | None = None) -> dict:
+        """(For the plugin's SessionStart hook, after a compaction or a clear.) Learns the
+        session's current id (a clear starts a new one while this server keeps running) and, if
+        this session's token holds an active claim, reminds it to resume. Hook output JSON."""
+        global _hook_session_id
+        if session_id and session_id.strip() and not session_id.startswith("${"):
+            _hook_session_id = session_id.strip()[:200]
+        _reminded.add(_caller_key(client))  # this reminder stands for the first heartbeat's
         claims = await _active_claims()
         if not claims:
             return {}
-        lines = [
-            f"canopy: this session holds claim {c.get('id')} ({c.get('role')}, column "
-            f"{c.get('stage')}) on task {c.get('task_id')} — call get_work_brief("
-            f"{c.get('task_id')}) and continue it; report_progress regularly; hand off, "
-            "ask_human or release_work before you stop."
-            for c in claims
-        ]
         return {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                       "additionalContext": "\n".join(lines)}}
+                                       "additionalContext": "\n".join(_resume_lines(claims))}}
 
     @mcp.tool
     async def heartbeat() -> dict:
         """(For the plugin's PostToolBatch hook.) Renew this session's active claim — at most
         once a minute — so liveness doesn't depend on remembering report_progress. When canopy
-        says stop, returns that as context for the next model call. Hook output JSON."""
+        says stop, returns that as context for the next model call. The first heartbeat also
+        reminds a resumed session of the claims it holds (no hook can at start or resume).
+        Hook output JSON."""
         notes: list[str] = []
         now = time.monotonic()
-        for claim in await _active_claims(cached=True):
+        key = _caller_key(client)
+        claims = await _active_claims(cached=True)
+        if key not in _reminded:
+            _reminded.add(key)
+            notes.extend(_resume_lines(claims))
+        for claim in claims:
             claim_id = claim.get("id")
             if not isinstance(claim_id, int):
                 continue

@@ -282,6 +282,10 @@ jobs:
           work = {"find_work", "claim_work", "get_work_brief", "report_progress", "submit_plan",
                   "ask_human", "submit_work", "submit_review", "release_work", "wait_for_gate"}
           assert work <= names, f"work-queue tools missing: {sorted(work - names)}"
+          # The learning suite's verbs (docs/LEARNING_SUITE.md §12.1).
+          learning = {"connect_learning_suite", "find_projects_for_repo", "link_repository",
+                      "get_dev_profile", "set_dev_profile", "record_profile_waiver"}
+          assert learning <= names, f"learning-suite tools missing: {sorted(learning - names)}"
           hooks = json.loads(pathlib.Path("../hooks/hooks.json").read_text())["hooks"]
           called = {h["tool"] for groups in hooks.values() for g in groups for h in g["hooks"]
                     if h.get("type") == "mcp_tool"}
