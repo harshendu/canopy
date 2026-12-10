@@ -199,6 +199,9 @@ class WorkEventKind(StrEnum):
     tracker_moved = "tracker_moved"
     # Graduated autonomy (Phase 4): a pre-approved change class skipped a checkpoint.
     pre_approved = "pre_approved"
+    # The learning suite (docs/LEARNING_SUITE.md §3.3): a session ran below the profile's floor
+    # with the suite's `--below-floor` waiver (data.reason, data.violations).
+    profile_waived = "profile_waived"
 
 
 class RuleScope(StrEnum):
@@ -572,6 +575,25 @@ class TokenScope(StrEnum):
 
 
 # --- Outcomes (outcomes over output: a project/initiative is a bet) ---
+# --- The learning suite (docs/LEARNING_SUITE.md §2, §3) ---
+# Stored as VARCHAR and validated by these StrEnums at the API boundary (the TrackingMode pattern).
+class SuiteMode(StrEnum):
+    """The learning-suite link: standalone (the default, and what no link row means) or
+    connected (an admin turned the link on)."""
+
+    standalone = "standalone"
+    connected = "connected"
+
+
+class DevProfileScope(StrEnum):
+    """What a development profile belongs to. Features come with the feature lifecycle (C2); the
+    column takes the value already so that adding them needs no migration."""
+
+    project = "project"
+    feature = "feature"
+    task = "task"
+
+
 class OutcomeScope(StrEnum):
     project = "project"
     initiative = "initiative"
@@ -613,6 +635,7 @@ class ProposalEntity(StrEnum):
     doc_reference = "doc_reference"
     doc_link = "doc_link"  # link a tracked design doc to the work it serves (USER_FLOWS §V9)
     rule = "rule"  # a delivery rule a session suggests from recurring review notes (Phase 4)
+    dev_profile = "dev_profile"  # a project's or task's development profile (LEARNING_SUITE §10.3)
 
 
 # `proposalitem.entity_type` is VARCHAR (not a native DB enum) since the design-doc lifecycle

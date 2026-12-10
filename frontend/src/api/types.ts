@@ -1973,7 +1973,8 @@ export type ProposalEntityType =
   | "decision"
   | "doc_reference"
   | "doc_link"
-  | "rule";
+  | "rule"
+  | "dev_profile";
 export type ProposalActionType = "create" | "update" | "resolve";
 
 export interface ProposalItem {
@@ -2142,6 +2143,7 @@ export interface PreviewCounts {
   docs_added: number;
   rules_added?: number;
   docs_linked?: number;
+  profiles_changed?: number;
 }
 
 export interface ProposalPreview {
@@ -2789,4 +2791,110 @@ export interface AutonomyRead {
   classes: ChangeClassStats[];
   suggestions: AutonomySuggestion[];
   can_edit: boolean;
+}
+
+// --- The learning suite (docs/LEARNING_SUITE.md §2, §3) ---
+export type SuiteMode = "standalone" | "connected";
+
+export interface UnknownInProfile {
+  scope_level: "project" | "task" | "feature";
+  scope_id: number;
+  key: string | null;
+  names: string[];
+}
+
+export interface LearningSuiteLink {
+  mode: SuiteMode;
+  /** why canopy works alone: link_off (from the API); gate_off when the gate hides the link */
+  reason: string | null;
+  /** the contract canopy speaks */
+  contract: string;
+  enabled_at: string | null;
+  enabled_by: string | null;
+  suite: { name: string | null; version: string | null; contract: string | null } | null;
+  last_handshake: { at: string; by: string | null; session: string | null } | null;
+  vocabulary: Record<string, unknown>;
+  vocabulary_changed_at: string | null;
+  vocabulary_change: { lost?: string[]; added?: string[]; from_version?: string | null; to_version?: string | null };
+  rulebook_url: string | null;
+  profiles_with_unknown_names: UnknownInProfile[];
+}
+
+export interface ProjectRepository {
+  id: number;
+  project_id: number;
+  repo: string;
+  paths: string[];
+  is_primary: boolean;
+  added_by_user_id: number | null;
+  created_at: string | null;
+}
+
+export type ProfileLevel = "light" | "medium" | "heavy";
+
+/** A development profile as stored at one scope: only the fields it sets. */
+export interface DevProfile {
+  effort?: string;
+  stages?: Record<string, string>;
+  kits?: string[];
+  skip?: string[];
+  lead?: string;
+  minimum?: string | Record<string, string>;
+  required?: string[];
+  verify_on?: string[];
+  note?: string;
+}
+
+/** The body of a profile write: each field set whole, `null` clears it. */
+export type DevProfileWrite = { [K in keyof DevProfile]?: DevProfile[K] | null };
+
+export interface DevProfileRead {
+  scope_level: "project" | "task" | "feature";
+  scope_id: number;
+  key: string;
+  profile: DevProfile;
+  updated_at: string | null;
+  updated_by: string | null;
+  names_checked: boolean;
+  unknown: string[];
+}
+
+export interface ProfileViolation {
+  field: string;
+  stage: string | null;
+  value: unknown;
+  floor: unknown;
+  chosen_at: string;
+  floor_at: string;
+}
+
+export interface ProfileRaised {
+  field: string;
+  stage: string | null;
+  value: unknown;
+  to: unknown;
+  floor_at: string;
+}
+
+export interface EffectiveProfile {
+  effort: string | null;
+  stages: Record<string, string>;
+  kits: string[] | null;
+  skip: string[];
+  lead: string | null;
+  minimum: string | null;
+  minimum_stages: Record<string, string>;
+  required: string[];
+  verify_on: string[] | null;
+}
+
+export interface EffectiveProfileRead {
+  task: string;
+  effective: EffectiveProfile;
+  from: Record<string, string>;
+  violations: ProfileViolation[];
+  raised: ProfileRaised[];
+  layers: { level: string; key: string; profile: DevProfile }[];
+  unknown: string[];
+  names_checked: boolean;
 }

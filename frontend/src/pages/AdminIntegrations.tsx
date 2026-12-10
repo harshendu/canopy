@@ -12,6 +12,7 @@ import { providerLabel } from "../lib/tracking";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 import { PageHeader } from "../components/PageHeader";
 import WebhooksPanel from "../components/WebhooksPanel";
+import LearningSuiteCard from "../components/learning/LearningSuiteCard";
 
 const READ_OPTIONS: { value: ReadStrategy; label: string }[] = [
   { value: "direct", label: "Direct — canopy polls with its own credentials" },
@@ -126,6 +127,7 @@ export default function AdminIntegrations() {
       {update.isError && (
         <p className="text-xs text-red-600">{(update.error as Error).message}</p>
       )}
+      {featureOn(features, "integrations.learning_suite") && <LearningSuiteCard />}
       {featureOn(features, "integrations.outbound") && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
           <WebhooksPanel target={{ kind: "workspace" }} />

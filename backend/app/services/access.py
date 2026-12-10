@@ -149,6 +149,58 @@ async def project_can_edit(session: AsyncSession, user: User, project: Project) 
     )
 
 
+async def plannable_project_ids(
+    session: AsyncSession, user: User, projects: list[Project]
+) -> set[int]:
+    """The ids among `projects` the user may plan: `project_can_edit` for many projects at
+    once, in at most five queries whatever their number (the learning suite's handshake lists
+    every project a session's person may plan)."""
+    ids = {p.id for p in projects if p.id is not None}
+    if not ids or user.role not in OWNERSHIP_ROLES:
+        return ids if user.role == UserRole.admin else set()
+    eng_ids = await engineer_ids_for_user(session, user)
+    initiative_ids = {p.initiative_id for p in projects if p.initiative_id is not None}
+    teams: dict[int, int | None] = {}
+    with_leads: set[int] = set()
+    led: set[int] = set()
+    directed: set[int] = set()
+    if initiative_ids:
+        teams = {
+            row[0]: row[1]
+            for row in (await session.execute(
+                select(Initiative.id, Initiative.team_id).where(
+                    col(Initiative.id).in_(initiative_ids)))).all()
+        }
+        with_leads = set((await session.execute(
+            select(InitiativeLead.initiative_id).where(
+                col(InitiativeLead.initiative_id).in_(initiative_ids)))).scalars().all())
+        if eng_ids:
+            led = set((await session.execute(
+                select(InitiativeLead.initiative_id).where(
+                    col(InitiativeLead.engineer_id).in_(eng_ids)))).scalars().all())
+            directed = set((await session.execute(
+                select(TeamMember.team_id).where(
+                    col(TeamMember.engineer_id).in_(eng_ids),
+                    TeamMember.role == TeamRole.director))).scalars().all())
+    out: set[int] = set()
+    for project in projects:
+        if project.id is None:
+            continue
+        is_owner = project.owner_engineer_id is not None and project.owner_engineer_id in eng_ids
+        governed = project.owner_engineer_id is not None
+        is_lead = is_director = False
+        if project.initiative_id is not None:  # as `_initiative_facts` reads one initiative
+            team_id = teams.get(project.initiative_id)
+            if project.initiative_id in with_leads or team_id is not None:
+                governed = True
+                is_lead = project.initiative_id in led
+                is_director = team_id is not None and team_id in directed
+        if can_edit(user, governed=governed, is_lead=is_lead, is_director=is_director,
+                    is_project_owner=is_owner):
+            out.add(project.id)
+    return out
+
+
 def _denied(name: str, initiative_id: int | None) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

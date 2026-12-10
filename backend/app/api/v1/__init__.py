@@ -23,6 +23,7 @@ from app.api.v1 import (
     gates,
     initiatives,
     leadership,
+    learning_suite,
     me,
     meta,
     milestones,
@@ -31,6 +32,7 @@ from app.api.v1 import (
     policies,
     projects,
     proposals,
+    repositories,
     retros,
     risk,
     risk_register,
@@ -136,6 +138,15 @@ api_router.include_router(
 api_router.include_router(
     outbound.router, tags=["outbound"], dependencies=[FeatureGate("integrations.outbound")]
 )
+# The learning-suite link, its handshake and development profiles (docs/LEARNING_SUITE.md §2,
+# §3): off, a session reads canopy as standalone. The repository map (§2.3) is core: the work
+# queue reads it in either mode.
+api_router.include_router(
+    learning_suite.router,
+    tags=["learning-suite"],
+    dependencies=[FeatureGate("integrations.learning_suite")],
+)
+api_router.include_router(repositories.router, tags=["repositories"])
 api_router.include_router(events.router, prefix="/events", tags=["events"])
 api_router.include_router(gantt.router, tags=["gantt"])
 api_router.include_router(

@@ -135,6 +135,44 @@ async def test_seed_agent_work_covers_every_state(db_session):
 
 
 @pytest.mark.asyncio
+async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_session):
+    """The demo connects the learning suite with one handshake, maps the checkout monorepo by
+    path prefix, and sets a few profiles — every one written through the API's checks."""
+    from app.models.learning import DevProfile, ProjectRepository, SuiteLink
+    from app.models.project import Project
+    from app.services import dev_profile_service, repositories
+
+    ds = seed.get_dataset()
+    assert ds.learning_suite is not None
+    counts = await seed.load_seed_data(db_session, set())
+    assert counts["dev_profiles"] == len(ds.learning_suite.profiles)
+    assert counts["repositories"] == sum(len(p.repositories) for p in ds.projects)
+
+    link = (await db_session.execute(select(SuiteLink))).scalars().one()
+    assert link.mode == "connected" and link.enabled_by_user_id is not None
+    assert link.suite_version == ds.learning_suite.suite_version
+    assert link.last_handshake_at is not None and link.contract_version == "2.0"
+    assert not link.vocabulary_change  # one handshake: nothing to compare yet
+
+    projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}
+    found = await repositories.find_projects(
+        db_session, "example-shop/checkout", ["services/payments/vault.py"])
+    assert [f.project_id for f in found] == [projects["PAYMENTS"].id]
+    rows = (await db_session.execute(select(ProjectRepository))).scalars().all()
+    assert {r.repo for r in rows} == {"example-shop/checkout", "example-shop/search"}
+
+    task = (await db_session.execute(select(Task).where(
+        Task.project_id == projects["PAYMENTS"].id,
+        Task.name == "Card tokenization API"))).scalars().one()
+    target = await dev_profile_service.target_for(db_session, "task", task.id)
+    effective = await dev_profile_service.effective(db_session, target)
+    assert effective["effective"]["effort"] == "heavy"
+    assert effective["effective"]["minimum"] == "medium"
+    assert effective["violations"] == [] and effective["unknown"] == []
+    assert len((await db_session.execute(select(DevProfile))).scalars().all()) == 4
+
+
+@pytest.mark.asyncio
 async def test_seed_rules_resolve_per_project(db_session):
     """Workspace, team and project rules resolve the way §10 says: nearest wins, locks hold,
     a switched-off rule disappears, and a rule names the decision it comes from."""
@@ -541,6 +579,30 @@ def _check_references(ds: Dataset) -> None:
         if r.source_adr is not None:
             assert level == "project", r.key
             assert r.source_adr in {a.title for a in projects[key].adrs}, (r.key, r.source_adr)
+
+    # The repository map: real repositories, one row per repository and at most one primary
+    # per project (the service merges a second row and unsets other primaries).
+    from app.services import dev_profile, repositories, suite_vocabulary
+
+    for p in ds.projects:
+        repos = [r.repo for r in p.repositories]
+        assert all(repositories.normalize_repo(r) == r for r in repos), (p.key, repos)
+        assert len(repos) == len(set(repos)), p.key
+        assert sum(r.primary for r in p.repositories) <= 1, p.key
+
+    # The learning suite: people who log in, a vocabulary the handshake keeps whole, and
+    # profiles on real projects and tasks that pass the checks the API applies.
+    if ds.learning_suite is not None:
+        suite = ds.learning_suite
+        assert suite.enabled_by_email in users
+        assert suite.handshake_by_email is None or suite.handshake_by_email in users
+        checked = suite_vocabulary.check_vocabulary(suite.vocabulary)
+        assert checked.problems == [] and checked.dropped == []
+        assert suite.profiles == () or ds.agent_owner_email in users
+        for prof in suite.profiles:
+            assert prof.project_key in projects, prof
+            assert prof.task is None or prof.task in tasks[prof.project_key], prof
+            assert dev_profile.validate(dict(prof.profile), checked.vocabulary) == [], prof
 
     # Webhooks live at real scopes and hear real events.
     from app.services.notify import EVENTS, FORMATS

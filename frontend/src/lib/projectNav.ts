@@ -4,7 +4,7 @@ import type { IconName } from "../components/icons";
  * The project cockpit's two-level navigation, kept pure (no React) so the grouping, feature-gating,
  * and `?tab=` deep-link resolution are unit-testable — `ProjectView` just renders what these return.
  *
- * The 22 leaf views map onto the backend's own feature domains (`app/services/features.py`:
+ * The 23 leaf views map onto the backend's own feature domains (`app/services/features.py`:
  * planning / tracking / architecture / governance / integrations), plus an at-a-glance **Overview**
  * entry. Leaf keys are unchanged from the old flat tab bar, so every existing `?tab=<leaf>` deep
  * link (the preview drawer, the Drift Sentinel, shared URLs) keeps working and just auto-selects the
@@ -33,7 +33,8 @@ export type ProjectTab =
   | "activity"
   | "agents"
   | "rules"
-  | "notifications";
+  | "notifications"
+  | "repositories";
 
 export type ProjectGroupKey =
   | "overview"
@@ -81,7 +82,9 @@ export const PROJECT_GROUPS: ProjectGroupDef[] = [
     icon: "links",
     // How the project is tracked (native or mirrored) is core to read, so the group never
     // vanishes; changing it is gated inside the view.
-    tabs: ["tracking", "drafts", "trackerlinks", "notifications"],
+    // The repository map is core too (docs/LEARNING_SUITE.md §2.3): how a session finds the
+    // project from a checkout, in either mode; the development profile joins it when connected.
+    tabs: ["tracking", "repositories", "drafts", "trackerlinks", "notifications"],
   },
 ];
 
@@ -129,6 +132,7 @@ export const TAB_LABELS: Record<ProjectTab, string> = {
   agents: "Agents",
   rules: "Rules",
   notifications: "Notifications",
+  repositories: "Repositories",
 };
 
 export const TAB_ICONS: Record<ProjectTab, IconName> = {
@@ -154,6 +158,7 @@ export const TAB_ICONS: Record<ProjectTab, IconName> = {
   agents: "agent-setup",
   rules: "specs",
   notifications: "alerts",
+  repositories: "links",
 };
 
 /** Leaf view → the group it lives under (derived from PROJECT_GROUPS). */

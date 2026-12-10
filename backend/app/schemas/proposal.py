@@ -269,6 +269,7 @@ class PreviewCounts(BaseModel):
     docs_added: int = 0
     rules_added: int = 0
     docs_linked: int = 0
+    profiles_changed: int = 0  # development profiles (the learning-suite link)
 
 
 class ProposalPreview(BaseModel):

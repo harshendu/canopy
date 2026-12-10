@@ -590,3 +590,63 @@ describe("doc links", () => {
     expect(itemTitle(onAdr, ctx)).toBe("Checkout design → decision #4");
   });
 });
+
+describe("development profile changes", () => {
+  const change = item({
+    entity_type: "dev_profile",
+    action: "update",
+    entity_id: 1,
+    payload: {
+      scope_level: "project",
+      scope_id: 1,
+      effort: "heavy",
+      stages: { review: "heavy", verify: "heavy" },
+      minimum: "medium",
+      required: ["security"],
+    },
+    before: { label: "project CHK", effort: "medium", stages: null, minimum: null, required: null },
+  });
+
+  it("names, titles and groups a profile change by its scope", () => {
+    expect(itemKindLabel(change)).toBe("Change development profile");
+    expect(itemTitle(change, ctx)).toBe("project CHK");
+    expect(itemScopeNote(change, ctx, "initiative")).toBeNull();
+    expect(groupItems([change]).map((g) => g.group.label)).toEqual(["Development profiles"]);
+  });
+
+  it("reads its fields as the profile editor does, and edits only the plain ones", () => {
+    const facts = itemFacts(change, ctx);
+    const byField = Object.fromEntries(facts.map((f) => [f.field, f]));
+    expect(facts.map((f) => f.label)).toEqual(["Effort", "Effort by stage", "Floor", "Never skipped"]);
+    expect(byField.effort).toMatchObject({ before: "Medium", after: "Heavy", editable: true });
+    expect(byField.stages).toMatchObject({ before: "—", after: "review=heavy, verify=heavy", editable: false });
+    expect(byField.minimum).toMatchObject({ after: "medium", editable: false });
+    expect(byField.required).toMatchObject({ after: "security", editable: false });
+    expect(displayValue("dev_profile", "minimum", { review: "heavy" })).toBe("review=heavy");
+    expect(displayValue("dev_profile", "stages", {})).toBe("—");
+  });
+
+  it("counts profile changes in the impact strip", () => {
+    const counts: PreviewCounts = {
+      tasks_added: 0,
+      tasks_edited: 0,
+      tasks_shifted: 0,
+      dependencies_added: 0,
+      milestones_added: 0,
+      milestones_edited: 0,
+      blockers_raised: 0,
+      blockers_resolved: 0,
+      risks_added: 0,
+      risks_edited: 0,
+      outcomes_added: 0,
+      outcomes_edited: 0,
+      decisions_added: 0,
+      docs_added: 0,
+      profiles_changed: 2,
+    };
+    expect(impactChips(counts).map((c) => c.label)).toEqual(["2 development profiles changed"]);
+    expect(impactChips({ ...counts, profiles_changed: 1 })[0].label).toBe(
+      "1 development profile changed",
+    );
+  });
+});

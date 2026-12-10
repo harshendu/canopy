@@ -349,6 +349,8 @@ def stage_items(
             counts["rules_added"] += 1
         elif entity == ProposalEntity.doc_link:
             counts["docs_linked"] += 1
+        elif entity == ProposalEntity.dev_profile:
+            counts["profiles_changed"] += 1  # no schedule effect
 
     plan.counts = PreviewCounts(**counts)
     return plan

@@ -182,6 +182,13 @@ FEATURE_CATALOG: tuple[FeatureDef, ...] = (
         "integrations",
     ),
     FeatureDef(
+        "integrations.learning_suite", "Learning suite link",
+        "Work connected with the learning suite: the link and its handshake, development "
+        "profiles, and the work brief's learning block (docs/LEARNING_SUITE.md). Off, canopy is "
+        "standalone whatever the link says.",
+        "integrations",
+    ),
+    FeatureDef(
         "reporting",
         "Reporting",
         "Point-in-time export snapshots of a project/initiative/portfolio.",

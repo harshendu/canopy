@@ -10,12 +10,19 @@ the state machine and the keeper of the rules: it offers ready work, holds the c
 every hand-off against the next column's policy, and moves the card. You do the stage's work.
 Everything you do lands on the task's **execution timeline** for people to read.
 
+If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does each
+stage's work: run the command in the brief's learning block, and follow
+`working-with-the-learning-suite`. The contract below is unchanged.
+
 ## The contract
 
 1. **Orient.** `get_workspace_context`. Its `agent.active_claims` lists claims this token already
-   holds — **resume those first** (`get_work_brief(task_id)`, read `history` before anything
-   else). After compaction the plugin's hook reminds you; on a resumed session it can't, so
-   check.
+   holds; those with `this_session: true` are this session's — **resume those first**
+   (`get_work_brief(task_id)`, read `history` before anything else). Your person's other
+   sessions share the token: a claim with `this_session: false` is theirs, so leave it
+   (`null`: the server cannot tell — continue one only if this conversation claimed it). After a
+   compaction or a clear the plugin's hook reminds you of this session's claims, and on a resumed
+   session its first heartbeat does (after your first tool calls) — check anyway.
 2. **Claim.** `claim_work(role=…)` (default role `implementer`; pass `repo="owner/name"` in a
    checkout). It returns the claim **and the brief**. Nothing ready → `claim: null` with
    `reasons` (and `retry_after_s`): report why and stop — or wait as your runner says

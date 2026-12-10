@@ -33,7 +33,9 @@ from app.services.seed.catalog import (
     DocSpec,
     InitiativeSpec,
     LeadershipNoteSpec,
+    LearningSuiteSpec,
     OutcomeSpec,
+    ProfileSpec,
     ProposalItemSpec,
     ProposalSpec,
     PullRequestSpec,
@@ -709,6 +711,57 @@ WEBHOOKS: tuple[WebhookSpec, ...] = (
 )
 
 
+# The learning suite (docs/LEARNING_SUITE.md): an admin connected it, and a session's handshake
+# brought the suite's vocabulary — the kits and lenses, concerns, dimensions and sources a
+# development profile names — and its rulebook. Payments is in PCI scope, so its profile has
+# a floor (medium, and security always runs); the tokenization API goes heavier still.
+LEARNING_SUITE = LearningSuiteSpec(
+    enabled_by_email=_email("admin"),
+    suite_name="learning-suite",
+    suite_version="0.18.0",
+    vocabulary={
+        "levels": ["light", "medium", "heavy"],
+        "stages": ["idea", "requirements", "design", "plan", "build", "review", "verify",
+                   "release", "learn"],
+        "kits": {
+            "pythonic": {"lenses": ["correctness", "security", "performance", "testing"]},
+            "design": {"lenses": ["boundaries", "reliability", "security"]},
+            "frontend": {"lenses": ["accessibility", "performance", "security"]},
+            "ux": {"lenses": ["accessibility", "copy", "flows"]},
+        },
+        "concerns": ["security", "privacy", "accessibility", "performance", "reliability",
+                     "testing"],
+        "dimensions": ["behaviour", "data", "security", "performance", "reliability",
+                       "compatibility"],
+        "sources": ["slack", "jira", "gdrive", "web", "history"],
+    },
+    rulebook_url="https://docs.example.com/engineering/rulebook",
+    handshake_by_email=_email("rahul"),
+    session_ref="demo-session-7f3a",
+    profiles=(
+        ProfileSpec("PAYMENTS", {
+            "effort": "medium", "kits": ["pythonic", "design"], "lead": "pythonic",
+            "stages": {"review": "heavy", "verify": "heavy"},
+            "minimum": "medium", "required": ["security"],
+            "note": "Card data is in PCI scope: never below medium, and security always runs.",
+        }),
+        ProfileSpec("PAYMENTS", {
+            "effort": "heavy", "verify_on": ["anywhere"],
+            "note": "The vault's own API: every path in it is in PCI scope.",
+        }, task="Card tokenization API"),
+        ProfileSpec("ONEPAGE", {
+            "kits": ["frontend", "ux", "pythonic"], "lead": "frontend",
+            "skip": ["source:slack"],
+            "note": "The checkout page leads; decisions are read from the tickets, not Slack.",
+        }),
+        ProfileSpec("ONEPAGE", {
+            "effort": "light",
+            "note": "An experiment behind a flag, removed after the test.",
+        }, task="A/B test vs legacy checkout"),
+    ),
+)
+
+
 ECOMMERCE = Dataset(
     key="ecommerce",
     name="Online retail — e-commerce",
@@ -742,4 +795,5 @@ ECOMMERCE = Dataset(
     agent_owner_email=_email("rahul"),
     rules=RULES,
     webhooks=WEBHOOKS,
+    learning_suite=LEARNING_SUITE,
 )

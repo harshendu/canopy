@@ -410,6 +410,12 @@ async def apply_proposal(
     projects. Human-only: an agent token cannot apply its own staged changes."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    from app.services.learning_suite import SuiteError  # only for dev_profile items
+
+    try:
+        await svc.check_learning_items(session, proposal, user)
+    except SuiteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     try:
         outcome = await svc.apply_proposal(session, proposal, user.id)
     except svc.ProposalValidationError as exc:
@@ -420,6 +426,20 @@ async def apply_proposal(
                 "errors": [
                     {"index": i.index, "item_id": i.item_id, "error": i.error}
                     for i in exc.issues
+                ],
+            },
+        ) from exc
+    except svc.ProposalApplyError as exc:
+        # The item passed the checks and failed while being written: nothing was kept.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "apply_failed",
+                "message": f"Item {exc.issue.index + 1} could not be applied, so nothing was: "
+                f"{exc.issue.error}",
+                "errors": [
+                    {"index": exc.issue.index, "item_id": exc.issue.item_id,
+                     "error": exc.issue.error}
                 ],
             },
         ) from exc

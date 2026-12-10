@@ -354,6 +354,44 @@ class WebhookSpec:
     enabled: bool = False
 
 
+@dataclass(frozen=True)
+class RepositorySpec:
+    """A repository the project's code lives in (docs/LEARNING_SUITE.md §2.3): ``paths`` are
+    the project's prefixes in a monorepo (none: the whole repository). A session's checkout
+    finds the project through these — the work queue, the learning suite's handshake."""
+
+    repo: str  # owner/name
+    paths: tuple[str, ...] = ()
+    primary: bool = False
+
+
+@dataclass(frozen=True)
+class ProfileSpec:
+    """A development profile (docs/LEARNING_SUITE.md §3) on a project, or on one of its tasks
+    (``task`` names it), set by the dataset's agent owner as a planner. ``profile`` holds the
+    fields as the API takes them; the loader writes it through the same checks."""
+
+    project_key: str
+    profile: dict[str, object]
+    task: str | None = None
+
+
+@dataclass(frozen=True)
+class LearningSuiteSpec:
+    """The learning-suite link (docs/LEARNING_SUITE.md §2): connected by an admin
+    (``enabled_by_email``), with the last handshake a session made — the suite's name, version,
+    vocabulary and rulebook — and the profiles planners set while it was connected."""
+
+    enabled_by_email: str
+    suite_name: str
+    suite_version: str
+    vocabulary: dict[str, object]
+    rulebook_url: str | None = None
+    handshake_by_email: str | None = None  # whose session made the handshake
+    session_ref: str | None = None
+    profiles: tuple[ProfileSpec, ...] = ()
+
+
 # --------------------------------------------------------------------------- #
 # Projects + initiatives + scenarios
 # --------------------------------------------------------------------------- #
@@ -395,6 +433,7 @@ class ProjectSpec:
     # "agentic-delivery": the project's own columns and stage policies become the Appendix A
     # template, applied after its agent work is built (the team adopting it mid-flight).
     stage_policy: str | None = None
+    repositories: tuple[RepositorySpec, ...] = ()  # where its code lives (the repository map)
 
 
 @dataclass(frozen=True)
@@ -605,6 +644,7 @@ class Dataset:
     agent_owner_email: str | None = None
     rules: tuple[RuleSpec, ...] = ()  # working agreements + the Definition of Done
     webhooks: tuple[WebhookSpec, ...] = ()  # push starts and gate notifications (switched off)
+    learning_suite: LearningSuiteSpec | None = None  # the link, connected, and its profiles
 
     def accounts(self) -> list[DemoAccount]:
         return [DemoAccount(u.email, u.full_name, u.role.value, u.function.value)

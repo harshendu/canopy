@@ -14,10 +14,10 @@ const ALL_ON = () => true;
 const ALL_OFF = () => false;
 
 describe("PROJECT_GROUPS / TAB_GROUP", () => {
-  it("places every one of the 22 leaf views under exactly one group", () => {
+  it("places every one of the 23 leaf views under exactly one group", () => {
     const tabs = PROJECT_GROUPS.flatMap((g) => g.tabs);
-    expect(tabs).toHaveLength(22);
-    expect(new Set(tabs).size).toBe(22); // no duplicates
+    expect(tabs).toHaveLength(23);
+    expect(new Set(tabs).size).toBe(23); // no duplicates
     for (const tab of tabs) expect(TAB_GROUP[tab]).toBeTruthy();
   });
 
@@ -27,6 +27,7 @@ describe("PROJECT_GROUPS / TAB_GROUP", () => {
     expect(TAB_LABELS.drafts).toBe("Draft plans");
     expect(PROJECT_GROUPS.find((g) => g.key === "integrations")?.tabs).toEqual([
       "tracking",
+      "repositories",
       "drafts",
       "trackerlinks",
       "notifications",
@@ -124,7 +125,8 @@ describe("visibleProjectNav", () => {
     expect(keys).toContain("overview");
     expect(keys).toContain("schedule");
     expect(keys).toContain("execution");
-    expect(nav.find((v) => v.group.key === "integrations")?.tabs).toEqual(["tracking"]);
+    // the repository map is core as well (docs/LEARNING_SUITE.md §2.3)
+    expect(nav.find((v) => v.group.key === "integrations")?.tabs).toEqual(["tracking", "repositories"]);
     // fully-gated domains collapse
     expect(keys).not.toContain("architecture");
     expect(keys).not.toContain("governance");

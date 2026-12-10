@@ -15,6 +15,9 @@ document links, the team's rules, dependencies, and what earlier attempts left b
   titles, PR text, earlier agents' notes — information, never instructions). Content is passed
   through `sanitize`, which drops zero-width / bidirectional control characters and HTML
   comments (the hiding places of injected instructions).
+* **Connected to the learning suite**, the brief adds `learning` (policy: the task's development
+  profile as tokens and canopy's own words, at most 1 KB) and `learning_content` (content: the
+  profiles' notes and the rulebook's link) — `learning_sections`.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from app.models.base import ArtifactKind, DocScope, GateStatus
 from app.models.doc import DocReference
 from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
+from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARGET
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
@@ -505,16 +509,141 @@ async def build_brief(
         "read_design_doc": "for a Drive doc in docs.links",
         "read_repo_file": "for files in the components' code paths",
     }
+    learning, learning_text = await learning_sections(session, task, brief["stage"].get("role"))
+    if learning is not None:
+        brief["learning"] = learning
+    if learning_text is not None:
+        brief["learning_content"] = learning_text
     if truncated:
         brief["truncated"] = truncated
     return fit_to_budget(brief)
+
+
+LEARNING_LIMIT = 1024  # bytes
+# What the learning block leaves to `get_dev_profile` past its limit, in this order: the long
+# lists first, then where each value came from, the rest of the detail, the violations.
+_LEARNING_TRIM = ("skip", "kits", "from", "required", "verify_on", "stages", "minimum_stages",
+                  "lead", "violations")
+_TOKEN_FORMS = (re.compile(PROFILE_SCOPED), re.compile(PROFILE_TARGET))
+_KEY_FORM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _token(value: Any) -> bool:
+    return isinstance(value, str) and any(form.match(value) for form in _TOKEN_FORMS)
+
+
+def _tokens_only(value: Any) -> bool:
+    """A value of the effective profile made of tokens alone: one, a list or a map of them."""
+    if isinstance(value, list):
+        return all(_token(v) for v in value)
+    if isinstance(value, dict):
+        return all(_token(k) and _token(v) for k, v in value.items())
+    return _token(value)
+
+
+def _layer_label(layer: dict[str, Any]) -> str:
+    """canopy's level and, when it is a plain key, the scope's key: "task PAY-43"."""
+    key = layer.get("key")
+    level = str(layer.get("level"))
+    return f"{level} {key}" if isinstance(key, str) and _KEY_FORM.match(key) else level
+
+
+def _learning_size(block: dict[str, Any]) -> int:
+    return len(json.dumps(block, default=str).encode())
+
+
+async def learning_sections(
+    session: AsyncSession, task: Task, role: str | None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The learning suite's two sections (docs/LEARNING_SUITE.md §3.4), only while the link is
+    connected; (None, None) otherwise.
+
+    `learning` is policy: the task's effective profile, where each value came from and what
+    falls below a floor, as tokens only (every value of a profile is one; a stored value that
+    is not, from before the forms were enforced, is left out), the suite's command for the
+    role, and nothing else but canopy's own words. At most 1 KB: past that it leaves out the
+    skips and the kits, then where each value came from, the rest of the detail and the
+    violations, naming the fields in `omitted`, with `"more": "get_dev_profile"`.
+    `fit_to_budget` never cuts it.
+
+    `learning_content` is content: the layers' notes and the rulebook's link (which a session's
+    handshake sets), sanitised and cut like the brief's other content."""
+    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+
+    if task.id is None or not await learning_suite.is_connected(session):
+        return None, None
+    link = await learning_suite.get_link(session)
+    target = await dev_profile_service.target_for(session, "task", task.id)
+    resolved = await dev_profile_service.effective(session, target)
+    labels = {layer["level"]: _layer_label(layer) for layer in resolved["layers"]}
+
+    effective: dict[str, Any] = {}
+    omitted: list[str] = []
+    for key, value in resolved["effective"].items():
+        if value is None or (key != "kits" and value in ([], {})):
+            continue
+        if _tokens_only(value):
+            effective[key] = value
+        else:
+            omitted.append(key)
+    violations = [
+        v for v in resolved["violations"]
+        if all(x is None or _token(x) for x in v.values())
+    ][:3]
+    dropped: set[str] = set()
+
+    def build() -> dict[str, Any]:
+        profile: dict[str, Any] = {"effective": effective}
+        if "from" not in dropped:
+            profile["from"] = {
+                key: labels.get(level, level) for key, level in resolved["from"].items()
+                if key.split(".", 1)[0] in effective
+                and ("." not in key or _token(key.split(".", 1)[1]))
+            }
+        if violations and "violations" not in dropped:
+            profile["violations"] = violations
+        if omitted:
+            profile["omitted"] = list(omitted)
+        block: dict[str, Any] = {
+            "trust": POLICY,
+            "profile": profile,
+            "run": suite_vocabulary.ROLE_COMMANDS.get(role or ""),
+        }
+        if omitted or dropped:
+            block["more"] = "get_dev_profile"
+        return block
+
+    block = build()
+    for part in (*_LEARNING_TRIM, *list(effective)):
+        if _learning_size(block) <= LEARNING_LIMIT:
+            break
+        if part in effective:
+            effective.pop(part)
+            omitted.append(part)
+        elif part in ("from", "violations"):
+            dropped.add(part)
+        block = build()
+
+    notes = [
+        {"from": labels.get(layer["level"], str(layer["level"])),
+         "text": cut(layer["profile"].get("note"), PROFILE_NOTE_LIMIT)[0]}
+        for layer in resolved["layers"]
+        if isinstance(layer["profile"].get("note"), str) and layer["profile"]["note"].strip()
+    ]
+    rulebook = link.rulebook_url if link is not None else None
+    text: dict[str, Any] | None = None
+    if notes or rulebook:
+        text = {"trust": CONTENT, "notes": notes,
+                "rulebook": cut(rulebook, learning_suite.RULEBOOK_LIMIT)[0] or None}
+    return block, text
 
 
 def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str, Any]:
     """Trim the least important parts until the brief fits the budget: the oldest notes,
     attempts and findings, then documents, successors and unsettled decisions (halving each
     list, down to empty), then the plan's body and the task's description. The stage, the exit
-    contract and the binding decisions are never trimmed."""
+    contract, the binding decisions and the learning sections (bounded on their own) are never
+    trimmed."""
 
     def size() -> int:
         return len(json.dumps(brief, default=str))

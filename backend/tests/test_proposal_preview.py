@@ -5,7 +5,9 @@ database. The endpoint tests then pin the property that matters most to a review
 preview shows as "proposed" is *exactly* what apply produces, and looking never writes.
 """
 
+import json
 from datetime import date
+from typing import Any
 
 import pytest
 
@@ -440,3 +442,200 @@ async def test_preview_reports_a_dependency_cycle(client, db_session) -> None:
     assert preview["projects"][0]["cycle"] is True
     assert preview["projects"][0]["proposed"] is None
     assert "cycle" in preview["issues"][0]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_profile_item_previews_and_applies_without_moving_the_plan(
+    client, db_session
+) -> None:
+    """A `dev_profile` item (docs/LEARNING_SUITE.md §10.3) has no schedule effect: the preview
+    counts it, and preview == apply still holds with it staged beside a duration change. It
+    is staged only while the learning-suite link is connected, and applying it after the link
+    is off answers 409 `learning_suite_off`."""
+    headers = await _admin_headers(client, db_session)
+    project_id, ids = await _seed_plan(client, headers)
+    items = [
+        {"entity_type": "task", "action": "update", "entity_id": ids["Build"],
+         "payload": {"duration": 4}},
+        {"entity_type": "dev_profile", "action": "update", "entity_id": project_id,
+         "payload": {"scope_level": "project", "effort": "medium", "minimum": "medium",
+                     "required": ["security"]}},
+    ]
+    body = {"scope_level": "project", "scope_id": project_id, "title": "Hold checkout to a floor",
+            "items": items}
+    refused = await client.post("/api/v1/proposals", json=body, headers=headers)
+    assert refused.status_code == 400
+    assert "learning_suite_off" in refused.json()["detail"]["errors"][0]["error"]
+
+    on = await client.put("/api/v1/admin/learning-suite", json={"mode": "connected"},
+                          headers=headers)
+    assert on.status_code == 200, on.text
+    staged = await client.post("/api/v1/proposals", json=body, headers=headers)
+    assert staged.status_code == 201, staged.text
+    pid = staged.json()["id"]
+    item = next(i for i in staged.json()["items"] if i["entity_type"] == "dev_profile")
+    assert item["before"]["label"] == "project CHK" and item["before"]["minimum"] is None
+
+    preview = (await client.get(f"/api/v1/proposals/{pid}/preview", headers=headers)).json()
+    assert preview["can_apply"] is True and preview["counts"]["profiles_changed"] == 1
+    assert preview["counts"]["tasks_edited"] == 1
+    predicted = {t["text"]: (t["start_date"], t["end_date"])
+                 for t in preview["projects"][0]["proposed"]["tasks"]}
+
+    # The link turned off between staging and applying: nothing is applied.
+    await client.put("/api/v1/admin/learning-suite", json={"mode": "standalone"},
+                     headers=headers)
+    off = await client.post(f"/api/v1/proposals/{pid}/apply", headers=headers)
+    assert off.status_code == 409 and off.json()["detail"]["code"] == "learning_suite_off"
+
+    await client.put("/api/v1/admin/learning-suite", json={"mode": "connected"},
+                     headers=headers)
+    applied = await client.post(f"/api/v1/proposals/{pid}/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert await _gantt_dates(client, headers, project_id) == predicted
+    profile = (await client.get(f"/api/v1/projects/{project_id}/dev-profile",
+                                headers=headers)).json()["profile"]
+    assert profile == {"effort": "medium", "minimum": "medium", "required": ["security"]}
+
+
+# --------------------------------------------------------------------------- #
+# Profile items that interact (docs/LEARNING_SUITE.md §16.1): checked one after another
+# --------------------------------------------------------------------------- #
+
+
+async def _profile_proposal(client, headers, project_id: int, items: list[dict]) -> Any:
+    return await client.post("/api/v1/proposals", headers=headers, json={
+        "scope_level": "project", "scope_id": project_id, "title": "Profiles", "items": items})
+
+
+def _profile_item(level: str, scope_id: int, **fields: Any) -> dict:
+    return {"entity_type": "dev_profile", "action": "update", "entity_id": scope_id,
+            "payload": {"scope_level": level, **fields}}
+
+
+async def _override(client, headers, proposal: dict, index: int, **overrides: Any) -> None:
+    item = proposal["items"][index]
+    resp = await client.patch(f"/api/v1/proposals/{proposal['id']}/items/{item['id']}",
+                              json={"overrides": overrides}, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+
+async def _stored_profile(client, headers, path: str) -> dict:
+    return (await client.get(f"/api/v1{path}/dev-profile", headers=headers)).json()["profile"]
+
+
+@pytest.mark.asyncio
+async def test_profile_items_are_checked_together_and_preview_agrees_with_apply(
+    client, db_session
+) -> None:
+    """Two `dev_profile` items that are fine alone but not together: (a) a project floor of
+    heavy with a task's medium, (b) a project's floor of heavy with its own light. Staging
+    checks each against the profiles the items before it leave, so both are refused; brought
+    in through a reviewer's override, the preview says they cannot apply and apply refuses
+    them the same way, with nothing written."""
+    headers = await _admin_headers(client, db_session)
+    project_id, ids = await _seed_plan(client, headers)
+    await client.put("/api/v1/admin/learning-suite", json={"mode": "connected"}, headers=headers)
+    task = ids["Build"]
+
+    case_a = [_profile_item("project", project_id, minimum="heavy"),
+              _profile_item("task", task, effort="medium")]
+    case_b = [_profile_item("project", project_id, minimum="heavy"),
+              _profile_item("project", project_id, effort="light")]
+    for items, refused in ((case_a, "below_floor"), (case_b, "invalid_profile")):
+        resp = await _profile_proposal(client, headers, project_id, items)
+        assert resp.status_code == 400, resp.text
+        errors = resp.json()["detail"]["errors"]
+        assert [e["index"] for e in errors] == [1] and refused in errors[0]["error"]
+
+    for items, field in ((case_a, "effort"), (case_b, "effort")):
+        fine = [items[0], {**items[1], "payload": {**items[1]["payload"], field: "heavy"}}]
+        staged = await _profile_proposal(client, headers, project_id, fine)
+        assert staged.status_code == 201, staged.text
+        proposal = staged.json()
+        await _override(client, headers, proposal, 1, **{field: items[1]["payload"][field]})
+        preview = (await client.get(f"/api/v1/proposals/{proposal['id']}/preview",
+                                    headers=headers)).json()
+        assert preview["can_apply"] is False
+        applied = await client.post(f"/api/v1/proposals/{proposal['id']}/apply",
+                                    headers=headers)
+        assert applied.status_code == 400, applied.text
+        assert applied.json()["detail"]["code"] == "invalid_items"
+        assert [e["item_id"] for e in applied.json()["detail"]["errors"]] == [
+            proposal["items"][1]["id"]]
+        assert await _stored_profile(client, headers, f"/projects/{project_id}") == {}
+        assert await _stored_profile(client, headers, f"/tasks/{task}") == {}
+        await client.post(f"/api/v1/proposals/{proposal['id']}/reject", json={},
+                          headers=headers)
+
+    # The other order is fine, as two direct writes would be: the task's medium first, then
+    # a floor raised over it, which leaves the task's choice standing as a violation.
+    later = [case_a[1], case_a[0]]
+    staged = await _profile_proposal(client, headers, project_id, later)
+    assert staged.status_code == 201, staged.text
+    preview = (await client.get(f"/api/v1/proposals/{staged.json()['id']}/preview",
+                                headers=headers)).json()
+    assert preview["can_apply"] is True
+    applied = await client.post(f"/api/v1/proposals/{staged.json()['id']}/apply",
+                                headers=headers)
+    assert applied.status_code == 200, applied.text
+    effective = (await client.get(f"/api/v1/tasks/{task}/dev-profile/effective",
+                                  headers=headers)).json()
+    assert effective["violations"][0]["floor"] == "heavy"
+
+
+@pytest.mark.asyncio
+async def test_a_revision_cannot_add_a_profile_item_that_breaks_an_earlier_one(
+    client, db_session
+) -> None:
+    headers = await _admin_headers(client, db_session)
+    project_id, ids = await _seed_plan(client, headers)
+    await client.put("/api/v1/admin/learning-suite", json={"mode": "connected"}, headers=headers)
+    staged = await _profile_proposal(client, headers, project_id,
+                                     [_profile_item("project", project_id, minimum="heavy")])
+    assert staged.status_code == 201, staged.text
+    revised = await client.post(
+        f"/api/v1/proposals/{staged.json()['id']}/revise", headers=headers,
+        json={"add_items": [_profile_item("task", ids["Ship"], effort="light")],
+              "note": "a lighter ship step"})
+    assert revised.status_code == 400, revised.text
+    assert "below_floor" in json.dumps(revised.json()["detail"])
+
+
+@pytest.mark.asyncio
+async def test_an_item_that_fails_while_applying_rolls_back_and_is_named(
+    client, db_session, monkeypatch
+) -> None:
+    """The backstop: should a write still fail where the checks passed, apply rolls back and
+    names the item (409 `apply_failed`), never a 500."""
+    from app.services import proposals
+
+    headers = await _admin_headers(client, db_session)
+    project_id, ids = await _seed_plan(client, headers)
+    await client.put("/api/v1/admin/learning-suite", json={"mode": "connected"}, headers=headers)
+
+    async def unchecked(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(proposals, "_check_dev_profile", unchecked)
+    items = [{"entity_type": "task", "action": "update", "entity_id": ids["Build"],
+              "payload": {"duration": 4}},
+             _profile_item("project", project_id, minimum="heavy"),
+             _profile_item("project", project_id, effort="light")]
+    staged = await _profile_proposal(client, headers, project_id, items)
+    assert staged.status_code == 201, staged.text
+    proposal = staged.json()
+    applied = await client.post(f"/api/v1/proposals/{proposal['id']}/apply", headers=headers)
+    assert applied.status_code == 409, applied.text
+    detail = applied.json()["detail"]
+    assert detail["code"] == "apply_failed"
+    assert detail["errors"][0]["item_id"] == proposal["items"][2]["id"]
+    assert detail["errors"][0]["index"] == 2
+    assert "invalid_profile" in detail["errors"][0]["error"]
+    # Nothing was kept: the task's duration, the profile and the proposal are as they were.
+    assert await _stored_profile(client, headers, f"/projects/{project_id}") == {}
+    build = (await client.get(f"/api/v1/tasks/{ids['Build']}", headers=headers)).json()
+    assert build["duration"] == 2
+    after = (await client.get(f"/api/v1/proposals/{proposal['id']}", headers=headers)).json()
+    assert after["status"] == "open"
+    assert "invalid_profile" in after["items"][2]["error"]

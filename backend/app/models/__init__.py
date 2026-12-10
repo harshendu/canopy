@@ -31,6 +31,7 @@ from app.models.integration import (
     UserConnection,
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
+from app.models.learning import DevProfile, ProjectRepository, SuiteLink
 from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.org import Pod, Team, TeamMember
 from app.models.outcome import Outcome
@@ -84,6 +85,7 @@ __all__ = [
     "Connection",
     "DeliveryRule",
     "Dependency",
+    "DevProfile",
     "DocKindDef",
     "DocLink",
     "DocReference",
@@ -110,6 +112,7 @@ __all__ = [
     "Outcome",
     "Pod",
     "Project",
+    "ProjectRepository",
     "Proposal",
     "ProposalItem",
     "PullRequest",
@@ -130,6 +133,7 @@ __all__ = [
     "SpecCriterion",
     "Sprint",
     "StagePolicy",
+    "SuiteLink",
     "Task",
     "TaskArtifact",
     "TaskComponentLink",

@@ -8,6 +8,10 @@ description: The implementer's runbook for a claimed canopy task — plan agains
 You hold an **implementer** claim and its brief (`working-the-queue`). This is the stage's
 work, in order. Keep `report_progress` going throughout.
 
+If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does this
+step: run the command in the brief's learning block, and follow
+`working-with-the-learning-suite`.
+
 ## 1. Understand before you plan
 
 - The **intent**: `brief.intent.spec` and its acceptance `criteria` (ids matter — you will

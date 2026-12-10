@@ -53,7 +53,6 @@ from app.models.base import (
     utcnow,
 )
 from app.models.gate import Gate
-from app.models.integration import Connection
 from app.models.project import Blocker, Project, Task
 from app.models.team import Engineer
 from app.models.user import User
@@ -389,25 +388,11 @@ class QueueResult:
 
 
 async def projects_for_repo(session: AsyncSession, repo: str) -> set[int]:
-    """Projects with a component whose code binding names `repo` (owner/name), directly or
-    through its connection's configured repository."""
-    out: set[int] = set()
-    wanted = repo.strip().casefold()
-    bindings = (await session.execute(select(ComponentCodeBinding))).scalars().all()
-    connections = {
-        c.id: c for c in (await session.execute(select(Connection))).scalars().all()
-    }
-    for binding in bindings:
-        name = binding.repo
-        if not name and binding.connection_id in connections:
-            config = connections[binding.connection_id].config or {}
-            if config.get("owner") and config.get("repo"):
-                name = f"{config['owner']}/{config['repo']}"
-        if name and name.casefold() == wanted:
-            component = await session.get(ArchitectureComponent, binding.component_id)
-            if component is not None:
-                out.add(component.project_id)
-    return out
+    """Projects whose code lives in `repo` (owner/name): the repository map first, then the
+    components' code bindings (`repositories.find_projects`, docs/LEARNING_SUITE.md §2.3)."""
+    from app.services import repositories
+
+    return {found.project_id for found in await repositories.find_projects(session, repo)}
 
 
 async def scoped_projects(

@@ -47,8 +47,12 @@ def _review_url(proposal_id: int | None = None) -> str:
 
 async def _agent_context(client: CanopyClient, session: dict, context: dict) -> dict | None:
     """The agent work queue at a glance (docs/AGENT_EXECUTION.md §14.1): this token's scope,
-    the claims it holds (resume those first), the gates the person may decide, and the projects
-    whose intake is on. None when the `ai.work_queue` feature is off."""
+    the claims it holds — each marked `this_session` (resume those first; a person's sessions
+    share their token, so the others are another session's; None when this server cannot tell)
+    — the gates the person may decide, and the projects whose intake is on. None when the
+    `ai.work_queue` feature is off."""
+    from tools.work import split_claims  # here: tools.work imports this module
+
     features = context.get("features") or {}
     if isinstance(features, dict) and features.get("ai.work_queue") is False:
         return None
@@ -61,13 +65,15 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
     except httpx.HTTPStatusError:
         gates = []
     token = session.get("agent_token") or {}
+    mine, _others, known = split_claims(client, claims)
     return {
         "token_roles": token.get("roles") or [],
         "token_project_ids": token.get("project_ids") or [],
         "max_active_claims": token.get("max_active_claims", 1),
         "active_claims": [
             {"claim_id": c.get("id"), "task_id": c.get("task_id"), "role": c.get("role"),
-             "stage": c.get("stage"), "lease_expires_at": c.get("lease_expires_at")}
+             "stage": c.get("stage"), "lease_expires_at": c.get("lease_expires_at"),
+             "this_session": (c in mine) if known else None}
             for c in claims
         ],
         "gates_waiting_on_user": [
@@ -81,9 +87,35 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
             for p in context.get("projects", [])
             if p.get("agent_intake") in ("on", "paused")
         ],
-        "how": "Resume an active claim first (get_work_brief, then continue). Otherwise "
-        "find_work / claim_work for a role — see the working-the-queue skill.",
+        "how": "Resume this session's active claim first (`this_session: true`: get_work_brief, "
+        "then continue); a claim with `this_session: false` is another of your sessions' — leave "
+        "it; `null` means this server cannot tell, so continue one only if this conversation "
+        "claimed it. Otherwise find_work / claim_work for a role — see the working-the-queue "
+        "skill.",
     }
+
+
+async def _learning_suite(client: CanopyClient, context: dict) -> dict:
+    """Whether canopy works with the learning suite (docs/LEARNING_SUITE.md §10.4): the mode,
+    the reason when standalone (link_off | gate_off | not_available), the contract's version
+    and the rulebook's link."""
+    features = context.get("features") or {}
+    if isinstance(features, dict) and features.get("integrations.learning_suite") is False:
+        return {"mode": "standalone", "reason": "gate_off"}
+    try:
+        link = await client.get("/integrations/learning-suite")
+    except httpx.HTTPStatusError as exc:
+        reason = "gate_off" if exc.response.status_code == 403 else "not_available"
+        return {"mode": "standalone", "reason": reason}
+    out: dict = {"mode": link.get("mode", "standalone"), "contract": link.get("contract")}
+    if link.get("reason"):
+        out["reason"] = link.get("reason")
+    if link.get("rulebook_url"):
+        out["rulebook"] = link.get("rulebook_url")
+    if out["mode"] == "connected":
+        out["how"] = ("A brief's learning block names the suite's command for your role; "
+                      "see the skill working-with-the-learning-suite.")
+    return out
 
 
 def _compact_impact(preview: dict) -> dict:
@@ -131,8 +163,13 @@ def register(mcp, client) -> None:
         `source_label`, `source_url`.
 
         - `entity_type`: task | dependency | milestone | blocker | risk | outcome |
-          decision | doc_reference | doc_link | rule. `action`: create | update | resolve
-          (blockers only).
+          decision | doc_reference | doc_link | rule | dev_profile. `action`: create | update |
+          resolve (blockers only).
+        - `dev_profile` (update only; the learning suite connected): a project's or a task's
+          development profile — `entity_id` is the project's or the task's id, and the payload
+          `{"scope_level": "project" | "task", <the fields to set: effort, stages, kits,
+          skip, lead, minimum, required, verify_on, note; null clears one>}`. How a session
+          changes a project's profile or any floor, which are people-only.
         - `rule` (create only, project scope): a working agreement suggested by recurring
           review notes (`suggest_rules`) — key, title, body, kind (guidance | attestation),
           enforcement, roles, tags, paths; a person accepts it.
@@ -346,6 +383,9 @@ def register(mcp, client) -> None:
           holds (**resume those before claiming anything new**), the gates waiting on the
           user's decision (tell them; only they can decide, in the UI) and the projects whose
           agent intake is on (null when the queue is switched off).
+        - `learning_suite`: whether canopy works with the learning suite (`mode`
+          connected) or alone (standalone, with its `reason`), the contract's version and the
+          rulebook's link (skill `working-with-the-learning-suite`).
         - `design_docs.checks_due`: tracked design docs a session should open and re-check
           (`get_doc_worklist`; skill `tracking-design-docs`). `design_docs.artifact_sync`:
           whether the organization artifact sync keeps versions/sharing current server-side.
@@ -432,4 +472,5 @@ def register(mcp, client) -> None:
         except httpx.HTTPStatusError:
             context["open_proposals"] = []  # ai.proposals gated off
         context["agent"] = await _agent_context(client, session, context)
+        context["learning_suite"] = await _learning_suite(client, context)
         return context

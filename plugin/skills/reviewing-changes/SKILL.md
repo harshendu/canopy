@@ -9,6 +9,10 @@ You hold a **reviewer** claim. You judge someone else's work; you **don't fix it
 review goes back to the implementer with your findings in their next brief. Keep
 `report_progress` going while you read.
 
+If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does this
+step: run the command in the brief's learning block, and follow
+`working-with-the-learning-suite`.
+
 ## 1. Know what "right" means before you read the diff
 
 From the brief:
