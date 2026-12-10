@@ -8,8 +8,13 @@ Who may set what (§3.3):
 
 * **project** — a planner of the project, and a person: an agent token stages a `dev_profile`
   proposal item instead, which a planner applies.
-* **task** — a planner of the project, or the task's assignee (an agent token acting for either
-  too). The floor (`minimum`, `required`) only a planner, and only a person.
+* **task** — a planner of the project, or the task's assignee if they are a contributor (an
+  agent token acting for either too). The floor (`minimum`, `required`) only a planner, and
+  only a person.
+* **a waiver** (a run below the floor) — a contributor who plans the project, is the task's
+  assignee, or holds the task's active claim (the same person and token that claimed it).
+
+A token scoped to some projects (`AgentTokenRecord.project_ids`) writes in those alone.
 
 A write that adds a choice below a floor set at its own level or a less specific one is refused
 (422 `below_floor`, naming the floor and where it was set); one that adds a problem to the
@@ -26,11 +31,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.models.base import DevProfileScope, WorkEventKind, utcnow
+from app.models.base import ClaimState, DevProfileScope, UserRole, WorkEventKind, utcnow
 from app.models.learning import DevProfile
 from app.models.project import Project, Task
 from app.models.user import User
-from app.models.work import WorkEvent
+from app.models.work import WorkClaim, WorkEvent
 from app.services import dev_profile, learning_suite, work_service
 from app.services.learning_suite import SuiteError
 from app.services.work_service import Caller
@@ -40,6 +45,10 @@ FLOOR_FIELDS: tuple[str, ...] = ("minimum", "required")
 # Fields whose empty value means "unset" (an empty `kits` list is a choice: no kits).
 _EMPTY_IS_UNSET = ("stages", "skip", "required", "note")
 WAIVER_REASON_LIMIT = 500
+# Who writes their own work: planners and engineers, not viewers (`api.deps.is_contributor`;
+# a legacy `member` reads as an architect).
+CONTRIBUTOR_ROLES = frozenset({UserRole.admin, UserRole.architect, UserRole.engineering_manager,
+                               UserRole.member, UserRole.engineer})
 WAIVER_VIOLATIONS = 20
 _VIOLATION_KEYS = ("field", "stage", "value", "floor", "chosen_at", "floor_at")
 
@@ -90,18 +99,30 @@ async def load(session: AsyncSession, level: str, scope_id: int) -> DevProfile |
     ).scalars().first()
 
 
-async def layers_for(session: AsyncSession, target: Target) -> list[dict[str, Any]]:
+Overlay = dict[tuple[str, int], dict[str, Any]]
+
+
+async def layers_for(
+    session: AsyncSession, target: Target, overlay: Overlay | None = None
+) -> list[dict[str, Any]]:
     """The layers canopy holds for a scope, most specific first: a task's own, then its
-    project's (a feature's comes between them with the feature lifecycle)."""
+    project's (a feature's comes between them with the feature lifecycle). `overlay` holds
+    profiles not written yet, by (level, scope id) — a proposal's earlier items — and a layer
+    it holds is read from there instead of the database."""
+
+    async def profile(level: str, scope_id: int) -> dict[str, Any]:
+        if overlay is not None and (level, scope_id) in overlay:
+            return dict(overlay[(level, scope_id)])
+        row = await load(session, level, scope_id)
+        return row.as_profile() if row is not None else {}
+
     layers: list[dict[str, Any]] = []
     if target.task is not None:
-        row = await load(session, DevProfileScope.task.value, target.scope_id)
         layers.append({"level": DevProfileScope.task.value, "key": target.key,
-                       "profile": row.as_profile() if row is not None else {}})
+                       "profile": await profile(DevProfileScope.task.value, target.scope_id)})
     assert target.project.id is not None
-    row = await load(session, DevProfileScope.project.value, target.project.id)
     layers.append({"level": DevProfileScope.project.value, "key": target.project.key,
-                   "profile": row.as_profile() if row is not None else {}})
+                   "profile": await profile(DevProfileScope.project.value, target.project.id)})
     return layers
 
 
@@ -179,6 +200,21 @@ async def _may_plan(session: AsyncSession, caller: Caller, target: Target) -> bo
     return await learning_suite.may_plan(session, caller.user, target.project)
 
 
+def _contributor(caller: Caller) -> bool:
+    return UserRole(caller.user.role) in CONTRIBUTOR_ROLES
+
+
+def _within_token(caller: Caller, project: Project) -> None:
+    """A token scoped to some projects acts in those alone, as it finds work only there
+    (`work_service.scoped_projects`); raises a 403 SuiteError."""
+    token = caller.token
+    if token is not None and token.project_ids and project.id not in set(token.project_ids):
+        raise SuiteError(
+            "not_permitted", f"This agent token works only in its own projects, not {project.key}",
+            403,
+        )
+
+
 def _human_only(what: str) -> SuiteError:
     return SuiteError(
         "human_only",
@@ -192,6 +228,7 @@ async def check_permission(
     session: AsyncSession, target: Target, caller: Caller, *, floor_change: bool
 ) -> None:
     """Who may set what (§3.3); raises a 403 SuiteError."""
+    _within_token(caller, target.project)
     if caller.is_agent and target.level == DevProfileScope.project.value:
         raise _human_only("A project's profile")
     if caller.is_agent and floor_change:
@@ -201,6 +238,7 @@ async def check_permission(
         return
     assignee = (
         target.task is not None
+        and _contributor(caller)
         and caller.engineer_id is not None
         and target.task.assignee_engineer_id == caller.engineer_id
     )
@@ -224,16 +262,22 @@ def _new(after: list[dict[str, Any]], before: list[dict[str, Any]]) -> list[dict
 
 
 async def check_profile(
-    session: AsyncSession, target: Target, before: dict[str, Any], after: dict[str, Any]
+    session: AsyncSession,
+    target: Target,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    overlay: Overlay | None = None,
 ) -> None:
     """The write's own problems and the floor across the layers; raises a 422 SuiteError for
-    what the write adds."""
+    what the write adds. `overlay`: the layers' profiles as a proposal's earlier items leave
+    them (`layers_for`)."""
     vocab = await learning_suite.vocabulary(session)
     problems = _new(dev_profile.validate(after, vocab), dev_profile.validate(before, vocab))
     if problems:
         raise SuiteError("invalid_profile", "The profile has problems; nothing was saved.", 422,
                          problems=problems, names_checked=vocab is not None)
-    layers = await layers_for(session, target)  # the scope's own layer comes first
+    layers = await layers_for(session, target, overlay)  # the scope's own layer comes first
     kit_names = _kit_names(vocab)
     layers_before = [{**layers[0], "profile": before}, *layers[1:]]
     layers_after = [{**layers[0], "profile": after}, *layers[1:]]
@@ -302,6 +346,44 @@ async def remove(session: AsyncSession, target: Target, caller: Caller) -> bool:
     await session.delete(row)
     await session.flush()
     return True
+
+
+async def _holds_claim(session: AsyncSession, task: Task, caller: Caller) -> bool:
+    """Does the caller hold the task's active claim, as the same person and the same token
+    (`work_service.ensure_holder`)?"""
+    if task.active_claim_id is None:
+        return False
+    claim = await session.get(WorkClaim, task.active_claim_id)
+    return (
+        claim is not None
+        and claim.state == ClaimState.active.value
+        and claim.user_id == caller.user_id
+        and claim.agent_token_id == caller.token_id
+    )
+
+
+async def check_waiver_permission(session: AsyncSession, task: Task, caller: Caller) -> None:
+    """Who may record a run below the floor on a task (§3.3): a contributor who plans its
+    project, is its assignee, or holds its active claim; a token only in its own projects.
+    Raises a 403 SuiteError."""
+    project = await session.get(Project, task.project_id)
+    if project is None:
+        raise SuiteError("not_found", "Project not found", 404)
+    _within_token(caller, project)
+    if not _contributor(caller):
+        raise SuiteError("not_permitted", "Viewers cannot record work on a task", 403)
+    if await learning_suite.may_plan(session, caller.user, project):
+        return
+    if caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id:
+        return
+    if await _holds_claim(session, task, caller):
+        return
+    raise SuiteError(
+        "not_permitted",
+        "Only a planner of the project, the task's assignee or the session holding the task's "
+        "claim records a waiver on it",
+        403,
+    )
 
 
 def _clean_violation(raw: Any) -> dict[str, Any] | None:

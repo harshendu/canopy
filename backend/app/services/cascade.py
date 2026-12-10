@@ -108,6 +108,15 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     await session.execute(
         update(Allocation).where(col(Allocation.task_id) == task_id).values(task_id=None)
     )
+    # A scenario's copy of a dependency outlives the live one (as in the project cascade).
+    dep_ids = select(col(Dependency.id)).where(
+        or_(col(Dependency.predecessor_id) == task_id, col(Dependency.successor_id) == task_id)
+    )
+    await session.execute(
+        update(ScenarioDependency)
+        .where(col(ScenarioDependency.live_dep_id).in_(dep_ids))
+        .values(live_dep_id=None)
+    )
     # Rows that only exist because of this task → delete. Agent work first: a gate references
     # the claim that asked and the artifact it judges; an artifact references its claim.
     await session.execute(delete(Gate).where(col(Gate.task_id) == task_id))

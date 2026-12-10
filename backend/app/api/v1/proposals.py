@@ -429,6 +429,20 @@ async def apply_proposal(
                 ],
             },
         ) from exc
+    except svc.ProposalApplyError as exc:
+        # The item passed the checks and failed while being written: nothing was kept.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "apply_failed",
+                "message": f"Item {exc.issue.index + 1} could not be applied, so nothing was: "
+                f"{exc.issue.error}",
+                "errors": [
+                    {"index": exc.issue.index, "item_id": exc.issue.item_id,
+                     "error": exc.issue.error}
+                ],
+            },
+        ) from exc
     except CycleError as exc:
         await session.rollback()
         raise HTTPException(

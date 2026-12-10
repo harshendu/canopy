@@ -47,8 +47,12 @@ def _review_url(proposal_id: int | None = None) -> str:
 
 async def _agent_context(client: CanopyClient, session: dict, context: dict) -> dict | None:
     """The agent work queue at a glance (docs/AGENT_EXECUTION.md §14.1): this token's scope,
-    the claims it holds (resume those first), the gates the person may decide, and the projects
-    whose intake is on. None when the `ai.work_queue` feature is off."""
+    the claims it holds — each marked `this_session` (resume those first; a person's sessions
+    share their token, so the others are another session's; None when this server cannot tell)
+    — the gates the person may decide, and the projects whose intake is on. None when the
+    `ai.work_queue` feature is off."""
+    from tools.work import split_claims  # here: tools.work imports this module
+
     features = context.get("features") or {}
     if isinstance(features, dict) and features.get("ai.work_queue") is False:
         return None
@@ -61,13 +65,15 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
     except httpx.HTTPStatusError:
         gates = []
     token = session.get("agent_token") or {}
+    mine, _others, known = split_claims(client, claims)
     return {
         "token_roles": token.get("roles") or [],
         "token_project_ids": token.get("project_ids") or [],
         "max_active_claims": token.get("max_active_claims", 1),
         "active_claims": [
             {"claim_id": c.get("id"), "task_id": c.get("task_id"), "role": c.get("role"),
-             "stage": c.get("stage"), "lease_expires_at": c.get("lease_expires_at")}
+             "stage": c.get("stage"), "lease_expires_at": c.get("lease_expires_at"),
+             "this_session": (c in mine) if known else None}
             for c in claims
         ],
         "gates_waiting_on_user": [
@@ -81,8 +87,11 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
             for p in context.get("projects", [])
             if p.get("agent_intake") in ("on", "paused")
         ],
-        "how": "Resume an active claim first (get_work_brief, then continue). Otherwise "
-        "find_work / claim_work for a role — see the working-the-queue skill.",
+        "how": "Resume this session's active claim first (`this_session: true`: get_work_brief, "
+        "then continue); a claim with `this_session: false` is another of your sessions' — leave "
+        "it; `null` means this server cannot tell, so continue one only if this conversation "
+        "claimed it. Otherwise find_work / claim_work for a role — see the working-the-queue "
+        "skill.",
     }
 
 

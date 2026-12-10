@@ -10,6 +10,8 @@ Pure (no database, no I/O):
 * `check_vocabulary(raw)` — what a handshake may carry: names only, at most 16 KB. Keys canopy
   does not know are dropped, so a newer minor of the suite still connects.
 * `compare(before, after)` — the names a new vocabulary lost and added (vocabulary drift).
+* `carries_names(vocabulary)` — whether a checked vocabulary holds any name; a handshake
+  without one keeps the stored vocabulary.
 * `ROLE_COMMANDS` — the suite's command for each work role, which the brief's learning block
   names (`run`). Verify arrives with the suite's verify release, so QA has none yet.
 """
@@ -134,3 +136,9 @@ def compare(before: dict[str, Any] | None, after: dict[str, Any]) -> dict[str, l
         return {"lost": [], "added": []}
     old, new = vocabulary_names(before), vocabulary_names(after)
     return {"lost": sorted(old - new), "added": sorted(new - old)}
+
+
+def carries_names(vocabulary: dict[str, Any] | None) -> bool:
+    """Whether a checked vocabulary holds any name. A handshake whose vocabulary holds none
+    (absent, empty, or only keys canopy does not know) leaves the stored one as it is."""
+    return bool(vocabulary_names(vocabulary))

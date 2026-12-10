@@ -11,7 +11,10 @@ A profile says which of the learning suite's kits review a scope's work and how 
   kept, and refused on write) and `raised` (a less specific choice the floor overrode).
 * `validate(profile, vocabulary)` lists one profile's problems. Without a vocabulary (no
   handshake yet) it checks the form only: levels and stages are canopy's own, so they are still
-  checked; kits, lenses, concerns, dimensions and sources are left unchecked.
+  checked; kits, lenses, concerns, dimensions and sources are left unchecked. Every value is a
+  token (`app/models/learning.py`): a list or a map holds at most 64 entries, a `path:` or
+  `component:` at most 200 characters of a path's, and anything that is not even a string is a
+  problem, never a crash.
 
 Both are pure (no database, no I/O). The shared test cases — `tests/data/profile_cases.json`, a
 copy of the learning repository's `tools/canopy/profile_cases.json` — pin them, and the suite
@@ -21,7 +24,9 @@ runs the same file, so the two resolvers cannot drift.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, TypeGuard
+
+from app.models.learning import PROFILE_LIST_LIMIT, PROFILE_NOTE_LIMIT, PROFILE_SCOPE
 
 LEVELS: tuple[str, ...] = ("light", "medium", "heavy")
 RANK: dict[str, int] = {level: i for i, level in enumerate(LEVELS)}
@@ -32,12 +37,14 @@ STAGES: tuple[str, ...] = (
 FIELDS: tuple[str, ...] = (
     "effort", "stages", "kits", "skip", "lead", "minimum", "required", "verify_on", "note",
 )
-NOTE_LIMIT = 200
+NOTE_LIMIT = PROFILE_NOTE_LIMIT
 # A run target's name, or a machine's name after `machine:`.
 TARGET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # A kit, lens, concern, dimension or source, when no vocabulary can say which it is.
 _PLAIN_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SCOPED_PREFIXES = ("path", "component", "source", "stage")
+# What follows `path:` or `component:`: at most 200 characters of a path's.
+_SCOPE_FORM = re.compile(PROFILE_SCOPE)
 
 Profile = dict[str, Any]
 Vocabulary = dict[str, Any]
@@ -306,7 +313,7 @@ def name_kind(name: str, vocabulary: Vocabulary | None) -> str | None:
         if not rest or kind not in _SCOPED_PREFIXES:
             return None
         if kind in ("path", "component"):
-            return kind if not any(c.isspace() for c in rest) else None
+            return kind if _SCOPE_FORM.match(rest) else None
         if kind == "stage":
             return "stage" if rest in _stage_names(vocabulary) else None
         if vocabulary is None:
@@ -331,10 +338,15 @@ def _is_target(target: Any) -> bool:
     return ":" not in target and bool(TARGET_NAME.match(target))
 
 
+def _level(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and value in RANK
+
+
 def validate(profile: Profile, vocabulary: Vocabulary | None = None) -> list[dict[str, Any]]:
     """One profile's problems, each {field, value, problem}: `unknown_field`, `unknown`,
     `lead_not_in_kits`, `below_minimum`, `required_kit_missing`, `skips_required` or
-    `bad_form` (Appendix A.7). `vocabulary` is the last handshake's; None checks the form only."""
+    `bad_form` (Appendix A.7). `vocabulary` is the last handshake's; None checks the form only.
+    A list or map over 64 entries is one `bad_form`, its value the count."""
     problems: list[dict[str, Any]] = []
     kits_vocab = _kits(vocabulary)
     stage_names = _stage_names(vocabulary)
@@ -342,43 +354,57 @@ def validate(profile: Profile, vocabulary: Vocabulary | None = None) -> list[dic
     def bad(field: str, value: Any, problem: str) -> None:
         problems.append({"field": field, "value": value, "problem": problem})
 
+    def bounded_list(field: str) -> list[Any] | None:
+        value = profile.get(field)
+        if value is not None and not isinstance(value, list):
+            bad(field, value, "bad_form")
+            return None
+        if value is not None and len(value) > PROFILE_LIST_LIMIT:
+            bad(field, len(value), "bad_form")
+            return None
+        return value
+
+    def too_many(field: str, value: dict[str, Any]) -> bool:
+        if len(value) > PROFILE_LIST_LIMIT:
+            bad(field, len(value), "bad_form")
+            return True
+        return False
+
     for field in profile:
         if field not in FIELDS:
             bad(field, None, "unknown_field")
     effort = profile.get("effort")
-    if effort is not None and effort not in RANK:
+    if effort is not None and not _level(effort):
         bad("effort", effort, "unknown")
     own_stages = profile.get("stages")
     if own_stages is not None and not isinstance(own_stages, dict):
         bad("stages", own_stages, "bad_form")
         own_stages = {}
+    elif own_stages is not None and too_many("stages", own_stages):
+        own_stages = {}
     for stage, level in (own_stages or {}).items():
         if stage not in stage_names:
             bad("stages", stage, "unknown")
-        elif level not in RANK:
+        elif not _level(level):
             bad(f"stages.{stage}", level, "unknown")
-    kits = profile.get("kits")
-    if kits is not None and not isinstance(kits, list):
-        bad("kits", kits, "bad_form")
-        kits = None
+    kits = bounded_list("kits")
     for kit in kits or []:
-        if kits_vocab is not None:
+        if not isinstance(kit, str):
+            bad("kits", kit, "unknown")
+        elif kits_vocab is not None:
             if kit not in kits_vocab:
                 bad("kits", kit, "unknown")
-        elif not isinstance(kit, str) or not _PLAIN_NAME.match(kit):
+        elif not _PLAIN_NAME.match(kit):
             bad("kits", kit, "unknown")
     lead = profile.get("lead")
     if lead is not None:
-        if (kits_vocab is not None and lead not in kits_vocab) or (
-            kits_vocab is None and (not isinstance(lead, str) or not _PLAIN_NAME.match(lead))
+        if not isinstance(lead, str) or (kits_vocab is not None and lead not in kits_vocab) or (
+            kits_vocab is None and not _PLAIN_NAME.match(lead)
         ):
             bad("lead", lead, "unknown")
         elif kits is not None and lead not in kits:
             bad("lead", lead, "lead_not_in_kits")
-    skips = profile.get("skip")
-    if skips is not None and not isinstance(skips, list):
-        bad("skip", skips, "bad_form")
-        skips = None
+    skips = bounded_list("skip")
     for name in skips or []:
         if name_kind(name, vocabulary) is None:
             bad("skip", name, "unknown")
@@ -387,24 +413,20 @@ def validate(profile: Profile, vocabulary: Vocabulary | None = None) -> list[dic
         if minimum not in RANK:
             bad("minimum", minimum, "unknown")
     elif isinstance(minimum, dict):
+        if too_many("minimum", minimum):
+            minimum = {}
         for stage, level in minimum.items():
             if stage not in stage_names:
                 bad("minimum", stage, "unknown")
-            elif level not in RANK:
+            elif not _level(level):
                 bad(f"minimum.{stage}", level, "unknown")
     elif minimum is not None:
         bad("minimum", minimum, "bad_form")
-    required = profile.get("required")
-    if required is not None and not isinstance(required, list):
-        bad("required", required, "bad_form")
-        required = None
+    required = bounded_list("required")
     for name in required or []:
         if name_kind(name, vocabulary) not in ("kit", "lens", "concern", "unchecked"):
             bad("required", name, "unknown")
-    verify_on = profile.get("verify_on")
-    if verify_on is not None and not isinstance(verify_on, list):
-        bad("verify_on", verify_on, "bad_form")
-        verify_on = None
+    verify_on = bounded_list("verify_on")
     for target in verify_on or []:
         if not _is_target(target):
             bad("verify_on", target, "bad_form")
@@ -413,22 +435,23 @@ def validate(profile: Profile, vocabulary: Vocabulary | None = None) -> list[dic
         bad("note", None, "bad_form")
 
     # The same profile below its own floor.
-    plain_floor = minimum if isinstance(minimum, str) and minimum in RANK else None
+    plain_floor = minimum if _level(minimum) else None
     stage_floor: dict[str, Any] = minimum if isinstance(minimum, dict) else {}
-    if isinstance(effort, str) and effort in RANK and _below(effort, plain_floor):
+    if _level(effort) and _below(effort, plain_floor):
         bad("effort", effort, "below_minimum")
     for stage in stage_names:
         own_level = (own_stages or {}).get(stage)
         if own_level is None and stage_floor.get(stage) is None:
             continue  # the plain effort against the plain minimum, checked above
         level = own_level if own_level is not None else effort
-        floors = [f for f in (plain_floor, stage_floor.get(stage)) if f in RANK]
-        if isinstance(level, str) and level in RANK and floors:
+        floors = [f for f in (plain_floor, stage_floor.get(stage)) if _level(f)]
+        if _level(level) and floors:
             floor = max(floors, key=lambda f: RANK[f])
             if RANK[level] < RANK[floor]:
                 bad(f"stages.{stage}", level, "below_minimum")
     for name in required or []:
-        if kits_vocab is not None and name in kits_vocab and kits is not None and name not in kits:
+        if (kits_vocab is not None and isinstance(name, str) and name in kits_vocab
+                and kits is not None and name not in kits):
             bad("kits", name, "required_kit_missing")
         for skipped in skips or []:
             if isinstance(skipped, str) and isinstance(name, str) and covers(skipped, name):

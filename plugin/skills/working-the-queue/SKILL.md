@@ -17,9 +17,12 @@ stage's work: run the command in the brief's learning block, and follow
 ## The contract
 
 1. **Orient.** `get_workspace_context`. Its `agent.active_claims` lists claims this token already
-   holds — **resume those first** (`get_work_brief(task_id)`, read `history` before anything
-   else). After a compaction or a clear the plugin's hook reminds you, and on a resumed session
-   its first heartbeat does (after your first tool calls) — check anyway.
+   holds; those with `this_session: true` are this session's — **resume those first**
+   (`get_work_brief(task_id)`, read `history` before anything else). Your person's other
+   sessions share the token: a claim with `this_session: false` is theirs, so leave it
+   (`null`: the server cannot tell — continue one only if this conversation claimed it). After a
+   compaction or a clear the plugin's hook reminds you of this session's claims, and on a resumed
+   session its first heartbeat does (after your first tool calls) — check anyway.
 2. **Claim.** `claim_work(role=…)` (default role `implementer`; pass `repo="owner/name"` in a
    checkout). It returns the claim **and the brief**. Nothing ready → `claim: null` with
    `reasons` (and `retry_after_s`): report why and stop — or wait as your runner says

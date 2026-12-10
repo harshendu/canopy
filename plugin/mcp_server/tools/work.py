@@ -21,7 +21,10 @@ Deciding a gate, delegating, switching intake and editing policy are deliberatel
 they are human-only (§13).
 
 The last three tools (`session_context`, `heartbeat`, `handoff_check`) exist for the plugin's
-hooks (`plugin/hooks/hooks.json`); their results are hook output JSON.
+hooks (`plugin/hooks/hooks.json`); their results are hook output JSON. Every session a person
+runs shares their token, so a claim is this session's only when it carries one of the session
+refs this server has used (`own_session_refs`): the hooks tell a session to continue its own
+claims and give the token's others one line, never "you hold" (docs/LEARNING_SUITE.md §16.1).
 """
 
 from __future__ import annotations
@@ -67,22 +70,45 @@ HINTS: dict[str, str] = {
 # The session's id, as the SessionStart hook last passed it after a compaction or a clear (a
 # clear starts a new id while this server keeps running). None until then.
 _hook_session_id: str | None = None
+# Every id the SessionStart hook has passed in this server's life (see own_session_refs).
+_hook_session_ids: set[str] = set()
+# What canopy keeps of a session ref (the handshake's and a waiver's `session` take 200).
+SESSION_REF_LIMIT = 200
+
+
+def _cut_ref(value: str | None) -> str:
+    return (value or "").strip()[:SESSION_REF_LIMIT]
 
 
 def session_ref(client) -> str | None:
     """Which session this server serves, for a claim's `session_ref` and the handshake
     (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first; else the id the
     SessionStart hook last passed; else `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in
-    the environment of the server it starts for a session. A per-caller server serves many
-    sessions, so it sends none."""
+    the environment of the server it starts for a session. At most 200 characters. A
+    per-caller server serves many sessions, so it sends none."""
     if getattr(client, "per_caller", False):
         return None
     for value in (os.environ.get("CANOPY_SESSION_REF"), _hook_session_id,
                   os.environ.get("CLAUDE_CODE_SESSION_ID")):
-        value = (value or "").strip()
+        value = _cut_ref(value)
         if value:
-            return value[:2000]
+            return value
     return None
+
+
+def own_session_refs(client) -> set[str]:
+    """Every session ref this server has used in its life — `CANOPY_SESSION_REF` and
+    `CLAUDE_CODE_SESSION_ID` from its environment, and each id the SessionStart hook passed
+    after a compaction or a clear — so every ref it has stamped on a claim: a claim carrying
+    one is this session's. A per-caller server serves many sessions and stamps none, so it
+    has none and cannot tell them apart."""
+    if getattr(client, "per_caller", False):
+        return set()
+    refs = {_cut_ref(os.environ.get(name))
+            for name in ("CANOPY_SESSION_REF", "CLAUDE_CODE_SESSION_ID")}
+    refs |= _hook_session_ids
+    refs.discard("")
+    return refs
 
 
 def _agent_info(client) -> dict:
@@ -140,6 +166,43 @@ def _resume_lines(claims: list[dict]) -> list[str]:
         "ask_human or release_work before you stop."
         for c in claims
     ]
+
+
+def _claim_names(claims: list[dict]) -> str:
+    return ", ".join(f"claim {c.get('id')} on task {c.get('task_id')}" for c in claims)
+
+
+def split_claims(client, claims: list[dict]) -> tuple[list[dict], list[dict], bool]:
+    """(this session's claims, the token's other claims, whether this server can tell them
+    apart). A per-caller server, or one without any session ref, cannot: every claim is then
+    an "other" one, which a session continues only if its own conversation claimed it."""
+    refs = own_session_refs(client)
+    if not refs:
+        return [], list(claims), False
+    mine = [c for c in claims if c.get("session_ref") in refs]
+    return mine, [c for c in claims if c.get("session_ref") not in refs], True
+
+
+def _reminder_lines(client, claims: list[dict]) -> list[str]:
+    """What a starting, compacted or cleared session is told about the token's claims: each
+    of its own to continue, and one line at most for every other claim of the token."""
+    mine, others, known = split_claims(client, claims)
+    lines = _resume_lines(mine)
+    if others and known:
+        lines.append(
+            f"canopy: 1 other claim under your token belongs to another session ("
+            f"{_claim_names(others)}); leave it to that session."
+            if len(others) == 1 else
+            f"canopy: {len(others)} other claims under your token belong to other sessions; "
+            "leave them to those sessions."
+        )
+    elif others:
+        lines.append(
+            f"canopy: your token holds {_claim_names(others)}. This server serves many sessions "
+            "and cannot tell which made them: continue one only if this conversation claimed "
+            "it (get_work_brief), and leave the rest to their sessions."
+        )
+    return lines
 
 
 def _caller_key(client) -> str:
@@ -568,13 +631,14 @@ def register(mcp, client) -> None:
         this session's token holds an active claim, reminds it to resume. Hook output JSON."""
         global _hook_session_id
         if session_id and session_id.strip() and not session_id.startswith("${"):
-            _hook_session_id = session_id.strip()[:200]
+            _hook_session_id = _cut_ref(session_id)
+            _hook_session_ids.add(_hook_session_id)
         _reminded.add(_caller_key(client))  # this reminder stands for the first heartbeat's
-        claims = await _active_claims()
-        if not claims:
+        lines = _reminder_lines(client, await _active_claims())
+        if not lines:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                       "additionalContext": "\n".join(_resume_lines(claims))}}
+                                       "additionalContext": "\n".join(lines)}}
 
     @mcp.tool
     async def heartbeat() -> dict:
@@ -582,14 +646,16 @@ def register(mcp, client) -> None:
         once a minute — so liveness doesn't depend on remembering report_progress. When canopy
         says stop, returns that as context for the next model call. The first heartbeat also
         reminds a resumed session of the claims it holds (no hook can at start or resume).
-        Hook output JSON."""
+        Renewal covers every active claim of the token (a sibling session's lease too); a
+        stop is reported only for this session's own claims. Hook output JSON."""
         notes: list[str] = []
         now = time.monotonic()
         key = _caller_key(client)
         claims = await _active_claims(cached=True)
         if key not in _reminded:
             _reminded.add(key)
-            notes.extend(_resume_lines(claims))
+            notes.extend(_reminder_lines(client, claims))
+        mine, _others, known = split_claims(client, claims)
         for claim in claims:
             claim_id = claim.get("id")
             if not isinstance(claim_id, int):
@@ -602,9 +668,13 @@ def register(mcp, client) -> None:
             except (httpx.HTTPError, RuntimeError):
                 continue
             if isinstance(beat, dict) and beat.get("directive") == "stop":
+                if known and claim not in mine:
+                    continue  # another session's: its own heartbeat tells it
                 notes.append(
                     f"canopy says STOP on claim {claim_id} (task {claim.get('task_id')}): "
-                    f"{beat.get('reason') or 'the claim ended'}. Stop work on that task now."
+                    f"{beat.get('reason') or 'the claim ended'}. "
+                    + ("Stop work on that task now." if known else
+                       "If this conversation is working on that task, stop now.")
                 )
         if not notes:
             return {}
@@ -613,16 +683,29 @@ def register(mcp, client) -> None:
 
     @mcp.tool
     async def handoff_check(stop_hook_active: str = "false") -> dict:
-        """(For the plugin's Stop hook.) While this session's token still holds an active
-        claim, asks it once to hand off, ask or release before ending. Hook output JSON."""
-        claims = await _active_claims()
-        if not claims:
+        """(For the plugin's Stop hook.) While this session still holds an active claim, asks
+        it once to hand off, ask or release before ending. Another session's claim under the
+        same token never holds this one back. Hook output JSON."""
+        mine, others, known = split_claims(client, await _active_claims())
+        held = mine if known else others
+        if not held:
             return {}
-        names = ", ".join(f"claim {c.get('id')} on task {c.get('task_id')}" for c in claims)
+        names = _claim_names(held)
         if str(stop_hook_active).strip().lower() in ("true", "1", "yes"):
             # Already reminded once: let the session end; the lease returns the task.
             return {"systemMessage": f"canopy: this session still holds {names}. If it has "
                     "stopped for good, the lease returns the task to the queue."}
+        if not known:
+            return {
+                "decision": "block",
+                "reason": (
+                    f"Your token holds {names}, and this server cannot tell which session "
+                    "made them. If this conversation claimed one: before ending, hand off "
+                    "(submit_work / submit_review), ask a person (ask_human), or give it back "
+                    "with a note (release_work). If none is this conversation's, say so and "
+                    "stop."
+                ),
+            }
         return {
             "decision": "block",
             "reason": (

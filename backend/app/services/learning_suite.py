@@ -7,7 +7,9 @@ suite is shown, stored or answered (§2.4).
 Single writers (`tests/test_learning_suite_link.py`): `set_mode` is the only writer of
 `SuiteLink.mode` (and who turned it on, and when); `record_handshake` is the only writer of the
 handshake's fields (the suite's name and versions, the vocabulary and its change, the rulebook's
-link, the last session).
+link, the last session). A handshake that leaves out the vocabulary or the rulebook keeps the
+stored ones. The demo seed records its handshake through `seed_handshake`, which checks it as a
+session's is.
 
 The handshake (`handshake`) answers a session with the umbrella plan's Appendix A.1 shapes:
 standalone with a reason (`link_off`, `contract_major`) and nothing stored; or connected, with
@@ -128,25 +130,64 @@ async def record_handshake(
     user_id: int | None,
     session_ref: str | None,
 ) -> dict[str, Any]:
-    """Keep the last handshake on the link and compare its vocabulary with the one before.
-    The only writer of the handshake's fields. Returns what the vocabulary lost and added
-    (empty lists when nothing changed, and on the first handshake)."""
-    change: dict[str, Any] = dict(suite_vocabulary.compare(link.vocabulary or None,
-                                                           suite_vocabulary_))
-    if change["lost"] or change["added"]:
-        change.update(from_version=link.suite_version, to_version=suite_version)
-        link.vocabulary_changed_at = utcnow()
+    """Keep the last handshake on the link. The only writer of the handshake's fields.
+
+    A handshake that leaves out the vocabulary (it holds no name) or the rulebook keeps the
+    stored one: a session that has not read them yet erases nothing. One that carries a
+    vocabulary is compared with the stored one, and `vocabulary_change` becomes what it lost
+    and added, with the two versions, or nothing when it is the same or nothing was stored
+    before. Returns that change ({} for none)."""
+    change: dict[str, Any] = {}
+    if suite_vocabulary.carries_names(suite_vocabulary_):
+        compared = suite_vocabulary.compare(link.vocabulary or None, suite_vocabulary_)
+        if compared["lost"] or compared["added"]:
+            change = {**compared, "from_version": link.suite_version,
+                      "to_version": suite_version}
+            link.vocabulary_changed_at = utcnow()
         link.vocabulary_change = change
+        link.vocabulary = suite_vocabulary_
+    if rulebook_url:
+        link.rulebook_url = rulebook_url
     link.suite_name = suite_name
     link.suite_version = suite_version
     link.contract_version = contract
-    link.vocabulary = suite_vocabulary_
-    link.rulebook_url = rulebook_url
     link.last_handshake_at = utcnow()
     link.last_handshake_user_id = user_id
     link.last_handshake_session = session_ref
     await session.flush()
     return change
+
+
+def _checked_vocabulary(raw: Any) -> suite_vocabulary.VocabularyCheck:
+    checked = suite_vocabulary.check_vocabulary(raw)
+    if checked.problems:
+        raise SuiteError("invalid_vocabulary",
+                         "A handshake's vocabulary is names only, at most 16 KB.", 422,
+                         problems=checked.problems[:UNKNOWN_LIST_LIMIT])
+    return checked
+
+
+async def seed_handshake(
+    session: AsyncSession,
+    link: SuiteLink,
+    *,
+    suite_name: str,
+    suite_version: str,
+    vocabulary: Any,
+    rulebook_url: str | None,
+    user_id: int | None,
+    session_ref: str | None,
+) -> dict[str, Any]:
+    """Record the demo seed's handshake, checked as a session's is: the vocabulary (422
+    `invalid_vocabulary`), the rulebook's link (422 `invalid_rulebook`), at canopy's own
+    contract version. The seed calls this, so that the vocabulary module stays with the link's
+    code (`tests/test_learning_suite_isolation.py`)."""
+    checked = _checked_vocabulary(vocabulary)
+    return await record_handshake(
+        session, link, suite_name=suite_name, suite_version=suite_version,
+        contract=suite_vocabulary.CONTRACT_VERSION, suite_vocabulary_=checked.vocabulary,
+        rulebook_url=_rulebook(rulebook_url), user_id=user_id, session_ref=session_ref,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -219,11 +260,7 @@ async def handshake(
             "suite_contract": request.contract,
             "update": suite_vocabulary.older_side(request.contract),
         }
-    checked = suite_vocabulary.check_vocabulary(request.vocabulary)
-    if checked.problems:
-        raise SuiteError("invalid_vocabulary",
-                         "A handshake's vocabulary is names only, at most 16 KB.", 422,
-                         problems=checked.problems[:UNKNOWN_LIST_LIMIT])
+    checked = _checked_vocabulary(request.vocabulary)
     rulebook = _rulebook(request.rulebook)
     try:
         paths = repositories.normalize_paths(request.paths)
@@ -237,8 +274,9 @@ async def handshake(
     )
     found = await repositories.find_projects(session, request.repo, paths)
 
-    by_id = {p.id: p for p in await _visible_projects(
-        session, token, [f.project_id for f in found])}
+    visible = await _visible_projects(session, token, [f.project_id for f in found])
+    by_id = {p.id: p for p in visible}
+    planned = await access.plannable_project_ids(session, user, visible)
     projects: list[dict[str, Any]] = []
     rights: dict[str, dict[str, bool]] = {}
     for item in found:
@@ -247,7 +285,7 @@ async def handshake(
             continue
         projects.append({"id": project.id, "key": project.key, "name": project.name,
                          "found_by": item.found_by})
-        plan = await may_plan(session, user, project)
+        plan = project.id in planned
         # The person's rights: approvals and delegation happen in canopy's UI, by them.
         rights[str(project.id)] = {"plan": plan, "approve": plan, "delegate": plan}
     kinds = {key: info.stage for key, info in (await doc_kinds.load_catalog(session)).items()}
@@ -261,12 +299,11 @@ async def handshake(
         "token_scope": scope.value,
     }
     if not projects:
-        answer["plannable"] = [
-            {"id": p.id, "key": p.key, "name": p.name}
-            for p in await _visible_projects(session, token)
-            if await may_plan(session, user, p)
-        ]
-    if change["lost"] or change["added"]:
+        everything = await _visible_projects(session, token)
+        plannable = await access.plannable_project_ids(session, user, everything)
+        answer["plannable"] = [{"id": p.id, "key": p.key, "name": p.name}
+                               for p in everything if p.id in plannable]
+    if change:
         answer["vocabulary_change"] = change
     if checked.dropped:
         answer["ignored_vocabulary"] = checked.dropped

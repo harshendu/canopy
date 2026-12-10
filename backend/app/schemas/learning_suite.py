@@ -4,11 +4,18 @@ docs/LEARNING_SUITE.md §2, §3 and §11, and the umbrella plan's Appendix A.1 a
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.base import SuiteMode
+from app.models.learning import (
+    PROFILE_LIST_LIMIT,
+    PROFILE_NAME,
+    PROFILE_NOTE_LIMIT,
+    PROFILE_SCOPED,
+    PROFILE_TARGET,
+)
 
 _read = ConfigDict(from_attributes=True)
 
@@ -150,21 +157,34 @@ class FoundProject(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
-class DevProfileWrite(BaseModel):
-    """The fields a write sets, whole; `null` clears one. The values are checked by
-    `dev_profile.validate` (422 `invalid_profile`), not here, so that a session reads every
-    problem at once."""
+# Every value of a profile is a token (docs/LEARNING_SUITE.md §16.1): a name, a kit's lens or a
+# scoped name, or a run target. Which names a field takes, and whether the vocabulary knows them,
+# is `dev_profile.validate`'s to say (422 `invalid_profile`, every problem at once).
+ProfileName = Annotated[str, StringConstraints(pattern=PROFILE_NAME)]
+ProfileScoped = Annotated[str, StringConstraints(pattern=PROFILE_SCOPED)]
+ProfileTarget = Annotated[str, StringConstraints(pattern=PROFILE_TARGET)]
+
+
+class ProfileFields(BaseModel):
+    """A profile's fields as a write sets them, whole; `null` clears one. Shared by the API's
+    writes and a proposal's `dev_profile` item."""
 
     model_config = ConfigDict(extra="forbid")
-    effort: str | None = Field(default=None, max_length=32)
-    stages: dict[str, str] | None = None
-    kits: list[str] | None = Field(default=None, max_length=64)
-    skip: list[str] | None = Field(default=None, max_length=64)
-    lead: str | None = Field(default=None, max_length=64)
-    minimum: str | dict[str, str] | None = None
-    required: list[str] | None = Field(default=None, max_length=64)
-    verify_on: list[str] | None = Field(default=None, max_length=16)
-    note: str | None = Field(default=None, max_length=2000)
+    effort: ProfileName | None = None
+    stages: dict[ProfileName, ProfileName] | None = Field(default=None,
+                                                          max_length=PROFILE_LIST_LIMIT)
+    kits: list[ProfileName] | None = Field(default=None, max_length=PROFILE_LIST_LIMIT)
+    skip: list[ProfileScoped] | None = Field(default=None, max_length=PROFILE_LIST_LIMIT)
+    lead: ProfileName | None = None
+    minimum: ProfileName | dict[ProfileName, ProfileName] | None = Field(
+        default=None, max_length=PROFILE_LIST_LIMIT)
+    required: list[ProfileScoped] | None = Field(default=None, max_length=PROFILE_LIST_LIMIT)
+    verify_on: list[ProfileTarget] | None = Field(default=None, max_length=PROFILE_LIST_LIMIT)
+    note: str | None = Field(default=None, max_length=PROFILE_NOTE_LIMIT)
+
+
+class DevProfileWrite(ProfileFields):
+    """The fields a write sets (`PUT …/dev-profile`)."""
 
 
 class DevProfileRead(BaseModel):

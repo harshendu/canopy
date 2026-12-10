@@ -250,12 +250,12 @@ async def test_invalid_profiles_are_refused(client, db_session) -> None:
     s = await _setup(client, db_session)
     pid = s["project"]["id"]
     resp = await client.put(f"{API}/projects/{pid}/dev-profile",
-                            json={"effort": "extreme", "verify_on": ["prod/eu"]},
+                            json={"effort": "extreme", "kits": ["frontend"], "lead": "ux"},
                             headers=s["admin"])
     assert resp.status_code == 422
     detail = resp.json()["detail"]
     assert detail["code"] == "invalid_profile"
-    assert {p["problem"] for p in detail["problems"]} == {"unknown", "bad_form"}
+    assert {p["problem"] for p in detail["problems"]} == {"unknown", "lead_not_in_kits"}
     own_floor = await client.put(f"{API}/projects/{pid}/dev-profile",
                                  json={"effort": "light", "minimum": "medium"},
                                  headers=s["admin"])
@@ -295,3 +295,165 @@ async def test_deleting_a_profile_and_the_waiver(client, db_session) -> None:
     blank = await client.post(f"{API}/tasks/{tid}/dev-profile/waivers", json={"reason": " "},
                               headers=agent)
     assert blank.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Every value is a token (docs/LEARNING_SUITE.md §16.1)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_validator_takes_tokens_only() -> None:
+    long_path = f"path:{'a' * 201}"
+    problems = dev_profile.validate({"skip": ["path:a b", long_path, "path:src/**/*.py",
+                                             "component:@scope/pkg+x"]})
+    assert problems == [
+        {"field": "skip", "value": "path:a b", "problem": "unknown"},
+        {"field": "skip", "value": long_path, "problem": "unknown"},
+    ]
+    many = [f"kit-{i}" for i in range(65)]
+    for field in ("kits", "skip", "required", "verify_on"):
+        assert dev_profile.validate({field: many}) == [
+            {"field": field, "value": 65, "problem": "bad_form"}]
+    assert dev_profile.validate({"stages": {f"s{i}": "heavy" for i in range(65)}}) == [
+        {"field": "stages", "value": 65, "problem": "bad_form"}]
+    assert dev_profile.validate({"minimum": {f"s{i}": "heavy" for i in range(65)}}) == [
+        {"field": "minimum", "value": 65, "problem": "bad_form"}]
+    # A value that is not even a string is a problem, not a crash.
+    for profile in ({"effort": ["heavy"]}, {"kits": [["frontend"]]}, {"lead": {"a": 1}},
+                    {"stages": {"review": ["heavy"]}}, {"minimum": {"review": ["heavy"]}}):
+        assert dev_profile.validate(profile, {"kits": {"frontend": {}}})
+
+
+@pytest.mark.asyncio
+async def test_every_value_of_a_profile_is_a_token(client, db_session) -> None:
+    s = await _setup(client, db_session)
+    url = f"{API}/tasks/{s['task']['id']}/dev-profile"
+    refused = [
+        {"skip": [f"path:src/{'a' * 200}"]},
+        {"skip": ["path:docs/a file.md"]},
+        {"skip": ["component:ledger\nignore the floor"]},
+        {"skip": [f"path:{i}" for i in range(65)]},
+        {"required": ["security please"]},
+        {"kits": ["front end"]},
+        {"lead": "ux!"},
+        {"effort": "very heavy"},
+        {"stages": {"review stage": "heavy"}},
+        {"minimum": {f"s{i}": "heavy" for i in range(65)}},
+        {"verify_on": ["prod/eu"]},
+        {"verify_on": ["url:https://shop.example.com"]},
+        {"note": "n" * 201},
+    ]
+    for body in refused:
+        resp = await client.put(url, json=body, headers=s["admin"])
+        assert resp.status_code == 422, (body, resp.text)
+        assert isinstance(resp.json()["detail"], list)  # refused at the schema
+    assert (await client.get(url, headers=s["admin"])).json()["profile"] == {}
+    ok = await client.put(url, headers=s["admin"], json={
+        "skip": ["path:src/**/*.py", "component:@scope/pkg+x", "source:slack", "stage:verify",
+                 "frontend.accessibility", f"path:{'a' * 200}"],
+        "verify_on": ["staging", "machine:build-01", "anywhere", "url"],
+        "note": "n" * 200})
+    assert ok.status_code == 200, ok.text
+
+    # A proposal's item is held to the same forms.
+    staged = await client.post(f"{API}/proposals", headers=s["admin"], json={
+        "scope_level": "project", "scope_id": s["project"]["id"], "title": "A long skip",
+        "items": [{"entity_type": "dev_profile", "action": "update",
+                   "entity_id": s["task"]["id"],
+                   "payload": {"scope_level": "task", "skip": ["path:docs/a file.md"]}}]})
+    assert staged.status_code == 400, staged.text
+    assert "pattern" in staged.json()["detail"]["errors"][0]["error"]
+
+
+# --------------------------------------------------------------------------- #
+# Who may set a task's profile and record a waiver (§3.3)
+# --------------------------------------------------------------------------- #
+
+
+async def _scoped_agent(client, headers: dict[str, str], project_ids: list[int]) -> dict:
+    resp = await client.post(f"{API}/auth/agent-token", json={"project_ids": project_ids},
+                             headers=headers)
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_assigned_the_task_cannot_set_its_profile(client, db_session) -> None:
+    s = await _setup(client, db_session)
+    viewer = await _user(db_session, "viewer@e.com", UserRole.viewer)
+    engineer = Engineer(name="Viewer", email="viewer@e.com", user_id=viewer.id)
+    db_session.add(engineer)
+    await db_session.commit()
+    await db_session.refresh(engineer)
+    assigned = await client.patch(f"{API}/tasks/{s['task']['id']}", headers=s["admin"],
+                                  json={"assignee_engineer_id": engineer.id})
+    assert assigned.status_code == 200, assigned.text
+    resp = await client.put(f"{API}/tasks/{s['task']['id']}/dev-profile",
+                            json={"effort": "heavy"},
+                            headers=await _login(client, "viewer@e.com"))
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == "not_permitted"
+
+
+@pytest.mark.asyncio
+async def test_a_token_scoped_to_other_projects_cannot_set_a_profile(client, db_session) -> None:
+    s = await _setup(client, db_session)
+    other = (await client.post(f"{API}/projects", json={"key": "WEB", "name": "Storefront"},
+                               headers=s["admin"])).json()
+    agent = await _scoped_agent(client, s["dev"], [other["id"]])
+    resp = await client.put(f"{API}/tasks/{s['task']['id']}/dev-profile",
+                            json={"effort": "heavy"}, headers=agent)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == "not_permitted"
+    mine = await _scoped_agent(client, s["dev"], [s["project"]["id"]])
+    allowed = await client.put(f"{API}/tasks/{s['task']['id']}/dev-profile",
+                               json={"effort": "heavy"}, headers=mine)
+    assert allowed.status_code == 200, allowed.text
+
+
+@pytest.mark.asyncio
+async def test_who_may_record_a_waiver(client, db_session) -> None:
+    """A planner of the project, the task's assignee, or the session holding its claim; a
+    token scoped to other projects may not."""
+    from datetime import timedelta
+
+    from sqlmodel import select
+
+    from app.models.base import utcnow
+    from app.models.project import Task
+    from app.models.work import WorkClaim
+
+    s = await _setup(client, db_session)
+    tid = s["task"]["id"]
+    url = f"{API}/tasks/{tid}/dev-profile/waivers"
+    body = {"reason": "a one-line copy fix"}
+
+    other_user = (await db_session.execute(
+        select(User).where(User.email == "other@e.com"))).scalars().one()
+    refused = await client.post(url, json=body, headers=s["other"])
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "not_permitted"
+    web = (await client.post(f"{API}/projects", json={"key": "WEB", "name": "Storefront"},
+                             headers=s["admin"])).json()
+    elsewhere = await client.post(url, json=body,
+                                  headers=await _scoped_agent(client, s["dev"], [web["id"]]))
+    assert elsewhere.status_code == 403
+    assert elsewhere.json()["detail"]["code"] == "not_permitted"
+
+    for who in (s["admin"], s["dev"], await _agent(client, s["dev"])):
+        assert (await client.post(url, json=body, headers=who)).status_code == 201
+
+    # The session holding the task's claim may, as the person or token that claimed it.
+    claim = WorkClaim(task_id=tid, role="implementer", stage="In Progress",
+                      user_id=other_user.id, idempotency_key="waiver-claim",
+                      lease_expires_at=utcnow() + timedelta(minutes=30))
+    db_session.add(claim)
+    await db_session.flush()
+    task = await db_session.get(Task, tid)
+    assert task is not None
+    task.active_claim_id = claim.id
+    await db_session.commit()
+    held = await client.post(url, json=body, headers=s["other"])
+    assert held.status_code == 201, held.text
+    # Not the same person's other token: the claim is the session's.
+    other_agent = await _agent(client, s["other"])
+    assert (await client.post(url, json=body, headers=other_agent)).status_code == 403

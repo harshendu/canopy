@@ -26,6 +26,25 @@ from app.models.base import DevProfileScope, SuiteMode, TimestampMixin
 
 LINK_KEY = "learning-suite"
 
+# The forms a development profile's values take (docs/LEARNING_SUITE.md §3.1 and §15). Every
+# value is a constrained token, so a profile carries no prose beyond its note: a vocabulary
+# name, a kit's lens (`<kit>.<lens>`), `source:` or `stage:` and a name, `path:` or
+# `component:` and a path, or a run target. The API's schemas and the pure validator
+# (`dev_profile.validate`) read the same forms.
+PROFILE_LIST_LIMIT = 64  # the entries of a list (kits, skip, required, verify_on) or a map
+PROFILE_NOTE_LIMIT = 200
+PROFILE_SCOPE_LIMIT = 200  # the characters after `path:` or `component:`
+_NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+_TARGET = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+_SCOPE = rf"[A-Za-z0-9._/*@+-]{{1,{PROFILE_SCOPE_LIMIT}}}"
+PROFILE_NAME = rf"^{_NAME}$"  # a level, a stage, a kit, a lens, a concern
+PROFILE_SCOPE = rf"^{_SCOPE}$"  # a path or a component, after its prefix
+# A name in `skip` or `required`; which kinds each field takes is the validator's to say.
+PROFILE_SCOPED = (
+    rf"^(?:{_NAME}(?:\.{_NAME})?|(?:source|stage):{_NAME}|(?:path|component):{_SCOPE})$"
+)
+PROFILE_TARGET = rf"^(?:machine:)?{_TARGET}$"  # where verify starts the application
+
 
 class SuiteLink(TimestampMixin, table=True):
     __table_args__ = (UniqueConstraint("link_key", name="uq_suitelink_link_key"),)

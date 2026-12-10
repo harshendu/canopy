@@ -15,7 +15,6 @@ from app.api.deps import (
     HumanOnly,
     SessionDep,
     TokenScopeDep,
-    is_contributor,
 )
 from app.core.events import publish
 from app.models.base import DevProfileScope, TokenScope
@@ -229,14 +228,13 @@ async def record_waiver(
     session: SessionDep, caller: CallerDep, _on: Connected, task_id: int, payload: WaiverCreate
 ) -> Any:
     """A session's run below the floor, waived (the suite's `--below-floor`): recorded on the
-    task as a `profile_waived` work event, which the retrospective counts."""
-    if not is_contributor(caller.user):
-        raise HTTPException(status_code=403, detail={
-            "code": "not_permitted", "message": "Viewers cannot record work on a task"})
+    task as a `profile_waived` work event, which the retrospective counts. A planner of the
+    project, the task's assignee or the session holding its claim (§3.3)."""
     task = await session.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     try:
+        await dev_profile_service.check_waiver_permission(session, task, caller)
         event = dev_profile_service.record_waiver(
             session, task, caller, reason=payload.reason, violations=payload.violations,
             session_ref=payload.session,

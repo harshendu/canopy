@@ -24,7 +24,7 @@ from __future__ import annotations
 import httpx
 
 from tools.work import HINTS as WORK_HINTS
-from tools.work import session_ref
+from tools.work import SESSION_REF_LIMIT, session_ref
 
 PROFILE_FIELDS = ("effort", "stages", "kits", "skip", "lead", "minimum", "required",
                   "verify_on", "note")
@@ -47,7 +47,9 @@ HINTS: dict[str, str] = {
     "\"entity_id\": <the project's or task's id>, \"payload\": {\"scope_level\": \"project\" | "
     "\"task\", <the fields>}} — a person applies it in canopy.",
     "not_permitted": "Only a planner of the project, or the task's assignee, sets a task's "
-    "profile. Stage it with propose_changes instead.",
+    "profile: stage it with propose_changes instead. A waiver is recorded by a planner, the "
+    "assignee or the session holding the task's claim, and a token scoped to some projects "
+    "works in those alone.",
     "not_project_planner": "Only a planner of the project changes its repositories or applies "
     "its profile changes. Tell the user; the project's owner does it in canopy.",
     "invalid_profile": "The profile has problems (`problems` lists each with its field and "
@@ -128,7 +130,8 @@ def register(mcp, client) -> None:
             "rulebook": rulebook,
             "repo": repo,
             "paths": paths or [],
-            "session": (session or session_ref(client) or None),
+            "session": ((session or "").strip()[:SESSION_REF_LIMIT] or session_ref(client)
+                        or None),
         }
         try:
             return await client.post("/integrations/learning-suite/handshake",

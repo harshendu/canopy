@@ -258,6 +258,12 @@ jobs:
         run: |
           pip install "ruff==0.17.0"
           ruff check --isolated --select F,E9 .
+      # The hook tools' unit tests (which of the token's claims are this session's), with a
+      # fake canopy.
+      - name: Unit tests
+        run: |
+          pip install pytest
+          python -m pytest -q tests
       # Run from stdin so the working directory (mcp_server/) is on sys.path for `import server`.
       - name: Import the server and list its tools
         run: |

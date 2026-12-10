@@ -192,3 +192,58 @@ async def test_cascades_clear_agent_work(fk_session: AsyncSession) -> None:
     assert await _count(fk_session, WorkEvent, col(WorkEvent.project_id) == pid) == 0
     assert await _count(fk_session, Gate, col(Gate.project_id) == pid) == 0
     assert await _count(fk_session, WorkClaim) == 0 and await _count(fk_session, TaskArtifact) == 0
+
+
+async def _orphaned_learning_rows(session: AsyncSession) -> list[str]:
+    """Profiles whose project or task is gone, and repository rows whose project is gone. A
+    profile's scope is polymorphic (no foreign key), so only a check like this catches one."""
+    from app.models.learning import DevProfile, ProjectRepository
+
+    projects = set((await session.execute(select(Project.id))).scalars().all())
+    tasks = set((await session.execute(select(Task.id))).scalars().all())
+    out: list[str] = []
+    for row in (await session.execute(select(DevProfile))).scalars().all():
+        alive = projects if row.scope_level == "project" else tasks
+        if row.scope_id not in alive:
+            out.append(f"profile {row.scope_level} {row.scope_id}")
+    for repo in (await session.execute(select(ProjectRepository))).scalars().all():
+        if repo.project_id not in projects:
+            out.append(f"repository {repo.repo} of project {repo.project_id}")
+    return out
+
+
+@pytest.mark.asyncio
+async def test_cascades_leave_no_profile_or_repository_behind(fk_session: AsyncSession) -> None:
+    """The learning suite's rows (docs/LEARNING_SUITE.md §9.4): deleting a task removes its
+    profile; deleting a project removes its repository map, its profile and its tasks'."""
+    from app.models.learning import DevProfile, ProjectRepository
+
+    await seed.load_seed_data(fk_session, set())
+    profiled_tasks = list((await fk_session.execute(select(DevProfile.scope_id).where(
+        col(DevProfile.scope_level) == "task"))).scalars().all())
+    task_project = dict((await fk_session.execute(
+        select(Task.id, Task.project_id).where(col(Task.id).in_(profiled_tasks)))).all())
+    profiled = set((await fk_session.execute(select(DevProfile.scope_id).where(
+        col(DevProfile.scope_level) == "project"))).scalars().all())
+    mapped = set((await fk_session.execute(select(ProjectRepository.project_id))).scalars().all())
+    # The project to delete holds a profile, a repository map and a profiled task; the task
+    # deleted first is another project's.
+    pid = min(profiled & mapped & set(task_project.values()))
+    elsewhere = sorted(tid for tid, project_id in task_project.items() if project_id != pid)
+    assert elsewhere, "the demo seed profiles tasks in two projects"
+
+    await delete_task_cascade(fk_session, elsewhere[0])
+    await fk_session.commit()
+    assert await _orphaned_learning_rows(fk_session) == []
+    assert await _count(fk_session, DevProfile, col(DevProfile.scope_level) == "task",
+                        col(DevProfile.scope_id) == elsewhere[0]) == 0
+
+    project_tasks = set((await fk_session.execute(
+        select(Task.id).where(col(Task.project_id) == pid))).scalars().all())
+    assert await _count(fk_session, DevProfile, col(DevProfile.scope_level) == "task",
+                        col(DevProfile.scope_id).in_(project_tasks)) > 0
+    await delete_project_cascade(fk_session, pid)
+    await fk_session.commit()
+    assert await _orphaned_learning_rows(fk_session) == []
+    assert await _count(fk_session, ProjectRepository) > 0  # other projects keep theirs
+    assert await _count(fk_session, DevProfile) > 0

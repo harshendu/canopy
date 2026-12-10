@@ -1444,7 +1444,7 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
     (docs/LEARNING_SUITE.md §2), then the development profiles a planner set while it was
     connected (§3) — through the services the API uses, so the vocabulary checks every name
     and the floor holds."""
-    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+    from app.services import dev_profile_service, learning_suite
 
     spec = refs.ds.learning_suite
     admin = refs.users.get(spec.enabled_by_email) if spec is not None else None
@@ -1452,12 +1452,10 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
         return
     link = await learning_suite.set_mode(session, SuiteMode.connected, admin)
     by = refs.users.get(spec.handshake_by_email or "")
-    await learning_suite.record_handshake(
+    await learning_suite.seed_handshake(
         session, link, suite_name=spec.suite_name, suite_version=spec.suite_version,
-        contract=suite_vocabulary.CONTRACT_VERSION,
-        suite_vocabulary_=suite_vocabulary.check_vocabulary(spec.vocabulary).vocabulary,
-        rulebook_url=spec.rulebook_url, user_id=by.id if by is not None else None,
-        session_ref=spec.session_ref)
+        vocabulary=spec.vocabulary, rulebook_url=spec.rulebook_url,
+        user_id=by.id if by is not None else None, session_ref=spec.session_ref)
     owner = refs.users.get(refs.ds.agent_owner_email or "")
     if owner is None:
         return
