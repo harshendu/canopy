@@ -507,6 +507,9 @@ function applyErrorMessage(err: unknown): string {
       const n = body.detail.errors?.length ?? 0;
       return `${n} change${n === 1 ? "" : "s"} failed validation, so nothing was applied. They’re flagged below — fix or exclude them, then apply again.`;
     }
+    if (body.detail?.code === "apply_failed") {
+      return "A change failed while it was being applied, so nothing was applied. It’s flagged below — fix or exclude it, then apply again.";
+    }
   } catch {
     /* not JSON */
   }

@@ -105,6 +105,17 @@ describe("the write a form makes", () => {
     expect(formToWrite(form, stored, { floor: true }).body).toEqual({ effort: "heavy", kits: null });
   });
 
+  it("leaves a stored empty list alone when the person did not touch it", () => {
+    // kits: [] is "no kits" and verify_on: [] "nowhere"; an untouched input sends neither.
+    const stored = { effort: "medium", kits: [], verify_on: [] };
+    expect(formToWrite(toForm(stored), stored, { floor: true }).body).toEqual({});
+    const form = { ...toForm(stored), effort: "heavy" };
+    expect(formToWrite(form, stored, { floor: true }).body).toEqual({ effort: "heavy" });
+    // Text that changes and reads the same sends nothing either.
+    const same = { ...toForm({ kits: ["pythonic"] }), kits: " pythonic, " };
+    expect(formToWrite(same, { kits: ["pythonic"] }, { floor: true }).body).toEqual({});
+  });
+
   it("leaves the floor out when the editor may not change it", () => {
     const form = { ...toForm({}), minimum: "heavy", required: "security", effort: "heavy" };
     expect(formToWrite(form, {}, { floor: false }).body).toEqual({ effort: "heavy" });
@@ -210,6 +221,30 @@ describe("a stored profile and a refused write", () => {
     expect(read.message).toBe("Below the floor");
     expect(read.violations).toHaveLength(1);
     expect(refusalDetail(new Error("plain")).message).toBe("plain");
+    const schema = JSON.stringify({
+      detail: [
+        {
+          type: "string_pattern_mismatch",
+          loc: ["body", "skip", 0],
+          msg: "String should match pattern '^(?:path:.+)$'",
+          input: "path:a b",
+        },
+        {
+          type: "string_too_long",
+          loc: ["body", "note"],
+          msg: "String should have at most 200 characters",
+          input: "n",
+        },
+      ],
+    });
+    const refused = refusalDetail(new Error(schema));
+    expect(refused.message).toBe("The profile holds values canopy does not take; nothing was saved.");
+    expect(refused.problems.map((p) => [p.field, p.value])).toEqual([
+      ["skip.0", "path:a b"],
+      ["note", "n"],
+    ]);
+    expect(refused.problems[0].problem).toContain("at most 200");
+    expect(refused.problems[1].problem).toBe("String should have at most 200 characters");
     expect(refusalDetail(new Error(JSON.stringify({ detail: "No" }))).message).toBe("No");
   });
 });

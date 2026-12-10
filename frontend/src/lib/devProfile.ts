@@ -114,24 +114,30 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
-/** The write a form makes against the stored profile: each changed field set whole, an emptied
- *  one cleared. An empty kits list reads as unset (every kit the suite's routing picks). The
- *  floor's fields are left out when the editor may not change them. */
+/** The write a form makes against the stored profile: only the fields the person changed (their
+ *  text differs from what was loaded, and so does the value), each set whole, an emptied one
+ *  cleared. A field left as loaded is never sent, so a stored empty list (`kits: []`, no kits;
+ *  `verify_on: []`) stays as it is; an emptied kits input reads as unset (every kit the suite's
+ *  routing picks). The floor's fields are left out when the editor may not change them. */
 export function formToWrite(
   form: ProfileForm,
   original: DevProfile | null | undefined,
   options: { floor: boolean }
 ): FormResult {
   const before = original ?? {};
+  const loaded = toForm(original);
+  const changed = (key: keyof ProfileForm) => form[key] !== loaded[key];
   const problems: string[] = [];
   const list = (text: string) => {
     const names = parseNames(text);
     return names.length ? names : null;
   };
   const stages = parseStages(form.stages);
-  if (stages === null) problems.push("Stages: write each as stage=level, e.g. review=heavy.");
+  if (stages === null && changed("stages")) {
+    problems.push("Stages: write each as stage=level, e.g. review=heavy.");
+  }
   const minimum = parseMinimum(form.minimum);
-  if (form.minimum.trim() && minimum === null) {
+  if (form.minimum.trim() && minimum === null && changed("minimum")) {
     problems.push("Floor: a level, or stage=level entries.");
   }
   const next: DevProfileWrite = {
@@ -148,8 +154,10 @@ export function formToWrite(
     next.required = list(form.required);
   }
   const body: DevProfileWrite = {};
-  for (const [key, value] of Object.entries(next) as [keyof DevProfile, unknown][]) {
-    if (!sameValue(value, before[key])) (body as Record<string, unknown>)[key] = value;
+  for (const [key, value] of Object.entries(next) as [keyof ProfileForm & keyof DevProfile, unknown][]) {
+    if (changed(key) && !sameValue(value, before[key])) {
+      (body as Record<string, unknown>)[key] = value;
+    }
   }
   return { body, problems };
 }
@@ -311,6 +319,22 @@ export function ownRows(profile: DevProfile | null | undefined): ProfileRow[] {
   return rows;
 }
 
+/** A value the API's schema refused (FastAPI's 422 list), in the editor's words. */
+function schemaProblem(raw: unknown): { field?: string; value?: unknown; problem?: string } {
+  const e = (raw ?? {}) as { loc?: unknown; msg?: unknown; input?: unknown; type?: unknown };
+  const loc = Array.isArray(e.loc) ? e.loc.filter((part) => part !== "body") : [];
+  return {
+    field: loc.join(".") || undefined,
+    value: e.input,
+    problem:
+      e.type === "string_pattern_mismatch"
+        ? "use letters, digits, . _ and - (a path or component also / * @ +), at most 200"
+        : typeof e.msg === "string"
+          ? e.msg
+          : undefined,
+  };
+}
+
 /** What a refused profile write says: its message, and the violations or problems it lists. */
 export function refusalDetail(error: unknown): {
   message: string;
@@ -321,6 +345,13 @@ export function refusalDetail(error: unknown): {
   try {
     const detail = (JSON.parse(raw) as { detail?: unknown }).detail;
     if (typeof detail === "string") return { message: detail, violations: [], problems: [] };
+    if (Array.isArray(detail)) {
+      return {
+        message: "The profile holds values canopy does not take; nothing was saved.",
+        violations: [],
+        problems: detail.map(schemaProblem),
+      };
+    }
     if (detail && typeof detail === "object") {
       const d = detail as { message?: unknown; violations?: unknown; problems?: unknown };
       return {
