@@ -412,6 +412,12 @@ class DocKind(StrEnum):
     runbook = "runbook"
     research = "research"
     rfc = "rfc"
+    # The feature lifecycle's kinds (docs/LEARNING_SUITE.md §4.6).
+    review = "review"
+    validation_report = "validation_report"
+    feature_record = "feature_record"
+    rulebook = "rulebook"
+    knowledge = "knowledge"
     other = "other"
 
 
@@ -522,6 +528,7 @@ class DocLinkEntity(StrEnum):
     risk = "risk"
     retro = "retro"
     component = "component"
+    feature = "feature"  # a feature of the lifecycle (docs/LEARNING_SUITE.md §4.2)
 
 
 class DocStage(StrEnum):
@@ -534,6 +541,7 @@ class DocStage(StrEnum):
     decide = "decide"
     plan = "plan"
     build = "build"
+    verify = "verify"  # validation reports, QA plans (the feature lifecycle, §4.6)
     release = "release"
     learn = "learn"
     other = "other"
@@ -594,6 +602,60 @@ class DevProfileScope(StrEnum):
     task = "task"
 
 
+# --- The feature lifecycle (docs/LEARNING_SUITE.md §4) ---
+# Stored as VARCHAR and validated by these StrEnums at the API boundary (the TrackingMode pattern).
+class LifecycleStage(StrEnum):
+    """The nine stages a feature moves through, in order."""
+
+    idea = "idea"
+    requirements = "requirements"
+    design = "design"
+    plan = "plan"
+    build = "build"
+    review = "review"
+    verify = "verify"
+    release = "release"
+    learn = "learn"
+
+
+class FeatureState(StrEnum):
+    active = "active"
+    paused = "paused"
+    closed = "closed"  # learned from, and done
+    abandoned = "abandoned"  # dropped, by a person
+
+
+class FeatureSize(StrEnum):
+    """A rough guess, as a T-shirt size."""
+
+    xs = "xs"
+    s = "s"
+    m = "m"
+    l = "l"  # noqa: E741  (the size, not a digit)
+    xl = "xl"
+
+
+class FeatureMove(StrEnum):
+    """What a `FeatureStageEvent` records."""
+
+    created = "created"
+    advanced = "advanced"  # forward, by a person, a session, or canopy following the stories
+    reopened = "reopened"  # back, with a reason
+    paused = "paused"
+    resumed = "resumed"
+    closed = "closed"
+    abandoned = "abandoned"
+
+
+class MoveSource(StrEnum):
+    """Where a feature's move was made."""
+
+    ui = "ui"
+    api = "api"
+    mcp = "mcp"
+    system = "system"  # canopy itself, following the stories
+
+
 class OutcomeScope(StrEnum):
     project = "project"
     initiative = "initiative"
@@ -636,6 +698,7 @@ class ProposalEntity(StrEnum):
     doc_link = "doc_link"  # link a tracked design doc to the work it serves (USER_FLOWS §V9)
     rule = "rule"  # a delivery rule a session suggests from recurring review notes (Phase 4)
     dev_profile = "dev_profile"  # a project's or task's development profile (LEARNING_SUITE §10.3)
+    feature = "feature"  # a new idea, or a change to one (LEARNING_SUITE §4.5, §10.3)
 
 
 # `proposalitem.entity_type` is VARCHAR (not a native DB enum) since the design-doc lifecycle

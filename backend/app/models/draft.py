@@ -35,6 +35,9 @@ class DraftPlan(TimestampMixin, table=True):
     # links the doc to the created tasks (native) or cites it in the tickets (mirrored).
     source_doc_id: int | None = Field(default=None, foreign_key="docreference.id")
     source_doc_version: str | None = Field(default=None, max_length=64)
+    # The feature this plan delivers (docs/LEARNING_SUITE.md §4.2): finalising it is the plan
+    # stage's exit check.
+    feature_id: int | None = Field(default=None, foreign_key="productfeature.id", index=True)
 
 
 class DraftTask(TimestampMixin, table=True):

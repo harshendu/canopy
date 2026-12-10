@@ -48,7 +48,11 @@ class BuiltinKind:
     expected: bool
 
 
-# The starting catalog. The four expected kinds are the ones coverage has always flagged.
+# The starting catalog. The four expected kinds before the feature lifecycle are the ones
+# coverage has always flagged; the lifecycle adds a kind per stage it reads (LEARNING_SUITE
+# §4.6) and expects the validation report and the feature record. `qa` sits at `verify` on a new
+# install; an existing one keeps the stage it had (the migration moves it only where no project
+# exists yet), which a planner can change.
 BUILTIN_KINDS: tuple[BuiltinKind, ...] = (
     BuiltinKind(DocKind.research, "Research", DocStage.frame, False),
     BuiltinKind(DocKind.prd, "PRD", DocStage.define, True),
@@ -56,9 +60,14 @@ BUILTIN_KINDS: tuple[BuiltinKind, ...] = (
     BuiltinKind(DocKind.tech_design, "Tech design", DocStage.design, True),
     BuiltinKind(DocKind.architecture, "Architecture", DocStage.design, True),
     BuiltinKind(DocKind.rfc, "RFC", DocStage.decide, False),
-    BuiltinKind(DocKind.qa, "QA plan", DocStage.build, False),
+    BuiltinKind(DocKind.review, "Review", DocStage.build, False),
+    BuiltinKind(DocKind.qa, "QA plan", DocStage.verify, False),
+    BuiltinKind(DocKind.validation_report, "Validation report", DocStage.verify, True),
     BuiltinKind(DocKind.release, "Release notes", DocStage.release, False),
     BuiltinKind(DocKind.runbook, "Runbook", DocStage.release, False),
+    BuiltinKind(DocKind.feature_record, "Feature record", DocStage.learn, True),
+    BuiltinKind(DocKind.rulebook, "Rulebook", DocStage.learn, False),
+    BuiltinKind(DocKind.knowledge, "Knowledge", DocStage.learn, False),
     BuiltinKind(DocKind.other, "Other", DocStage.other, False),
 )
 BUILTIN_KEYS = frozenset(k.key for k in BUILTIN_KINDS)

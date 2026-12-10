@@ -24,6 +24,8 @@ class Spec(TimestampMixin, table=True):
     owner_engineer_id: int | None = Field(default=None, foreign_key="engineer.id")
     adr_id: int | None = Field(default=None, foreign_key="architecturedecision.id")
     source_url: str | None = Field(default=None, sa_column=Column(Text))  # PRD / design link
+    # The feature whose requirements this spec states (docs/LEARNING_SUITE.md §4.2).
+    feature_id: int | None = Field(default=None, foreign_key="productfeature.id", index=True)
 
 
 class SpecCriterion(TimestampMixin, table=True):
