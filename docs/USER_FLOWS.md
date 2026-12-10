@@ -2565,9 +2565,12 @@ the page is open**, watching it update live (§AA5).
     (`project_id`, `scope_*`) and structural `*_ref` handles can never be set this way.
   - **Apply** — `POST /api/v1/proposals/{id}/apply`: re-validates every included item,
     executes **all-or-nothing** in one transaction (per-item failures report inline and
-    nothing lands), **auto-replans** the affected projects (a staged dependency cycle →
-    409), stamps reviewer + `applied_count`, and publishes SSE (§K) so every open view
-    refreshes. Items record their `applied_entity_id`.
+    nothing lands: `400 invalid_items`; an item that passed the checks and still fails while
+    being written rolls everything back and answers `409 apply_failed`, naming it), **auto-replans**
+    the affected projects (a staged dependency cycle → 409), stamps reviewer + `applied_count`,
+    and publishes SSE (§K) so every open view refreshes. Items record their
+    `applied_entity_id`. `dev_profile` items are checked one after another, each against the
+    profiles the items before it leave, at staging, revising, previewing and applying alike.
   - **Reject** — `POST /api/v1/proposals/{id}/reject` `{note}`: the note is the feedback
     the author (usually the agent) reads back before restaging. Delivery is **pull, not push**:
     the author discovers the rejection + note via `list_proposals` (MCP) / `GET /proposals?status=rejected`
@@ -2738,11 +2741,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   the initiative, or linked to them (§V9), each with its review status — never a personal doc,
   nor a Claude doc that isn't shared in Claude — plus the expected kinds (from the doc-kind
   catalog) none of them covers. **Connected to the learning suite** (§LS), the brief gains a
-  `learning` block (`trust: "policy"`): the task's effective development profile with the level
-  each value came from ("project PAY", "task PAY-43") and anything below the floor, the suite's
-  command for the claim's role (`run` — the implementer's brief-then-check, the reviewer's
-  review; none for QA until the suite's verify ships), and the rulebook's link. It stays under
-  1 KB and the budget never cuts it; standalone, there is no block.
+  `learning` block (`trust: "policy"`, tokens only): the task's effective development profile
+  with the level each value came from ("project PAY", "task PAY-43") and anything below the
+  floor, and the suite's command for the claim's role (`run` — the implementer's
+  brief-then-check, the reviewer's review; none for QA until the suite's verify ships). It is
+  capped at 1 KB (past that it names what it left out, `omitted`, and points at
+  `get_dev_profile`). Beside it, `learning_content` (`trust: "content"`) carries each level's
+  note and the rulebook's link. The budget never cuts either; standalone, there are none.
 - **Handing off:** canopy saves the hand-off, evaluates the next column's entry checks and moves
   the card (`record_transition`, attributed `actor_kind=agent` with the claim id) — or refuses
   with `409 checks_failed` and the list of what's missing (nothing saved; the claim stays the
@@ -3041,7 +3046,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
   "standalone", reason: "gate_off"}`. **Connected** → canopy records the handshake (the suite's
   name, version, contract, vocabulary — names only, at most 16 KB, keys it does not know dropped
   and listed as `ignored_vocabulary` — the rulebook's link, who and which session), compares the
-  vocabulary with the last one (`vocabulary_change: {lost, added, from_version, to_version}`),
+  vocabulary with the last one (`vocabulary_change: {lost, added, from_version, to_version}`; a
+  handshake that leaves the vocabulary or the rulebook out keeps the stored one, and the first
+  vocabulary is no change),
   and answers with the projects for the repository (the map first, then code bindings; each
   with `found_by`), the person's rights on each (`plan`, `approve`, `delegate` — approvals happen
   in canopy's UI, by people), canopy's own vocabulary (the lifecycle's stages, the document kinds
@@ -3076,7 +3083,8 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **UI:** task panel → **Development profile** (connected; not on phases): the effective
   profile, each value with the level it came from, the floor, anything below it or raised to it,
   names the suite no longer knows; **Edit** (a planner: all of it; the assignee: everything above
-  the floor). The project's profile is edited in Project → Integrations → Repositories.
+  the floor). The project's profile is edited in Project → Integrations → Repositories. A save
+  sends only the fields the person changed, so a stored empty list (`kits: []`) stays.
 - **API:** `GET|PUT|DELETE /api/v1/projects/{id}/dev-profile` and `/tasks/{id}/dev-profile` ·
   `GET /api/v1/tasks/{id}/dev-profile/effective` (the layers, the result, where each value came
   from, violations, raised values, unknown names, `names_checked`) · `POST
@@ -3084,7 +3092,12 @@ means standalone. With the link off, canopy behaves as if this section did not e
   the floor, the suite's `--below-floor`: a `profile_waived` work event the retrospective
   counts). **MCP:** `get_dev_profile`, `set_dev_profile`, `record_profile_waiver`.
 - **Who may set what:** a project's profile — its planners, people only; a task's — a planner,
-  or its assignee above the floor; the floor — people with planning rights only. An agent token
+  or its assignee (a contributor, not a viewer) above the floor; the floor — people with
+  planning rights only; a waiver — a contributor who plans the project, is the task's assignee
+  or holds its claim. A token scoped to some projects writes in those alone (`403
+  not_permitted`). Every value is a token — a name, or a `path:`/`component:` of at most 200
+  characters of `[A-Za-z0-9._/*@+-]`; lists at most 64 entries, the note at most 200
+  characters — and anything else is refused (`422`). An agent token
   gets `403 human_only` for a project's profile or a floor and stages a `dev_profile` proposal
   item instead (§AA). A write below a floor set above answers `422 below_floor` (naming the floor
   and where it was set); a write that adds problems answers `422 invalid_profile` with the list.
@@ -3098,8 +3111,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
   (`backend/tests/data/profile_cases.json`), so the two resolvers cannot drift.
 
 ### LS5. The brief, the review queue and the retrospective
-- **The brief** (§AE3) carries the `learning` block while connected: the effective profile, the
-  floor's violations, the suite's command for the claim's role and the rulebook's link.
+- **The brief** (§AE3) carries, while connected, the `learning` block (policy, tokens only, at
+  most 1 KB: the effective profile, the floor's violations and the suite's command for the
+  claim's role) and `learning_content` (content: the levels' notes and the rulebook's link).
 - **Review queue** (§AA): `dev_profile` items read with the profile editor's names under
   "Development profiles", and the impact strip counts the profiles changed.
 - **Retrospective** (§P1): the agent-work section counts the runs below a profile's floor waived

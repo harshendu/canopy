@@ -109,7 +109,8 @@ Appendix A.1:
   as standalone.
 - **A different contract major:** `200 {"mode": "standalone", "reason": "contract_major", …}`, naming both versions.
 - **Connected:** canopy records the handshake on the link (`learning_suite.record_handshake`, the only writer of those
-  fields), compares the vocabulary with the last one, and answers with the projects for the repository, the caller's
+  fields), compares the vocabulary with the last one (a handshake that leaves the vocabulary or the rulebook out keeps
+  the stored one, and the first vocabulary stored is no change), and answers with the projects for the repository, the caller's
   rights on each, canopy's own vocabulary (the lifecycle's stages and check keys, the document kinds with their
   stages, the severity scale, the work roles) and the gate map. No project found: `"projects": []` with the projects
   the caller may plan, so the session can ask its person and call `link_repository`.
@@ -177,6 +178,13 @@ polymorphically like the risk register, so the core models stay untouched:
 | `note` | why, in a line |
 | `updated_by_user_id` | who changed it last (with `updated_at` from the mixin) |
 
+Every value is a token, so a profile can stand in a brief's `policy` section (§3.4). A level or a vocabulary name
+keeps its form: a letter or digit, then letters, digits, `-` and `_`, up to 64 characters (`<kit>.<lens>` joins two,
+`source:` and `stage:` prefix one). A `path:` or `component:` value is at most 200 characters of
+`[A-Za-z0-9._/*@+-]`, and a `verify_on` target a name or `machine:<name>`. A list holds at most 64 entries and a map
+64 keys; the note is at most 200 characters. The API's schema and `dev_profile.validate` refuse anything else (422);
+the forms are in `app/models/learning.py`.
+
 Deleting a project, a feature or a task deletes its profile (`cascade.py`).
 
 ### 3.2 The resolver
@@ -205,33 +213,43 @@ repository's `tools/canopy/profile_cases.json`, copied to `backend/tests/data/pr
 |---|---|---|
 | project | a planner of the project (`ensure_project_editable`) | the only scope whose floor binds every feature and task in it |
 | feature | the feature's owner, or a planner | may raise the floor, never lower the project's |
-| task | a planner, or the task's assignee | the assignee may change anything above the floor, and not the floor itself |
+| task | a planner, or the task's assignee when a contributor (not a viewer) | the assignee may change anything above the floor, and not the floor itself |
 
 A write that goes below a floor set above it is refused with 422 `below_floor`, naming the floor and where it was
 set. A session's run below the floor is the suite's `--below-floor` waiver; canopy records it as a `WorkEvent`
-(`profile_waived`) on the task, and the retrospective counts it. An agent token may set a feature's or a task's
+(`profile_waived`) on the task, and the retrospective counts it. A waiver is recorded by a contributor who plans the
+project, is the task's assignee or holds the task's active claim (the same person and token that claimed it). An agent
+token scoped to some projects (`project_ids`) writes a profile or a waiver in those alone (403 `not_permitted`). An
+agent token may set a feature's or a task's
 profile above the floor when its issuer may (the suite's `feature profile`, connected); a project's profile and every
 floor (`minimum`, `required`) are people-only, and a session stages a change to them as a proposal item
 (`dev_profile`, §10.3), which a person applies. Routes: `GET|PUT|DELETE` on `/projects/{id}/dev-profile`,
-`/lifecycle/features/{id}/dev-profile` (from C2) and `/tasks/{id}/dev-profile`, and
-`GET /tasks/{id}/dev-profile/effective`. MCP: `get_dev_profile`, `set_dev_profile`.
+`/lifecycle/features/{id}/dev-profile` (from C2) and `/tasks/{id}/dev-profile`,
+`GET /tasks/{id}/dev-profile/effective` and `POST /tasks/{id}/dev-profile/waivers`. MCP: `get_dev_profile`,
+`set_dev_profile`, `record_profile_waiver`.
 
 ### 3.4 The brief's learning block
 
-When the link is connected, `work_brief.build_brief` adds one block, labelled `policy` (people with planning rights
-wrote the profile, and the rest is canopy's fixed text):
+When the link is connected, `work_brief.build_brief` adds two sections (`work_brief.learning_sections`). `learning`
+is labelled `policy`: people with planning rights wrote the profile and canopy wrote the rest, and it holds only a
+profile's tokens (§3.1) and canopy's own words. `learning_content` is labelled `content`: each layer's note and the
+rulebook's link, which a session's handshake sets, sanitised and cut like the brief's other content.
 
 ```json
 {"learning": {"trust": "policy",
   "profile": {"effective": {"effort": "medium", "stages": {"review": "heavy"}, "kits": ["frontend", "ux"]},
               "from": {"effort": "project PAY", "stages.review": "feature PAY-F3", "kits": "task PAY-43"}},
   "feature": {"key": "PAY-F3", "stage": "build", "story": "S-3", "criteria": ["AC-3.1", "AC-3.2"]},
-  "run": "/review-context:feature build S-3",
+  "run": "/review-context:feature build S-3"},
+ "learning_content": {"trust": "content",
+  "notes": [{"from": "project PAY", "text": "Card data is in PCI scope."}],
   "rulebook": "<the catalog's link>"}}
 ```
 
 `run` comes from the contract's map of roles to the suite's commands (implementer: build, reviewer: review, QA:
-verify). The block stays under 1 KB and is the last to be cut by `fit_to_budget`.
+verify). The `learning` block is capped at 1 KB: past that it leaves out the skips and the kits first, then the
+rest of the detail, names what it left out (`omitted`) and points at `get_dev_profile` (`"more"`). `fit_to_budget`
+never cuts either section.
 
 ---
 
@@ -698,11 +716,12 @@ Each gets its entry in `_ALLOWED_FIELDS` and its branch in `_apply_item`, and th
 `lib/proposals.ts`. None of them changes the schedule, so the preview needs no twin in `stage_items`, and
 `tests/test_proposal_preview.py` gains a case with them staged. A `feature` item needs `planning.lifecycle`; a
 `dev_profile` item is staged only while the link is connected, and applying one after the link is off answers 409
-`learning_suite_off`.
+`learning_suite_off`. `dev_profile` items are checked one after another, each against the profiles the items before
+it leave, as apply writes them (§16.1).
 
 ### 10.4 The brief and the workspace context
 
-- `work_brief.build_brief` adds the `learning` block when connected (§3.4). Standalone too, a story's task names its
+- `work_brief.build_brief` adds the `learning` block and the `learning_content` section when connected (§3.4). Standalone too, a story's task names its
   feature and its story, and the spec section groups the criteria by story.
 - `get_workspace_context` gains `learning_suite` (the mode, the reason when standalone, the contract's version, the
   rulebook's link) and, for each project, its features by stage with the number waiting on a person.
@@ -720,6 +739,7 @@ Each gets its entry in `_ALLOWED_FIELDS` and its branch in `_apply_item`, and th
 | `GET /repositories/projects?repo=&path=` | any signed-in caller; the projects they see | core | C1 |
 | `GET\|PUT\|DELETE /projects/{id}/dev-profile`, `/tasks/{id}/dev-profile` | §3.3 | the link | C1 |
 | `GET /tasks/{id}/dev-profile/effective` | who sees the task | the link | C1 |
+| `POST /tasks/{id}/dev-profile/waivers` | a contributor who plans the project, is the task's assignee or holds its claim (§3.3) | the link | C1 |
 | `GET\|POST /projects/{id}/features` | read: who sees the project; add an idea: any contributor | `planning.lifecycle` | C2 |
 | `GET\|PATCH /lifecycle/features/{ref}` (an id or a key) | read: who sees it; edit: its owner or a planner | the same | C2 |
 | `POST /lifecycle/features/{id}/advance`, `/reopen`, `/state` | §4.4 | the same | C2 |
@@ -789,7 +809,8 @@ resumes, because its MCP servers are not connected yet (the umbrella's M0). The 
 `"input": {"session_id": "${session_id}"}`, so that the server learns the new id after a clear (§6.2). A resumed
 session is reminded of its claim by the first `heartbeat` of the server's life (after its first batch of tool calls),
 which adds the line `session_context` gives, and AGENT_EXECUTION §14.4, which says `resume` and `compact`, is
-corrected to say so. Connected, `session_context` adds at most one line: the features of the repository's
+corrected to say so. A person's sessions share their token, so only the claims carrying a session ref the server has
+used are this session's; the token's others get one line (§16.1). Connected, `session_context` adds at most one line: the features of the repository's
 project that wait on this session's person ("PAY-F3: the PRD waits for your approval in canopy").
 
 ### 12.4 The contract's copy
@@ -865,12 +886,12 @@ calls.
 
 - **No content.** canopy keeps links to the suite's documents with the optional hash the MCP server computes
   locally, as for every Claude document; knowledge entries are titles of at most 300 characters; criterion evidence
-  is a link and a note; the brief's learning block carries the rulebook's link, never a rule's text.
+  is a link and a note; the brief carries the rulebook's link, as content, never a rule's text.
 - **Text from one session is data for the next.** Titles, notes and evidence notes shown back to a session go
-  through `work_brief.sanitize` and the brief's `content` label; only the learning block, written by people with
-  planning rights and by canopy, is `policy`.
-- **Bounded input.** The handshake's vocabulary is names only and at most 16 KB; a push at most 500 entries; a note at
-  most 2 KB. Larger is refused.
+  through `work_brief.sanitize` and the brief's `content` label. Only the learning block is `policy`: it holds a
+  profile's tokens (§3.1) and canopy's own words, never a note or a link, which go to `learning_content`.
+- **Bounded input.** The handshake's vocabulary is names only and at most 16 KB; every value of a profile is a token
+  (§3.1); a push at most 500 entries; a note at most 2 KB. Larger is refused.
 - **Nothing fetched.** `rulebook_url` and the entries' `home_url`s are shown, never fetched by the server; links are
   `https` and classified by `doc_urls.py` where they point at documents.
 - **Who pushes what.** A push for a project's scope needs a planner of the project; for the workspace's scope, a
@@ -940,6 +961,16 @@ to do next; nothing is rewritten behind a person's back.
   the work roles. The lifecycle's check keys come with C2.
 - `get_workspace_context` reports `gate_off` for a 403 and `not_available` for any other failure (an older canopy
   without the route), besides the link's own `link_off`.
+- A handshake that leaves out the vocabulary keeps the stored one, and one without a rulebook keeps the stored link.
+  `vocabulary_change` is recomputed on every handshake that carries a vocabulary (empty when nothing changed), and
+  the first vocabulary stored is no change. (Before the review's fixes, a handshake without a vocabulary emptied the
+  stored one and reported every name as lost, and it stayed so after the next full handshake.)
+- With no project found, `plannable` asks for the person's rights over every project they see in at most five
+  queries, whatever their number (`access.plannable_project_ids`, which mirrors `project_can_edit` and is checked
+  against it for every seeded person and project), not one `may_plan` call a project.
+- The demo seed records its handshake through `learning_suite.seed_handshake`, which checks the vocabulary and stamps
+  the contract as a session's handshake does, so the seed loader imports neither `suite_vocabulary` nor the
+  validator (`tests/test_learning_suite_isolation.py` keeps both to the link's own modules).
 
 **The repository map.**
 - A repository is normalised to `owner/name`, case-folded, from what a session has at hand: `owner/name`, an https
@@ -961,12 +992,22 @@ to do next; nothing is rewritten behind a person's back.
 - A write is refused only for what it adds: new problems (422 `invalid_profile`) and new violations of a floor
   above (422 `below_floor`). A vocabulary change or a floor raised above may leave a profile with problems. Its
   assignee can still change other fields, and the problems stay shown until a person fixes them.
+- Every value of a profile is a token (§3.1), refused at the schema (422 with pydantic's list) and by
+  `dev_profile.validate` (422 `invalid_profile`, for a row written some other way): a vocabulary name keeps its form,
+  a `path:` or `component:` value is at most 200 characters of `[A-Za-z0-9._/*@+-]`, a list holds at most 64 entries,
+  a map 64 keys, and the note at most 200 characters. Before, a path or a component was any text without whitespace
+  and the note up to 2,000 characters, and a task profile with 64 skips of 3,000 characters made a 195 KB brief.
+- A task's assignee writes its profile only as a contributor: a viewer assigned the task gets 403 `not_permitted`.
+  An agent token scoped to some projects (`project_ids`) writes profiles in those alone, as it finds work only there
+  (403 `not_permitted`), which the review did not ask for and follows from the token's scope.
 - The refusals beyond the design's are 403 `human_only` (an agent token on a project's profile or a floor), 403
   `floor_planners_only` (the assignee on a floor), 403 `not_permitted`, 403 `not_project_planner` (repository
   writes), 422 `invalid_paths`, 422 `invalid_repository` and 422 `reason_required`. Each has a hint in the plugin's
   refusal form.
 - The UI reads an empty "Kits allowed" box as unset (every kit), because "no kits" is almost never meant from a
-  form. The API still takes `kits: []`.
+  form. The API still takes `kits: []`, and the editor sends only the fields the person changed, compared with what
+  it loaded, so a stored `kits: []` or `verify_on: []` survives a save that did not touch it. A value the schema
+  refuses reads as its field and a plain reason.
 - The project's editor sits in Project → Integrations → Repositories, because canopy has no project-settings page.
   The task's sits in the task panel, and not on phases.
 
@@ -977,9 +1018,15 @@ to do next; nothing is rewritten behind a person's back.
   skill tells a session to pass the effective profile as options (`--effort`, `--kits`, `--skip`) only to a suite
   that does not read canopy's profile itself yet.
 - `from` reads as a level and a key ("project PAY", "task PAY-43"), as §3.4's example does.
-- The block keeps under 1 KB by dropping `from` and the violations first and pointing at `get_dev_profile` (`more`).
-  `fit_to_budget` never cuts it. A profile with very long lists can still pass 1 KB; the profile's own limits (64
-  names a list) bound it.
+- The block keeps trust `policy` and holds only tokens and canopy's own words: the effective values, `from` as a
+  level and a key, the violations whose values are tokens (three at most), the role's command and `more`. A stored
+  value from before the token forms, which is not one, is left out and named in `omitted`.
+- It is capped at 1 KB: past that it leaves out the skips and the kits, then `from`, then the rest of the detail
+  (`required`, `verify_on`, `stages`, the stage floors, `lead`) and the violations, in that order, naming each field
+  in `omitted` beside `"more": "get_dev_profile"`. `fit_to_budget` never cuts it.
+- The layers' notes and the rulebook's link (an agent session sets it, through the handshake) moved to a second
+  section, `learning_content`, labelled `content` and sanitised and cut like the brief's other content: each note
+  with the layer it came from, at most 200 characters.
 
 **Proposal items.**
 - A `dev_profile` item is an `update` of a project's or a task's profile. `entity_id` is the scope's id, and
@@ -988,14 +1035,27 @@ to do next; nothing is rewritten behind a person's back.
   the staged fields' stored values.
 - Applying writes through `dev_profile_service.write` as the reviewer, so the floor's checks apply to a person's
   apply too. The preview counts `profiles_changed` and moves no schedule.
+- `check_items` checks `dev_profile` items one after another, as apply writes them: each against the profiles the
+  included items before it leave (an in-memory overlay by scope, which `dev_profile_service.layers_for` reads before
+  the database), at staging, revising, previewing and applying alike, so the preview's `can_apply` and apply agree.
+  A project floor of heavy followed by a task's medium is refused at staging (`below_floor`), and so is a project's
+  floor of heavy followed by its own light (`invalid_profile`); the other order passes, as two direct writes would,
+  and leaves the task's choice standing as a violation. An excluded item is checked and adds nothing to the overlay.
+- As a backstop, an item that passed the checks and still fails while being written rolls the whole apply back: the
+  item keeps the error, the proposal stays open, and the route answers 409 `apply_failed` naming the item (`index`,
+  `item_id`, `error`), never a 500. It catches any item's `ValueError`, not only a profile's, since `_apply_item`
+  raises one for a target that vanished under the apply too. The review workspace words it beside `invalid_items`.
 - A reviewer edits `effort`, `lead` and `note` inline. The maps and lists are shown, not edited, and a reviewer who
   wants other values asks the session to revise or rejects.
 
 **Waivers.**
 - §3.3 has canopy record a session's run below the floor, but no route or tool in §11 or §12.1 carried it. So C1 adds
   `POST /tasks/{id}/dev-profile/waivers` and a sixth tool, `record_profile_waiver`.
-- Any contributor may record one (a viewer gets 403 `not_permitted`) while the link is connected, with a reason (422
-  `reason_required` without). The violations are kept to their known keys, at most 20, with the session's reference.
+- A contributor records one who plans the project, is the task's assignee or holds the task's active claim (the
+  same person and the same token, `work_service.ensure_holder`'s rule); a token scoped to other projects may not.
+  Anyone else gets 403 `not_permitted` (`dev_profile_service.check_waiver_permission`). The link must be connected,
+  and the reason given (422 `reason_required` without). The violations are kept to their known keys, at most 20,
+  with the session's reference.
 - The event is `profile_waived`. The retrospective's agent-work section counts the waivers of the last eight weeks
   (`retro.agent_work_lines`, `api/v1/retros.py`), and the task's timeline words each one.
 
@@ -1006,6 +1066,19 @@ to do next; nothing is rewritten behind a person's back.
   `per_caller` the server sends none.
 - The first `heartbeat` adds the resume reminder once per caller (the token's hash). For a stdio server that is once
   in the server's life.
+- A session ref is cut to 200 characters, what canopy's schemas keep (the handshake's and a waiver's `session`).
+- A person's sessions share their token, so the token's active claims are not all this session's. The server
+  remembers every session ref it has used in its life (`CANOPY_SESSION_REF`, the startup `CLAUDE_CODE_SESSION_ID`,
+  and each id the SessionStart hook passed after a compaction or a clear), and a claim carrying one is this
+  session's. The first heartbeat's reminder and `session_context`'s tell the session to continue only those; the
+  token's other claims get one line ("2 other claims under your token belong to other sessions"). The same rule
+  keeps the Stop hook from holding a session back for another's claim, leaves a stop directive for another's claim
+  to that session, and marks each claim `this_session` in `get_workspace_context`, whose "resume first" the
+  `working-the-queue` skill follows. A per-caller server has no refs of its own, so it says it cannot tell and asks
+  the session to continue a claim only if its own conversation made it. The heartbeat still renews every active claim
+  of the token, as before: a sibling's lease stays alive while any of the person's sessions runs.
+- The plugin's unit tests are in `plugin/mcp_server/tests/` (a fake canopy and a fake MCP, no network), and CI's
+  plugin job runs them (`python -m pytest -q tests`).
 
 **The demo seed.**
 - The link is connected by the admin, with one handshake from Rahul's session and a fictional rulebook link.
@@ -1013,6 +1086,16 @@ to do next; nothing is rewritten behind a person's back.
   repository of its own.
 - Four profiles: Payments with a floor (medium, and security always runs), its tokenization API heavier, the
   checkout's kits, and a lighter flagged experiment.
+
+**Checks.**
+- `tests/test_learning_suite_link.py` finds a write to any of `SuiteLink`'s fields outside its two writers whatever
+  the receiver is called (an attribute write, `setattr` with the field's name, `SuiteLink(...)`'s keywords or
+  `update(SuiteLink)`), over every file of `app/`, as `test_status_single_writer.py` does.
+- The isolation test's checks that a brief has no learning block assert that the brief answered 200.
+- `tests/test_cascade_delete.py` deletes a profiled task and then a project with a profile, a repository map and a
+  profiled task, and fails on any profile or repository row left behind. It found a bug older than C1: deleting a task
+  whose dependency a scenario had copied failed on the foreign key (`ScenarioDependency.live_dep_id`), which the
+  project cascade already cleared and the task cascade now clears too.
 
 The local run with a nested session is recorded in §16.2.
 

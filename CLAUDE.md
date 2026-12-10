@@ -94,6 +94,7 @@ npm run build        # tsc typecheck + vite build
 Plugin (run from `plugin/`, venv at `plugin/.venv`):
 ```bash
 pip install -r mcp_server/requirements.txt
+(cd mcp_server && python -m pytest -q tests)   # unit tests: a fake canopy and MCP, no network
 ```
 Reference runner (run from `runners/sdk/`; its unit tests fake canopy, git and the session):
 ```bash
@@ -227,9 +228,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `backend/tests/data/profile_cases.json` — the suite runs the same file, so never change a
   case's answer to make a test pass; `dev_profile_service.py` writes with the floor's checks (a
   project's profile and every floor are people-only — an agent token stages a `dev_profile`
-  proposal item; 422 `below_floor`). Connected, the work brief carries a `learning` block
-  (`work_brief.learning_block`, policy, under 1 KB); with the link or the gate off nothing shows
-  or is stored (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
+  proposal item; 422 `below_floor`); every value of a profile is a token (`models/learning.py`
+  forms). Connected, the work brief carries a `learning` block (`work_brief.learning_sections`:
+  policy, tokens only, capped at 1 KB) and `learning_content` (content: notes, the rulebook's
+  link); with the link or the gate off nothing shows or is stored
+  (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
   `record_profile_waiver`; skill `working-with-the-learning-suite`. Later steps (features,
   stories, the knowledge index) are C2–C6 in the design.
@@ -609,7 +612,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
 - **GitHub Actions** (`.github/workflows/ci.yml`) runs the same gate on every PR and push to `main`,
   plus what the hooks can't: backend tests on Python 3.11/3.12/3.13, `alembic upgrade head` on SQLite +
   real PostgreSQL/MySQL/MariaDB with an `alembic check` drift test (skipped on SQLite, where the
-  VARCHAR→TEXT widenings are deliberate no-ops), and an MCP-server import smoke test.
+  VARCHAR→TEXT widenings are deliberate no-ops), and an MCP-server import smoke test after the
+  plugin's unit tests (`plugin/mcp_server/tests/`).
   `.github/dependabot.yml` proposes weekly dependency PRs.
 - Open-source hygiene: Apache-2.0 (`LICENSE` + `NOTICE`); `CONTRIBUTING.md`, `SECURITY.md`
   (private vulnerability reporting) and `CODE_OF_CONDUCT.md` at the root; issue/PR templates in
