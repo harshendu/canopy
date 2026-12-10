@@ -927,13 +927,15 @@ measures (C6). `tests/test_demo_seed.py` pins every new cross-reference.
 
 ## 18. Open points
 
-1. **The name** (the umbrella's Q1): "Feature" on screen and `ProductFeature` in code, with the admin page renamed
-   "Feature gates".
-2. **Approvals from the chat** (Q2): kept in canopy's UI, so that an agent's token never approves.
-3. **A personal rulebook in the index** (Q3): indexed and seen only by its owner, or not indexed until shared.
-4. **Standalone strictness.** Standalone features run at medium. A canopy-only setting for light or heavy is left
+Settled on 2026-12-10 (the umbrella's E16 to E18): the name, "Feature" on screen and `ProductFeature` in code, with
+the admin page renamed "Feature gates"; approvals stay in canopy's UI, so that an agent's token never approves; and a
+personal rulebook is indexed and seen only by its owner (§7, §15).
+
+Still open:
+
+1. **Standalone strictness.** Standalone features run at medium. A canopy-only setting for light or heavy is left
    out until someone asks for it.
-5. **The built-in `qa` kind** moves to `verify` on new installs only; an existing install keeps its stage until a
+2. **The built-in `qa` kind** moves to `verify` on new installs only; an existing install keeps its stage until a
    planner changes it.
-6. **Features in sprints.** A feature's stories join sprints as tasks do; the feature itself does not. If teams want
+3. **Features in sprints.** A feature's stories join sprints as tasks do; the feature itself does not. If teams want
    a feature's progress against a sprint goal, it is a later addition.
