@@ -32,6 +32,7 @@ from app.services.seed.catalog import (
     OutcomeSpec,
     PhaseSpec,
     ProjectSpec,
+    RepositorySpec,
     RetroCommentSpec,
     RetroSpec,
     RiskSpec,
@@ -348,6 +349,8 @@ _ONEPAGE = ProjectSpec(
         AgentWorkSpec("Integrate tokenized payments", "ready",
                       components=("payment-gateway", "checkout-api")),
     ),
+    repositories=(RepositorySpec("example-shop/checkout",
+                                 ("services/checkout/", "web/checkout/"), primary=True),),
 )
 
 _PAYMENTS = ProjectSpec(
@@ -546,6 +549,9 @@ _PAYMENTS = ProjectSpec(
         # predecessors are done, so it waits on them.
         AgentWorkSpec("Dual-run reconciliation", "ready", components=("payments-ledger",)),
     ),
+    # Payments shares the checkout monorepo; its prefix is what tells the two apart.
+    repositories=(RepositorySpec("example-shop/checkout", ("services/payments/",),
+                                 primary=True),),
 )
 
 # =========================================================================== #
@@ -694,6 +700,8 @@ _SEARCH = ProjectSpec(
     deploy_weeks=10,
     pod="Search & Discovery",
     owner="Tobias Klein",
+    # Search has a repository of its own: the whole of it is this project's.
+    repositories=(RepositorySpec("example-shop/search", primary=True),),
 )
 
 _RECS = ProjectSpec(
@@ -1529,6 +1537,8 @@ _PEAKSCALE = ProjectSpec(
     deploy_weeks=8,
     pod="Platform",
     owner="Sam Adeyemi",
+    # The waiting room lives in the checkout monorepo, under the platform folder.
+    repositories=(RepositorySpec("example-shop/checkout", ("platform/waiting-room/",)),),
 )
 
 _PERF = ProjectSpec(

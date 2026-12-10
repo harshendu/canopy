@@ -80,6 +80,7 @@ from app.models.base import (
     SprintState,
     StatusCategory,
     StatusSource,
+    SuiteMode,
     TaskType,
     TeamRole,
     TrackingMode,
@@ -95,6 +96,7 @@ from app.models.integration import (
     TrackerBinding,
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
+from app.models.learning import DevProfile, ProjectRepository
 from app.models.notify import OutboundWebhook
 from app.models.org import Pod, Team, TeamMember
 from app.models.outcome import Outcome
@@ -1422,6 +1424,59 @@ async def _build_webhooks(session: AsyncSession, refs: _Refs) -> None:
             created_by_user_id=owner.id if owner is not None else None))
 
 
+async def _build_repositories(session: AsyncSession, refs: _Refs) -> None:
+    """The repository map (docs/LEARNING_SUITE.md §2.3): where each project's code lives."""
+    from app.services import repositories
+
+    owner = refs.users.get(refs.ds.agent_owner_email or "")
+    for spec in refs.ds.projects:
+        project = refs.projects.get(spec.key)
+        if project is None or project.id is None:
+            continue
+        for row in spec.repositories:
+            await repositories.add(session, project.id, row.repo, paths=list(row.paths),
+                                   is_primary=row.primary,
+                                   user_id=owner.id if owner is not None else None)
+
+
+async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
+    """The learning-suite link, connected by an admin, with the last handshake a session made
+    (docs/LEARNING_SUITE.md §2), then the development profiles a planner set while it was
+    connected (§3) — through the services the API uses, so the vocabulary checks every name
+    and the floor holds."""
+    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+
+    spec = refs.ds.learning_suite
+    admin = refs.users.get(spec.enabled_by_email) if spec is not None else None
+    if spec is None or admin is None:
+        return
+    link = await learning_suite.set_mode(session, SuiteMode.connected, admin)
+    by = refs.users.get(spec.handshake_by_email or "")
+    await learning_suite.record_handshake(
+        session, link, suite_name=spec.suite_name, suite_version=spec.suite_version,
+        contract=suite_vocabulary.CONTRACT_VERSION,
+        suite_vocabulary_=suite_vocabulary.check_vocabulary(spec.vocabulary).vocabulary,
+        rulebook_url=spec.rulebook_url, user_id=by.id if by is not None else None,
+        session_ref=spec.session_ref)
+    owner = refs.users.get(refs.ds.agent_owner_email or "")
+    if owner is None:
+        return
+    planner = await work_service.caller_for(session, owner, None, is_agent=False)
+    for profile in spec.profiles:
+        project = refs.projects.get(profile.project_key)
+        task = refs.tasks.get(profile.project_key, {}).get(profile.task or "")
+        if project is None or project.id is None or (profile.task and task is None):
+            continue
+        level, scope_id = ("task", task.id) if task is not None else ("project", project.id)
+        if scope_id is None:
+            continue
+        target = await dev_profile_service.target_for(session, level, scope_id)
+        try:
+            await dev_profile_service.write(session, target, dict(profile.profile), planner)
+        except learning_suite.SuiteError:
+            continue  # tests/test_demo_seed.py pins that every profile is written
+
+
 async def load_seed_data(
     session: AsyncSession, keep_user_ids: set[int], dataset: Dataset | None = None
 ) -> dict[str, int]:
@@ -1446,6 +1501,8 @@ async def load_seed_data(
     await _build_agent_work(session, refs)
     await _build_stage_policies(session, refs)
     await _build_webhooks(session, refs)
+    await _build_repositories(session, refs)
+    await _build_learning_suite(session, refs)
     await session.commit()
     return await seed_summary(session)
 
@@ -1476,5 +1533,6 @@ async def seed_summary(session: AsyncSession) -> dict[str, int]:
         "documents": DocReference, "doc_links": DocLink, "proposals": Proposal,
         "work_claims": WorkClaim, "gates": Gate, "stage_policies": StagePolicy,
         "rules": DeliveryRule, "webhooks": OutboundWebhook,
+        "repositories": ProjectRepository, "dev_profiles": DevProfile,
     }
     return {name: await _count(session, model) for name, model in models.items()}
