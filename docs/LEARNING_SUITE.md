@@ -39,8 +39,9 @@ lifecycle board, a cockpit per feature, the waits on people, and the measures.
 4. **Requirements become records.** A feature's spec gains stories; a criterion belongs to a story or to the whole
    feature, and carries a reference, its evidence and its history. `criteria_met` reads a story's criteria; a spec
    without stories works as today (§5).
-5. **Development profiles** say which kits apply, the effort per stage, what is left out, and a floor. They sit on a
-   project, a feature or a task; a pure resolver combines them, with test cases shared with the suite (§3).
+5. **Development profiles** say which kits apply, the effort per stage, what is left out, a floor, and where verify
+   runs the application. They sit on a project, a feature or a task; a pure resolver combines them, with test cases
+   shared with the suite (§3).
 6. **The effort decides which people's approvals are asked.** Light asks none, medium asks and accepts "go on" as a
    recorded waiver, heavy waits. One-way doors stay people-only at every effort (§4.3).
 7. **The queue, connected**, gets a lifecycle template, distinctness by session for one person, provenance on every
@@ -172,6 +173,7 @@ polymorphically like the risk register, so the core models stay untouched:
 | `lead` | a kit, or unset |
 | `minimum` (JSON) | the floor: a level, or a level per stage |
 | `required` (JSON) | names a lower level may not skip |
+| `verify_on` (JSON) | where the suite's verify starts the application, in order: a repository's target names, or `anywhere`, `machine:<name>`, `url` (the umbrella's §7.6); canopy checks the form, the suite resolves the targets |
 | `note` | why, in a line |
 | `updated_by_user_id` | who changed it last (with `updated_at` from the mixin) |
 
@@ -184,9 +186,9 @@ Deleting a project, a feature or a task deletes its profile (`cascade.py`).
 - `validate(profile, vocabulary)` lists unknown names, a `kits` list that leaves out a `required` kit, and a level
   below a `minimum` set at the same scope.
 - `resolve(layers)` combines task, feature and project, most specific first: the effort from the most specific
-  layer that sets it, a stage's own entry beating the plain effort at the same layer; `kits` and `lead` from the most
-  specific layer that sets them; `skip` added up; the floor as the highest `minimum` per stage and every `required`
-  name; and the violations of the floor, listed.
+  layer that sets it, a stage's own entry beating the plain effort at the same layer; `kits`, `lead` and `verify_on`
+  from the most specific layer that sets them; `skip` added up; the floor as the highest `minimum` per stage and
+  every `required` name; and the violations of the floor, listed.
 - The suite places these layers between its own (the command and the session above, the repository and the install
   below), so `GET …/dev-profile/effective` answers with the layers as well as canopy's result (the umbrella's
   Appendix A.2).
@@ -352,7 +354,8 @@ have passed that stage), and `criteria_unmet_at_release`. The outbound notificat
   evidence; the idea and the outcome; the profile (connected); the requirements (the PRD's state, the spec by story);
   the design (the document, the decisions, the components); the plan (the draft or its tasks, the schedule); the
   delivery (the stories on the board, pull requests, reviews, QA reports); the release; the learning (the record, the
-  retrospective, the lessons); the history; and the next step, in words a person or a session can act on.
+  retrospective, the lessons); the history; and the next step, in words a person or a session can act on ("verify
+  runs on workstation: open a session there").
 - **The initiative cockpit:** a strip of its features by stage.
 - **The review queue:** `feature` items read "New idea"; nothing else changes there, because document approvals, ADRs
   and gates are already reviewed in it.
@@ -538,7 +541,9 @@ and links, never content, and never one row per fact:
 - **Where they show.** A component's panel, "What reviewers know" (its house rules, decision checks, profile with its
   facts count, lessons); an ADR's "Checked by" (decision checks, fitness functions, the reviews that cite it); a
   project's Governance workspace, a "Knowledge" tab (by kind, with the components without a profile, the rules never
-  cited and the rules often waived).
+  cited and the rules often waived). A repository's `run_recipe` entry names where its verify can run
+  ("workstation (compose), or anywhere (processes)"), shown on the project's Repositories tab and at a feature's
+  verify stage.
 - **Rule suggestions hand over code themes.** `rule_suggestions.suggest` leaves out notes and findings that cite a
   house rule (`[ORG:`), and classifies each theme as `code` (its findings name paths, lenses or kits) or `process`.
   `suggest_rules` returns the class; connected, the UI shows a code theme as one for the suite's Inbox, which the next
@@ -759,7 +764,8 @@ the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, 
 
 - **`working-with-the-learning-suite`** (new, C1): what connected mode means for a canopy session; the handshake;
   the brief's learning block and the command it names; what canopy expects at each stage (the umbrella's §8 table);
-  the people's decisions a session never makes.
+  the people's decisions a session never makes; and that a session claims QA only where its verify can run, leaving
+  the story in the Verify column for a session on the right machine.
 - **`working-a-feature`** (new, C2): the lifecycle as a runbook. Standalone: the nine stages; each stage's skill
   (`spec-driven-development`, `writing-adrs`, `drafting-tickets` and `planning-sprints`, `working-the-queue` and
   `implementing-tasks`, `reviewing-changes`, `verifying-changes`, the retrospective); reading the exit checks;
