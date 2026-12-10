@@ -207,6 +207,13 @@ The test cases (layers in, profile out; one profile in, its problems out) are th
 repository's `tools/canopy/profile_cases.json`, copied to `backend/tests/data/profile_cases.json` and run by
 `tests/test_dev_profile.py`. The suite runs the same file, so the two resolvers cannot drift.
 
+The suite's run applies one rule more than the contract (L-1, as built: the umbrella's §17 and its Appendix A.7): a
+required concern also protects the lenses that carry it, and the kits that hold them, and a required lens brings its
+kit in, with the same level rule. The suite knows each lens's concerns; canopy does not yet, so a profile canopy
+accepts can still be refused or adjusted when the suite runs it, and the suite says why. Folding the rule into the
+contract (the handshake carrying each lens's concerns, new shared cases, and this resolver applying it) is a
+follow-up for L-2 and C2.
+
 ### 3.3 Who may set what
 
 | Scope | May set it | Notes |
