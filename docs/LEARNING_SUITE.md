@@ -1016,6 +1016,36 @@ to do next; nothing is rewritten behind a person's back.
 
 The local run with a nested session is recorded in §16.2.
 
+### 16.2 C1's local run
+
+On 2026-12-10 canopy ran locally on a scratch SQLite database: the first admin from `FIRST_SUPERUSER_*`, one native
+project mapped to `example-shop/local`, and an agent token. A scratch copy of the plugin, with literal values in its
+`.mcp.json` and no `userConfig`, was loaded into nested headless sessions (`claude -p --plugin-dir …`, the small
+model):
+
+- **The tools as the session sees them.** The session saw all 185 of canopy's tools, named
+  `mcp__plugin_canopy_canopy__<tool>`, among them the six learning-suite tools: `connect_learning_suite`,
+  `find_projects_for_repo`, `link_repository`, `get_dev_profile`, `set_dev_profile` and `record_profile_waiver`.
+  Claude Code deferred them behind its tool search, so the session loaded a tool's schema (`ToolSearch select:`)
+  before its first call.
+- **The link off.** `connect_learning_suite` answered `{"mode": "standalone", "reason": "link_off", "contract":
+  "2.0"}`, and canopy stored nothing.
+- **A subagent.** A general-purpose subagent called `find_projects_for_repo` and got the project from the repository
+  map (`found_by: "repository"`).
+- **The link on.** An admin's `PUT /admin/learning-suite` turned the link on. `connect_learning_suite` then answered
+  connected: the project the repository found, the person's rights (`plan`, `approve`, `delegate`), canopy's
+  vocabulary and the gate map. The link recorded the suite's version and the vocabulary. Its handshake session was
+  the nested session's own id, which the server took from `CLAUDE_CODE_SESSION_ID` because `CANOPY_SESSION_REF` was
+  unset: §6.2's fallback, end to end.
+- **The hooks.** The plugin's `PostToolBatch` (`heartbeat`) and `Stop` (`handoff_check`) hooks ran and succeeded in
+  both sessions. No claim was held, so neither had anything to say.
+- **The cost.** The two sessions cost under $0.02 together.
+
+Not run here:
+- The SessionStart hook, because a short headless session neither compacts nor clears. Its `input` is checked with
+  a fake client in the plugin's checks.
+- The first `heartbeat`'s reminder with a claim held.
+
 ---
 
 ## 17. Test plan
