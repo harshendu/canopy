@@ -315,7 +315,7 @@ through-line of every gap below: **close the spine's loop and make the agent a f
 | 5 | **Decision→work→verification traceability + decision latency.** The spine (Larson, Nygard). `PF T, G-R4`. | Fitness, `Task.implements_adr_id` and the traceability ledger shipped (USER_FLOWS §G8); no decision-latency metric. | Decision-latency on the initiative cockpit. | **Med** |
 | 6 | **No persona/role model + no pushed digests.** Vertical/lateral alignment (Cagan, 37signals, Cutler) + our brainstorm. `PF L-R2`. | ◐ **Mostly shipped** — a `User.function` persona layer (PM/UX/staff/director/exec, orthogonal to role) + per-persona landing (§A7); a manage-by-exception **initiative digest** (`/initiatives/{id}/digest`, §R5) + `daily-standup` skill + `get_initiative_digest`. *Remaining:* Slack/email **delivery** (a hook over the digest, like the alerts digest §I) and bespoke per-persona dashboards. | **Mostly done** |
 | 7 | **AI doc generation/sync.** Natural next step of the doc graph (§V) + spec loop. | Doc graph links + coverage only. | Draft a **tech-design from PRD + ADRs**; keep the **architecture doc synced to reality** via the drift→ADR→PR loop. | **Med** |
-| 8 | **No Definition-of-Done as policy.** Quality built-in (DORA, Fowler). `PF U`. | None. | Per-project DoD checklist (tests · ADR-if-significant · telemetry · docs · fitness pass), enforced softly at PR via the linker. | **Low–Med** |
+| 8 | **No Definition-of-Done as policy.** Quality built-in (DORA, Fowler). `PF U`. | ✅ **Shipped** — delivery rules (USER_FLOWS §AE7): guidance in the work brief, or a Definition-of-Done **attestation** a hand-off must carry (`off`/`warn`/`block`), merged workspace → team → project with locks; stage policies check them at each column's entry (§AE6); recurring review findings become suggested rules a person accepts. Connected to the learning suite, a scope's **development profile** adds a floor of review effort and checks no one skips without a recorded reason (§LS). | **Done** |
 | 9 | **Doc link-health + coverage-as-risk.** Absence of signal = risk (the §V follow-up). | `link_health` exists but stays `unchecked`; coverage not in the risk score. | A link-health sweep (HEAD/404) + fold the **doc-coverage gap** into the risk score's architecture/quality family. | **Low** |
 
 **Suggested sequence:** (1) Spec object + spec-driven loop and (3) Delivery metrics are the
@@ -324,11 +324,17 @@ outcome-out). (4) Bounded agency + auto-guardrails is the governance prerequisit
 more of the writing. (2) and (6) make the *outcome* and *alignment* halves real for the full
 stakeholder set.
 
-**Proposed next:** [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md) designs the step these gaps point
-at — canopy as the work queue, state store and policy keeper for agent sessions that plan,
-implement and review delegated tasks. It closes the remaining piece of gap #4 (guardrails run on
-every agent PR, as a claimable review stage), delivers gap #8 (Definition of Done as inherited
-rules) and adds the task ↔ decision links gap #5 needs.
+**Built since:** [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md) — canopy as the work queue, state
+store and policy keeper for agent sessions that plan, implement and review delegated tasks — is
+built (USER_FLOWS §AE). It gave gap #4 a claimable review stage on every agent PR, delivered gap
+#8 (Definition of Done as inherited rules) and added the task ↔ decision links gap #5 needs.
+
+**Proposed next:** [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) connects canopy to the learning
+suite, the Claude Code plugins that review and verify a change inside the session. Its first
+step is built (USER_FLOWS §LS: the link and the handshake, the repository map, development
+profiles with a floor, the brief's learning block); the next ones add the feature lifecycle from
+idea to learning, stories with evidence on their criteria, and a knowledge index — the spine's
+intent-in and outcome-out ends, with the suite doing each stage's work in the session.
 
 ---
 

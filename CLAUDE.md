@@ -37,6 +37,9 @@ and a Claude Code plugin (FastMCP server + skills + subagents).
   ticket, canopy posts the plan as a comment through `WorkTracker.add_comment` (trackers with the
   `comments` capability; queued in the outbox) — content only, never status, and only a person's
   decision in canopy triggers it (with `write_strategy=mcp` the session posts it instead).
+- **The learning suite** owns its kits, lenses, commands and rulebook. canopy keeps only the names
+  its last handshake brought (to check profiles against) and a link to the rulebook it never
+  reads; canopy owns the repository map and the development profiles the suite reads.
 - **Claude** (claude.ai) owns the Claude Docs and artifacts a session publishes. canopy keeps one
   record per document (link, identity, kind, version, summary, review state, links to the work)
   and **never receives the content** — only an optional SHA-256 the MCP server computes locally.
@@ -208,6 +211,28 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `working-the-queue`, `implementing-tasks`, `reviewing-changes`, `verifying-changes`; subagents
   `task-implementer`, `change-reviewer`, `qa-verifier` (the last two without edit tools). Design +
   later phases: `docs/AGENT_EXECUTION.md`. USER_FLOWS §AE.
+- **Learning suite (connected mode):** canopy works standalone or connected to the learning
+  suite — the Claude Code plugins that review and verify a change inside the session (design
+  `docs/LEARNING_SUITE.md`, USER_FLOWS §LS; gate `integrations.learning_suite`). The link is one
+  `SuiteLink` row (`app/models/learning.py`; none = standalone): `learning_suite.set_mode` (an
+  admin, human-only) is the only writer of its mode and `record_handshake` of the handshake's
+  fields (`tests/test_learning_suite_link.py`). The handshake (`POST
+  /integrations/learning-suite/handshake`, MCP `connect_learning_suite`) answers standalone and
+  stores nothing with the link off or another contract major (`suite_vocabulary.CONTRACT_VERSION`);
+  connected, it keeps the suite's vocabulary (names only, ≤16 KB) and answers with the
+  repository's projects, the person's rights and canopy's own vocabulary. The **repository map**
+  (`ProjectRepository`, core, `services/repositories.py`) is what `work_service.projects_for_repo`
+  reads before code bindings. **Development profiles** (`DevProfile`, project | task scope)
+  resolve through pure `services/dev_profile.py`, which must pass every case in
+  `backend/tests/data/profile_cases.json` — the suite runs the same file, so never change a
+  case's answer to make a test pass; `dev_profile_service.py` writes with the floor's checks (a
+  project's profile and every floor are people-only — an agent token stages a `dev_profile`
+  proposal item; 422 `below_floor`). Connected, the work brief carries a `learning` block
+  (`work_brief.learning_block`, policy, under 1 KB); with the link or the gate off nothing shows
+  or is stored (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
+  `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
+  `record_profile_waiver`; skill `working-with-the-learning-suite`. Later steps (features,
+  stories, the knowledge index) are C2–C6 in the design.
 - **Kanban board + native tracking:** a project is `tracking_mode` native|mirrored. Board columns
   are a **workflow** (`app/models/workflow.py`: ordered statuses, each with a **category**
   todo|in_progress|done|cancelled + optional WIP limit, enforcement off|warn|block), resolved
@@ -491,8 +516,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
-  REST routes (~179 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
-  scenarios/specs/docs/delivery/outcomes/sprints; tracker tools are neutral — `sync_tracker`,
+  REST routes (~185 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
+  scenarios/specs/docs/delivery/outcomes/sprints/learning suite; tracker tools are neutral — `sync_tracker`,
   `link_tracker_item`, `ingest_work_items`, `finalize_draft_plan`, `*_project_tracking`). Skills
   are runbooks (`updating-canopy` — the
   session operating guide every canopy session starts from, `harvesting-signals`,
@@ -500,7 +525,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `capacity-planning`, `decision-deadline-nudger`, `pr-to-adr-linker`, `drafting-tickets`,
   `mapping-epic-docs`, `tracking-design-docs`, `planning-sprints`, `working-the-board`,
   `spec-driven-development`, `daily-standup`, `working-the-queue`, `implementing-tasks`,
-  `reviewing-changes`, `verifying-changes`); subagents do isolated multi-step work
+  `reviewing-changes`, `verifying-changes`, `working-with-the-learning-suite`); subagents do
+  isolated multi-step work
   (`tracker-sync`, `gantt-planner`, `risk-analyst`, `drift-sentinel`, `scenario-architect`,
   `delivery-enricher`, `signal-harvester`, `doc-sentinel`, `task-implementer`, `change-reviewer`,
   `qa-verifier`). Add a tool when Claude needs a new verb; register it

@@ -472,8 +472,8 @@ session, and a review of their own build is refused. The check gains a parameter
 the default) or `session`, under which two claims with different session references are distinct even under one
 token. The template above uses `session` (the umbrella's E9).
 
-A claim's session reference is `WorkClaim.session_ref`, which the plugin fills today only from `CANOPY_SESSION_REF`, set
-by runners. Interactive sessions get one too: Claude Code starts the plugin's server, one per session over stdio, with
+A claim's session reference is `WorkClaim.session_ref`, which the plugin filled only from `CANOPY_SESSION_REF`, set
+by runners, until C1. Interactive sessions get one too (built in C1): Claude Code starts the plugin's server, one per session over stdio, with
 the session's id in `CLAUDE_CODE_SESSION_ID`, and the server sends it with each claim when `CANOPY_SESSION_REF` is unset
 (seen in the umbrella's M0). A clear starts a new session id while the server keeps running, so the SessionStart hook
 after a compaction or a clear passes the current one (`"input": {"session_id": "${session_id}"}`); a hook of type
@@ -747,12 +747,12 @@ the profile and the session reference (§6.2, §6.6). Shapes are Pydantic schema
 
 ### 12.1 Tools
 
-Twenty new tools, which take the plugin from 179 tools to 199, each one intent and registered in
+Twenty-one new tools, which take the plugin from 179 tools to 200, each one intent and registered in
 `mcp_server/server.py`:
 
 | PR | New tools |
 |---|---|
-| C1 | `connect_learning_suite`, `find_projects_for_repo`, `link_repository`, `get_dev_profile`, `set_dev_profile` |
+| C1 | `connect_learning_suite`, `find_projects_for_repo`, `link_repository`, `get_dev_profile`, `set_dev_profile`, `record_profile_waiver` (§16.1) |
 | C2 | `create_feature`, `list_features`, `get_feature`, `update_feature`, `advance_feature`, `reopen_feature`, `set_feature_state` |
 | C3 | `add_spec_story`, `update_spec_story`, `record_criterion_evidence`, `add_draft_dependency` |
 | C5 | `push_knowledge_index`, `list_knowledge` |
@@ -810,7 +810,7 @@ that changes the plugin: 0.3.0 with C1.
 |---|---|---|
 | Admin → Integrations | a "Learning suite" card: the mode; the last handshake (who, when, the suite's and the contract's versions); the vocabulary's changes; the rulebook's link | C1 |
 | Project → Integrations → Repositories | the repository map | C1 |
-| Project settings; the task drawer | the profile editor, connected: the effective profile, where each value came from, the floor, unknown names flagged | C1 |
+| Project → Integrations → Repositories; the task drawer | the profile editor, connected: the effective profile, where each value came from, the floor, unknown names flagged (canopy has no project-settings page, §16.1) | C1 |
 | Admin → Feature gates | the page now titled "Features", renamed | C2 |
 | Project → Execution → Features | the lifecycle board (§4.8) | C2 |
 | `/projects/:projectId/features/:featureKey` | the feature cockpit (§4.8), with its profile when connected | C2 |
@@ -911,6 +911,110 @@ QA report that set criteria (C4); index entries on components and decisions (C5)
 measures (C6). `tests/test_demo_seed.py` pins every new cross-reference.
 
 **Trials.** After each milestone, the umbrella's trial: canopy's own repository as a connected project.
+
+### 16.1 C1, as built
+
+C1 is built as this section's table says, with these decisions where the design left room. Each follows a principle
+the design already states: the link off means canopy as it was; people decide, sessions propose; a refusal says what
+to do next; nothing is rewritten behind a person's back.
+
+**The link.**
+- One `SuiteLink` row, made unique by a fixed `link_key`, so two first handshakes cannot make two links. Its user
+  columns are plain ids, not foreign keys: the link outlives the people who set it, and the card looks the names up
+  when it reads them.
+- Beside `vocabulary_changed_at` the link keeps `vocabulary_change` (the names lost and added, and the two versions),
+  so the admin card and the handshake's answer can say what changed without a history of vocabularies.
+- The contract is `"2.0"`, a constant in `suite_vocabulary.py`. The contract's copy (§12.4) waits for the learning
+  repository's `tools/canopy/contract.json`, which does not exist yet; the shared profile cases carry the version
+  today.
+
+**The handshake.**
+- A vocabulary is names only (at most 16 KB, each name a plain word of up to 64 characters). Keys canopy does not know
+  are dropped and listed as `ignored_vocabulary`, so a newer minor of the suite still connects; a malformed name is
+  422 `invalid_vocabulary`. The rulebook must be one https link (422 `invalid_rulebook`).
+- Another contract major stores nothing, not even who called. Connected, `rights` are the person's (the token's
+  issuer): approving and delegating happen in canopy's UI, by people, and an agent token is still refused them.
+  `features` is the whole effective gate map, and `token_scope` says whether the caller is an agent token.
+  `plannable` comes only when no project was found.
+- canopy's answer vocabulary is the lifecycle's stages, the document kinds with their stages, the severity scale and
+  the work roles. The lifecycle's check keys come with C2.
+- `get_workspace_context` reports `gate_off` for a 403 and `not_available` for any other failure (an older canopy
+  without the route), besides the link's own `link_off`.
+
+**The repository map.**
+- A repository is normalised to `owner/name`, case-folded, from what a session has at hand: `owner/name`, an https
+  or ssh URL, `git@host:owner/name.git` or `host/owner/name`.
+- The lookup reads the map first and the code bindings second. Within the map, rows whose prefixes cover every
+  changed path come first, then rows that touch them, and the primary row first in each. Archived projects are left
+  out.
+- `work_service.projects_for_repo` now delegates to `repositories.find_projects`, so the queue's
+  `find_work(repo=…)` and the handshake read the same order (§2.3, §10.1). The old inline loop over code bindings
+  moved to `repositories.code_bound_projects`.
+- Adding a mapping again adds its new prefixes. To widen a mapping to the whole repository, remove it and add it
+  again. A project has at most one primary repository: setting one unsets the others.
+
+**Profiles.**
+- Without a handshake's vocabulary, names are checked for their form only, and every answer says
+  `names_checked: false`. A name accepted then may later show as unknown: it is flagged, never rewritten.
+- `PUT` sets the fields it names whole (a list replaces the list), and `null` clears a field. A profile left with no
+  field is deleted, so clearing the last field and removing the profile end in the same state.
+- A write is refused only for what it adds: new problems (422 `invalid_profile`) and new violations of a floor
+  above (422 `below_floor`). A vocabulary change or a floor raised above may leave a profile with problems. Its
+  assignee can still change other fields, and the problems stay shown until a person fixes them.
+- The refusals beyond the design's are 403 `human_only` (an agent token on a project's profile or a floor), 403
+  `floor_planners_only` (the assignee on a floor), 403 `not_permitted`, 403 `not_project_planner` (repository
+  writes), 422 `invalid_paths`, 422 `invalid_repository` and 422 `reason_required`. Each has a hint in the plugin's
+  refusal form.
+- The UI reads an empty "Kits allowed" box as unset (every kit), because "no kits" is almost never meant from a
+  form. The API still takes `kits: []`.
+- The project's editor sits in Project → Integrations → Repositories, because canopy has no project-settings page.
+  The task's sits in the task panel, and not on phases.
+
+**The brief's block.**
+- `run` names the suite's commands per role, without options. The implementer gets "`/review-context:brief` before
+  writing the code, then `/review-context:check` before handing off"; the reviewer gets "`/review-context:review`
+  <the pull request>". QA gets none until the suite's verify ships, and `verifying-changes` applies meanwhile. The
+  skill tells a session to pass the effective profile as options (`--effort`, `--kits`, `--skip`) only to a suite
+  that does not read canopy's profile itself yet.
+- `from` reads as a level and a key ("project PAY", "task PAY-43"), as §3.4's example does.
+- The block keeps under 1 KB by dropping `from` and the violations first and pointing at `get_dev_profile` (`more`).
+  `fit_to_budget` never cuts it. A profile with very long lists can still pass 1 KB; the profile's own limits (64
+  names a list) bound it.
+
+**Proposal items.**
+- A `dev_profile` item is an `update` of a project's or a task's profile. `entity_id` is the scope's id, and
+  `scope_id` repeats it.
+- Staging needs the link connected (409 `learning_suite_off`). The stage-time snapshot keeps the scope's label and
+  the staged fields' stored values.
+- Applying writes through `dev_profile_service.write` as the reviewer, so the floor's checks apply to a person's
+  apply too. The preview counts `profiles_changed` and moves no schedule.
+- A reviewer edits `effort`, `lead` and `note` inline. The maps and lists are shown, not edited, and a reviewer who
+  wants other values asks the session to revise or rejects.
+
+**Waivers.**
+- §3.3 has canopy record a session's run below the floor, but no route or tool in §11 or §12.1 carried it. So C1 adds
+  `POST /tasks/{id}/dev-profile/waivers` and a sixth tool, `record_profile_waiver`.
+- Any contributor may record one (a viewer gets 403 `not_permitted`) while the link is connected, with a reason (422
+  `reason_required` without). The violations are kept to their known keys, at most 20, with the session's reference.
+- The event is `profile_waived`. The retrospective's agent-work section counts the waivers of the last eight weeks
+  (`retro.agent_work_lines`, `api/v1/retros.py`), and the task's timeline words each one.
+
+**The plugin (0.3.0).**
+- A claim's `session_ref` is `CANOPY_SESSION_REF`, else the id the SessionStart hook passed, else
+  `CLAUDE_CODE_SESSION_ID`. The hook's id wins over the environment because after a clear the server's environment
+  still holds the old id. A literal `${session_id}`, from a Claude Code that did not fill it in, is ignored. Under
+  `per_caller` the server sends none.
+- The first `heartbeat` adds the resume reminder once per caller (the token's hash). For a stdio server that is once
+  in the server's life.
+
+**The demo seed.**
+- The link is connected by the admin, with one handshake from Rahul's session and a fictional rulebook link.
+- The checkout monorepo is mapped by prefix to One-Page Checkout, Payments and the waiting room; Search has a
+  repository of its own.
+- Four profiles: Payments with a floor (medium, and security always runs), its tokenization API heavier, the
+  checkout's kits, and a lighter flagged experiment.
+
+The local run with a nested session is recorded in §16.2.
 
 ---
 

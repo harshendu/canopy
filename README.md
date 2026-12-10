@@ -230,7 +230,7 @@ instead; see [`docs/PRODUCTION.md`](docs/PRODUCTION.md#4-connect-claude-over-mcp
 | `CANOPY_MCP_HOST` / `CANOPY_MCP_PORT` / `CANOPY_MCP_PATH` | Bind address and path for the network transports | `127.0.0.1` / `8765` / `/mcp` |
 | `CANOPY_MCP_AUTH_MODE` | `shared` — clients send `CANOPY_MCP_AUTH_TOKEN` and act as the server's account; `per_caller` — each client sends its own canopy agent token, validated with the API and used for its calls | `shared` |
 | `CANOPY_MCP_AUTH_TOKEN` | Shared mode: require `Authorization: Bearer …` on the HTTP endpoint. Mandatory unless bound to loopback (or in per-caller mode): the server refuses to start without it | — |
-| `CANOPY_AGENT_LABEL` / `CANOPY_AGENT_RUNNER` / `CANOPY_SESSION_REF` | How sessions name themselves on agent work claims: a label, how they were started (`interactive`, `loop`, `headless`, `cloud`, `sdk`, `action`) and a session id or log URL | token label / — / — |
+| `CANOPY_AGENT_LABEL` / `CANOPY_AGENT_RUNNER` / `CANOPY_SESSION_REF` | How sessions name themselves on agent work claims: a label, how they were started (`interactive`, `loop`, `headless`, `cloud`, `sdk`, `action`) and a session id or log URL | token label / — / the session's own id (`CLAUDE_CODE_SESSION_ID`, or the one the SessionStart hook passed after a clear) |
 
 ## Production deployment
 

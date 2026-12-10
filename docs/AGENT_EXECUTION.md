@@ -1266,13 +1266,26 @@ server, so no canopy credential has to reach a shell command.
 
 | Event | The hook | Why |
 |---|---|---|
-| `SessionStart` (sources `resume` and `compact`) | calls `session_context`; when the token holds a claim, injects "you hold claim 812 on PAYMENTS-11 — call `get_work_brief`" | compaction or a resume can drop the claim from context |
+| `SessionStart` (sources `compact` and `clear`) | calls `session_context` with `"input": {"session_id": "${session_id}"}`; when the token holds a claim, injects "you hold claim 812 on PAYMENTS-11 — call `get_work_brief`", and the server keeps the session's new id for the claim's `session_ref` | a compaction or a clear can drop the claim from context, and a clear starts a new session id |
 | `PostToolBatch` | calls `heartbeat` (the server writes at most once a minute) | liveness that does not depend on the model remembering |
 | `Stop` | calls `handoff_check`; while the token still holds an active claim, blocks with "hand off, ask, or release before ending" | no dangling claims |
 
 `session_context`, `heartbeat` and `handoff_check` are small tools that exist for these hooks.
 They find the session's claim from the token alone (`GET /work/claims?mine=true&state=active`),
 because a token holds one active claim at a time (§6.3).
+
+**A resumed session.** Claude Code runs no hook of type `mcp_tool` when a session starts or
+resumes: its MCP servers are not connected yet (checked in the learning suite's M0). So the
+matcher is `compact|clear`, not `resume`, and the reminder for a resumed session comes from the
+first `heartbeat` of the server's life instead: after the session's first batch of tool calls, it
+adds the line `session_context` would have given, once per caller. The skills' orientation step
+(`get_workspace_context.agent` lists the claims a token holds) covers a launch.
+
+**The session's id.** A claim records `session_ref` for a runner that resumes a session later
+(§15). The plugin's server sends `CANOPY_SESSION_REF` when it is set, else the id the SessionStart
+hook passed after a clear, else `CLAUDE_CODE_SESSION_ID`, which Claude Code puts in the
+environment of the MCP servers a session starts. Under `CANOPY_MCP_AUTH_MODE=per_caller` one
+server serves many sessions, so it sends none.
 
 Hooks raise the quality of hand-offs; they do not guarantee one. Claude Code ends the turn anyway
 after eight consecutive Stop-hook continuations, does not run Stop hooks on an interrupt, an API

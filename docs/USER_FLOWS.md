@@ -322,7 +322,9 @@ entire install — e.g. run canopy as "plan + Jira sync + Gantt only" by disabli
   draft_plans) · `tracking` (board · burndown · forecast · alerts · blockers · delivery ·
   capacity) · `architecture` (drift) · `portfolio` (initiatives · outcomes) · `governance` (risk ·
   retros · specs · docs) · `integrations` (webhooks · **outbound** — notifications and push
-  starts, §AE10) · `reporting` (exports) · `ai`
+  starts, §AE10 · **learning_suite** — the learning-suite link: its admin card and routes, the
+  handshake, development profiles and the brief's learning block, §LS; off, canopy is standalone
+  whatever the link says) · `reporting` (exports) · `ai`
   (agent_tokens · proposals · **work_queue** — the agent work queue, its Decisions inbox and the
   Agents view, §AE · **stage_policy** — per-column stage policy, rules and the agent-flow
   measures, §AE6–§AE8).
@@ -2449,7 +2451,10 @@ the page is open**, watching it update live (§AA5).
   `doc_ref` staged here — to work in scope — `entity_id`, or an `entity_ref` of the right kind
   — with a relation, §V9), `rule.create` (a **project** delivery rule, §AE7 — with
   `ai.stage_policy` on and a key new to the project; how a session turns a recurring review note
-  into a rule a person accepts). Payloads are **whitelisted per
+  into a rule a person accepts), `dev_profile.update` (a project's or a task's development
+  profile, §LS4 — staged only while the learning suite is connected; how a session asks for a
+  project profile or a floor, which only a person sets; applied through the profile's own checks,
+  `409 learning_suite_off` once the link is off). Payloads are **whitelisted per
   entity/action** and validated through the same schemas as the REST API — no
   mass-assignment; a create item may declare a `ref` handle that later items point at
   (`parent_ref`, `predecessor_ref`, `task_ref`, …), so one proposal can stage "create
@@ -2732,7 +2737,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   and PR. Its **docs** are the shared design docs homed at the task, its phase, the project or
   the initiative, or linked to them (§V9), each with its review status — never a personal doc,
   nor a Claude doc that isn't shared in Claude — plus the expected kinds (from the doc-kind
-  catalog) none of them covers.
+  catalog) none of them covers. **Connected to the learning suite** (§LS), the brief gains a
+  `learning` block (`trust: "policy"`): the task's effective development profile with the level
+  each value came from ("project PAY", "task PAY-43") and anything below the floor, the suite's
+  command for the claim's role (`run` — the implementer's brief-then-check, the reviewer's
+  review; none for QA until the suite's verify ships), and the rulebook's link. It stays under
+  1 KB and the budget never cuts it; standalone, there is no block.
 - **Handing off:** canopy saves the hand-off, evaluates the next column's entry checks and moves
   the card (`record_transition`, attributed `actor_kind=agent` with the claim id) — or refuses
   with `409 checks_failed` and the list of what's missing (nothing saved; the claim stays the
@@ -2997,6 +3007,128 @@ with a note when a session stops without handing off.
 
 ---
 
+## LS. Learning suite — connected mode (the link, the repository map, development profiles) **[new]**
+
+canopy works **standalone** or **connected** to the learning suite: the Claude Code plugins that
+review and verify a change inside the session (its kits, lenses and rulebook). Connected, canopy
+keeps what a person decides — where a project's code lives, how hard each scope's work is
+reviewed and the floor below which nobody goes without a recorded reason — and hands the session
+the suite's command for its role. Design: [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) (canopy's
+side of the umbrella plan in the learning repository). Feature gate
+**`integrations.learning_suite`** (§A10); the link is one record (`SuiteLink`) whose absence
+means standalone. With the link off, canopy behaves as if this section did not exist.
+
+### LS1. Connect the suite *(admin)*
+- **UI:** Admin → Integrations → **Learning suite** (shown while the gate is on): **Connect** /
+  **Disconnect**; the last handshake (who, when, which session, the suite's and the contract's
+  versions); the suite's vocabulary in short and what the last handshake's vocabulary **lost and
+  added**; the rulebook's link (shown, never read); and the profiles that name something the
+  suite no longer offers.
+- **API:** `GET /api/v1/integrations/learning-suite` (any signed-in user) ·
+  `PUT /api/v1/admin/learning-suite` `{mode: standalone | connected}` (an admin, **human-only**) —
+  publishes the SSE `learning_suite` event, so panels appear and disappear live. **MCP:** none
+  for the mode (deliberate).
+- **Notes:** turning the link off keeps every record (profiles stay, hidden); with the gate off
+  the routes answer `403 feature_disabled`, which the plugin and the UI read as standalone.
+
+### LS2. The handshake (a session's side)
+- **MCP:** `connect_learning_suite(suite_name, suite_version, contract, vocabulary?, rulebook?,
+  repo?, paths?, session?)` → `POST /api/v1/integrations/learning-suite/handshake` (any
+  signed-in caller, agent tokens included).
+- **Answers:** link off → `{mode: "standalone", reason: "link_off", contract}`, nothing stored;
+  another contract major → `{mode: "standalone", reason: "contract_major", contract,
+  suite_contract, update}` (which side to update); gate off → the tool answers `{mode:
+  "standalone", reason: "gate_off"}`. **Connected** → canopy records the handshake (the suite's
+  name, version, contract, vocabulary — names only, at most 16 KB, keys it does not know dropped
+  and listed as `ignored_vocabulary` — the rulebook's link, who and which session), compares the
+  vocabulary with the last one (`vocabulary_change: {lost, added, from_version, to_version}`),
+  and answers with the projects for the repository (the map first, then code bindings; each
+  with `found_by`), the person's rights on each (`plan`, `approve`, `delegate` — approvals happen
+  in canopy's UI, by people), canopy's own vocabulary (the lifecycle's stages, the document kinds
+  with their stages, the severity scale, the work roles), the feature-gate map and the token's
+  scope. No project found: `projects: []` and `plannable` (the projects the caller may plan), so
+  the session asks its person and calls `link_repository`.
+- `get_workspace_context` carries `learning_suite` (`mode`; when standalone the `reason`:
+  `link_off` · `gate_off` · `not_available`; the contract; the rulebook; connected, `how`), which
+  the skills read before every step the suite may do.
+
+### LS3. The repository map *(core)*
+- **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
+  in, with path prefixes in a monorepo and the primary one; planners add and remove them.
+  Connected, the project's development profile sits below the list (§LS4).
+- **API:** `GET|POST /api/v1/projects/{id}/repositories` `{repo, paths, is_primary}`,
+  `DELETE /api/v1/projects/{id}/repositories/{rid}` (read: who sees the project; write: its
+  planners) · `GET /api/v1/repositories/projects?repo=&path=` (the projects the caller sees,
+  best match first). **MCP:** `find_projects_for_repo(repo, paths?)`,
+  `link_repository(project_id, repo, paths?, primary?)`.
+- **Notes:** a repository is `owner/name` (a git URL is reduced to it), case-folded; mapping it
+  again adds its new prefixes; a project has at most one primary repository. With paths given,
+  the mappings whose prefixes cover them win, then those that touch them. The work queue's
+  `find_work(repo=…)` and the handshake read the map before the code bindings
+  (`work_service.projects_for_repo` → `repositories.find_projects`); archived projects are left
+  out; deleting a project removes its rows.
+
+### LS4. Development profiles *(connected)*
+- **What it is:** which of the suite's kits review a scope's work and how hard — `effort`, a
+  level per `stages`, `kits` (unset: every kit), `lead`, `skip`, `verify_on` — and the **floor**:
+  `minimum` (a level, or one per stage) and `required` (names never skipped), with a `note`. A
+  project's and a task's now; a feature's comes with features.
+- **UI:** task panel → **Development profile** (connected; not on phases): the effective
+  profile, each value with the level it came from, the floor, anything below it or raised to it,
+  names the suite no longer knows; **Edit** (a planner: all of it; the assignee: everything above
+  the floor). The project's profile is edited in Project → Integrations → Repositories.
+- **API:** `GET|PUT|DELETE /api/v1/projects/{id}/dev-profile` and `/tasks/{id}/dev-profile` ·
+  `GET /api/v1/tasks/{id}/dev-profile/effective` (the layers, the result, where each value came
+  from, violations, raised values, unknown names, `names_checked`) · `POST
+  /api/v1/tasks/{id}/dev-profile/waivers` `{reason, violations, session}` (a session's run below
+  the floor, the suite's `--below-floor`: a `profile_waived` work event the retrospective
+  counts). **MCP:** `get_dev_profile`, `set_dev_profile`, `record_profile_waiver`.
+- **Who may set what:** a project's profile — its planners, people only; a task's — a planner,
+  or its assignee above the floor; the floor — people with planning rights only. An agent token
+  gets `403 human_only` for a project's profile or a floor and stages a `dev_profile` proposal
+  item instead (§AA). A write below a floor set above answers `422 below_floor` (naming the floor
+  and where it was set); a write that adds problems answers `422 invalid_profile` with the list.
+  Without a handshake's vocabulary, names are checked for their form only (`names_checked:
+  false`). `PUT` sets the fields it names (`null` clears one); a profile left empty is removed.
+  The link off: `409 learning_suite_off`.
+- **The resolver** is pure (`app/services/dev_profile.py`, the umbrella's Appendix A.7): the
+  most specific level wins, the floor is the highest minimum and every required name, a choice
+  below the floor is a violation where it was made at the floor's level or below and raised to
+  the floor where it was made above. The suite runs the same shared cases
+  (`backend/tests/data/profile_cases.json`), so the two resolvers cannot drift.
+
+### LS5. The brief, the review queue and the retrospective
+- **The brief** (§AE3) carries the `learning` block while connected: the effective profile, the
+  floor's violations, the suite's command for the claim's role and the rulebook's link.
+- **Review queue** (§AA): `dev_profile` items read with the profile editor's names under
+  "Development profiles", and the impact strip counts the profiles changed.
+- **Retrospective** (§P1): the agent-work section counts the runs below a profile's floor waived
+  in the session (last eight weeks); the task's timeline shows each one with its reason.
+
+### LS6. Where it's enforced / wired
+- `learning_suite.set_mode` is the **only writer** of the link's mode and `record_handshake` of
+  the handshake's fields (`tests/test_learning_suite_link.py`); with the link or the gate off,
+  `tests/test_learning_suite_isolation.py` holds that nothing is stored and nothing shows.
+- Models `app/models/learning.py` (`SuiteLink`, `ProjectRepository`, `DevProfile`); services
+  `learning_suite.py`, `suite_vocabulary.py` (pure), `repositories.py`, `dev_profile.py` (pure),
+  `dev_profile_service.py`; routes `api/v1/learning_suite.py` (gated) and
+  `api/v1/repositories.py` (core); deletes through `cascade.py`. Plugin:
+  `mcp_server/tools/learning_suite.py`, the skill **`working-with-the-learning-suite`** (and one
+  line in `implementing-tasks`, `reviewing-changes`, `verifying-changes`, `working-the-queue`).
+  Frontend: `components/learning/`, `lib/devProfile.ts`, `lib/useLearningSuite.ts`.
+- The demo seed connects the link with one handshake, maps the checkout monorepo and sets four
+  profiles (§Z1); `tests/test_demo_seed.py` pins them.
+
+### LS7. Not built yet
+- The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16: features and their profiles
+  (C2), stories and criteria evidence (C3), the queue's connected additions — distinctness by
+  session, provenance, the claim's profile (C4) — the knowledge index (C5) and the measures (C6).
+- The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
+  speaks contract 2.0 from a constant until then.
+- SessionStart's line about features waiting on the session's person comes with features.
+
+---
+
 ## L. Claude plugin (agentic flows)
 
 ### L1. Install & configure the plugin
@@ -3193,9 +3325,12 @@ with a note when a session stops without handing off.
   The **`task-implementer`** subagent runs one task end to end in a worktree. The MCP server's
   instructions carry a short version of the contract for sessions that never load the skill.
 - **Hooks** (`plugin/hooks/hooks.json`, `mcp_tool` hooks on the plugin's own server, so no
-  credential reaches a shell): **SessionStart** after compaction reminds the session of the
-  claim it holds (`session_context`; at launch and on `--resume` MCP hooks don't run, so the
-  skill's orientation step covers that); **PostToolBatch** renews the claim at most once a minute
+  credential reaches a shell): **SessionStart** after a compaction or a clear (`compact|clear`)
+  reminds the session of the claim it holds (`session_context`) and passes the session's id
+  (`"input": {"session_id": "${session_id}"}`), so the server learns the new id after a clear; at
+  launch and on `--resume` Claude Code runs no MCP hook, so the **first `heartbeat`** of the
+  server's life adds the same reminder (after the session's first batch of tool calls), and the
+  skill's orientation step covers the rest; **PostToolBatch** renews the claim at most once a minute
   (`heartbeat`) and relays a `stop`; **Stop** asks once to hand off, ask or release while a claim
   is held (`handoff_check`). Hooks raise the quality of hand-offs; the lease is the guarantee.
 - **Reviewer and QA roles** (§AE6): **`reviewing-changes`** — review a PR against the brief
@@ -3211,7 +3346,11 @@ with a note when a session stops without handing off.
   `tracker_transition`, make exactly that move in the tracker; never move the ticket anywhere
   canopy didn't clear.
 - **Plugin options:** *Agent label* and *Agent runner* name the session on its claims
-  (`CANOPY_AGENT_LABEL`, `CANOPY_AGENT_RUNNER`; `CANOPY_SESSION_REF` records a session id).
+  (`CANOPY_AGENT_LABEL`, `CANOPY_AGENT_RUNNER`). The claim's **session reference** is
+  `CANOPY_SESSION_REF` when set, else the id the SessionStart hook passed after a clear, else
+  `CLAUDE_CODE_SESSION_ID`, which Claude Code puts in the environment of the MCP servers a
+  session starts (none with `CANOPY_MCP_AUTH_MODE=per_caller`, where one server serves many
+  sessions).
 
 ---
 
@@ -3303,7 +3442,11 @@ reminder, a session **working** a task right now, a task **parked** after three 
 back, and one delegated and ready; Payments then adopted the **agentic-delivery template**
 (§AE6), so its delegated cut-over task waits on its predecessors; on the Jira-mirrored flagship a
 Jira-owned ticket is delegated too, held back by its open blocker (§AE9); two example
-**webhooks**, switched off (§AE10) — **rules** at every scope
+**webhooks**, switched off (§AE10); the **learning suite connected** (§LS) with one handshake
+from Rahul's session, the checkout monorepo **mapped** by path prefix to One-Page Checkout,
+Payments and the waiting room (Search has a repository of its own), and four **development
+profiles** — Payments with a floor (medium, and security always runs), its tokenization API
+heavier, the checkout's kits, and a lighter flagged experiment — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
 Search switched off) — and
@@ -3393,13 +3536,11 @@ backlog:
   overhaul lands.
 - **GitHub PR-latency metrics** (§J6): needs deep repo crawling (like drift's live path); the
   quality-risk family is fed by §J8 events instead.
-- **Agent execution — work queue, stage policy and human gates**: delegating a task to agents,
-  claims with leases, the work brief, plan / hand-off / review artifacts on a task, checks and
-  human gates at stage transitions, and team/project rules (Definition of Done) are **designed
-  in [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md) and not built**. Today an agent session changes
-  work only through the board verbs it is explicitly told to use (§C9.3) and staged proposals
-  (§AA); nothing offers it work, tracks which session holds a task, or blocks a stage for a
-  person.
+- **Agent execution** — the work queue, stage policy, human gates and rules — is **built**
+  (§AE); what it still leaves out is in §AE13.
+- **The learning suite's later steps** (§LS7): the feature lifecycle, stories, the queue's
+  connected additions, the knowledge index and the lifecycle's measures
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C2 to C6).
 - Smaller follow-ups: Slack/email **alert delivery** (I) + **decision SLA notifications** (G3);
   hard-enforced decision **approval gates** (G3, `can_accept` is advisory); connector **RBAC**;
   resource **leveling**; drift **suppression-management UI** + non-Python analysis. *(Nightly
