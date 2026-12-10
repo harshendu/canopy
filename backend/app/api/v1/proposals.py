@@ -410,6 +410,12 @@ async def apply_proposal(
     projects. Human-only: an agent token cannot apply its own staged changes."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    from app.services.learning_suite import SuiteError  # only for dev_profile items
+
+    try:
+        await svc.check_learning_items(session, proposal, user)
+    except SuiteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     try:
         outcome = await svc.apply_proposal(session, proposal, user.id)
     except svc.ProposalValidationError as exc:

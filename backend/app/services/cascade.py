@@ -35,6 +35,7 @@ from app.models.architecture import (
     TaskComponentLink,
 )
 from app.models.base import (
+    DevProfileScope,
     DocLinkEntity,
     DocScope,
     LeadershipScope,
@@ -45,6 +46,7 @@ from app.models.draft import DraftPlan, DraftTask
 from app.models.gate import Gate
 from app.models.integration import ExternalRef, PullRequest, TrackerBinding
 from app.models.leadership import LeadershipNote
+from app.models.learning import DevProfile, ProjectRepository
 from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.outcome import Outcome
 from app.models.policy import DeliveryRule, StagePolicy
@@ -130,6 +132,12 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     await session.execute(
         delete(RiskItem).where(
             col(RiskItem.scope_level) == RiskScope.task, col(RiskItem.scope_id) == task_id
+        )
+    )
+    await session.execute(
+        delete(DevProfile).where(
+            col(DevProfile.scope_level) == DevProfileScope.task.value,
+            col(DevProfile.scope_id) == task_id,
         )
     )
     # Design docs: drop links to the task; a doc homed here moves to another place it serves.
@@ -368,6 +376,17 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         ),
         delete(Outcome).where(
             col(Outcome.scope_level) == "project", col(Outcome.scope_id) == pid
+        ),
+        # the learning suite's rows: the repository map, and the profiles of the project and
+        # its tasks (docs/LEARNING_SUITE.md §9.4)
+        delete(ProjectRepository).where(col(ProjectRepository.project_id) == pid),
+        delete(DevProfile).where(
+            or_(
+                (col(DevProfile.scope_level) == DevProfileScope.project.value)
+                & (col(DevProfile.scope_id) == pid),
+                (col(DevProfile.scope_level) == DevProfileScope.task.value)
+                & col(DevProfile.scope_id).in_(task_ids),
+            )
         ),
         delete(Proposal).where(col(Proposal.id).in_(prop_ids)),
         # project-direct children

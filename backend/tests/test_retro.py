@@ -69,6 +69,11 @@ def test_agent_work_section_reads_the_agent_flow():
                                               agent_work=lines))
     assert "## Agent work" in body and "- 12 agent session(s) finished" in body
     assert agent_work_lines({"claims": {"finished": 0}, "human_wait": {"by_kind": {}}}) == []
+    # A run waived below a development profile's floor is counted, even without claims.
+    assert agent_work_lines({"claims": {"finished": 0}}, profile_waivers=2) == [
+        "Runs below a development profile's floor, waived in the session: 2."]
+    assert any(line.endswith("waived in the session: 1.")
+               for line in agent_work_lines(flow, profile_waivers=1))
     assert "## Agent work" not in generate_project_retro(
         RetroInputs(project_name="P", generated_on=date(2026, 1, 1)))
 

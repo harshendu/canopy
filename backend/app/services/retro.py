@@ -47,18 +47,25 @@ def _hours(value: object) -> str:
     return f"{round(value / 24)} d" if value >= 48 else f"{round(float(value), 1)} h"
 
 
-def agent_work_lines(flow: dict[str, object], uncleared_moves: int = 0) -> list[str]:
+def agent_work_lines(
+    flow: dict[str, object], uncleared_moves: int = 0, profile_waivers: int = 0
+) -> list[str]:
     """The retro's agent-work section from the project's agent-flow numbers (pure): how long
-    people took to decide, what came back, what parked, and which gates look like they aren't
-    protecting anything. Empty when no session worked on the project."""
+    people took to decide, what came back, what parked, which gates look like they aren't
+    protecting anything, and the runs waived below a development profile's floor. Empty when
+    no session worked on the project."""
     claims = flow.get("claims") if isinstance(flow.get("claims"), dict) else {}
     wait = flow.get("human_wait") if isinstance(flow.get("human_wait"), dict) else {}
     assert isinstance(claims, dict) and isinstance(wait, dict)
     finished = int(claims.get("finished") or 0)
     by_kind = wait.get("by_kind") if isinstance(wait.get("by_kind"), dict) else {}
     assert isinstance(by_kind, dict)
+    waived = (
+        [f"Runs below a development profile's floor, waived in the session: {profile_waivers}."]
+        if profile_waivers else []
+    )
     if not finished and not by_kind:
-        return []
+        return waived
     lines = [f"{finished} agent session(s) finished; {flow.get('agent_tasks_done', 0)} "
              f"agent-worked task(s) reached done ({_pct(flow.get('unassisted_share'))} needed "
              "no person but the sign-off)."]
@@ -81,6 +88,7 @@ def agent_work_lines(flow: dict[str, object], uncleared_moves: int = 0) -> list[
         lines.append(f"Parked: {queue.get('parked')} task(s) used up their attempts.")
     if uncleared_moves:
         lines.append(f"Moved in the tracker without canopy's clearance: {uncleared_moves}.")
+    lines += waived
     if isinstance(flow.get("cost_per_task_usd"), int | float):
         lines.append(f"Cost per completed task: ${flow.get('cost_per_task_usd')}.")
     for exp in flow.get("gates_as_experiments") or []:  # type: ignore[attr-defined]

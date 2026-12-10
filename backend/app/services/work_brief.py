@@ -505,16 +505,62 @@ async def build_brief(
         "read_design_doc": "for a Drive doc in docs.links",
         "read_repo_file": "for files in the components' code paths",
     }
+    learning = await learning_block(session, task, brief["stage"].get("role"))
+    if learning is not None:
+        brief["learning"] = learning
     if truncated:
         brief["truncated"] = truncated
     return fit_to_budget(brief)
+
+
+LEARNING_LIMIT = 1024
+
+
+async def learning_block(
+    session: AsyncSession, task: Task, role: str | None
+) -> dict[str, Any] | None:
+    """The learning suite's block (docs/LEARNING_SUITE.md §3.4), only while the link is
+    connected: the task's effective profile and where each value came from, the suite's command
+    for the role, and the rulebook's link. Labelled `policy`: people with planning rights wrote
+    the profile, and the rest is canopy's own text. Bounded under 1 KB, so `fit_to_budget` never
+    needs to cut it."""
+    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+
+    if task.id is None or not await learning_suite.is_connected(session):
+        return None
+    link = await learning_suite.get_link(session)
+    target = await dev_profile_service.target_for(session, "task", task.id)
+    resolved = await dev_profile_service.effective(session, target)
+    labels = {layer["level"]: f"{layer['level']} {layer['key']}" for layer in resolved["layers"]}
+    effective = {
+        key: value for key, value in resolved["effective"].items()
+        if value is not None and (key == "kits" or value not in ([], {}))
+    }
+    profile: dict[str, Any] = {
+        "effective": effective,
+        "from": {key: labels.get(level, level) for key, level in resolved["from"].items()},
+    }
+    if resolved["violations"]:
+        profile["violations"] = resolved["violations"][:3]
+    block: dict[str, Any] = {
+        "trust": POLICY,
+        "profile": profile,
+        "run": suite_vocabulary.ROLE_COMMANDS.get(role or ""),
+        "rulebook": link.rulebook_url if link is not None else None,
+    }
+    if len(json.dumps(block, default=str)) > LEARNING_LIMIT:
+        profile.pop("from", None)
+        profile.pop("violations", None)
+        block["more"] = "get_dev_profile"
+    return block
 
 
 def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str, Any]:
     """Trim the least important parts until the brief fits the budget: the oldest notes,
     attempts and findings, then documents, successors and unsettled decisions (halving each
     list, down to empty), then the plan's body and the task's description. The stage, the exit
-    contract and the binding decisions are never trimmed."""
+    contract, the binding decisions and the learning block (bounded on its own) are never
+    trimmed."""
 
     def size() -> int:
         return len(json.dumps(brief, default=str))

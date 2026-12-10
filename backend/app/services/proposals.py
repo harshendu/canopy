@@ -191,6 +191,30 @@ class _RulePayload(BaseModel):
     paths: list[str] = []
 
 
+class _DevProfilePayload(BaseModel):
+    """A change to a project's or a task's development profile (docs/LEARNING_SUITE.md §10.3):
+    how a session asks for a project profile or a floor, which only a person sets. The values
+    are checked by `dev_profile.validate` and the floor's checks, as a direct write is."""
+
+    model_config = ConfigDict(extra="forbid")
+    scope_level: Literal["project", "task"]
+    scope_id: int
+    effort: str | None = Field(default=None, max_length=32)
+    stages: dict[str, str] | None = None
+    kits: list[str] | None = Field(default=None, max_length=64)
+    skip: list[str] | None = Field(default=None, max_length=64)
+    lead: str | None = Field(default=None, max_length=64)
+    minimum: str | dict[str, str] | None = None
+    required: list[str] | None = Field(default=None, max_length=64)
+    verify_on: list[str] | None = Field(default=None, max_length=16)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+_PROFILE_FIELDS = frozenset(
+    {"effort", "stages", "kits", "skip", "lead", "minimum", "required", "verify_on", "note"}
+)
+
+
 # Payload field whitelists per (entity, action). `*_ref` keys are the intra-proposal
 # reference alternative for the matching `*_id` key and are validated separately.
 _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
@@ -267,6 +291,10 @@ _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
     (ProposalEntity.rule, ProposalAction.create): frozenset(
         {"scope_level", "scope_id", "key", "title", "body", "kind", "enforcement", "roles",
          "tags", "paths"}
+    ),
+    # entity_id is the project's or the task's id; scope_level says which (scope_id repeats it).
+    (ProposalEntity.dev_profile, ProposalAction.update): frozenset(
+        {"scope_level", "scope_id"} | _PROFILE_FIELDS
     ),
 }
 
@@ -554,6 +582,8 @@ def _shape_validate(
         return _RulePayload.model_validate(concrete).model_dump()
     if entity == ProposalEntity.doc_link:
         return _DocLinkPayload.model_validate(concrete).model_dump()
+    if entity == ProposalEntity.dev_profile:
+        return _DevProfilePayload.model_validate(concrete).model_dump(exclude_unset=True)
     return DocReferenceCreate.model_validate(concrete).model_dump()
 
 
@@ -573,6 +603,8 @@ def _inject_scope_defaults(
         if entity == ProposalEntity.rule and scope_level == ProposalScope.project:
             payload.setdefault("scope_level", "project")
             payload.setdefault("scope_id", scope_id)
+    if entity == ProposalEntity.dev_profile and item.entity_id is not None:
+        payload.setdefault("scope_id", item.entity_id)
     item.payload = payload
 
 
@@ -896,8 +928,85 @@ async def _check_target(
         )
         if not ok:
             raise ValueError(f"outcome {entity_id} is outside this proposal's scope")
+    elif entity == ProposalEntity.dev_profile:
+        await _check_dev_profile(session, item, fields, projects)
     else:
         raise ValueError(f"{entity.value} does not support {item.action.value}")
+
+
+def _profile_changes(fields: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in fields.items() if key in _PROFILE_FIELDS}
+
+
+async def _profile_target(
+    session: AsyncSession, item: ProposalItem, fields: dict[str, Any], projects: set[int]
+) -> Any:
+    """The scope a `dev_profile` item changes, inside the proposal's projects."""
+    from app.services import dev_profile_service
+    from app.services.learning_suite import SuiteError
+
+    level = str(fields.get("scope_level"))
+    if fields.get("scope_id") != item.entity_id:
+        raise ValueError("a dev_profile item's scope_id is its entity_id")
+    assert item.entity_id is not None
+    try:
+        target = await dev_profile_service.target_for(session, level, item.entity_id)
+    except SuiteError as exc:
+        raise ValueError(f"{level} {item.entity_id} not found") from exc
+    if target.project.id not in projects:
+        raise ValueError(f"{level} {item.entity_id} is outside this proposal's scope")
+    return target
+
+
+async def _check_dev_profile(
+    session: AsyncSession, item: ProposalItem, fields: dict[str, Any], projects: set[int]
+) -> None:
+    """Staged only while the learning-suite link is connected, and checked as a direct write
+    is: the profile's own problems and the floor across its layers (§10.3)."""
+    from app.services import dev_profile_service, learning_suite
+
+    if not await learning_suite.is_connected(session):
+        raise ValueError("learning_suite_off: the learning-suite link is off, so development "
+                         "profiles cannot be changed")
+    target = await _profile_target(session, item, fields, projects)
+    row = await dev_profile_service.load(session, target.level, target.scope_id)
+    before = row.as_profile() if row is not None else {}
+    after = dev_profile_service.merge(before, _profile_changes(fields))
+    try:
+        await dev_profile_service.check_profile(session, target, before, after)
+    except learning_suite.SuiteError as exc:
+        found = exc.extra.get("problems") or exc.extra.get("violations") or []
+        raise ValueError(f"{exc.code}: {exc.message} {found}") from exc
+
+
+async def check_learning_items(
+    session: AsyncSession, proposal: Proposal, user: User
+) -> None:
+    """Before apply: a `dev_profile` item needs the link connected (409
+    `learning_suite_off`) and a reviewer who plans the item's project (403). Raises
+    `learning_suite.SuiteError`; a proposal without such items passes untouched."""
+    items = [i for i in await load_items(session, proposal)
+             if not i.excluded and i.entity_type == ProposalEntity.dev_profile]
+    if not items:
+        return
+    from app.services import dev_profile_service, learning_suite
+
+    await learning_suite.require_connected(session)
+    for item in items:
+        level = str(effective_payload(item).get("scope_level"))
+        if item.entity_id is None:
+            continue
+        try:
+            target = await dev_profile_service.target_for(session, level, item.entity_id)
+        except learning_suite.SuiteError:
+            continue  # check_items reports the missing target
+        if not await learning_suite.may_plan(session, user, target.project):
+            raise learning_suite.SuiteError(
+                "not_project_planner",
+                f"Only a planner of {target.project.key} applies a change to its development "
+                "profiles",
+                403,
+            )
 
 
 async def snapshot_target(session: AsyncSession, item: ProposalItem) -> dict[str, Any] | None:
@@ -906,6 +1015,8 @@ async def snapshot_target(session: AsyncSession, item: ProposalItem) -> dict[str
     stage-time `before` snapshot and recomputed at read time to surface staleness."""
     if item.action == ProposalAction.create or item.entity_id is None:
         return None
+    if item.entity_type == ProposalEntity.dev_profile:
+        return await _snapshot_profile(session, item)
     target = await session.get(_entity_model(item.entity_type), item.entity_id)
     if target is None:
         return None
@@ -921,6 +1032,27 @@ async def snapshot_target(session: AsyncSession, item: ProposalItem) -> dict[str
             continue
         if hasattr(target, key):
             snapshot[key] = _jsonable(getattr(target, key))
+    return snapshot
+
+
+async def _snapshot_profile(session: AsyncSession, item: ProposalItem) -> dict[str, Any] | None:
+    """A `dev_profile` item's before/current: the staged fields' values on the scope's stored
+    profile (absent = unset), with the scope's label. None when the scope is gone."""
+    from app.services import dev_profile_service
+    from app.services.learning_suite import SuiteError
+
+    assert item.entity_id is not None
+    level = str(effective_payload(item).get("scope_level"))
+    try:
+        target = await dev_profile_service.target_for(session, level, item.entity_id)
+    except SuiteError:
+        return None
+    row = await dev_profile_service.load(session, target.level, target.scope_id)
+    stored = row.as_profile() if row is not None else {}
+    keys = (set(item.payload or {}) | set(item.overrides or {})) & _PROFILE_FIELDS
+    snapshot: dict[str, Any] = {"label": f"{target.level} {target.key}"}
+    for key in sorted(keys):
+        snapshot[key] = stored.get(key)
     return snapshot
 
 
@@ -1102,6 +1234,9 @@ async def _apply_item(
         assert rule.id is not None
         return rule.id
 
+    if entity == ProposalEntity.dev_profile:
+        return await _apply_dev_profile(session, item, fields, reviewer_id)
+
     if entity == ProposalEntity.doc_link:
         doc = await _require(session, DocReference, int(fields["doc_id"]))
         try:
@@ -1132,6 +1267,28 @@ async def _apply_item(
     )
     assert result.doc.id is not None
     return result.doc.id
+
+
+async def _apply_dev_profile(
+    session: AsyncSession, item: ProposalItem, fields: dict[str, Any], reviewer_id: int | None
+) -> int:
+    """Write the profile as the reviewer (a person, and a planner of the project: the route's
+    `check_learning_items`), through the same checks as a direct write."""
+    from app.services import dev_profile_service, work_service
+    from app.services.learning_suite import SuiteError
+
+    reviewer = await session.get(User, reviewer_id) if reviewer_id is not None else None
+    if reviewer is None:
+        raise ValueError("a development profile is changed by a person")
+    assert item.entity_id is not None
+    try:
+        target = await dev_profile_service.target_for(
+            session, str(fields.get("scope_level")), item.entity_id)
+        caller = await work_service.caller_for(session, reviewer, None, is_agent=False)
+        await dev_profile_service.write(session, target, _profile_changes(fields), caller)
+    except SuiteError as exc:
+        raise ValueError(f"{exc.code}: {exc.message}") from exc
+    return item.entity_id
 
 
 _UNSET = object()

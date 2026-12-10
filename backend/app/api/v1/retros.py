@@ -143,13 +143,16 @@ async def _agent_work(session: SessionDep, project: Project) -> list[str]:
         return []
     flow = await agent_flow_service.agent_flow_for(session, "project", project.id, 8)
     since = utcnow() - timedelta(weeks=8)
-    uncleared = len((await session.execute(
-        select(WorkEvent.id).where(
-            WorkEvent.project_id == project.id,
-            WorkEvent.kind == WorkEventKind.moved_without_clearance.value,
-            col(WorkEvent.at) >= since)
-    )).scalars().all())
-    return agent_work_lines(flow, uncleared)
+    async def count(kind: WorkEventKind) -> int:
+        return len((await session.execute(
+            select(WorkEvent.id).where(
+                WorkEvent.project_id == project.id,
+                WorkEvent.kind == kind.value,
+                col(WorkEvent.at) >= since)
+        )).scalars().all())
+
+    return agent_work_lines(flow, await count(WorkEventKind.moved_without_clearance),
+                            await count(WorkEventKind.profile_waived))
 
 
 @router.get("/projects/{project_id}/retrospectives", response_model=list[RetrospectiveRead])
