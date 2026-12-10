@@ -33,7 +33,9 @@ export type FieldKind =
   | "project"
   | "spec"
   | "doc"
-  | "list";
+  | "list"
+  /** a level per stage ("review=heavy"), or one plain value; shown, never edited inline */
+  | "map";
 
 export interface FieldMeta {
   label: string;
@@ -157,6 +159,18 @@ const ENTITY_FIELDS: Partial<Record<ProposalEntityType, Record<string, FieldMeta
       options: ["org", "users", "public", "owner", "unknown"],
     },
   },
+  dev_profile: {
+    // Read as the profile editor reads them (components/learning/DevProfileEditor.tsx).
+    effort: { label: "Effort", kind: "enum", options: ["light", "medium", "heavy"] },
+    stages: { label: "Effort by stage", kind: "map" },
+    kits: { label: "Kits allowed", kind: "list" },
+    lead: { label: "Lead kit", kind: "text" },
+    skip: { label: "Left out", kind: "list" },
+    verify_on: { label: "Verify runs on", kind: "list" },
+    minimum: { label: "Floor", kind: "map" },
+    required: { label: "Never skipped", kind: "list" },
+    note: { label: "Why", kind: "longtext" },
+  },
   rule: {
     kind: { label: "Kind", kind: "enum", options: ["guidance", "attestation"] },
     enforcement: { label: "A hand-off without it", kind: "enum", options: ["off", "warn", "block"] },
@@ -244,6 +258,15 @@ export function formatDelta(days: number | null | undefined): string {
   return days > 0 ? `+${days}d` : `−${Math.abs(days)}d`;
 }
 
+/** A level per stage as the profile editor writes it ("review=heavy, verify=heavy"); a
+ *  plain value (a floor of one level) as itself. */
+export function formatMap(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value !== "object" || Array.isArray(value)) return formatValue(value);
+  const entries = Object.entries(value as Record<string, unknown>);
+  return entries.length ? entries.map(([k, v]) => `${k}=${String(v)}`).join(", ") : "—";
+}
+
 /** Generic rendering of a raw payload value (the fallback when no field meta applies). */
 export function formatValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -261,6 +284,8 @@ const LABEL_KEYS: Partial<Record<ProposalEntityType, string>> = {
   decision: "title",
   doc_reference: "url",
   rule: "title",
+  // The stage-time snapshot names the profile's scope ("project PAY", "task PAY-43").
+  dev_profile: "label",
 };
 
 /** What the reader needs to turn ids and handles into names. */
@@ -335,6 +360,8 @@ export function displayValue(
     case "spec":
     case "doc":
       return lookupName(ctx, meta.kind, value);
+    case "map":
+      return formatMap(value);
     default:
       return formatValue(value);
   }
@@ -372,6 +399,8 @@ export function itemKindLabel(item: ProposalItem): string {
       return "Propose rule";
     case "doc_link":
       return "Link doc to work";
+    case "dev_profile":
+      return "Change development profile";
   }
 }
 
@@ -435,6 +464,8 @@ export function itemScopeNote(
   ctx: ItemContext,
   proposalScope: Proposal["scope_level"]
 ): string | null {
+  // A profile change is titled by its scope ("task PAY-43"): nothing to add.
+  if (item.entity_type === "dev_profile") return null;
   const p = effectivePayload(item);
   if (p.scope_level === "task" && p.scope_id != null) {
     return `on ${lookupName(ctx, "task", p.scope_id)}`;
@@ -642,6 +673,7 @@ export const CHANGE_GROUPS: readonly ChangeGroup[] = [
   { key: "decisions", label: "Decisions", entities: ["decision"] },
   { key: "docs", label: "Docs", entities: ["doc_reference", "doc_link"] },
   { key: "rules", label: "Rules", entities: ["rule"] },
+  { key: "profiles", label: "Development profiles", entities: ["dev_profile"] },
 ];
 
 export function groupItems(
@@ -894,6 +926,11 @@ export function impactChips(counts: PreviewCounts): ImpactChip[] {
       key: "rules_added",
       label: count(counts.rules_added ?? 0, "proposed rule"),
       tone: "add",
+    },
+    (counts.profiles_changed ?? 0) > 0 && {
+      key: "profiles_changed",
+      label: `${count(counts.profiles_changed ?? 0, "development profile")} changed`,
+      tone: "edit",
     },
   ];
   return chips.filter((c): c is ImpactChip => c !== false);

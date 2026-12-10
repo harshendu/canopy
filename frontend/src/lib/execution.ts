@@ -263,6 +263,12 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
         ? `Pre-approved ${cls} work skipped part of the ${checkpoint} checkpoint; a person still decides the rest`
         : `Pre-approved ${cls} work: the ${checkpoint} checkpoint didn't need a person`;
     }
+    case "profile_waived": {
+      // A session ran below the development profile's floor (the suite's --below-floor).
+      const n = Array.isArray(d.violations) ? d.violations.length : 0;
+      const what = n ? ` (${n} ${n === 1 ? "shortfall" : "shortfalls"})` : "";
+      return `Ran below the development profile's floor${what}, waived in the session: ${str(d.reason)}`;
+    }
     default:
       return event.kind.replaceAll("_", " ");
   }

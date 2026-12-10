@@ -30,9 +30,11 @@ import { invalidateSprintData } from "../lib/sprintCache";
 import { STATE_LABELS, formatSprintDates, liveSprints, usesSprints } from "../lib/sprints";
 import { useCurrentUser } from "../lib/useCurrentUser";
 import { featureOn, useFeatures } from "../lib/useFeatures";
+import { useLearningSuite } from "../lib/useLearningSuite";
 import { useMoveCard } from "../lib/useMoveCard";
 import { useProjectTeam } from "../lib/useProjectTeam";
 import ExecutionSection from "./ExecutionSection";
+import DevProfileEditor from "./learning/DevProfileEditor";
 import { Icon } from "./icons";
 import LinkedDocs from "./LinkedDocs";
 import RiskRegister from "./RiskRegister";
@@ -141,6 +143,8 @@ export default function TaskDetailPanel({
             <ExecutionSection task={task.data} projectId={projectId} mayContribute={mayContribute} />
           )}
 
+          {task.data && <TaskProfileSection task={task.data} mayPlan={mayPlan} />}
+
           <section>
             <h3 className="mb-2 text-sm font-semibold text-slate-700">External links</h3>
             <ExternalLinksSection taskId={taskId} />
@@ -173,6 +177,24 @@ export default function TaskDetailPanel({
         </div>
       </aside>
     </>
+  );
+}
+
+/** The task's development profile, while the learning suite is connected (docs/LEARNING_SUITE.md
+ *  §3.3): a planner edits all of it; the task's assignee everything above the floor. */
+function TaskProfileSection({ task, mayPlan }: { task: Task; mayPlan: boolean }) {
+  const { connected } = useLearningSuite();
+  const { data: me } = useCurrentUser();
+  const engineers = useQuery({
+    queryKey: ["engineers"],
+    queryFn: () => api.get<Engineer[]>("/team/engineers"),
+    enabled: connected && !mayPlan,
+  });
+  if (!connected || task.type === "summary") return null;
+  const myEngineerId = me ? (engineers.data?.find((e) => e.user_id === me.id)?.id ?? null) : null;
+  const assignee = myEngineerId !== null && task.assignee_engineer_id === myEngineerId;
+  return (
+    <DevProfileEditor scope="task" scopeId={task.id} mayEdit={mayPlan || assignee} mayEditFloor={mayPlan} />
   );
 }
 

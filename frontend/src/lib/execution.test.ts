@@ -144,3 +144,19 @@ describe("graduated autonomy", () => {
     ).toMatch(/skipped part of the hand-off checkpoint; a person still decides the rest/);
   });
 });
+
+describe("development profiles", () => {
+  it("words a run below the floor on the timeline", () => {
+    expect(
+      eventText({
+        kind: "profile_waived",
+        data: { reason: "hotfix for the outage", violations: [{ field: "minimum" }], session: "s-1" },
+      }),
+    ).toBe(
+      "Ran below the development profile's floor (1 shortfall), waived in the session: hotfix for the outage",
+    );
+    expect(eventText({ kind: "profile_waived", data: { reason: "spike" } })).toBe(
+      "Ran below the development profile's floor, waived in the session: spike",
+    );
+  });
+});

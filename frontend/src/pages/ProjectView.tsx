@@ -62,6 +62,7 @@ const TrackerLinksPanel = lazy(() => import("../components/TrackerLinksPanel"));
 const AgentsView = lazy(() => import("../components/AgentsView"));
 const RulesView = lazy(() => import("../components/RulesView"));
 const WebhooksPanel = lazy(() => import("../components/WebhooksPanel"));
+const RepositoriesPanel = lazy(() => import("../components/learning/RepositoriesPanel"));
 
 export default function ProjectView() {
   const { projectId } = useParams();
@@ -639,6 +640,12 @@ export default function ProjectView() {
       {activeTab === "tracking" && (
         <Suspense fallback={<p className="text-sm text-slate-500">Loading tracking…</p>}>
           <TrackingPanel projectId={id} />
+        </Suspense>
+      )}
+
+      {activeTab === "repositories" && (
+        <Suspense fallback={<p className="text-sm text-slate-500">Loading repositories…</p>}>
+          <RepositoriesPanel projectId={id} mayPlan={mayPlan} />
         </Suspense>
       )}
 
