@@ -1,0 +1,939 @@
+# Learning suite — the feature lifecycle, development profiles and connected mode
+
+> **Status: proposal, not yet built.** This document designs canopy's side of working with the learning suite: a
+> feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
+> task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
+> decisions while the suite does the development work. Each product keeps working alone when the mode is off.
+> [`USER_FLOWS.md`](./USER_FLOWS.md) remains the source of truth for what *is* built; as each pull request in §16
+> lands, its flows move there (`CLAUDE.md` → "Keeping USER_FLOWS.md in sync").
+>
+> Companions: the learning repository's `docs/plans/suite-and-canopy.md` (the umbrella across both products: the
+> shared compact, the nine stages, the profile, the phases in both repositories) and
+> `docs/plans/review-context-lifecycle.md` (the suite's lifecycle in detail), both on the branch
+> `claude/laughing-faraday-asofqd`; [`EXECUTION_PHILOSOPHY.md`](./EXECUTION_PHILOSOPHY.md) §4, §5 and §10 ("guardrails,
+> not gates", quality defined explicitly, the intent spine); [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md), whose queue,
+> stage policies and gates this builds on.
+
+---
+
+## 0. Summary
+
+**The use case.** A product owner adds an idea to a project in canopy. A developer's Claude Code session, with the
+learning suite installed beside canopy's plugin, takes it through requirements (a PRD and a spec of stories and
+acceptance criteria), the technical design (a design document and ADRs), and a plan (a draft plan that a person
+finalises into tasks or Jira tickets). Each story is built, reviewed and verified by the suite, through canopy's board
+and queue, with each criterion's verdict and evidence recorded. A person approves at the points the effort calls for,
+in canopy's UI. The release is recorded, and the feature closes with what was learned. canopy shows all of it: a
+lifecycle board, a cockpit per feature, the waits on people, and the measures.
+
+**The design in nine decisions.**
+
+1. **Two modes.** *Standalone* is the default: canopy as today, plus the feature lifecycle worked by canopy's own
+   skills. *Connected* is turned on by an admin (the learning-suite link) and confirmed by each session that runs the
+   suite (a handshake). With the link off, nothing of the suite is shown, stored or answered (§2).
+2. **canopy is the system of record; the suite does the work.** Connected, canopy owns a feature's stage, its
+   requirements as records, its plan, decisions, verdicts and people's approvals. The suite's documents stay on the
+   user's Drive and in Claude; canopy links them and never stores their content (§1).
+3. **A feature is a record of its own**, `ProductFeature` ("Feature" on screen), with a stored stage moved by one
+   writer and exit checks computed by a pure module, never stored (§4).
+4. **Requirements become records.** A feature's spec gains stories; a criterion belongs to a story or to the whole
+   feature, and carries a reference, its evidence and its history. `criteria_met` reads a story's criteria; a spec
+   without stories works as today (§5).
+5. **Development profiles** say which kits apply, the effort per stage, what is left out, and a floor. They sit on a
+   project, a feature or a task; a pure resolver combines them, with test cases shared with the suite (§3).
+6. **The effort decides which people's approvals are asked.** Light asks none, medium asks and accepts "go on" as a
+   recorded waiver, heavy waits. One-way doors stay people-only at every effort (§4.3).
+7. **The queue, connected**, gets a lifecycle template, distinctness by session for one person, provenance on every
+   artifact, the pull request linked from a hand-off, and QA cases that set their criteria (§6).
+8. **A knowledge index** links the suite's house rules, decision checks, components' profiles, lessons and run
+   recipes to canopy's components, decisions and projects: titles and links, never content, never a row per fact
+   (§7).
+9. **Six pull requests**, each behind a gate or the link, each with its flows, migrations on all three dialects, demo
+   data and tests (§16).
+
+---
+
+## 1. The learning suite, from canopy's side
+
+The learning suite is a set of Claude Code plugins built from the learning repository: a hub, `review-context`, which
+holds a team's house review rules and the knowledge anchored to its code (both on the user's Google Drive), and six
+kits (`pythonic`, `design`, `ux`, `frontend`, `agent`, `hr`) that carry a discipline's best practice. With its
+lifecycle plan built, it takes a feature from its request to a verified change: requirements, design, build, a
+cross-validated review, and an end-to-end verification against the running application.
+
+What matters to canopy:
+
+- **It has no server.** It runs inside a Claude Code session and reaches canopy only through canopy's own plugin, in
+  the same session, with the user's canopy token. What it writes, canopy sees as that token's writes, under the same
+  roles, scopes and people-only gates.
+- **canopy cannot call it.** Whatever canopy needs from the suite, canopy tells the next session: through
+  `get_workspace_context`, the work brief's `learning` block, the alerts and the feature cockpit's "next step".
+- **Its records stay where they are built.** The PRD, the design, the validation report and the feature record are
+  Google Docs in the user's Drive; review pages are Claude pages. canopy registers them as documents with a kind and a
+  stage, as the document graph already does (USER_FLOWS §V).
+- **It speaks a contract.** The calls it makes, the vocabularies each side sends and the people's decisions it must
+  never make are a versioned contract, kept in the learning repository and copied here (§12.4).
+
+---
+
+## 2. Two modes, and the link (C1)
+
+### 2.1 The gate and the link
+
+A new gate, `integrations.learning_suite` ("Learning suite link"), in the `integrations` group. Like every gate it
+defaults to on; it only lets the link be shown and set. The link itself is a single record, `SuiteLink`, whose
+absence means standalone, as an absent `IntegrationSetting` means the default policy:
+
+| Field | What it holds |
+|---|---|
+| `mode` | `standalone` or `connected` (a `SuiteMode` StrEnum, stored as VARCHAR) |
+| `enabled_by_user_id`, `enabled_at` | who turned it on, and when |
+| `suite_name`, `suite_version`, `contract_version` | from the last handshake |
+| `vocabulary` (JSON) | the suite's kits with their lenses and modes, concerns, risk dimensions, sources, levels and stages, from the last handshake |
+| `vocabulary_changed_at` | when a handshake last brought a different vocabulary |
+| `rulebook_url` | the link to the suite's rulebook catalog, shown, never read |
+| `last_handshake_at`, `last_handshake_user_id`, `last_handshake_session` | the last session that connected |
+
+Only an admin sets `mode`, from Admin → Integrations → Learning suite (people-only: `HumanOnly`). Turning it on or off
+publishes an SSE `learning_suite` event, so panels appear and disappear live, as feature toggles do.
+
+### 2.2 The handshake
+
+`POST /integrations/learning-suite/handshake` (MCP `connect_learning_suite`) is how a session finds out whether it is
+connected. Any signed-in caller may make it, agent tokens included. The request and answer are the umbrella's
+Appendix A.1:
+
+- **The link off, or absent:** `200 {"mode": "standalone", "reason": "link_off", "contract": …}`, and canopy stores
+  nothing the request carried. With the gate off, the route answers 403 `feature_disabled`, which the suite also reads
+  as standalone.
+- **A different contract major:** `200 {"mode": "standalone", "reason": "contract_major", …}`, naming both versions.
+- **Connected:** canopy records the handshake on the link (`learning_suite.record_handshake`, the only writer of those
+  fields), compares the vocabulary with the last one, and answers with the projects for the repository, the caller's
+  rights on each, canopy's own vocabulary (the lifecycle's stages and check keys, the document kinds with their
+  stages, the severity scale, the work roles) and the gate map. No project found: `"projects": []` with the projects
+  the caller may plan, so the session can ask its person and call `link_repository`.
+
+**Vocabulary drift.** When the vocabulary loses a name that a profile uses, `vocabulary_changed_at` is set, the
+profiles naming it report it in their `unknown` list, and the admin page and profile editors flag it. Nothing is
+rewritten.
+
+### 2.3 The repository map
+
+Today a repository reaches a project only through code bindings (`work_service.projects_for_repo`), which exist only
+once components are mapped. A project gains a repository map of its own, core and ungated like the project's other
+settings, because the queue's `find_work(repo=…)` benefits from it in either mode:
+
+| `ProjectRepository` | |
+|---|---|
+| `project_id` | the project |
+| `repo` | `owner/name`, stored case-folded |
+| `paths` (JSON) | path prefixes in a monorepo; empty means the whole repository |
+| `is_primary` | the project's main repository |
+| `added_by_user_id` | who added it |
+
+Unique on (`project_id`, `repo`). `projects_for_repo` reads the map first and the code bindings second; with paths
+given, a mapping whose prefixes cover them wins. Routes: `GET|POST /projects/{id}/repositories` and
+`DELETE /projects/{id}/repositories/{rid}` (a planner of the project), and `GET /repositories/projects?repo=&path=`
+(the projects the caller may see). MCP: `find_projects_for_repo`, `link_repository`. Screen: a "Repositories" tab in
+the project's Integrations workspace. `delete_project_cascade` removes the rows.
+
+### 2.4 Isolation
+
+With the link off (or the gate off), canopy behaves exactly as it does without this document's link:
+
+- the profile, knowledge and learning-suite routes answer 409 `learning_suite_off` (403 `feature_disabled` with the
+  gate off); the handshake answers standalone and stores nothing;
+- the profile editors, the learning-suite admin card and the knowledge panels are hidden;
+- the work brief has no `learning` block, and `get_workspace_context` reports the mode as standalone
+  (`"learning_suite": {"mode": "standalone"}`), which the skills read to follow their standalone steps;
+- the feature lifecycle (§4) works, because no exit check needs a record only the suite makes;
+- the suite's vocabulary and the profile's validator are imported only by the link's routes and the brief's block.
+
+`backend/tests/test_learning_suite_isolation.py` holds these, and each later pull request adds its own cases.
+Switching the link off keeps every record already made: features, specs, decisions, links and references stay;
+profiles are kept and hidden; knowledge entries are kept and hidden.
+
+---
+
+## 3. Development profiles (C1)
+
+### 3.1 The record
+
+A profile says which of the suite's kits review a scope's work and how hard (the umbrella's §7.1). One table, scoped
+polymorphically like the risk register, so the core models stay untouched:
+
+| `DevProfile` | |
+|---|---|
+| `scope_level`, `scope_id` | `project`, `feature` or `task`, and its id; unique together |
+| `effort` | `light`, `medium` or `heavy`, or unset |
+| `stages` (JSON) | a level per stage, such as `{"review": "heavy"}` |
+| `kits` (JSON) | the kits allowed, or unset for every kit the suite's routing picks |
+| `skip` (JSON) | names from the suite's vocabulary: kits, `<kit>.<lens>`, concerns, dimensions, `path:`, `component:`, `source:`, `stage:` |
+| `lead` | a kit, or unset |
+| `minimum` (JSON) | the floor: a level, or a level per stage |
+| `required` (JSON) | names a lower level may not skip |
+| `note` | why, in a line |
+| `updated_by_user_id` | who changed it last (with `updated_at` from the mixin) |
+
+Deleting a project, a feature or a task deletes its profile (`cascade.py`).
+
+### 3.2 The resolver
+
+`app/services/dev_profile.py`, pure:
+
+- `validate(profile, vocabulary)` lists unknown names, a `kits` list that leaves out a `required` kit, and a level
+  below a `minimum` set at the same scope.
+- `resolve(layers)` combines task, feature and project, most specific first: the effort from the most specific
+  layer that sets it, a stage's own entry beating the plain effort at the same layer; `kits` and `lead` from the most
+  specific layer that sets them; `skip` added up; the floor as the highest `minimum` per stage and every `required`
+  name; and the violations of the floor, listed.
+- The suite places these layers between its own (the command and the session above, the repository and the install
+  below), so `GET …/dev-profile/effective` answers with the layers as well as canopy's result (the umbrella's
+  Appendix A.2).
+
+The test cases (layers in, profile out) are a file in the contract, copied to `backend/tests/data/profile_cases.json`
+and run by `tests/test_dev_profile.py`. The suite runs the same file, so the two resolvers cannot drift.
+
+### 3.3 Who may set what
+
+| Scope | May set it | Notes |
+|---|---|---|
+| project | a planner of the project (`ensure_project_editable`) | the only scope whose floor binds every feature and task in it |
+| feature | the feature's owner, or a planner | may raise the floor, never lower the project's |
+| task | a planner, or the task's assignee | the assignee may change anything above the floor, and not the floor itself |
+
+A write that goes below a floor set above it is refused with 422 `below_floor`, naming the floor and where it was
+set. A session's run below the floor is the suite's `--below-floor` waiver; canopy records it as a `WorkEvent`
+(`profile_waived`) on the task, and the retrospective counts it. An agent token may set a feature's or a task's
+profile above the floor when its issuer may (the suite's `feature profile`, connected); a project's profile and every
+floor (`minimum`, `required`) are people-only, and a session stages a change to them as a proposal item
+(`dev_profile`, §10.3), which a person applies. Routes: `GET|PUT|DELETE` on `/projects/{id}/dev-profile`,
+`/lifecycle/features/{id}/dev-profile` (from C2) and `/tasks/{id}/dev-profile`, and
+`GET /tasks/{id}/dev-profile/effective`. MCP: `get_dev_profile`, `set_dev_profile`.
+
+### 3.4 The brief's learning block
+
+When the link is connected, `work_brief.build_brief` adds one block, labelled `policy` (people with planning rights
+wrote the profile, and the rest is canopy's fixed text):
+
+```json
+{"learning": {"trust": "policy",
+  "profile": {"effective": {"effort": "medium", "stages": {"review": "heavy"}, "kits": ["frontend", "ux"]},
+              "from": {"effort": "project PAY", "stages.review": "feature PAY-F3", "kits": "task PAY-43"}},
+  "feature": {"key": "PAY-F3", "stage": "build", "story": "S-3", "criteria": ["AC-3.1", "AC-3.2"]},
+  "run": "/review-context:feature build S-3",
+  "rulebook": "<the catalog's link>"}}
+```
+
+`run` comes from the contract's map of roles to the suite's commands (implementer: build, reviewer: review, QA:
+verify). The block stays under 1 KB and is the last to be cut by `fit_to_budget`.
+
+---
+
+## 4. The feature lifecycle (C2)
+
+### 4.1 Concepts
+
+A **feature** is the unit between a project and its tasks: one idea, its requirements, its technical design, its
+plan, its stories, and what was learned. It moves through nine **stages**: `idea`, `requirements`, `design`, `plan`,
+`build`, `review`, `verify`, `release`, `learn`. Its **state** is `active`, `paused`, `closed` or `abandoned`. Each
+stage has **exit checks**, computed from records and never stored. A feature is optional: a fix or a refactor stays a
+plain task. The gate is `planning.lifecycle` ("Feature lifecycle"), in the `planning` group.
+
+The name: "Feature" on screen, `ProductFeature` in code, routes under `/lifecycle`, because canopy's code and API
+already use "features" for gates (`FeatureFlag`, `GET /features`, `useFeatures`). The admin page now titled
+"Features" becomes "Feature gates".
+
+### 4.2 The record and its history
+
+| `ProductFeature` | |
+|---|---|
+| `project_id`, `number`, `key` | `key` is `<PROJECT>-F<n>` from a new `Project.next_feature_number`; unique |
+| `title`, `idea`, `for_whom`, `why_now` | the idea, in the owner's words (`Text` for the long ones) |
+| `size` | `xs`, `s`, `m`, `l` or `xl`, a guess |
+| `stage`, `state` | VARCHAR, validated by `LifecycleStage` and `FeatureState` |
+| `stage_entered_at`, `closed_at` | for the measures |
+| `owner_engineer_id` | the accountable person, as on projects and initiatives |
+| `epic_task_id` | the epic (a summary task) once the plan has made it, or once a sync has brought it back |
+| `outcome_id` | the bet it serves, if any |
+| `source_kind`, `source_label`, `source_url` | where the idea came from, as on proposal items |
+
+Columns added elsewhere: `Spec.feature_id`, `DraftPlan.feature_id` and `ArchitectureDecision.feature_id` (an ADR made
+in the feature's design stage), all nullable. `DocLink.entity_type` accepts `feature`. A feature's stories are its
+spec's stories (§5.1); its tasks are their tasks and the epic's children.
+
+`FeatureStageEvent` records every move: `from_stage`, `to_stage`, `at`, the actor (`actor_kind`, `user_id`,
+`agent_token_id`), `reason`, the checks as they stood (JSON), what was waived and by whom, and the source (UI, API,
+MCP, system). **`lifecycle_service.record_stage` is the only writer of `ProductFeature.stage` and `state`**, as
+`workflow.record_transition` is of a task's status (`tests/test_lifecycle_single_writer.py`).
+
+### 4.3 Exit checks
+
+`app/services/lifecycle.py` is pure, like `stage_policy.py`: it takes the feature's inputs (assembled by
+`lifecycle_service.load_inputs`) and returns each check with its status (`pass`, `fail`, `n/a`), a line of detail and
+its evidence links. Each check has a class, which decides what a failing check does at each effort:
+
+| Class | What it is | light | medium | heavy |
+|---|---|---|---|---|
+| `record` | a record exists or is complete (a guardrail) | shown | shown | blocks until a person waives it |
+| `approval` | a person's approval of a document or a sign-off | not asked; noted as not asked | asked; the stage waits for the approval or a "go on", recorded as a waiver | blocks until approved |
+| `door` | a one-way decision | blocks | blocks | blocks |
+
+A `door` cannot be waived: the decision is accepted, rejected or reclassified by a person. The effort of a check is
+the effort of its stage in the feature's effective profile. Standalone (the link off, so no profiles), every feature
+runs at medium; a canopy-only strictness setting is left out (§18).
+
+| Stage | Checks (class) |
+|---|---|
+| idea | `owner_set` (record), `problem_stated` (record), `outcome_named` (record: an outcome linked, or "none" said) |
+| requirements | `prd_registered` (record), `stories_have_criteria` (record), `criteria_verifiable` (record: each has a `verification`), `spec_approved` (record), `prd_approved` (approval) |
+| design | `design_registered` (record), `criteria_mapped` (record: each criterion has a `design_ref`), `components_known` (record), `one_way_decisions_accepted` (door), `design_approved` (approval) |
+| plan | `plan_finalised` (record), `stories_have_tasks` (record), `profiles_resolve` (record; `n/a` standalone) |
+| build | `stories_built` (record: each story's task has a pull request linked and a hand-off) |
+| review | `stories_reviewed` (record: each story's latest review is `pass` or `concerns`) |
+| verify | `qa_reported` (record), `criteria_met` (record: met, or waived with a reason), `qa_signed_off` (approval: the validation report approved, or the Sign-off gate passed) |
+| release | `deployed` (record: a deploy in the activity feed after the stories' merges), `release_notes` (record), `rollback_written` (record, heavy only: a `runbook` linked) |
+| learn | `feature_record` (record), `retro_done` (record: a retrospective linked, or skipped with a reason), `outcome_check_set` (record) |
+
+Where a check speaks of stories and the feature's spec has none, it reads the feature's tasks (the epic's children)
+instead, so a feature works without stories, and before C3 adds them. `criteria_mapped` reads a field C3 adds, and
+is `n/a` until then.
+
+### 4.4 Moving a feature
+
+- **Forward, by a person or a session:** `POST /lifecycle/features/{id}/advance` with an optional target, `waive` (a
+  check and a reason each), `go_on` and a note. canopy evaluates the current stage's checks: a pass moves it; a
+  failing check that does not block is recorded in the event; a blocking one answers 409 `exit_checks_failing` with
+  the list. Waiving a blocking check is people-only (`HumanOnly`). `go_on` answers an `approval` check at medium only,
+  and may come from a session whose person said so in the chat. Skipping stages needs each skipped stage's checks
+  waived with a reason.
+- **Forward, by canopy:** build, review and verify follow the stories. `lifecycle_service.on_story_event`, called
+  after a hand-off, a review, a QA report or a board move, moves the feature from plan to build when its first story
+  starts, from build to review when every story is built, and from review to verify when every story is reviewed.
+  These moves are the system's (`actor_kind = system`), through `record_stage`.
+- **Back:** `POST …/reopen` with a target stage and a reason, by the owner, a planner or a session (a reopening is
+  reversible). A story that verify sends back does not move the feature: the cockpit shows "verify, with S-2 back in
+  build".
+- **State:** `POST …/state`: pausing and resuming by the owner or a planner; closing from learn when its checks pass,
+  by them or a session; abandoning, people only.
+
+Who may move a feature: its owner and the project's planners, and sessions acting for them, through the access rules
+of `app/services/access.py`.
+
+### 4.5 Ideas from signals
+
+A new proposal entity, `feature` (create and update; the fields of the idea, the owner and the outcome), lets the
+signal harvester stage an idea it found in a thread or a meeting. A person applies it from the review queue, which
+makes the feature in its `idea` stage. Any contributor who can see a project may also add an idea directly, as anyone
+may raise a blocker.
+
+### 4.6 Documents and their stages
+
+`DocStage` gains `verify`. `DocKindDef.stage` is VARCHAR(16), so this is an enum member and no migration. New
+built-in kinds in `doc_kinds.BUILTIN_KINDS`: `review` (build), `validation_report` (verify, expected),
+`feature_record` (learn, expected), `rulebook` (learn) and `knowledge` (learn). The built-in `qa` ("QA plan") moves to
+`verify` on new installs; an existing install keeps its stage, which a planner can change. The cockpit shows, per
+stage, the kinds it expects and those present: `prd` for requirements, `tech_design` for the design,
+`validation_report` for verify, `release` for the release, `feature_record` for learn.
+
+### 4.7 Alerts and notifications
+
+`alerts.py` gains three kinds: `feature_waiting` (an approval asked longer ago than the project's
+`decision_sla_hours`), `feature_stalled` (in one stage beyond the team's 85th percentile for it, once five features
+have passed that stage), and `criteria_unmet_at_release`. The outbound notifications (`integrations.outbound`) send
+`feature_waiting` to the people who may decide, as they do for gates today.
+
+### 4.8 Screens
+
+- **The lifecycle board:** a new tab in the project's Execution workspace, key `lifecycle`, labelled "Features"
+  (`lib/projectNav.ts`, gated `planning.lifecycle`): a column per stage, a card per feature with its checks at a
+  glance, the oldest wait on a person and its stories' progress; "+ Idea".
+- **The feature cockpit,** `/projects/:projectId/features/:featureKey`: the stage strip with the checks and their
+  evidence; the idea and the outcome; the profile (connected); the requirements (the PRD's state, the spec by story);
+  the design (the document, the decisions, the components); the plan (the draft or its tasks, the schedule); the
+  delivery (the stories on the board, pull requests, reviews, QA reports); the release; the learning (the record, the
+  retrospective, the lessons); the history; and the next step, in words a person or a session can act on.
+- **The initiative cockpit:** a strip of its features by stage.
+- **The review queue:** `feature` items read "New idea"; nothing else changes there, because document approvals, ADRs
+  and gates are already reviewed in it.
+
+---
+
+## 5. Requirements as records (C3)
+
+### 5.1 Stories on a spec
+
+A feature has one spec (`Spec.feature_id`): its problem, context and out-of-scope, as today, now with **stories**.
+Requirements exist before any task does, so a story is a record of its own, linked to its task once the plan makes
+one:
+
+| `SpecStory` | |
+|---|---|
+| `spec_id`, `ref` | `ref` is the feature-local id (`S-2`); unique together |
+| `title`, `narrative` | "As a … I want … so that …" (`Text`) |
+| `priority` | `must`, `should` or `could` |
+| `sort_order` | |
+| `task_id` | the story's task, once it exists |
+| `draft_task_id` | the draft task that became it |
+
+A spec without stories works as it does today.
+
+### 5.2 Criteria: a story, a reference, evidence and a history
+
+`SpecCriterion` gains:
+
+| Column | |
+|---|---|
+| `story_id` | the story it belongs to; unset means feature-wide (the suite's story 0: performance, security, accessibility) |
+| `ref` | `AC-2.1`; unique per spec |
+| `kind` | `functional` or `non_functional` |
+| `priority` | as the story's, or its own |
+| `design_ref` | where the design meets it (a section, a decision `D-1`); `criteria_mapped` reads it |
+| `evidence_url`, `evidence_note`, `case_refs` (JSON) | what showed the verdict: a link (an evidence folder, a report), a note, the validation cases (`V-3`) |
+| `verified_at`, `verified_by_kind`, `verified_by_user_id` | who set the verdict, and when |
+
+`CriterionEvent` keeps each change of verdict (from, to, evidence, note, actor, claim, source).
+**`specs.set_criterion_status` becomes the only writer of `SpecCriterion.status`** and appends the event; the existing
+update route and `update_spec_criterion` go through it (`tests/test_criterion_single_writer.py`).
+
+**`criteria_met`, per story.** The stage policy's `criteria_met` check reads, for a task whose spec has stories, the
+criteria of the story whose `task_id` is that task. Feature-wide criteria are checked at the feature's verify stage,
+not at each story's sign-off. For a spec without stories it reads every criterion, as today; a test pins both.
+
+Routes, beside the specs router's `/specs/{id}/criteria` and `/criteria/{id}`: `POST /specs/{id}/stories` and
+`PATCH|DELETE /spec-stories/{id}` (planner-gated, as spec writes are); the criterion create and update accept the new
+fields; `POST /criteria/{id}/evidence` (contributor-writable, as verdicts are today); `GET /criteria/{id}/history`.
+MCP: `add_spec_story`, `update_spec_story`, `record_criterion_evidence`, and `add_spec_criterion` with the new
+arguments.
+
+### 5.3 Draft plans: stories, dependencies, profiles, finalise and delegate
+
+- `DraftPlan.feature_id`, and `DraftTask.story_id` (the spec story it delivers) and `DraftTask.profile` (JSON, a
+  profile for the task it becomes, used only when the link is connected).
+- **Draft dependencies.** `DraftDependency` (predecessor, successor, type FS/SS/FF/SF, lag) between draft tasks;
+  `POST /draft-plans/{id}/dependencies`, `DELETE /draft-dependencies/{id}`; MCP `add_draft_dependency`.
+- **Finalising a native plan** (`materialize_native`) also sets each story's `task_id`, the task's `spec_id` (the
+  feature's spec), the feature's `epic_task_id`, the dependencies as `Dependency` rows, and the task's `DevProfile`
+  from the draft task's profile; then replans, as now.
+- **Finalising a mirrored plan** pushes content as now. When the next sync brings the issues back,
+  `draft_sync.reconcile_synced_plans` (called by the tracker engine after a sync, beside its replan) matches them by
+  the stamped external ids and makes the same links: stories to tasks, specs, the epic, dependencies (canopy's own,
+  never tracker links) and profiles.
+- **Finalise and delegate.** `POST /draft-plans/{id}/finalize` gains `delegate` and `open_intake`: the story tasks are
+  marked for agents (`Task.delegation`) and the project's intake set to `on`, in the same people-only action. For a
+  mirrored plan, the delegation is applied when the reconciliation links the tasks.
+
+### 5.4 Client references
+
+So that a session can send a record twice without making two, the create routes the suite uses take an optional
+`client_ref`: a feature, a spec, a spec story, a criterion, a proposed ADR, a draft plan, a draft task and a draft
+dependency (registering a document already deduplicates by its address). `ClientRef` keeps (`namespace`,
+`entity_type`, `ref`) unique, with the record's id and who made it; a create whose reference exists answers 200 with
+the existing record and `"existing": true`. The namespace is the caller's (`learning-suite`); nothing in the table is
+specific to the suite, and any agent may use it. Deleting a record deletes its references (`cascade.py`).
+
+---
+
+## 6. The queue, connected (C4)
+
+What the agent work queue (AGENT_EXECUTION) gains so that the suite can work it, as the umbrella's L-8 does. canopy's
+own `task-implementer`, `change-reviewer` and `qa-verifier` stay as they are, for standalone use.
+
+### 6.1 A template for a feature's stories
+
+`policy_template.py` gains a second template beside Appendix A's, for the columns a feature's stories move through.
+Every check in it exists today (`stage_policy.CHECKS`); claim-time checks are marked "claim":
+
+| Column | Worked by | Hands off | Checks on entering |
+|---|---|---|---|
+| Backlog | | | |
+| Ready | | | `spec_approved`, `dependencies_done`, `no_open_blockers` |
+| Build | implementer | `handoff` | |
+| Review | reviewer | `review` | `artifact` (handoff), `pr_linked`; claim: `distinct_actor` (implementer, by session) |
+| Verify | QA | `qa_report` | `verdict` (review: pass or concerns); claim: `distinct_actor` (implementer, by session) |
+| Sign-off | a person | | `verdict` (qa_report: pass), `criteria_met` |
+| Done | | | `pr_linked` (merged), observed through the GitHub connection |
+| Cancelled | | | |
+
+The checks are the same at every effort: the effort changes the work behind them (a light review is still a review).
+A story whose profile skips a stage (`stage:review`) is moved past that column by a person, whose move is not refused
+by checks meant for agents (AGENT_EXECUTION's D4). Applying the template is the existing people-only policy write.
+
+### 6.2 Distinctness by session
+
+`distinct_actor` compares agent tokens today, so one person whose plugin carries one token is the same actor in every
+session, and a review of their own build is refused. The check gains a parameter, `by`: `token` (today's rule, and
+the default) or `session`, under which two claims with different session references are distinct even under one
+token. The template above uses `session` (the umbrella's E9).
+
+A claim's session reference is `WorkClaim.session_ref`, which the plugin fills today only from `CANOPY_SESSION_REF`,
+set by runners. Interactive sessions get one too: the plugin's SessionStart hook passes the session's id to its
+server (`"input": {"session_id": "${session_id}"}`), and the server, one per session over stdio, sends it with each
+claim when `CANOPY_SESSION_REF` is unset. A per-caller server, which serves many sessions, sends none. With no
+reference on either claim, `by: session` falls back to the token rule and says so; a person can then give the reviewer
+session a second token from the Agent Setup tab, as teams do today. Whether a hook of type `mcp_tool` can pass
+`${session_id}` is one of the umbrella's M0 checks.
+
+Each artifact and gate shows how distinct its actors were: "a different person", "a different token", or "the same
+person, a separate session".
+
+### 6.3 Provenance and citations
+
+`TaskArtifact.data` carries a `provenance` object and a `citations` list (the umbrella's Appendix A.4: the suite's
+version, the profile used, what was skipped and waived, the subagents' reasoning effort, the cross-validation counts,
+the distinctness). canopy checks their shape when the link is connected and shows them on the artifact. A review's
+citations go into its `checked` list, so the traceability ledger (USER_FLOWS §G8) counts a cited ADR. The ledger
+matches a decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`); it now accepts the
+number unpadded too (`ADR-12`), so a citation typed by hand counts as well.
+
+### 6.4 A hand-off's pull request
+
+`pr_linked` reads the `PullRequest` rows whose `task_id` is the task (`policy_service.latest_pull_request`), and today
+only the GitHub sync sets that, when a pull request's title or branch names the task's key. `submit_work(pr_url=…)`
+now links it as well: the cached `PullRequest` with that URL gets the task, or a row made from the URL (its
+repository and number) does, with its state unknown until the sync sees it. `pr_linked` is an observed check, so
+canopy takes a hand-off's word for which pull request it is, never for its state: `pr_linked` without a state then
+passes whatever the branch is called, and `open` or `merged` wait for the sync.
+
+### 6.5 QA cases set their criteria
+
+A `qa_report`'s cases name a `criterion_id` and a result (`pass`, `fail`, `skipped`). canopy now sets each criterion
+through `specs.set_criterion_status`: pass to met, fail to unmet, skipped unchanged, with the case's evidence and the
+claim in the criterion's history. The Sign-off column's `criteria_met` then reads what QA found.
+
+### 6.6 The profile on a claim
+
+`WorkClaim.profile` (JSON) records the effective profile when the claim is made, so the measures can say what effort
+each piece of work had, and a run below the floor is visible beside the `profile_waived` event.
+
+---
+
+## 7. The knowledge index (C5)
+
+canopy indexes what the suite knows, so that a component, a decision or a project shows it, and links to it. Titles
+and links, never content, and never one row per fact:
+
+| `KnowledgeEntry` | |
+|---|---|
+| `source`, `ref` | `learning-suite` and the suite's id (`[ORG:a1b2]` for a house rule); unique together |
+| `kind` | `house_rule`, `decision_check`, `component_profile`, `lesson` or `run_recipe` |
+| `title` | at most 300 characters: a rule's one line, a component's name, a lesson's title |
+| `level`, `state` | the rule's level (must-fix, should-fix, fix-when-touching, note); `active`, `proposed`, `retired` or `stale` |
+| `scope_level`, `scope_id`, `scope_label` | `workspace` or `project`, and the rulebook scope's name: `Global` is the workspace; a repository's scope is the project the repository map gives it (`acme/pay`) |
+| `adr_id` | the decision a decision check comes from |
+| `home_url`, `home_doc_id` | the row's link, and the register or knowledge sheet registered as a document |
+| `source_version`, `counts` (JSON) | the source's revision when pushed; counts such as a component's facts, or a rule's citations and waivers |
+| `private_to_user_id` | set unless the home document is shared, as for personal design documents |
+| `pushed_at`, `pushed_by_user_id` | |
+
+`KnowledgeComponentLink` ties an entry to canopy components.
+
+- **Pushing.** `POST /knowledge/push` takes entries, retired references, the scope and its version; it upserts by
+  reference and, when the push says it is complete for a scope, retires the scope's entries it does not list (as
+  `mark_source_missing` does for complete artifact listings). An entry is shown as stale while its scope has a newer
+  version than the entry's. MCP: `push_knowledge_index`, `list_knowledge`.
+- **Visibility.** Entries follow their home document. From a personal rulebook (its register registered as a personal
+  document), they are seen only by the person who pushed them, under `design_docs.visible_clause`'s rule; from a
+  shared register, by whoever may see that document.
+- **Where they show.** A component's panel, "What reviewers know" (its house rules, decision checks, profile with its
+  facts count, lessons); an ADR's "Checked by" (decision checks, fitness functions, the reviews that cite it); a
+  project's Governance workspace, a "Knowledge" tab (by kind, with the components without a profile, the rules never
+  cited and the rules often waived).
+- **Rule suggestions hand over code themes.** `rule_suggestions.suggest` leaves out notes and findings that cite a
+  house rule (`[ORG:`), and classifies each theme as `code` (its findings name paths, lenses or kits) or `process`.
+  `suggest_rules` returns the class; connected, the UI shows a code theme as one for the suite's Inbox, which the next
+  session picks up, and stages only process themes as delivery-rule proposals.
+- **Code bindings as proposals.** A new proposal entity, `code_binding` (a component, a repository, a path glob), so
+  the paths the suite learns for a component reach canopy for a person to apply.
+
+The gate is `governance.docs`, and the routes also need the link connected.
+
+---
+
+## 8. Measures, retrospectives and traceability (C6)
+
+- **The lifecycle's measures**, pure in `app/services/lifecycle_metrics.py`: per stage, the time spent (P50, P85);
+  the waits on people (from an approval asked to its answer); rework loops (review to build, verify to build); waivers
+  by check; features per stage over time. Team-level only: project, initiative and team, never a person.
+  `GET /projects|initiatives|teams/{id}/lifecycle/metrics`; MCP `get_lifecycle_metrics`.
+- **The retrospective** gains `retro.lifecycle_lines` beside `agent_work_lines`, and **the initiative digest** gains
+  the features waiting on people and the stalled ones.
+- **The feature's traceability.** `GET /lifecycle/features/{id}/traceability` (pure `lifecycle_trace.py`): each story,
+  its criteria, its tasks, their pull requests, the reviews with their verdicts and citations, the QA cases and their
+  evidence; and the decisions with their fitness functions and decision checks. MCP `get_feature_traceability`; a
+  "Traceability" section in the cockpit, beside the decision ledger (USER_FLOWS §G8).
+- **The contract's test.** `backend/tests/test_learning_suite_contract.py` loads
+  `plugin/mcp_server/contract/learning_suite.json`, checks that every call it lists is registered by the MCP server
+  with the arguments it names, and runs the profile's test cases through the resolver.
+
+---
+
+## 9. Data model
+
+### 9.1 New tables
+
+| Table | Pull request | Keys |
+|---|---|---|
+| `suitelink` | C1 | at most one row; none means standalone |
+| `projectrepository` | C1 | unique (`project_id`, `repo`) |
+| `devprofile` | C1 | unique (`scope_level`, `scope_id`) |
+| `productfeature` | C2 | unique `key`; unique (`project_id`, `number`) |
+| `featurestageevent` | C2 | index (`feature_id`, `at`) |
+| `specstory` | C3 | unique (`spec_id`, `ref`) |
+| `criterionevent` | C3 | index (`criterion_id`, `at`) |
+| `draftdependency` | C3 | unique (`predecessor_id`, `successor_id`) |
+| `clientref` | C3 | unique (`namespace`, `entity_type`, `ref`) |
+| `knowledgeentry` | C5 | unique (`source`, `ref`) |
+| `knowledgecomponentlink` | C5 | unique (`entry_id`, `component_id`) |
+
+### 9.2 New columns, and new members of existing vocabularies
+
+| Table | Columns | Pull request |
+|---|---|---|
+| `project` | `next_feature_number` (default 1) | C2 |
+| `spec`, `draftplan`, `architecturedecision` | `feature_id` (nullable) | C2 |
+| `speccriterion` | `story_id`, `ref`, `kind`, `priority`, `design_ref`, `evidence_url`, `evidence_note`, `case_refs`, `verified_at`, `verified_by_kind`, `verified_by_user_id` | C3 |
+| `drafttask` | `story_id`, `profile` | C3 |
+| `workclaim` | `profile` | C4 |
+
+New members, each stored in a VARCHAR column and so needing no migration: `DocStage.verify` and
+`DocLinkEntity.feature` (C2), `ProposalEntity.feature` (C2), `ProposalEntity.dev_profile` (C1),
+`ProposalEntity.code_binding` (C5) and `WorkEventKind.profile_waived` (C1).
+
+### 9.3 Portability
+
+The six migrations follow `CLAUDE.md`'s rules for the three dialects:
+
+- every new closed set is a `StrEnum` stored as VARCHAR (`native_enum=False, create_constraint=False`), like
+  `ProposalEntityType`, so none of these pull requests needs a dialect-branched enum migration;
+- long free text and every URL are `Text` and never indexed (`idea`, `why_now`, `narrative`, `evidence_note`,
+  `evidence_url`, `home_url`, `source_url`); identifiers and indexed columns are VARCHAR with a length (`repo` 200,
+  `ref` 128, `namespace` 64, a feature's `key` 32), so the unique keys above fit MySQL's index limit under utf8mb4;
+- a URL is deduplicated in the service, never by a unique index on a `Text` column, as `DocReference` does;
+- JSON columns use `sa_column=Column(JSON)`, as elsewhere; datetimes are naive UTC (`utcnow()`);
+- added columns go through `op.batch_alter_table(…)` with the default `recreate='auto'`, with named foreign keys;
+- the unique key on `speccriterion` (`spec_id`, `ref`) is over a nullable column, which all three dialects allow
+  several NULLs in: criteria made before C3 keep no reference until they are edited.
+
+Each migration is autogenerated and reviewed, and CI runs it on SQLite, PostgreSQL, MySQL and MariaDB with the
+`alembic check` drift test.
+
+### 9.4 Deleting
+
+`cascade.py` clears the new rows child before parent:
+
+- **a task:** its profile and its client references; `SpecStory.task_id` and `ProductFeature.epic_task_id` that name
+  it are set to null;
+- **a spec:** its stories and its criteria's events, before the criteria;
+- **a feature** (a planner's, and only while it is an idea or abandoned; otherwise it is abandoned, not deleted): its
+  stage events, its profile, its client references and its document links (`release_docs_homed_at` re-homes
+  documents filed on it); `Spec.feature_id`, `DraftPlan.feature_id` and `ArchitectureDecision.feature_id` set to
+  null;
+- **a draft plan:** its dependencies, before its tasks;
+- **a project:** its repositories, its features as above, the profiles of the project and its tasks, and the
+  knowledge entries scoped to it with their component links;
+- **a component:** its knowledge links; **an ADR:** `KnowledgeEntry.adr_id` set to null.
+
+`tests/test_cascade_delete.py` runs over the demo graph with `PRAGMA foreign_keys=ON`, so the seed holds rows of
+every new table (§17).
+
+---
+
+## 10. Services and invariants
+
+### 10.1 Modules
+
+| Module | Pure | What it does |
+|---|---|---|
+| `learning_suite.py` | no | the link: `get_link`, `is_connected`, `set_mode`, `record_handshake`, the vocabulary's comparison |
+| `suite_vocabulary.py` | yes | canopy's own vocabulary for the handshake (stages, check keys, kinds, severities, roles); the shape checks of provenance and citations |
+| `repositories.py` | no | the repository map; `work_service.projects_for_repo` reads it before the code bindings |
+| `dev_profile.py` | yes | `validate` and `resolve` (§3.2) |
+| `dev_profile_service.py` | no | loads the layers; writes a profile with the floor's checks; records `profile_waived` |
+| `lifecycle.py` | yes | the exit checks and the next step (§4.3) |
+| `lifecycle_service.py` | no | `load_inputs`, `create_feature`, `advance`, `reopen`, `set_state`, `on_story_event`, `record_stage` |
+| `client_refs.py` | no | `find_or_create`, for the create routes (§5.4) |
+| `knowledge_index.py` | no | `apply_push`, `list_entries`, and their visibility (§7) |
+| `lifecycle_metrics.py`, `lifecycle_trace.py` | yes | the measures and the traceability (§8) |
+
+### 10.2 Single writers
+
+| What | Its only writer | Pinned by |
+|---|---|---|
+| `SuiteLink.mode` | `learning_suite.set_mode` | `tests/test_learning_suite_link.py` |
+| the handshake's fields on `SuiteLink` | `learning_suite.record_handshake` | the same |
+| `ProductFeature.stage` and `.state` | `lifecycle_service.record_stage` | `tests/test_lifecycle_single_writer.py` |
+| `SpecCriterion.status` | `specs.set_criterion_status` | `tests/test_criterion_single_writer.py` |
+| `KnowledgeEntry` rows | `knowledge_index.apply_push` | `tests/test_knowledge_index.py` |
+
+The existing single writers keep their fields: `workflow.record_transition` a task's status, `work_service` the
+claims, `gates.py` the gates, `design_docs.approve` a document's approval, `sprint_service.record_membership` a
+sprint's members. The lifecycle writes none of them: a feature follows its stories and never moves them.
+
+`on_story_event` runs in the transaction of what caused it. `workflow.record_transition` calls it after a task's
+status changes (a no-op for a task outside a feature, so what the status's single writer writes is unchanged), and
+`work_service` after an artifact is added. A mirrored story moved in Jira therefore moves its feature through the
+inbound sync, as a native one does through a board move.
+
+### 10.3 Proposal entities
+
+Three new members of `ProposalEntity`; `proposalitem.entity_type` is VARCHAR, so no migration:
+
+| Entity | Actions | Fields | Applied through |
+|---|---|---|---|
+| `feature` | create, update | `title`, `idea`, `for_whom`, `why_now`, `size`, `owner_engineer_id`, `outcome_id`, the source's fields; never `stage` or `state` | `lifecycle_service.create_feature` (in `idea`), or its update |
+| `dev_profile` | update | the profile's fields, for a project, a feature or a task | `dev_profile_service.write`, with the floor's checks |
+| `code_binding` | create | a component, a repository or a connection, a path glob | the path behind `POST /architecture/code-bindings` |
+
+Each gets its entry in `_ALLOWED_FIELDS` and its branch in `_apply_item`, and the review workspace its wording in
+`lib/proposals.ts`. None of them changes the schedule, so the preview needs no twin in `stage_items`, and
+`tests/test_proposal_preview.py` gains a case with them staged. A `feature` item needs `planning.lifecycle`; a
+`dev_profile` item is staged only while the link is connected, and applying one after the link is off answers 409
+`learning_suite_off`.
+
+### 10.4 The brief and the workspace context
+
+- `work_brief.build_brief` adds the `learning` block when connected (§3.4). Standalone too, a story's task names its
+  feature and its story, and the spec section groups the criteria by story.
+- `get_workspace_context` gains `learning_suite` (the mode, the reason when standalone, the contract's version, the
+  rulebook's link) and, for each project, its features by stage with the number waiting on a person.
+
+---
+
+## 11. REST API
+
+| Route | Who | Gate | PR |
+|---|---|---|---|
+| `GET /integrations/learning-suite` | any signed-in user | `integrations.learning_suite` | C1 |
+| `PUT /admin/learning-suite` | an admin; people-only | the same | C1 |
+| `POST /integrations/learning-suite/handshake` | any signed-in caller, agent tokens included | the same | C1 |
+| `GET\|POST /projects/{id}/repositories`, `DELETE /projects/{id}/repositories/{rid}` | read: who sees the project; write: its planners | core | C1 |
+| `GET /repositories/projects?repo=&path=` | any signed-in caller; the projects they see | core | C1 |
+| `GET\|PUT\|DELETE /projects/{id}/dev-profile`, `/tasks/{id}/dev-profile` | §3.3 | the link | C1 |
+| `GET /tasks/{id}/dev-profile/effective` | who sees the task | the link | C1 |
+| `GET\|POST /projects/{id}/features` | read: who sees the project; add an idea: any contributor | `planning.lifecycle` | C2 |
+| `GET\|PATCH /lifecycle/features/{ref}` (an id or a key) | read: who sees it; edit: its owner or a planner | the same | C2 |
+| `POST /lifecycle/features/{id}/advance`, `/reopen`, `/state` | §4.4 | the same | C2 |
+| `GET /lifecycle/features/{id}/history` | who sees it | the same | C2 |
+| `GET\|PUT\|DELETE /lifecycle/features/{id}/dev-profile` | §3.3 | the same, and the link | C2 |
+| `GET /initiatives/{id}/features` | who sees the initiative | the same | C2 |
+| `POST /specs/{id}/stories`, `PATCH\|DELETE /spec-stories/{id}` | planners | `governance.specs` | C3 |
+| `POST /criteria/{id}/evidence`, `GET /criteria/{id}/history` | contributors | the same | C3 |
+| `POST /draft-plans/{id}/dependencies`, `DELETE /draft-dependencies/{id}` | planners | `planning.draft_plans` | C3 |
+| `POST /draft-plans/{id}/finalize`, with `delegate` and `open_intake` | a person, as today | the same | C3 |
+| `POST /projects\|teams/{id}/workflow/apply-template`, with `template` | a person, as today | `ai.stage_policy` | C4 |
+| `POST /knowledge/push` | §15 | `governance.docs`, and the link | C5 |
+| `GET /knowledge`, `GET /architecture/components/{id}/knowledge` | entries as §7 shows them | the same | C5 |
+| `GET /projects\|initiatives\|teams/{id}/lifecycle/metrics` | who sees it | `planning.lifecycle` | C6 |
+| `GET /lifecycle/features/{id}/traceability` | who sees the feature | the same | C6 |
+
+Changed routes: the creates of §5.4 take `client_ref`; `POST /specs/{id}/criteria` and `PATCH /criteria/{id}` take
+the new fields; the hand-off links its pull request (§6.4); the QA report sets its criteria (§6.5); a claim stores
+the profile and the session reference (§6.2, §6.6). Shapes are Pydantic schemas in `app/schemas/`
+(`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and `work.py`).
+
+---
+
+## 12. The Claude plugin
+
+### 12.1 Tools
+
+Twenty new tools, which take the plugin from 179 tools to 199, each one intent and registered in
+`mcp_server/server.py`:
+
+| PR | New tools |
+|---|---|
+| C1 | `connect_learning_suite`, `find_projects_for_repo`, `link_repository`, `get_dev_profile`, `set_dev_profile` |
+| C2 | `create_feature`, `list_features`, `get_feature`, `update_feature`, `advance_feature`, `reopen_feature`, `set_feature_state` |
+| C3 | `add_spec_story`, `update_spec_story`, `record_criterion_evidence`, `add_draft_dependency` |
+| C5 | `push_knowledge_index`, `list_knowledge` |
+| C6 | `get_feature_traceability`, `get_lifecycle_metrics` |
+
+Changed tools: `get_workspace_context` (§10.4); `create_spec`, `create_draft_plan` and `propose_adr` (`feature_id`);
+`add_spec_criterion` (the story, reference, kind, priority and design reference); `add_draft_task` (the story and a
+profile); `finalize_draft_plan` (`delegate`, `open_intake`); `claim_work` (the session reference); and `client_ref` on
+the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, `what_to_do`), with hints for
+`learning_suite_off`, `exit_checks_failing`, `below_floor` and `human_only`.
+
+### 12.2 Skills and subagents
+
+- **`working-with-the-learning-suite`** (new, C1): what connected mode means for a canopy session; the handshake;
+  the brief's learning block and the command it names; what canopy expects at each stage (the umbrella's §8 table);
+  the people's decisions a session never makes.
+- **`working-a-feature`** (new, C2): the lifecycle as a runbook. Standalone: the nine stages; each stage's skill
+  (`spec-driven-development`, `writing-adrs`, `drafting-tickets` and `planning-sprints`, `working-the-queue` and
+  `implementing-tasks`, `reviewing-changes`, `verifying-changes`, the retrospective); reading the exit checks;
+  advancing; when to stop for a person. Connected, its first step hands the stage's work to the suite.
+- **One line in each overlapping skill**: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
+  `working-the-queue` (C1), and `spec-driven-development`, `drafting-tickets`, `writing-adrs` and `updating-canopy`
+  (C2): "If `learning_suite.mode` is `connected`, the learning suite does this step: run the command in the brief's
+  learning block, and follow `working-with-the-learning-suite`."
+- **The subagents stay**, for standalone use. Connected, the hub's critics review; the two `change-reviewer`s are
+  told apart by their plugins' prefixes, and the connected skill names which to use. `signal-harvester` stages
+  `feature` items for the ideas it finds (C2).
+
+### 12.3 Hooks
+
+The SessionStart matcher becomes `startup|resume|compact|clear`, with `"input": {"session_id": "${session_id}"}`, so
+that the session's id reaches the server (§6.2) and a resumed session is reminded of its claim, as
+AGENT_EXECUTION §14.4 describes. Connected, `session_context` adds at most one line: the features of the repository's
+project that wait on this session's person ("PAY-F3: the PRD waits for your approval in canopy").
+
+### 12.4 The contract's copy
+
+`plugin/mcp_server/contract/learning_suite.json` is a copy of the learning repository's `tools/canopy/contract.json`
+at the contract version this canopy speaks (2.x): the calls with their arguments, the vocabularies, the profile's
+test cases and the forbidden calls. The handshake answers with the version in this file.
+`backend/tests/test_learning_suite_contract.py` (§8) checks the copy against the server. A new call is a minor
+version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
+call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
+that changes the plugin: 0.3.0 with C1.
+
+---
+
+## 13. Screens
+
+| Where | What | PR |
+|---|---|---|
+| Admin → Integrations | a "Learning suite" card: the mode; the last handshake (who, when, the suite's and the contract's versions); the vocabulary's changes; the rulebook's link | C1 |
+| Project → Integrations → Repositories | the repository map | C1 |
+| Project settings; the task drawer | the profile editor, connected: the effective profile, where each value came from, the floor, unknown names flagged | C1 |
+| Admin → Feature gates | the page now titled "Features", renamed | C2 |
+| Project → Execution → Features | the lifecycle board (§4.8) | C2 |
+| `/projects/:projectId/features/:featureKey` | the feature cockpit (§4.8), with its profile when connected | C2 |
+| Initiative cockpit | the strip of features by stage | C2 |
+| Review queue | "New idea" items (C2), profile items (C1) and code-binding items (C5) | C1, C2, C5 |
+| Spec view | stories; criteria by story, with references, evidence and history | C3 |
+| Draft plan | stories, dependencies, and "delegate and open intake" in the finalise dialog | C3 |
+| Board and task drawer | an artifact's provenance and citations; how distinct its actors were | C4 |
+| Component panel; ADR page; Governance → Knowledge | the knowledge index (§7) | C5 |
+| Delivery; retrospective; initiative digest | the lifecycle's measures | C6 |
+| Feature cockpit | the traceability section | C6 |
+
+Pure helpers in `src/lib/` (`lifecycle.ts`: the stages' names, the checks' wording, the next step's text;
+`devProfile.ts`: a profile for display, and where each value came from), with Vitest tests; the new tab keys in
+`TAB_FEATURES` with their gates; panels shown from `GET /features` and `GET /integrations/learning-suite` (a 403
+reads as standalone), refreshed by the SSE `features` and `learning_suite` events.
+
+---
+
+## 14. Gates and permissions
+
+### 14.1 Gates
+
+| Gate | Group | Turns on | When it is off |
+|---|---|---|---|
+| `integrations.learning_suite` | integrations | the link's card and routes; profiles; the brief's learning block; the knowledge index (with `governance.docs`) | standalone, whatever the link says; its routes answer 403 `feature_disabled` |
+| `planning.lifecycle` | planning | features; the lifecycle board and cockpit; their alerts and measures | its routes answer 403; the `feature_id` columns on specs, plans and ADRs stay, unused |
+
+Everything else rides on existing gates: `governance.specs`, `planning.draft_plans`, `ai.work_queue`,
+`ai.stage_policy`, `governance.docs` and `governance.retros`. The repository map is core.
+
+### 14.2 What an agent token may do
+
+| Action | An agent token | A person |
+|---|---|---|
+| the handshake; reading profiles, features, checks and knowledge | yes | yes |
+| adding an idea; editing a feature's fields; documents; specs, stories, criteria and evidence; draft plans with their tasks and dependencies | yes | yes |
+| advancing a feature whose checks pass, or with `go_on` at medium | yes | yes |
+| reopening a feature; closing it from learn | yes | yes |
+| setting a feature's or a task's profile above the floor, when its issuer may | yes | yes |
+| pushing to the knowledge index | yes | yes |
+| setting a project's profile; changing a floor; waiving a blocking check; abandoning a feature | no: `HumanOnly` (a session stages a `dev_profile` proposal for a profile) | yes |
+| turning the link on or off | no | an admin |
+| finalising a draft plan; approving a document; accepting a one-way ADR; applying a proposal; deciding a gate; applying a policy template | no, as today | yes |
+
+The contract's forbidden list is this table's "no" rows, and the stand-in canopy in the suite's tests refuses the same
+calls.
+
+---
+
+## 15. Security and privacy
+
+- **No content.** canopy keeps links to the suite's documents with the optional hash the MCP server computes
+  locally, as for every Claude document; knowledge entries are titles of at most 300 characters; criterion evidence
+  is a link and a note; the brief's learning block carries the rulebook's link, never a rule's text.
+- **Text from one session is data for the next.** Titles, notes and evidence notes shown back to a session go
+  through `work_brief.sanitize` and the brief's `content` label; only the learning block, written by people with
+  planning rights and by canopy, is `policy`.
+- **Bounded input.** The handshake's vocabulary is names only and at most 16 KB; a push at most 500 entries; a note at
+  most 2 KB. Larger is refused.
+- **Nothing fetched.** `rulebook_url` and the entries' `home_url`s are shown, never fetched by the server; links are
+  `https` and classified by `doc_urls.py` where they point at documents.
+- **Who pushes what.** A push for a project's scope needs a planner of the project; for the workspace's scope, a
+  planner or an admin. A push from a personal rulebook is anyone's, and is seen only by the person who pushed it,
+  under `design_docs.visible_clause`'s rule: not by admins, not under impersonation.
+- **References are not a way in.** A create whose `client_ref` exists answers the record only if the caller may see
+  it; otherwise 409 `client_ref_taken`.
+- **Notifications** of `feature_waiting` go through the existing outbox, with its SSRF guard and signature.
+
+---
+
+## 16. Rollout
+
+Six pull requests in the umbrella's milestones (its §14), each behind a gate or the link, each with its migrations
+(autogenerated, run in CI on the four databases), its `USER_FLOWS.md` sections, the demo seed grown to show it, and
+its tests:
+
+| PR | Milestone | What | `USER_FLOWS.md` | After |
+|---|---|---|---|---|
+| C1 | M1 | the link and the handshake; the repository map; profiles with the resolver and the shared cases; the brief's learning block; `dev_profile` items; `working-with-the-learning-suite`; the hook's matcher and the session's id; the stale items below | new §LS; §AE (the brief, the hook); §A10 (the gate) | |
+| C2 | M2 | the feature: its record and history, exit checks, board, cockpit, alerts, `feature` items, the `verify` stage and kinds, feature profiles, "Feature gates"; `working-a-feature` | new §FL; §AA; §V; §A10 | C1 |
+| C3 | M2 | stories; criteria with references, evidence and history; draft dependencies and profiles; finalise and delegate; client references; the mirrored reconciliation | §W; §C10 | C2 |
+| C4 | M3 | the story template; distinctness by session; provenance; the hand-off's pull request; QA cases setting criteria; the profile on a claim | §AE | C3 |
+| C5 | M4 | the knowledge index; rule suggestions' code themes; `code_binding` items | §V; §AA; §AE (rule suggestions) | C1 |
+| C6 | M4 | the measures; the retrospective's and the digest's lines; the feature's traceability; the contract's test | §FL; §G8; §X; the retrospective's section | C2 to C4 |
+
+**The stale items C1 fixes.** `USER_FLOWS.md`'s "Not built" still lists the agent work queue, stage policy and human
+gates, which §AE describes as built. `plugin/hooks/hooks.json` matches SessionStart on `compact|clear`, while
+AGENT_EXECUTION §14.4 says `resume` and `compact`; both change to `startup|resume|compact|clear`.
+`AI_NATIVE_EXECUTION.md`'s gap #8 still reads "None" for the Definition of Done, and its "Proposed next" still calls
+AGENT_EXECUTION a proposal, though delivery rules with attestations are built.
+
+**The demo seed** (fictional, the online retailer) gains, by pull request: a connected link with one handshake and a
+repository map for its projects (C1); features at every stage across two projects, one waiting on a person, one
+stalled, one with a waiver (C2); stories with criteria, evidence and history (C3); artifacts with provenance and a
+QA report that set criteria (C4); index entries on components and decisions (C5); and enough history for the
+measures (C6). `tests/test_demo_seed.py` pins every new cross-reference.
+
+**Trials.** After each milestone, the umbrella's trial: canopy's own repository as a connected project.
+
+---
+
+## 17. Test plan
+
+| Test | What it pins | PR |
+|---|---|---|
+| `test_learning_suite_isolation.py` | with the link or the gate off: the routes' answers, a handshake that stores nothing, no learning block, no panels' data; each later PR adds its cases | C1 to C6 |
+| `test_learning_suite_link.py` | the handshake's answers (off, another major, connected, no project), vocabulary drift, the link's single writers | C1 |
+| `test_project_repositories.py` | the map; case folding; path prefixes; `projects_for_repo`'s order | C1 |
+| `test_dev_profile.py` | the shared cases (`data/profile_cases.json`); validation; floors; 422 `below_floor`; who may set what | C1 |
+| `test_lifecycle.py` | each check, by class and effort; the next step; features without stories | C2 |
+| `test_lifecycle_service.py` | advance, reopen and state; waivers people-only; `go_on` at medium only; the moves `on_story_event` makes, native and through a sync | C2 |
+| `test_lifecycle_single_writer.py` | only `record_stage` writes a feature's stage and state | C2 |
+| `test_spec_stories.py` | stories; criteria references; `criteria_met` per story, and without stories | C3 |
+| `test_criterion_single_writer.py` | only `set_criterion_status` writes a criterion's status | C3 |
+| `test_draft_finalize_links.py` | a native finalise links stories, the spec, the epic, dependencies, profiles and delegation; a mirrored plan's reconciliation after a sync | C3 |
+| `test_client_refs.py` | a resend answers the record; another caller's reference is refused | C3 |
+| `test_work_queue_connected.py` | the template; distinctness by session, with and without references; the hand-off's pull request, with its state left to the sync; QA cases setting criteria; the claim's profile | C4 |
+| `test_knowledge_index.py` | push; a complete push retiring; stale entries; visibility (personal, shared, an admin, impersonation); no entry per fact | C5 |
+| `test_rule_suggestions.py`, extended | findings citing a house rule left out; code and process themes | C5 |
+| `test_lifecycle_metrics.py`, `test_lifecycle_trace.py` | the pure measures and the trace; team-level only | C6 |
+| `test_learning_suite_contract.py` | the contract's copy against the server; the profile's cases | C6 |
+| `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |
+| Vitest | `lifecycle.ts`, `devProfile.ts`, the new wording in `proposals.ts` | C1 to C3 |
+
+---
+
+## 18. Open points
+
+1. **The name** (the umbrella's Q1): "Feature" on screen and `ProductFeature` in code, with the admin page renamed
+   "Feature gates".
+2. **Approvals from the chat** (Q2): kept in canopy's UI, so that an agent's token never approves.
+3. **A personal rulebook in the index** (Q3): indexed and seen only by its owner, or not indexed until shared.
+4. **Standalone strictness.** Standalone features run at medium. A canopy-only setting for light or heavy is left
+   out until someone asks for it.
+5. **The built-in `qa` kind** moves to `verify` on new installs only; an existing install keeps its stage until a
+   planner changes it.
+6. **Features in sprints.** A feature's stories join sprints as tasks do; the feature itself does not. If teams want
+   a feature's progress against a sprint goal, it is a later addition.
