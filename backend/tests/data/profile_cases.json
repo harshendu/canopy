@@ -1,0 +1,1681 @@
+{
+ "about": "Shared test cases for development profiles: canonical in the learning repository (tools/canopy/profile_cases.json), copied into canopy (backend/tests/data/profile_cases.json). Both resolvers must give exactly `expect` for each case. The vocabulary is the cases' own, not the suite's. The algorithm is the umbrella plan's Appendix A.7.",
+ "version": "2.0",
+ "vocabulary": {
+  "levels": [
+   "light",
+   "medium",
+   "heavy"
+  ],
+  "stages": [
+   "idea",
+   "requirements",
+   "design",
+   "plan",
+   "build",
+   "review",
+   "verify",
+   "release",
+   "learn"
+  ],
+  "kits": {
+   "pythonic": {
+    "lenses": [
+     "correctness",
+     "security",
+     "performance",
+     "testing"
+    ]
+   },
+   "design": {
+    "lenses": [
+     "boundaries",
+     "reliability",
+     "security"
+    ]
+   },
+   "ux": {
+    "lenses": [
+     "accessibility",
+     "copy",
+     "flows"
+    ]
+   },
+   "frontend": {
+    "lenses": [
+     "accessibility",
+     "performance",
+     "security"
+    ]
+   },
+   "agent": {
+    "lenses": [
+     "prompts",
+     "evaluation",
+     "safety"
+    ]
+   },
+   "hr": {
+    "lenses": [
+     "privacy",
+     "fairness"
+    ]
+   }
+  },
+  "concerns": [
+   "security",
+   "privacy",
+   "accessibility",
+   "performance",
+   "reliability",
+   "testing",
+   "observability",
+   "compatibility"
+  ],
+  "dimensions": [
+   "behaviour",
+   "data",
+   "security",
+   "performance",
+   "reliability",
+   "compatibility",
+   "operability",
+   "product",
+   "maintainability"
+  ],
+  "sources": [
+   "slack",
+   "jira",
+   "confluence",
+   "gdrive",
+   "notion",
+   "linear",
+   "granola",
+   "web",
+   "history"
+  ]
+ },
+ "resolve": [
+  {
+   "name": "empty",
+   "says": "no layer sets anything: every value unset",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {}
+    },
+    {
+     "level": "feature",
+     "profile": {}
+    },
+    {
+     "level": "project",
+     "profile": {}
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {},
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "most-specific-effort",
+   "says": "the effort comes from the most specific layer that sets it",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "effort": "heavy"
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "effort": "light"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "heavy",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "task"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "stage-beats-plain-in-a-layer",
+   "says": "within one layer, a stage's own entry beats the plain effort",
+   "layers": [
+    {
+     "level": "project",
+     "profile": {
+      "effort": "medium",
+      "stages": {
+       "review": "heavy"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "medium",
+     "stages": {
+      "review": "heavy"
+     },
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "project",
+     "stages.review": "project"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "specific-plain-beats-general-stage",
+   "says": "a more specific layer's plain effort beats a less specific stage entry",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "effort": "light"
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "stages": {
+       "review": "heavy"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "light",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "task"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "appendix-a2",
+   "says": "the umbrella's Appendix A.2: kits from the task, stages from the feature, the rest from the project",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "kits": [
+       "frontend",
+       "ux"
+      ]
+     },
+     "key": "PAY-43"
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "stages": {
+       "review": "heavy",
+       "verify": "heavy"
+      }
+     },
+     "key": "PAY-F3"
+    },
+    {
+     "level": "project",
+     "profile": {
+      "effort": "medium",
+      "kits": [
+       "pythonic",
+       "frontend"
+      ],
+      "minimum": "medium",
+      "required": [
+       "security"
+      ]
+     },
+     "key": "PAY"
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "medium",
+     "stages": {
+      "review": "heavy",
+      "verify": "heavy"
+     },
+     "kits": [
+      "frontend",
+      "ux"
+     ],
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "project",
+     "stages.review": "feature",
+     "stages.verify": "feature",
+     "required.security": "project",
+     "kits": "task",
+     "minimum": "project"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "kits-replace",
+   "says": "a kits list replaces a less specific one; lists are not merged",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "kits": [
+       "ux"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "kits": [
+       "pythonic",
+       "frontend"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": [
+      "ux"
+     ],
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "kits": "task"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "skips-add-up",
+   "says": "skips add up across the layers, each name once, most specific first",
+   "layers": [
+    {
+     "level": "command",
+     "profile": {
+      "skip": [
+       "source:slack",
+       "hr"
+      ]
+     }
+    },
+    {
+     "level": "session",
+     "profile": {
+      "skip": [
+       "hr"
+      ]
+     }
+    },
+    {
+     "level": "repository",
+     "profile": {
+      "skip": [
+       "path:docs/**"
+      ]
+     }
+    },
+    {
+     "level": "install",
+     "profile": {
+      "skip": [
+       "source:web"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "source:slack",
+      "hr",
+      "path:docs/**",
+      "source:web"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "skip.source:slack": "command",
+     "skip.hr": "command",
+     "skip.path:docs/**": "repository",
+     "skip.source:web": "install"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "lead-and-verify-on",
+   "says": "lead and verify_on come from the most specific layer that sets each",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "verify_on": [
+       "anywhere"
+      ]
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "lead": "frontend"
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "lead": "pythonic",
+      "verify_on": [
+       "machine:workstation",
+       "preview"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": "frontend",
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": [
+      "anywhere"
+     ]
+    },
+    "from": {
+     "lead": "feature",
+     "verify_on": "task"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "floor-refuses-effort-chosen-below-it",
+   "says": "a task that chooses an effort below the project's minimum is a violation",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "effort": "light"
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "light",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "task",
+     "minimum": "project"
+    },
+    "violations": [
+     {
+      "field": "effort",
+      "stage": null,
+      "value": "light",
+      "floor": "medium",
+      "chosen_at": "task",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "floor-raises-a-less-specific-effort",
+   "says": "an install's effort below a project's minimum is raised to it",
+   "layers": [
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium"
+     }
+    },
+    {
+     "level": "repository",
+     "profile": {}
+    },
+    {
+     "level": "install",
+     "profile": {
+      "effort": "light"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "medium",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "project",
+     "minimum": "project"
+    },
+    "violations": [],
+    "raised": [
+     {
+      "field": "effort",
+      "stage": null,
+      "value": "light",
+      "to": "medium",
+      "floor_at": "project"
+     }
+    ]
+   }
+  },
+  {
+   "name": "same-layer-below-its-own-floor",
+   "says": "a layer below its own minimum is a violation (the floor is set at the same layer)",
+   "layers": [
+    {
+     "level": "project",
+     "profile": {
+      "effort": "light",
+      "minimum": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "light",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "project",
+     "minimum": "project"
+    },
+    "violations": [
+     {
+      "field": "effort",
+      "stage": null,
+      "value": "light",
+      "floor": "medium",
+      "chosen_at": "project",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "stage-floor-raises-plain-effort",
+   "says": "a feature's minimum for verify raises the project's plain effort for that stage",
+   "layers": [
+    {
+     "level": "feature",
+     "profile": {
+      "minimum": {
+       "verify": "heavy"
+      }
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "effort": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "medium",
+     "stages": {
+      "verify": "heavy"
+     },
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {
+      "verify": "heavy"
+     },
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "project",
+     "minimum_stages.verify": "feature",
+     "stages.verify": "feature"
+    },
+    "violations": [],
+    "raised": [
+     {
+      "field": "effort",
+      "stage": "verify",
+      "value": "medium",
+      "to": "heavy",
+      "floor_at": "feature"
+     }
+    ]
+   }
+  },
+  {
+   "name": "stage-floor-refuses-stage-choice",
+   "says": "a task that sets review light under a feature's review minimum is a violation",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "stages": {
+       "review": "light"
+      }
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "minimum": {
+       "review": "medium"
+      }
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {
+      "review": "light"
+     },
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {
+      "review": "medium"
+     },
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "minimum_stages.review": "feature",
+     "stages.review": "task"
+    },
+    "violations": [
+     {
+      "field": "effort",
+      "stage": "review",
+      "value": "light",
+      "floor": "medium",
+      "chosen_at": "task",
+      "floor_at": "feature"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "highest-minimum-wins",
+   "says": "the floor is the highest minimum along the chain, stage by stage",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "minimum": "light"
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "minimum": {
+       "review": "heavy"
+      }
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {
+      "review": "heavy"
+     },
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "minimum_stages.review": "feature",
+     "minimum": "project"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "floor-tie-binds-at-least-specific",
+   "says": "on a tie, the floor is bound at the least specific layer that sets it",
+   "layers": [
+    {
+     "level": "session",
+     "profile": {
+      "effort": "light"
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "minimum": "medium"
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "light",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "session",
+     "minimum": "project"
+    },
+    "violations": [
+     {
+      "field": "effort",
+      "stage": null,
+      "value": "light",
+      "floor": "medium",
+      "chosen_at": "session",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "one-violation-not-two",
+   "says": "a plain violation is not repeated for a stage that only follows the plain effort",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "effort": "light"
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "stages": {
+       "review": "heavy"
+      }
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium"
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "light",
+     "stages": {},
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [],
+     "verify_on": null
+    },
+    "from": {
+     "effort": "task",
+     "minimum": "project"
+    },
+    "violations": [
+     {
+      "field": "effort",
+      "stage": null,
+      "value": "light",
+      "floor": "medium",
+      "chosen_at": "task",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "required-kit-missing-refused",
+   "says": "a task's kits list that leaves out a kit the project requires is a violation",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "kits": [
+       "ux"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "frontend"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": [
+      "ux"
+     ],
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "frontend"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.frontend": "project",
+     "kits": "task"
+    },
+    "violations": [
+     {
+      "field": "kits",
+      "stage": null,
+      "value": "frontend",
+      "floor": "required",
+      "chosen_at": "task",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "required-kit-added",
+   "says": "a less specific kits list gains a kit a more specific layer requires",
+   "layers": [
+    {
+     "level": "feature",
+     "profile": {
+      "required": [
+       "frontend"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "kits": [
+       "pythonic"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": [
+      "pythonic",
+      "frontend"
+     ],
+     "skip": [],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "frontend"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.frontend": "feature",
+     "kits": "project"
+    },
+    "violations": [],
+    "raised": [
+     {
+      "field": "kits",
+      "stage": null,
+      "value": "frontend",
+      "to": "added",
+      "floor_at": "feature"
+     }
+    ]
+   }
+  },
+  {
+   "name": "required-skip-refused",
+   "says": "a session that skips a concern the project requires is a violation; the skip is kept",
+   "layers": [
+    {
+     "level": "session",
+     "profile": {
+      "skip": [
+       "security",
+       "source:slack"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "security"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "security",
+      "source:slack"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.security": "project",
+     "skip.security": "session",
+     "skip.source:slack": "session"
+    },
+    "violations": [
+     {
+      "field": "skip",
+      "stage": null,
+      "value": "security",
+      "floor": "required",
+      "chosen_at": "session",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "required-skip-dropped",
+   "says": "an install's skip of a concern a project requires is dropped",
+   "layers": [
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "security"
+      ]
+     }
+    },
+    {
+     "level": "install",
+     "profile": {
+      "skip": [
+       "security",
+       "hr"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "hr"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.security": "project",
+     "skip.hr": "install"
+    },
+    "violations": [],
+    "raised": [
+     {
+      "field": "skip",
+      "stage": null,
+      "value": "security",
+      "to": "dropped",
+      "floor_at": "project"
+     }
+    ]
+   }
+  },
+  {
+   "name": "kit-skip-covers-lens",
+   "says": "skipping a kit covers a required lens of that kit",
+   "layers": [
+    {
+     "level": "command",
+     "profile": {
+      "skip": [
+       "frontend"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "frontend.accessibility"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "frontend"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "frontend.accessibility"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.frontend.accessibility": "project",
+     "skip.frontend": "command"
+    },
+    "violations": [
+     {
+      "field": "skip",
+      "stage": null,
+      "value": "frontend",
+      "floor": "required",
+      "chosen_at": "command",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "lens-skip-does-not-cover-kit",
+   "says": "skipping one lens does not cover a required kit",
+   "layers": [
+    {
+     "level": "command",
+     "profile": {
+      "skip": [
+       "frontend.performance"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "frontend"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "frontend.performance"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "frontend"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.frontend": "project",
+     "skip.frontend.performance": "command"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "required-bound-least-specific",
+   "says": "a name required at two layers binds at the least specific one",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {
+      "required": [
+       "security"
+      ]
+     }
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "skip": [
+       "security"
+      ]
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "required": [
+       "security"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {},
+     "kits": null,
+     "skip": [
+      "security"
+     ],
+     "lead": null,
+     "minimum": null,
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "required.security": "project",
+     "skip.security": "feature"
+    },
+    "violations": [
+     {
+      "field": "skip",
+      "stage": null,
+      "value": "security",
+      "floor": "required",
+      "chosen_at": "feature",
+      "floor_at": "project"
+     }
+    ],
+    "raised": []
+   }
+  },
+  {
+   "name": "canopy-three-layers-no-effort",
+   "says": "canopy's three layers may leave the effort unset; the floor is still reported",
+   "layers": [
+    {
+     "level": "task",
+     "profile": {}
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "stages": {
+       "verify": "heavy"
+      }
+     }
+    },
+    {
+     "level": "project",
+     "profile": {
+      "minimum": "medium",
+      "required": [
+       "security"
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": null,
+     "stages": {
+      "verify": "heavy"
+     },
+     "kits": null,
+     "skip": [],
+     "lead": null,
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": null
+    },
+    "from": {
+     "stages.verify": "feature",
+     "required.security": "project",
+     "minimum": "project"
+    },
+    "violations": [],
+    "raised": []
+   }
+  },
+  {
+   "name": "seven-layers",
+   "says": "the suite's whole chain: command and session above canopy's three, repository and install below",
+   "layers": [
+    {
+     "level": "command",
+     "profile": {
+      "skip": [
+       "source:history"
+      ]
+     }
+    },
+    {
+     "level": "session",
+     "profile": {
+      "kits": [
+       "frontend",
+       "ux"
+      ]
+     }
+    },
+    {
+     "level": "task",
+     "profile": {
+      "stages": {
+       "verify": "heavy"
+      }
+     },
+     "key": "PAY-43"
+    },
+    {
+     "level": "feature",
+     "profile": {
+      "lead": "frontend"
+     },
+     "key": "PAY-F3"
+    },
+    {
+     "level": "project",
+     "profile": {
+      "effort": "medium",
+      "minimum": "medium",
+      "required": [
+       "security"
+      ]
+     },
+     "key": "PAY"
+    },
+    {
+     "level": "repository",
+     "profile": {
+      "skip": [
+       "source:slack"
+      ],
+      "verify_on": [
+       "local"
+      ]
+     },
+     "key": "acme/pay"
+    },
+    {
+     "level": "install",
+     "profile": {
+      "effort": "medium",
+      "skip": [],
+      "kits": null
+     }
+    }
+   ],
+   "expect": {
+    "effective": {
+     "effort": "medium",
+     "stages": {
+      "verify": "heavy"
+     },
+     "kits": [
+      "frontend",
+      "ux"
+     ],
+     "skip": [
+      "source:history",
+      "source:slack"
+     ],
+     "lead": "frontend",
+     "minimum": "medium",
+     "minimum_stages": {},
+     "required": [
+      "security"
+     ],
+     "verify_on": [
+      "local"
+     ]
+    },
+    "from": {
+     "effort": "project",
+     "stages.verify": "task",
+     "required.security": "project",
+     "kits": "session",
+     "lead": "feature",
+     "verify_on": "repository",
+     "skip.source:history": "command",
+     "skip.source:slack": "repository",
+     "minimum": "project"
+    },
+    "violations": [],
+    "raised": []
+   }
+  }
+ ],
+ "validate": [
+  {
+   "name": "valid",
+   "says": "a valid profile has no problems",
+   "profile": {
+    "effort": "medium",
+    "stages": {
+     "review": "heavy"
+    },
+    "kits": [
+     "pythonic",
+     "frontend"
+    ],
+    "skip": [
+     "source:slack",
+     "frontend.performance",
+     "path:docs/**",
+     "component:ledger",
+     "stage:verify",
+     "behaviour"
+    ],
+    "lead": "frontend",
+    "minimum": {
+     "review": "medium"
+    },
+    "required": [
+     "security",
+     "frontend.accessibility",
+     "pythonic"
+    ],
+    "verify_on": [
+     "machine:workstation",
+     "preview",
+     "anywhere",
+     "url"
+    ],
+    "note": "payments"
+   },
+   "expect": []
+  },
+  {
+   "name": "unknown-names",
+   "says": "unknown levels, stages, kits, lenses, sources and fields are listed",
+   "profile": {
+    "effort": "extreme",
+    "stages": {
+     "qa": "heavy",
+     "review": "max"
+    },
+    "kits": [
+     "uxx"
+    ],
+    "skip": [
+     "frontend.colour",
+     "source:email",
+     "stage:qa",
+     "speed",
+     "path:"
+    ],
+    "colour": "blue"
+   },
+   "expect": [
+    {
+     "field": "colour",
+     "value": null,
+     "problem": "unknown_field"
+    },
+    {
+     "field": "effort",
+     "value": "extreme",
+     "problem": "unknown"
+    },
+    {
+     "field": "stages",
+     "value": "qa",
+     "problem": "unknown"
+    },
+    {
+     "field": "stages.review",
+     "value": "max",
+     "problem": "unknown"
+    },
+    {
+     "field": "kits",
+     "value": "uxx",
+     "problem": "unknown"
+    },
+    {
+     "field": "skip",
+     "value": "frontend.colour",
+     "problem": "unknown"
+    },
+    {
+     "field": "skip",
+     "value": "source:email",
+     "problem": "unknown"
+    },
+    {
+     "field": "skip",
+     "value": "stage:qa",
+     "problem": "unknown"
+    },
+    {
+     "field": "skip",
+     "value": "speed",
+     "problem": "unknown"
+    },
+    {
+     "field": "skip",
+     "value": "path:",
+     "problem": "unknown"
+    }
+   ]
+  },
+  {
+   "name": "lead-outside-kits",
+   "says": "a lead that the same profile's kits leave out",
+   "profile": {
+    "kits": [
+     "pythonic"
+    ],
+    "lead": "frontend"
+   },
+   "expect": [
+    {
+     "field": "lead",
+     "value": "frontend",
+     "problem": "lead_not_in_kits"
+    }
+   ]
+  },
+  {
+   "name": "below-own-minimum",
+   "says": "an effort or a stage below the same profile's minimum",
+   "profile": {
+    "effort": "light",
+    "stages": {
+     "verify": "medium"
+    },
+    "minimum": {
+     "verify": "heavy"
+    }
+   },
+   "expect": [
+    {
+     "field": "stages.verify",
+     "value": "medium",
+     "problem": "below_minimum"
+    }
+   ]
+  },
+  {
+   "name": "plain-below-plain",
+   "says": "a plain effort below a plain minimum is listed once",
+   "profile": {
+    "effort": "light",
+    "minimum": "medium"
+   },
+   "expect": [
+    {
+     "field": "effort",
+     "value": "light",
+     "problem": "below_minimum"
+    }
+   ]
+  },
+  {
+   "name": "required-kinds",
+   "says": "required takes kits, lenses and concerns only",
+   "profile": {
+    "required": [
+     "source:slack",
+     "behaviour",
+     "ux.flows",
+     "privacy"
+    ]
+   },
+   "expect": [
+    {
+     "field": "required",
+     "value": "source:slack",
+     "problem": "unknown"
+    },
+    {
+     "field": "required",
+     "value": "behaviour",
+     "problem": "unknown"
+    }
+   ]
+  },
+  {
+   "name": "required-kit-left-out",
+   "says": "a kits list that leaves out a kit the same profile requires, and a skip of a required name",
+   "profile": {
+    "kits": [
+     "pythonic"
+    ],
+    "required": [
+     "frontend",
+     "security"
+    ],
+    "skip": [
+     "security"
+    ]
+   },
+   "expect": [
+    {
+     "field": "kits",
+     "value": "frontend",
+     "problem": "required_kit_missing"
+    },
+    {
+     "field": "skip",
+     "value": "security",
+     "problem": "skips_required"
+    }
+   ]
+  },
+  {
+   "name": "verify-on-forms",
+   "says": "verify_on takes target names, anywhere, url and machine:<name>",
+   "profile": {
+    "verify_on": [
+     "machine:",
+     "machine:work station",
+     "url:https://x",
+     "local",
+     "prod/eu"
+    ]
+   },
+   "expect": [
+    {
+     "field": "verify_on",
+     "value": "machine:",
+     "problem": "bad_form"
+    },
+    {
+     "field": "verify_on",
+     "value": "machine:work station",
+     "problem": "bad_form"
+    },
+    {
+     "field": "verify_on",
+     "value": "url:https://x",
+     "problem": "bad_form"
+    },
+    {
+     "field": "verify_on",
+     "value": "prod/eu",
+     "problem": "bad_form"
+    }
+   ]
+  },
+  {
+   "name": "minimum-form",
+   "says": "a minimum is a level or a level per stage",
+   "profile": {
+    "minimum": [
+     "medium"
+    ]
+   },
+   "expect": [
+    {
+     "field": "minimum",
+     "value": [
+      "medium"
+     ],
+     "problem": "bad_form"
+    }
+   ]
+  }
+ ]
+}

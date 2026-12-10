@@ -185,16 +185,19 @@ Deleting a project, a feature or a task deletes its profile (`cascade.py`).
 
 - `validate(profile, vocabulary)` lists unknown names, a `kits` list that leaves out a `required` kit, and a level
   below a `minimum` set at the same scope.
-- `resolve(layers)` combines task, feature and project, most specific first: the effort from the most specific
-  layer that sets it, a stage's own entry beating the plain effort at the same layer; `kits`, `lead` and `verify_on`
-  from the most specific layer that sets them; `skip` added up; the floor as the highest `minimum` per stage and
-  every `required` name; and the violations of the floor, listed.
+- `resolve(layers)` combines task, feature and project, most specific first, as the umbrella's Appendix A.7 sets
+  out: the effort from the most specific layer that sets it, a stage's own entry beating the plain effort at the same
+  layer; `kits`, `lead` and `verify_on` from the most specific layer that sets them; `skip` added up; the floor as the
+  highest `minimum` per stage and every `required` name. A choice below the floor is a violation when it was made at
+  the floor's level or a more specific one, and is raised to the floor when made at a less specific one. The answer
+  carries `effective`, `from` (each value's level), `violations` and `raised`.
 - The suite places these layers between its own (the command and the session above, the repository and the install
   below), so `GET …/dev-profile/effective` answers with the layers as well as canopy's result (the umbrella's
   Appendix A.2).
 
-The test cases (layers in, profile out) are a file in the contract, copied to `backend/tests/data/profile_cases.json`
-and run by `tests/test_dev_profile.py`. The suite runs the same file, so the two resolvers cannot drift.
+The test cases (layers in, profile out; one profile in, its problems out) are the contract's first file, the learning
+repository's `tools/canopy/profile_cases.json`, copied to `backend/tests/data/profile_cases.json` and run by
+`tests/test_dev_profile.py`. The suite runs the same file, so the two resolvers cannot drift.
 
 ### 3.3 Who may set what
 
@@ -469,13 +472,14 @@ session, and a review of their own build is refused. The check gains a parameter
 the default) or `session`, under which two claims with different session references are distinct even under one
 token. The template above uses `session` (the umbrella's E9).
 
-A claim's session reference is `WorkClaim.session_ref`, which the plugin fills today only from `CANOPY_SESSION_REF`,
-set by runners. Interactive sessions get one too: the plugin's SessionStart hook passes the session's id to its
-server (`"input": {"session_id": "${session_id}"}`), and the server, one per session over stdio, sends it with each
-claim when `CANOPY_SESSION_REF` is unset. A per-caller server, which serves many sessions, sends none. With no
-reference on either claim, `by: session` falls back to the token rule and says so; a person can then give the reviewer
-session a second token from the Agent Setup tab, as teams do today. Whether a hook of type `mcp_tool` can pass
-`${session_id}` is one of the umbrella's M0 checks.
+A claim's session reference is `WorkClaim.session_ref`, which the plugin fills today only from `CANOPY_SESSION_REF`, set
+by runners. Interactive sessions get one too: Claude Code starts the plugin's server, one per session over stdio, with
+the session's id in `CLAUDE_CODE_SESSION_ID`, and the server sends it with each claim when `CANOPY_SESSION_REF` is unset
+(seen in the umbrella's M0). A clear starts a new session id while the server keeps running, so the SessionStart hook
+after a compaction or a clear passes the current one (`"input": {"session_id": "${session_id}"}`); a hook of type
+`mcp_tool` cannot run when a session starts or resumes. A per-caller server, which serves many sessions, sends none.
+With no reference on either claim, `by: session` falls back to the token rule and says so; a person can then give the
+reviewer session a second token from the Agent Setup tab, as teams do today.
 
 Each artifact and gate shows how distinct its actors were: "a different person", "a different token", or "the same
 person, a separate session".
@@ -780,9 +784,12 @@ the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, 
 
 ### 12.3 Hooks
 
-The SessionStart matcher becomes `startup|resume|compact|clear`, with `"input": {"session_id": "${session_id}"}`, so
-that the session's id reaches the server (§6.2) and a resumed session is reminded of its claim, as
-AGENT_EXECUTION §14.4 describes. Connected, `session_context` adds at most one line: the features of the repository's
+The SessionStart matcher stays `compact|clear`: Claude Code runs no hook of type `mcp_tool` when a session starts or
+resumes, because its MCP servers are not connected yet (the umbrella's M0). The hook gains
+`"input": {"session_id": "${session_id}"}`, so that the server learns the new id after a clear (§6.2). A resumed
+session is reminded of its claim by the first `heartbeat` of the server's life (after its first batch of tool calls),
+which adds the line `session_context` gives, and AGENT_EXECUTION §14.4, which says `resume` and `compact`, is
+corrected to say so. Connected, `session_context` adds at most one line: the features of the repository's
 project that wait on this session's person ("PAY-F3: the PRD waits for your approval in canopy").
 
 ### 12.4 The contract's copy
@@ -883,7 +890,7 @@ its tests:
 
 | PR | Milestone | What | `USER_FLOWS.md` | After |
 |---|---|---|---|---|
-| C1 | M1 | the link and the handshake; the repository map; profiles with the resolver and the shared cases; the brief's learning block; `dev_profile` items; `working-with-the-learning-suite`; the hook's matcher and the session's id; the stale items below | new §LS; §AE (the brief, the hook); §A10 (the gate) | |
+| C1 | M1 | the link and the handshake; the repository map; profiles with the resolver and the shared cases; the brief's learning block; `dev_profile` items; `working-with-the-learning-suite`; the session's id from the server's environment, and the hook's input after a compaction or a clear; the stale items below | new §LS; §AE (the brief, the hook); §A10 (the gate) | |
 | C2 | M2 | the feature: its record and history, exit checks, board, cockpit, alerts, `feature` items, the `verify` stage and kinds, feature profiles, "Feature gates"; `working-a-feature` | new §FL; §AA; §V; §A10 | C1 |
 | C3 | M2 | stories; criteria with references, evidence and history; draft dependencies and profiles; finalise and delegate; client references; the mirrored reconciliation | §W; §C10 | C2 |
 | C4 | M3 | the story template; distinctness by session; provenance; the hand-off's pull request; QA cases setting criteria; the profile on a claim | §AE | C3 |
@@ -892,9 +899,10 @@ its tests:
 
 **The stale items C1 fixes.** `USER_FLOWS.md`'s "Not built" still lists the agent work queue, stage policy and human
 gates, which §AE describes as built. `plugin/hooks/hooks.json` matches SessionStart on `compact|clear`, while
-AGENT_EXECUTION §14.4 says `resume` and `compact`; both change to `startup|resume|compact|clear`.
-`AI_NATIVE_EXECUTION.md`'s gap #8 still reads "None" for the Definition of Done, and its "Proposed next" still calls
-AGENT_EXECUTION a proposal, though delivery rules with attestations are built.
+AGENT_EXECUTION §14.4 says `resume` and `compact`; Claude Code runs no hook of type `mcp_tool` on `resume` (the
+umbrella's M0), so the hook stays as it is and §14.4 is corrected, with the first `heartbeat` reminding a resumed
+session of its claim (§12.3). `AI_NATIVE_EXECUTION.md`'s gap #8 still reads "None" for the Definition of Done, and its
+"Proposed next" still calls AGENT_EXECUTION a proposal, though delivery rules with attestations are built.
 
 **The demo seed** (fictional, the online retailer) gains, by pull request: a connected link with one handshake and a
 repository map for its projects (C1); features at every stage across two projects, one waiting on a person, one
