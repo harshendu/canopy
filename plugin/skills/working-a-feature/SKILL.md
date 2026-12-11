@@ -19,7 +19,7 @@ are final).
 | plan | in what order, by whom? | `drafting-tickets` (the plan with `feature`), `planning-sprints` | the plan finalised by a person; the stories have tasks; each task's profile resolves (connected) |
 | build | built as specified? | `working-the-queue`, `implementing-tasks` | every story has a pull request linked and a hand-off |
 | review | right, and meeting its criteria? | `reviewing-changes` | every story's latest review passes or has concerns |
-| verify | works end to end? | `verifying-changes` | QA reported; every criterion met or waived with a reason; QA signed off (approval) |
+| verify | works end to end? | `verifying-changes` (a criterion's waiver is a person's) | QA reported; every criterion met or waived with a reason; QA signed off (approval) |
 | release | in its users' hands, safely? | the deploy recorded (`record_activity`), release notes registered | deployed after the stories' merges; the release notes; at heavy, a runbook for the way back |
 | learn | what did we learn? | the feature record registered; a retrospective (`create_retrospective`); the outcome's target date (`update_outcome`) | the record kept; a retrospective held (or skipped with a reason); the outcome's date set |
 

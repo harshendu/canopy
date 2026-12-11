@@ -61,9 +61,12 @@ the hand-off carries them. A failing check you can't fix is a `known_gap`, state
 ## 5. Hand off — `submit_work`
 
 `submit_work(claim_id, summary=…, pr_url=…, branch=…, head_sha=…, verification=[{command,
-result}], criteria_audit=[{criterion_id, status: met|unmet|waived, evidence}],
+result}], criteria_audit=[{criterion_id, status: met|unmet, evidence}],
 attestations=[{rule_key, status, evidence}], known_gaps=[…], follow_ups=[…])`.
 
+- `criteria_audit` is your audit of each criterion: `met` or `unmet`. `waived` only repeats a
+  waiver a person already made in canopy (`get_spec` shows it). A criterion you think should be
+  dropped is `unmet`, with why in `evidence`, and you tell the user: waiving is theirs.
 - `attestations` answer `brief.rules.attestations` (the Definition-of-Done rules for this stage):
   one `{rule_key, status: done | n/a | not_done, evidence}` each. A rule marked `block` refuses
   the hand-off until it is attested; `not_done` is honest and allowed where the rule only warns.

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -125,6 +126,28 @@ def check_floor(
             "human_only",
             "A draft task's floor (minimum, required) is set by a person in canopy.", 403,
             field="profile", what_to_do=FLOOR_WHAT_TO_DO,
+        )
+
+
+DELETE_WHAT_TO_DO = (
+    "Leave it, and ask the user to remove it in canopy's draft plan (or to clear its floor "
+    "there first). The plan's other draft tasks, and this one's other fields, are yours to "
+    "change."
+)
+
+
+def check_delete(is_agent: bool, profiles: Iterable[dict[str, Any] | None]) -> None:
+    """A draft task whose profile carries a floor (`minimum`, `required`) is removed by a
+    person, and so is a draft plan that holds one: deleting it takes the person's floor away,
+    as clearing it would (`check_floor`). An agent token is refused (403 `human_only`). Pure."""
+    from app.services import dev_profile_service
+
+    if is_agent and any(dev_profile_service.changes_floor(profile or {}, {})
+                        for profile in profiles):
+        raise DraftError(
+            "human_only",
+            "A draft task with a floor (minimum, required) is removed by a person in canopy.",
+            403, field="profile", what_to_do=DELETE_WHAT_TO_DO,
         )
 
 

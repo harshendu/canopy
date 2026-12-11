@@ -60,8 +60,8 @@ HINTS: dict[str, str] = {
     "project; a source_url an http(s) link.",
     "epic_taken": "That epic is already another feature's (`feature` names it).",
     "not_found": "No such feature: list_features shows a project's features and their keys.",
-    "feature_disabled": "An admin switched features (planning.lifecycle) off in canopy: carry "
-    "on without them.",
+    "feature_disabled": "An admin switched that part of canopy off (`error.feature` names its "
+    "gate): carry on without it, and tell the user if the work needs it.",
     "learning_suite_off": "A feature's development profile exists only while the learning "
     "suite is connected; standalone, every stage runs at medium.",
     "below_floor": "That goes below a floor set above it (`violations` names it). Choose at "
@@ -97,11 +97,21 @@ def _refusal(exc: httpx.HTTPStatusError, hints: dict[str, str] | None = None,
     out: dict = {"ok": False, "status_code": exc.response.status_code, "error": detail}
     code = detail.get("code") if isinstance(detail, dict) else None
     table = {**HINTS, **(hints or {})}
-    if code in table:
+    if code == "feature_disabled" and isinstance(detail, dict) and detail.get("feature"):
+        out["what_to_do"] = gate_hint(str(detail["feature"]))
+    elif code in table:
         out["what_to_do"] = table[code]
     elif fallback:
         out["what_to_do"] = fallback
     return out
+
+
+def gate_hint(gate: str) -> str:
+    """What to do when the gate the route reported is off: named, since the same tools reach
+    several gates (a spec's `governance.specs`, a decision's `architecture`, a feature's
+    `planning.lifecycle`)."""
+    return (f"An admin switched {gate} off in canopy: carry on without it, and tell the user "
+            "if the work needs it.")
 
 
 async def answer(coro, hints: dict[str, str] | None = None,

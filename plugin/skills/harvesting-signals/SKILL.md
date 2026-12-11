@@ -30,7 +30,7 @@ Look for the eight signal types canopy can hold; skip everything else:
 | **Decision** | "we decided/agreed…", "let's go with X over Y" in a thread/meeting | `decision.create` (staged as a *proposed* ADR) |
 | **Status/progress** | "shipped", "done", "half way", demo notes | `task.update` (percent_complete — NEVER Jira status) |
 | **Date/scope commitment** | "we'll deliver by…", "adding a hardening phase", new asks | `task.create` / `task.update` (duration/deadline) / `milestone.create` / `dependency.create` |
-| **Outcome signal** | metric moved ("p95 now 310ms"), bet validated/at risk | `outcome.create` / `outcome.update` |
+| **Outcome signal** | metric moved ("p95 now 310ms"), bet validated/at risk | `outcome.create` / `outcome.update` (a verdict is staged for the person who applies it; set directly, it is theirs alone) |
 | **Document** | PRD/design/runbook link shared in thread or invite | `doc_reference.create` (kind + url + `visibility` — a Claude doc must be shared) |
 | **Doc ↔ work** | "the checkout design covers the retry step", "per the RFC" | `doc_link.create` (doc_id or doc_ref → entity, relation basis/gate/reference) |
 | **Idea** | "customers keep asking for…", "what if we…", a request with a problem and someone who has it | `feature.create` (title, idea, for_whom, why_now, size; never a stage) — when features are on (`planning.lifecycle`) |

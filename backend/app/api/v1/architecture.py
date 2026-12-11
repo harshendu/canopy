@@ -74,6 +74,7 @@ from app.services.access import ensure_project_editable
 from app.services.decisions import review_summary, valid_transition
 from app.services.impact import downstream_components
 from app.services.markdown_adr import parse_markdown_adr
+from app.services.work_service import Caller
 
 router = APIRouter()
 
@@ -597,8 +598,13 @@ async def list_fitness_functions(
     status_code=status.HTTP_201_CREATED,
 )
 async def add_fitness_function(
-    session: SessionDep, _: ContributorWriter, adr_id: int, payload: FitnessFunctionCreate
-) -> ADRFitnessFunction:
+    session: SessionDep, _: ContributorWriter, adr_id: int, payload: FitnessFunctionCreate,
+    response: Response,
+) -> FitnessFunctionRead:
+    """Attach a dependency rule to an ADR. The same rule again (its ADR, kind, source and
+    target) is not added twice: the answer is the rule already there, `existing: true` with a
+    200, its description as first written — as a create resent with its client reference
+    answers (docs/LEARNING_SUITE.md §5.4)."""
     adr = await session.get(ArchitectureDecision, adr_id)
     if adr is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR not found")
@@ -613,11 +619,22 @@ async def add_fitness_function(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Components must belong to the ADR's project",
             )
+    same = (await session.execute(
+        select(ADRFitnessFunction).where(
+            col(ADRFitnessFunction.adr_id) == adr_id,
+            col(ADRFitnessFunction.kind) == payload.kind,
+            col(ADRFitnessFunction.source_component_id) == payload.source_component_id,
+            col(ADRFitnessFunction.target_component_id) == payload.target_component_id,
+        ).order_by(col(ADRFitnessFunction.id))
+    )).scalars().first()
+    if same is not None:
+        refs.answered(response)
+        return FitnessFunctionRead.model_validate(same).model_copy(update={"existing": True})
     ff = ADRFitnessFunction(adr_id=adr_id, **payload.model_dump())
     session.add(ff)
     await session.commit()
     await session.refresh(ff)
-    return ff
+    return FitnessFunctionRead.model_validate(ff)
 
 
 @router.delete("/fitness/{fitness_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -630,25 +647,67 @@ async def delete_fitness_function(
         await session.commit()
 
 
+AUTHOR_NAME_MAX = 255  # ADRComment.author_name, a VARCHAR
+REVIEW_WHAT_TO_DO = (
+    "Post a plain comment (kind comment, without engineer_id or author_name): it is the issuer's "
+    "own. Tell the user what you would approve, change or reject, and why: they review the "
+    "decision in canopy."
+)
+
+
+def _person_only(message: str, field: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": "human_only", "message": message, "field": field,
+                "what_to_do": REVIEW_WHAT_TO_DO},
+    )
+
+
+def _agent_author(caller: Caller, payload: ADRCommentCreate) -> tuple[int | None, str | None]:
+    """Who an agent token's comment is from: its issuer. A formal review (approve,
+    request_changes, reject) counts toward accepting the decision, so it is a person's (403
+    `human_only`); so is speaking for someone else, by another `engineer_id` or an
+    `author_name`. The comment is the issuer's engineer's, or, for an issuer with no engineer
+    record, carries the issuer's name and the token's label."""
+    if payload.kind != ADRCommentKind.comment:
+        raise _person_only("A formal review of a decision (approve, request_changes, reject) is "
+                           "a person's: a session posts plain comments.", "kind")
+    if payload.engineer_id is not None and payload.engineer_id != caller.engineer_id:
+        raise _person_only("A session's comment is its issuer's own: it is not posted as "
+                           "another engineer.", "engineer_id")
+    if payload.author_name is not None:
+        raise _person_only("A session's comment is its issuer's own: it names no other author.",
+                           "author_name")
+    if caller.engineer_id is not None:
+        return caller.engineer_id, None
+    return None, caller.name[:AUTHOR_NAME_MAX]
+
+
 @router.post(
     "/adrs/{adr_id}/comments",
     response_model=ADRCommentRead,
     status_code=status.HTTP_201_CREATED,
 )
 async def add_adr_comment(
-    session: SessionDep, _: ContributorWriter, adr_id: int, payload: ADRCommentCreate
+    session: SessionDep, _: ContributorWriter, caller: CallerDep, adr_id: int,
+    payload: ADRCommentCreate,
 ) -> ADRComment:
     """Post to an ADR's thread. A non-``comment`` kind is a formal review action
-    (approve / request_changes / reject) that feeds the stakeholder-review summary."""
+    (approve / request_changes / reject) that feeds the stakeholder-review summary, and so
+    `can_accept`: a person's. An agent token posts plain comments, as its issuer (see
+    `_agent_author`); a person's posts are as they send them."""
     adr = await session.get(ArchitectureDecision, adr_id)
     if adr is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR not found")
+    engineer_id, author_name = payload.engineer_id, payload.author_name
+    if caller.is_agent:
+        engineer_id, author_name = _agent_author(caller, payload)
     comment = ADRComment(
         adr_id=adr_id,
         body=payload.body,
         kind=payload.kind,
-        engineer_id=payload.engineer_id,
-        author_name=payload.author_name,
+        engineer_id=engineer_id,
+        author_name=author_name,
     )
     session.add(comment)
     await session.commit()

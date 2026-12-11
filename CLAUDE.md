@@ -151,8 +151,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   finalise; the latest notes stay on the plan (`DraftPlan.link_notes`, capped), as does a note
   for a recorded item whose task is older than its draft task (never linked). A draft task's
   profile reads null while the suite is unlinked; its floor (`minimum`, `required`) is a
-  person's — an agent token setting or clearing it gets 403 `human_only`
-  (`drafts.check_floor`) — and the finalise lists the profiles it wrote
+  person's — an agent token setting or clearing it, or deleting a draft task (or a plan) that
+  carries one, gets 403 `human_only` (`drafts.check_floor`, `drafts.check_delete`) — and the
+  finalise lists the profiles it wrote
   (`links.applied_profiles`). MCP:
   `create_draft_plan`/`add_draft_task`/`add_draft_dependency`/`finalize_draft_plan`/
   `record_draft_push` (skill: `drafting-tickets`). USER_FLOWS §C10.
@@ -415,12 +416,17 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
 - **Specs (spec-driven development):** `Spec` + `SpecCriterion` (`app/models/spec.py`) capture
   *intent as the source of truth* — a problem statement + explicit, checkable **acceptance
   criteria** — before work begins. Tasks implement a spec via `Task.spec_id`; an agent self-audits
-  each criterion (met|unmet|waived) against the implementation. `GET /specs/{id}` returns the
-  audit bundle (stories + criteria + linked tasks + readiness from pure `app/services/specs.py`).
-  Criterion verdicts, evidence and text are contributor-writable (the engineer/agent records
-  them); every **structural** spec write — a spec's or a story's create/update/delete (a story's
-  task set or cleared included), a criterion's create, structural fields and delete — is a
-  planning write on the spec's project and on the project of a task it links or unlinks
+  each criterion (met|unmet) against the implementation and leaves the waiver to a person (a note
+  on why it might be waived): an agent token that sets `waived`, changes a criterion a person
+  waived or deletes it (or a story or a spec that holds one) gets 403 `human_only`
+  (`specs.check_waiver`, inside the one writer, so every path holds; `check_waived_edit`, the
+  edit rolled back; `check_delete`, before anything is deleted), and the refusal leaves nothing
+  behind. `GET /specs/{id}` returns the audit bundle (stories + criteria + linked tasks +
+  readiness from pure `app/services/specs.py`). Criterion verdicts, evidence and text are
+  contributor-writable (the engineer/agent records them, a waiver excepted); every
+  **structural** spec write — a spec's or a story's create/update/delete (a story's task set or
+  cleared included), a criterion's create, structural fields and delete — is a planning write
+  on the spec's project and on the project of a task it links or unlinks
   (`ensure_project_editable`, `api/v1/specs.py:_plan_spec`). **Requirements as records** (`docs/LEARNING_SUITE.md` §5, as built §16.5): a
   spec holds `SpecStory` rows (`S-<n>`, a narrative, a priority, its task once it exists); a
   criterion is a story's or feature-wide, with a reference (`AC-2.1`/`AC-0.1`/`AC-4`, unique per
@@ -452,7 +458,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   initiative a measurable **bet** — a hypothesis + success metric tracked baseline→target→current
   with a verdict (pending|on_track|at_risk|validated|invalidated). Polymorphic scope
   (project|initiative, like the risk register); `current_value` is a manual signal (no KPI
-  pipeline). `progress_ratio` is computed (pure `app/services/outcomes.py`); the retro seeder opens
+  pipeline). The verdict (`status`) is a person's: an agent token that sets or changes it gets
+  403 `human_only`; the numbers, statement, metric and target stay a planner's, a session's
+  too. `progress_ratio` is computed (pure `app/services/outcomes.py`); the retro seeder opens
   with an outcomes section so retros evaluate the bet. MCP: `list_outcomes`/`add_outcome`/
   `update_outcome`. USER_FLOWS §Y; roadmap gap #2 in AI_NATIVE_EXECUTION.md.
 - **Cross-functional persona + initiative digest:** `User.function` (engineering | product |
@@ -467,9 +475,15 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `agent`. An `agent` token (minted via `POST /auth/agent-token` by **any signed-in user** — it
   only carries the issuer's own permissions; `HumanOnly` blocks an agent token from minting another;
   gated by `ai.agent_tokens`) acts as its issuer but is blocked (403) from **one-way-door /
-  external-write** actions: accepting a `one_way` ADR, finalising a draft plan, `apply_scenario`.
-  Two-way-door actions stay open — the reversibility distinction is the human-in-the-loop policy.
-  Enforced via `require_human`/`HumanOnly` in `app/api/deps.py` (scope in `app/core/security.py`).
+  external-write** actions: accepting a `one_way` ADR, finalising a draft plan, `apply_scenario`;
+  and from **a person's judgment** (403 `human_only`, with `what_to_do`): a decision's formal
+  review (approve / request_changes / reject — it posts plain comments, as its issuer), an
+  outcome's verdict, waiving a criterion, changing a waived one or deleting it (or a story or a
+  spec holding one), and deleting a draft task with a floor (or a plan holding one).
+  Two-way-door actions stay open — the reversibility distinction is the human-in-the-loop
+  policy.
+  Enforced via `require_human`/`HumanOnly` in `app/api/deps.py` (scope in `app/core/security.py`),
+  a person's judgment at its route or its writer.
   Minted tokens are **persisted as metadata** (`AgentTokenRecord`, `app/services/agent_tokens.py` —
   never the secret) so they can be listed (`GET /auth/agent-tokens`) and revoked
   (`DELETE /auth/agent-tokens/{id}`): the JWT carries a `jti` and `get_current_user` rejects it once
@@ -543,7 +557,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
 - **Decision fitness functions:** an ADR can carry machine-checkable dependency rules
   (`ADRFitnessFunction`: forbid|require between two components). The drift scan evaluates accepted
   ADRs' rules against the observed edges (`FitnessRule` in `app/services/drift.py`); a violation is a
-  `fitness_violation` drift event (heaviest weight) that auto-resolves when fixed. MCP:
+  `fitness_violation` drift event (heaviest weight) that auto-resolves when fixed; the same rule
+  twice (ADR, kind, source, target) answers the one there, `existing: true`. MCP:
   `add_adr_fitness`. **Traceability ledger** (USER_FLOWS §G8): `GET /architecture/traceability?
   project_id=` + `/architecture/adrs/{id}/traceability` join a decision to the tasks that implement
   it (`Task.implements_adr_id`, same project only) or touch its components, their PRs and reviews,

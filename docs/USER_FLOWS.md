@@ -215,15 +215,23 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   (`POST /draft-plans/{id}/finalize`, §C10 — real work, and an external write when the project
   mirrors a tracker); **applying a scenario** to the
   live plan (`POST /scenarios/{id}/apply`, §T5); **reviewing/applying/rejecting a change proposal**
-  (§AA — the agent stages, the human commits); and **credential / role / admin-config mutations**
-  — registering or updating a user (`POST /auth/register`, `PATCH /auth/users/{id}`, which set an
-  initial credential or grant a role) and toggling feature gates / integration strategy
-  (`PATCH /admin/features/{key}`, `/admin/integrations/{provider}`). This keeps an admin's agent
-  token from escalating to a fresh full-scope admin account (the credential rule `reset_password`
-  already honored, now consistent across every credential/authority path). Everything else
-  (creating/updating tasks, proposing/refining decisions, accepting *two-way* doors, specs,
-  blockers, risks, draft authoring, **staging + withdrawing proposals**) stays open. Enforced in `app/api/deps.py`
-  (`require_human` / `HumanOnly`); the scope rides in the JWT (`app/core/security.py`), and
+  (§AA — the agent stages, the human commits); **a person's judgment** (`403 human_only`, with the
+  `field` and `what_to_do`): a decision's formal review — an approve, request_changes or reject,
+  or a comment as another engineer or author (§G3) — an outcome's verdict (§Y1), waiving an
+  acceptance criterion, changing one a person waived or deleting it, or a story or a spec that
+  holds one (§W2), and removing a draft task whose profile carries a floor, or a plan holding
+  one (§C10.1); and **credential / role /
+  admin-config mutations** — registering or updating a user (`POST /auth/register`,
+  `PATCH /auth/users/{id}`, which set an initial credential or grant a role) and toggling feature
+  gates / integration strategy (`PATCH /admin/features/{key}`, `/admin/integrations/{provider}`).
+  This keeps an admin's agent token from escalating to a fresh full-scope admin account (the
+  credential rule `reset_password` already honored, now consistent across every credential/authority
+  path). Everything else (creating/updating tasks, proposing/refining decisions, accepting *two-way*
+  doors, specs, blockers, risks, draft authoring, **staging + withdrawing proposals**) stays open.
+  Enforced in `app/api/deps.py` (`require_human` / `HumanOnly`; a person's judgment where its route
+  or its writer knows the change: `_agent_author`, `_check_verdict`, `specs.check_waiver`,
+  `specs.check_waived_edit`, `specs.check_delete`, `drafts.check_delete`); the scope rides in
+  the JWT (`app/core/security.py`), and
   `GET /auth/session` reports it so a session can see its own limits.
 - **Not built:** auto-running the coherence guardrails (drift + PR-to-ADR + fitness) on an
   agent-authored PR via webhook — the server can't crawl code itself (§N4), so that scan stays
@@ -1103,7 +1111,10 @@ boundaries).
     (`minimum`, `required`) is a person's, as on `PUT /tasks/{id}/dev-profile`: an agent token
     that sets, changes or clears it answers `403 human_only` (`field: profile`, with
     `what_to_do`), on create and update alike; the other fields stay open to it, sent with the
-    floor as it is (`drafts.check_floor`).
+    floor as it is (`drafts.check_floor`). Removing it is the same: an agent token that deletes a
+    draft task whose profile carries a floor, or a draft plan holding one, answers `403
+    human_only` (`field: profile`; `drafts.check_delete`, which reads the stored profile as
+    `check_floor` does). Draft tasks and plans without a floor stay open to it.
   - `GET /api/v1/draft-plans/{plan_id}` returns the tasks (each with its story's reference and,
     once made, its task's key), the dependencies, the **stories** the plan delivers (each
     with its draft task and, once made, its task) and the **notes** linking could not do
@@ -1375,6 +1386,12 @@ review it, alternatives, reversibility, and a discussion thread.
   decision** panel (§V7), a **blast-radius** button (G5), and the **discussion thread**.
   Post a comment with a **kind**: `comment` | `approve` | `request_changes` | `reject` (a
   non-comment kind is a formal review action, attributable to an engineer).
+- **A formal review is a person's:** it counts toward `can_accept`, so an agent token (§A6) posts
+  kind `comment` only, as its issuer — the issuer's engineer, or, for an issuer with no engineer
+  record, `author_name` "Name (agent: its label)". A review kind, another `engineer_id` or an
+  `author_name` answers `403 human_only` (with the `field`); the MCP tool's refusal says to post
+  a plain comment and tell the user what to approve or reject, and why. A person's posts are as
+  they send them, for a stakeholder too.
 - **API:** `GET /api/v1/architecture/adrs/{id}` (detail: fields + comments + review summary),
   `POST /api/v1/architecture/adrs/{id}/comments`, `PATCH /api/v1/architecture/adrs/{id}`
   (status transitions, stakeholders, all fields) · **MCP:** `get_adr`, `comment_adr`,
@@ -1422,7 +1439,10 @@ review it, alternatives, reversibility, and a discussion thread.
   picking source/target components). Violations show on the **Drift** tab (§N).
 - **API:** `GET/POST /api/v1/architecture/adrs/{id}/fitness`, `DELETE /api/v1/architecture/fitness/{id}`
   (components must be in the ADR's project) · **MCP:** `add_adr_fitness`. The ADR detail
-  (`GET .../adrs/{id}`) includes `fitness_functions`.
+  (`GET .../adrs/{id}`) includes `fitness_functions`. **The same rule twice** (its ADR, kind,
+  source and target) adds nothing: the POST answers the rule already there, `existing: true`
+  with a 200, its description as first written — as a create resent with its `client_ref`
+  answers (§W1). Another kind, or the other direction, is another rule.
 - **Traceability:** whether a decision is honored, from its rules and the work behind it, is the
   ledger (§G8).
 
@@ -2400,8 +2420,8 @@ gets 403 `admin_only`; the key is Fernet-encrypted like every token). Connector
 
 **Intent is the source of truth.** A `Spec` (`app/models/spec.py`) captures the *problem* and
 explicit, checkable **acceptance criteria** before work begins; tasks implement it
-(`Task.spec_id`); and afterward each criterion is **self-audited** (met | unmet | waived) against
-the implementation. This is the intent end of the spine in
+(`Task.spec_id`); and afterward each criterion is **self-audited** (met | unmet) against
+the implementation; waiving one is a person's call (§W2). This is the intent end of the spine in
 [`AI_NATIVE_EXECUTION.md`](./AI_NATIVE_EXECUTION.md) (roadmap gap #1) — the artifact that aligns
 humans and agents and the thing an agent struggles without. Source docs (PRD/design) link via the
 document graph (§V) or `source_url`; the governing decision links via `adr_id`. Status:
@@ -2425,7 +2445,9 @@ owners and no team keeps the plain role rules.
 - **API:** `GET /api/v1/specs?project_id=&status=` (open read), `POST /api/v1/specs` (a planner
   of the project; validates the project exists), `PATCH/DELETE /api/v1/specs/{id}` (a planner of
   the project — of each implementing task's too, for a delete; delete unlinks its tasks and
-  drops its stories, its criteria and their history first — PG/MySQL enforce the FK) ·
+  drops its stories, its criteria and their history first — PG/MySQL enforce the FK; a spec
+  that holds a criterion a person waived is a person's to delete, `403 human_only` for an agent
+  token, §W2) ·
   **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
 - **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
   draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
@@ -2444,7 +2466,8 @@ owners and no team keeps the plain role rules.
   the task implement the spec). A spec without stories works as before.
 - **API:** `POST /api/v1/specs/{id}/stories`, `PATCH /api/v1/spec-stories/{id}` (the parts
   reword the narrative unless it is given; `task_id: null` takes the task away), `DELETE
-  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — a planner of
+  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays; one that holds
+  a criterion a person waived is a person's to delete, §W2) — a planner of
   the spec's project, as every structural write (above): setting or clearing a story's task
   checks the project of the task it had and of the task it gets (`403 not_initiative_lead`
   otherwise); `409 ref_taken`, `422 invalid_task` (a task of another project, a summary, or one
@@ -2455,9 +2478,10 @@ owners and no team keeps the plain role rules.
 ### W2. Acceptance criteria
 - **API:** `POST /api/v1/specs/{id}/criteria` (a planner of the project), `PATCH
   /api/v1/criteria/{id}` (**contributor** — the implementing engineer or the agent records the
-  verdict, the text and the verification; the structural fields below are a planner's who plans
-  the project, `403 planner_only` / `not_initiative_lead`), `DELETE /api/v1/criteria/{id}` (a
-  planner of the project). A criterion carries `text`, `status`
+  verdict, the text and the verification, a waiver excepted, below; the structural fields below
+  are a planner's who plans the project, `403 planner_only` / `not_initiative_lead`), `DELETE
+  /api/v1/criteria/{id}` (a planner of the project; one a person waived is a person's to delete,
+  below). A criterion carries `text`, `status`
   (open|met|unmet|waived), an optional `verification` note (how it was checked), `sort_order`,
   and: its **story** (unset: feature-wide — performance, security, accessibility, checked at the
   feature's verify, not at a story's sign-off), a **reference** unique per spec (`AC-2.1` for a
@@ -2489,6 +2513,26 @@ owners and no team keeps the plain role rules.
 - **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
   appends a `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
+- **A waiver is a person's:** `waived` takes a criterion out of readiness and passes
+  `criteria_met`, so an agent token that sets it, or changes a criterion a person waived (its
+  verdict, or the evidence behind the waiver), answers `403 human_only` (`field: status`, with
+  `what_to_do`) on the PATCH and the evidence route alike: the check (`specs.check_waiver`) runs
+  in the one writer, where the actor is known, before anything changes. Nor may it edit what a
+  waiver covers: its text, verification or structure (`403 human_only` naming the field,
+  `specs.check_waived_edit`). That check runs once the edit has flushed, so the route rolls the
+  request back; nothing on that path publishes, appends history or queues a story, and a
+  refused edit leaves nothing behind. Nor may it delete a waived criterion, or a story or a spec
+  that holds one (`403 human_only`, `field: status`, the waived criteria in `waived` — up to 20,
+  with `waived_count` — `specs.check_delete`, before anything is deleted): the delete would take
+  the person's decision with it. A criterion that is not waived (beside a waived one too), and a
+  story or a spec that holds none, stay a session's to delete, as the suite does while it drafts
+  requirements. A resend that changes nothing passes. A session records `unmet` with a note on
+  why the criterion might be waived, and tells the person, who waives it in canopy. A hand-off's
+  `criteria_audit` sets no verdict.
+- **The tools' own refusals:** an `update_spec_criterion` or `update_spec_story` with nothing to
+  change, or a `clear` of a field it cannot empty, answers without calling canopy, in canopy's
+  refusal form: `ok: false`, `status_code` 422, an `error` with its code (`nothing_to_change`,
+  `invalid_field` with `field: clear`) and `what_to_do`.
 - **UI:** the Specs tab groups criteria under their stories, feature-wide ones last, each with
   its reference, kind, priority and design reference; a verdict with its evidence (**Evidence**)
   and the history (**History**, a page at a time, whole) open under a criterion; under it, the
@@ -2586,10 +2630,16 @@ pipeline — an honest manual signal, like the weekly health note). `status`:
 ### Y1. Define / track / verdict an outcome
 - **API:** `GET /api/v1/outcomes?scope_level=&scope_id=&status=` (open read), `POST /api/v1/outcomes`
   (planner; validates the project/initiative exists), `GET /api/v1/outcomes/{id}`,
-  `PATCH /api/v1/outcomes/{id}` (planner — record `current_value`, move `status`),
+  `PATCH /api/v1/outcomes/{id}` (planner — record `current_value`, move `status`, change the
+  target, statement or metric),
   `DELETE /api/v1/outcomes/{id}` (planner). `OutcomeRead` carries a computed **`progress_ratio`**
   ((current − baseline) / (target − baseline); pure in `app/services/outcomes.py`) ·
-  **MCP:** `list_outcomes`, `add_outcome`, `update_outcome`.
+  **MCP:** `list_outcomes`, `add_outcome`, `update_outcome` (`target_date` too).
+- **The verdict is a person's:** an agent token (§A6) that sets or changes `status` answers `403
+  human_only` (`field: status`, with `what_to_do`), on the create (a new outcome starts
+  `pending`) and the update; resending the verdict it has passes. The numbers, statement, metric
+  and target (`target_value`, `target_date`) stay a planner's, a session's too: a session
+  records what it measured and tells the person what it shows.
 - **UI:** an **Outcomes** panel on the project cockpit (below the delivery meta bar) and the
   initiative cockpit — list with a progress bar + status badge, an add form (statement · metric ·
   baseline/target/unit · date), an inline **record-current** input, and a status select.
@@ -3616,8 +3666,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   session needs no interactive plugin config. See README → *Production deployment* and
   `docs/PRODUCTION.md` (Caddy routes `/mcp` and ngrok exposes it publicly).
 - **Feature awareness.** `get_enabled_features` returns the admin's feature-gate map (§A10);
-  gated-off surfaces answer 403 with `{code:"feature_disabled"}` — Claude should report the gate
-  rather than retry.
+  gated-off surfaces answer 403 with `{code:"feature_disabled", feature}` — Claude should report the
+  gate rather than retry; a tool's refusal names the gate in `what_to_do`.
 
 ### L2. Plan a roadmap (skill + subagent)
 - Ask Claude to plan/break down/sequence work. The **`planning-roadmaps`** skill (and **`gantt-planner`**
@@ -3643,7 +3693,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 ### L4. Write, propose & shepherd decisions (skill)
 - The **`writing-adrs`** skill drafts an ADR with a consistent template and records it (`create_adr`),
   proposes one on an engineer's behalf (`propose_adr`), runs it through the review lifecycle
-  (`transition_adr`), discusses/reviews it (`comment_adr`, `get_adr`), or imports one from a
+  (`transition_adr`), discusses it (`comment_adr`, plain comments: a formal review is a person's,
+  §G3) and reads its review (`get_adr`), or imports one from a
   repo/Drive doc (`import_adr`). It also reads the **decision queue** (`decision_queue`) as a
   morning surface.
 - **Not built:** a `/canopy propose-adr` slash command — proposing is available as the

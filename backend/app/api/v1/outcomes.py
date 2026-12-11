@@ -2,15 +2,16 @@
 
 An `Outcome` is the hypothesis + a success metric tracked baseline→target→current with a verdict.
 Scope is polymorphic (project | initiative), validated at the route (no FK), mirroring the risk
-register. See `docs/AI_NATIVE_EXECUTION.md` §1/§5.
+register. See `docs/AI_NATIVE_EXECUTION.md` §1/§5. The verdict (`status`) is a person's: an
+agent token that sets or changes it gets 403 `human_only` (its numbers stay a planner's).
 """
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import update as sa_update
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, PlannerWriter, SessionDep
-from app.models.base import DocLinkEntity, OutcomeScope, OutcomeStatus
+from app.api.deps import CurrentUser, PlannerWriter, SessionDep, TokenScopeDep
+from app.models.base import DocLinkEntity, OutcomeScope, OutcomeStatus, TokenScope
 from app.models.lifecycle import ProductFeature
 from app.models.outcome import Outcome
 from app.models.project import Initiative, Project
@@ -52,8 +53,34 @@ async def list_outcomes(
     return list(rows.scalars().all())
 
 
+VERDICT_WHAT_TO_DO = (
+    "Record what you measured (current_value) and tell the user what it shows: whether the bet "
+    "is on track, at risk, validated or invalidated is theirs to set, in canopy."
+)
+
+
+def _check_verdict(scope: TokenScope, before: OutcomeStatus | None, after: OutcomeStatus) -> None:
+    """An outcome's status is its verdict on the bet, a person's: an agent token that sets or
+    changes it is refused (403 `human_only`). Sending the verdict it already has changes
+    nothing and passes; a new outcome starts `pending`. Its numbers, statement, metric and
+    target stay a planner's, a session's too."""
+    if scope == TokenScope.agent and after != (before or OutcomeStatus.pending):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "human_only",
+                "message": "An outcome's verdict (its status) is a person's.",
+                "field": "status",
+                "what_to_do": VERDICT_WHAT_TO_DO,
+            },
+        )
+
+
 @router.post("/outcomes", response_model=OutcomeRead, status_code=status.HTTP_201_CREATED)
-async def create_outcome(session: SessionDep, _: PlannerWriter, payload: OutcomeCreate) -> Outcome:
+async def create_outcome(
+    session: SessionDep, _: PlannerWriter, scope: TokenScopeDep, payload: OutcomeCreate
+) -> Outcome:
+    _check_verdict(scope, None, payload.status)
     await _validate_scope(session, payload.scope_level, payload.scope_id)
     outcome = Outcome(**payload.model_dump())
     session.add(outcome)
@@ -72,11 +99,14 @@ async def get_outcome(session: SessionDep, _: CurrentUser, outcome_id: int) -> O
 
 @router.patch("/outcomes/{outcome_id}", response_model=OutcomeRead)
 async def update_outcome(
-    session: SessionDep, _: PlannerWriter, outcome_id: int, payload: OutcomeUpdate
+    session: SessionDep, _: PlannerWriter, scope: TokenScopeDep, outcome_id: int,
+    payload: OutcomeUpdate,
 ) -> Outcome:
     outcome = await session.get(Outcome, outcome_id)
     if outcome is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outcome not found")
+    if payload.status is not None:
+        _check_verdict(scope, outcome.status, payload.status)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(outcome, field, value)
     await session.commit()
