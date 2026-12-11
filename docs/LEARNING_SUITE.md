@@ -1268,6 +1268,57 @@ asked.
 - After the fixes: the backend's 760 tests (759 passed, one skipped as before), `ruff` and `mypy app` clean; the
   plugin's 18 tests; the frontend's lint, 361 tests and build.
 
+The local run with a nested session is recorded in §16.4.
+
+### 16.4 C2's local run
+
+On 2026-12-11 canopy ran locally on a scratch SQLite database migrated to head: the first admin from
+`FIRST_SUPERUSER_*`, with an engineer record; one native project, `LOCAL`; and an agent token. A scratch copy of the
+plugin (0.4.0), with literal values in its `.mcp.json` and no `userConfig`, was loaded into two nested headless
+sessions (`claude -p --plugin-dir …`, the small model):
+
+- **The tools as the session sees them.** The session saw all 192 of canopy's tools, the seven lifecycle tools among
+  them, and the skill `working-a-feature`, which it loaded on its own before its first lifecycle call.
+- **The first session** was asked to add an idea, move it to requirements with the outcome check waived, and read it
+  back.
+  - It read `get_workspace_context`, whose lifecycle block had no features yet.
+  - `create_feature` made `LOCAL-F1` at idea, owned by the caller's engineer record. Two checks passed and
+    `outcome_named` failed.
+  - `advance_feature` with `waive={"outcome_named": …}` moved it to requirements, with nothing `recorded`.
+  - It read it back with `get_feature(history=true)` and `list_features`. The history holds two moves, created and
+    advanced, both by "Architect (agent)" (`actor_kind` agent); the second carries the waiver with the user's reason.
+- **What it found, fixed:**
+  1. **The next step asked for a PRD's approval with no PRD registered.** It said "Ask for the PRD's approval in
+     canopy (its requirements stage runs at medium)." The session itself noticed that no PRD was linked.
+     - Now an approval of a document not yet registered (the PRD's, the design's) says to register the document
+       first, in its `todo` and in the next step, whose action is `fix` (`lifecycle.APPROVAL_NEEDS`).
+     - Once the document is registered, the step is the approval again (`approve`).
+     - `qa_signed_off` keeps its words, since its sign-off may be a story's gate, with no report.
+     - Tests: `test_an_approval_asks_for_its_document_first` (pure) and `test_the_local_runs_session` (the session's
+       calls through the routes). Both failed before the fix.
+     - The next-step test had pinned the old wording on a design stage with no document. It now gives the design a
+       draft document.
+  2. **`list_features` answered `{"result": <the board>}`.** Its `dict | list` return made FastMCP wrap the answer,
+     while every other lifecycle tool answered the object itself.
+     - It now declares `dict`, since both its answers (the board and the strip) are objects.
+     - `test_each_tool_answers_its_object_unwrapped` checks each lifecycle tool through a real FastMCP server and
+       client. It failed before the fix.
+  3. **The session read the waiver's `by_user_id` as the person's own waiver.** The move, waiver included, was the
+     session's. The record was right. `get_feature`'s description now says that `actor_kind` agent is a session
+     acting for the person, its waivers included. This is a change of words only, with no test.
+- **The second session, after the fixes.**
+  - It saw the board unwrapped and the next step `fix`: "Register the PRD and link it to the feature, then ask for
+    the PRD's approval in canopy (its requirements stage runs at medium)."
+  - It named the session as the move's maker.
+  - Its first call guessed `get_feature`'s arguments without loading the schema. Claude Code answered with the
+    schema, and the session called again correctly.
+- **The cost.** $0.015 and $0.007, about $0.02 together.
+
+Not run here:
+- The alerts and the `feature.waiting` notice, since no worker ran.
+- canopy's own moves, since the feature has no stories.
+- The UI.
+
 ---
 
 ## 17. Test plan
@@ -1278,11 +1329,12 @@ asked.
 | `test_learning_suite_link.py` | the handshake's answers (off, another major, connected, no project), vocabulary drift, the link's single writers | C1 |
 | `test_project_repositories.py` | the map; case folding; path prefixes; `projects_for_repo`'s order | C1 |
 | `test_dev_profile.py` | the shared cases (`data/profile_cases.json`); validation; floors; 422 `below_floor`; who may set what | C1 |
-| `test_lifecycle.py` | each check, by class and effort; the next step; features without stories | C2 |
+| `test_lifecycle.py` | each check, by class and effort; the next step (a document's approval starts with registering it); features without stories | C2 |
 | `test_lifecycle_service.py` | advance, reopen and state; waivers people-only; `go_on` at medium only; the moves `on_story_event` makes, native and through a sync | C2 |
 | `test_lifecycle_single_writer.py` | only `record_stage` writes a feature's stage and state | C2 |
-| `test_lifecycle_api.py` | the routes: the board, the cockpit by id or key, the moves' refusals, who may do what, the gate off; the review's fixes (a list `verify_on`, keys, kinds, `can.plan`) | C2 |
+| `test_lifecycle_api.py` | the routes: the board, the cockpit by id or key, the moves' refusals, who may do what, the gate off; the review's fixes (a list `verify_on`, keys, kinds, `can.plan`); the local run's session (§16.4) | C2 |
 | `test_doc_review_single_writer.py`, extended | only `request_review` stamps `review_requested_at` | C2 |
+| `plugin/mcp_server/tests/test_lifecycle_tools.py` | what each tool sends canopy; the refusals' hints; a feature named by its key; each tool answers its object unwrapped | C2 |
 | `test_spec_stories.py` | stories; criteria references; `criteria_met` per story, and without stories | C3 |
 | `test_criterion_single_writer.py` | only `set_criterion_status` writes a criterion's status | C3 |
 | `test_draft_finalize_links.py` | a native finalise links stories, the spec, the epic, dependencies, profiles and delegation; a mirrored plan's reconciliation after a sync | C3 |

@@ -208,6 +208,10 @@ CHECKS: tuple[CheckDef, ...] = (
              "The date to read the outcome is set", "Set the outcome's target date."),
 )
 CHECKS_BY_KEY: dict[str, CheckDef] = {check.key: check for check in CHECKS}
+# An approval of a document starts with the document: while none is registered, its `todo`
+# (and the next step) say to register it first.
+APPROVAL_NEEDS: dict[str, str] = {"prd_approved": "prd_registered",
+                                  "design_approved": "design_registered"}
 # What a wait on a person is, in canopy's own words (never a document's title): the session's
 # line and the notifications use these.
 WAIT_WORDS: dict[str, str] = {
@@ -657,9 +661,13 @@ def _result(inputs: FeatureInputs, check: CheckDef) -> CheckResult:
     status, detail, evidence = _check(inputs, check.key)
     effort = effort_of(inputs, check.stage)
     failing = status == CheckStatus.failed.value
+    todo = check.todo
+    needs = APPROVAL_NEEDS.get(check.key)
+    if failing and needs is not None and _check(inputs, needs)[0] == CheckStatus.failed.value:
+        todo = f"{CHECKS_BY_KEY[needs].todo.rstrip('.')}, then {todo[0].lower()}{todo[1:]}"
     result = CheckResult(
         key=check.key, stage=check.stage, cls=check.cls, label=check.label, status=status,
-        detail=detail, todo=check.todo, effort=effort, evidence=evidence,
+        detail=detail, todo=todo, effort=effort, evidence=evidence,
     )
     if check.cls == CheckClass.record:
         result.blocks = failing and effort == "heavy"
@@ -983,9 +991,12 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
     if blocking:
         first = blocking[0]
         if first.cls == CheckClass.approval:
+            # Its document not registered yet: the step is to register it (APPROVAL_NEEDS).
+            unregistered = APPROVAL_NEEDS.get(first.key) in {
+                r.key for r in results if r.status == CheckStatus.failed.value}
             return NextStep(f"{first.todo.rstrip('.')} (its {first.stage} stage runs at "
                             f"{first.effort}).",
-                            "approve")
+                            "fix" if unregistered else "approve")
         if first.cls == CheckClass.door:
             return NextStep(first.todo, "approve", "person")
         return NextStep(f"{first.todo} At heavy it blocks until done, or a person waives it.",

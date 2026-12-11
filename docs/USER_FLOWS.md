@@ -3221,7 +3221,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   Connected, `verify_on` lists where its verify runs (the next step says "Verify runs on
   staging: open a session there"); standalone it is null. Where a check speaks of stories and
   the feature has none yet, it reads the feature's tasks: its specs' tasks and its epic's
-  descendants. `criteria_mapped` is `n/a` until specs have stories (C3).
+  descendants. `criteria_mapped` is `n/a` until specs have stories (C3). An approval of a document
+  not registered yet (the PRD's, the design's) starts with the document: its `todo` and the next
+  step (`action: fix`) say to register it, then ask for the approval (LEARNING_SUITE.md §16.4).
 
 ### FL3. Moving a feature
 - **Forward:** **Advance** in the cockpit (a target, a note, a reason for each check waived, and

@@ -8,6 +8,7 @@ import asyncio
 from typing import Any
 
 import httpx
+import pytest
 
 import tools.architecture as architecture
 import tools.drafts as drafts
@@ -169,3 +170,35 @@ def test_the_workspace_context_lifecycle_block() -> None:
     off = FakeClient({("GET", "/lifecycle/summary"):
                       _status(403, {"code": "feature_disabled"})})
     assert run(proposals._features(off, {"features": {}})) is None
+
+
+def test_each_tool_answers_its_object_unwrapped() -> None:
+    """The local run (§16.4): list_features came back as {"result": <the board>}, because a
+    `dict | list` return makes FastMCP wrap its answer; every other lifecycle tool answered
+    the object. Each lifecycle tool now declares an object, so a session reads the board
+    itself."""
+    fastmcp = pytest.importorskip("fastmcp")
+    board = {"project_id": 1, "columns": [], "features": []}
+    client = FakeClient({("GET", "/projects/1/features"): board,
+                         ("GET", "/initiatives/2/features"): {"initiative_id": 2,
+                                                               "projects": []}})
+    mcp = fastmcp.FastMCP("lifecycle-test")
+    lifecycle.register(mcp, client)
+
+    async def check() -> None:
+        async with fastmcp.Client(mcp) as session:
+            listed = {t.name: t for t in await session.list_tools()}
+            for name in TOOLS:
+                tool = listed[name]
+                schema = (getattr(tool, "output_schema", None)
+                          or getattr(tool, "outputSchema", None) or {})
+                assert schema.get("type") == "object", (name, schema)
+                assert not schema.get("x-fastmcp-wrap-result"), (name, schema)
+            answer = await session.call_tool("list_features", {"project_id": 1})
+            assert answer.structured_content == board
+            strip = await session.call_tool("list_features", {"initiative_id": 2})
+            assert strip.structured_content == {"initiative_id": 2, "projects": []}
+            neither = await session.call_tool("list_features", {})
+            assert neither.structured_content["ok"] is False
+
+    asyncio.run(check())

@@ -339,7 +339,8 @@ def test_the_next_step_in_words() -> None:
     assert step.action == "advance" and "3 checks failing" in step.text
     heavy = lifecycle.next_step(_inputs(efforts={"idea": "heavy"}))
     assert heavy.action == "fix" and "a person waives it" in heavy.text
-    approval = lifecycle.next_step(_inputs("design"))
+    approval = lifecycle.next_step(_inputs("design", docs=[
+        DocInput(2, "Design", "tech_design", "design", True, "draft")]))
     assert (approval.action, approval.text) == (
         "approve", "Ask for the design's approval in canopy (its design stage runs at medium).")
     learn = _inputs("learn", no_outcome=True, docs=[
@@ -348,6 +349,32 @@ def test_the_next_step_in_words() -> None:
     assert lifecycle.next_step(learn).action == "close"
     verify = _inputs("review", verify_on=["workstation"], stories=[_story(1, "done")])
     assert "Verify runs on workstation" in lifecycle.next_step(verify).text
+
+
+def test_an_approval_asks_for_its_document_first() -> None:
+    """The local run (§16.4): just in requirements, with no PRD registered, the next step said
+    to ask for the PRD's approval. A document's approval starts with registering it."""
+    fresh = _inputs("requirements")
+    prd = _result(lifecycle.evaluate(fresh), "prd_approved")
+    assert prd.todo == ("Register the PRD and link it to the feature, then ask for the PRD's "
+                        "approval in canopy.")
+    step = lifecycle.next_step(fresh)
+    assert (step.action, step.text) == (
+        "fix", "Register the PRD and link it to the feature, then ask for the PRD's approval "
+        "in canopy (its requirements stage runs at medium).")
+    # Registered, the step is the approval itself.
+    registered = _inputs("requirements", docs=[_prd()])
+    assert _result(lifecycle.evaluate(registered), "prd_approved").todo == (
+        "Ask for the PRD's approval in canopy.")
+    assert lifecycle.next_step(registered).action == "approve"
+    # The design likewise; a passing approval keeps its own words.
+    design = lifecycle.next_step(_inputs("design"))
+    assert (design.action, design.text) == (
+        "fix", "Register the technical design and link it to the feature, then ask for the "
+        "design's approval in canopy (its design stage runs at medium).")
+    approved = _inputs("requirements", docs=[_prd("approved")])
+    assert _result(lifecycle.evaluate(approved), "prd_approved").todo == (
+        "Ask for the PRD's approval in canopy.")
 
 
 def test_release_and_learn_read_deploys_and_retros() -> None:

@@ -463,3 +463,35 @@ async def test_feature_keys_keep_the_whole_project_key(client: Any, db_session: 
                                 headers=s["arch"])
     assert refused.status_code == 422, refused.text
     assert refused.json()["detail"]["code"] == "project_key_too_long"
+
+
+async def test_the_local_runs_session(client: Any, db_session: Any) -> None:
+    """The local run (§16.4), as its session made it: an agent token adds an idea with no
+    outcome, moves it to requirements waiving the outcome check, and reads it back. The move
+    and its waiver are the session's; the next step registers the PRD before asking for its
+    approval."""
+    s = await _setup(client, db_session)
+    created = await client.post(f"{API}/projects/{s['pay']}/features", json={
+        "title": "Saved carts for guests", "idea": "Guests lose their cart when it expires.",
+        "for_whom": "Shoppers who are not signed in", "size": "s"}, headers=s["arch_agent"])
+    assert created.status_code == 201, created.text
+    ref = created.json()["key"]
+    moved = await client.post(f"{API}/lifecycle/features/{ref}/advance", json={
+        "waive": [{"check": "outcome_named", "reason": "No bet chosen yet."}]},
+        headers=s["arch_agent"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["recorded"] == []
+    history = (await client.get(f"{API}/lifecycle/features/{ref}/history",
+                                headers=s["arch"])).json()
+    move = history[-1]
+    assert (move["move"], move["actor_kind"], move["actor"]) == (
+        "advanced", "agent", "Arch (agent)")
+    assert [(w["check"], w["kind"]) for w in move["waived"]] == [("outcome_named", "waiver")]
+    cockpit = (await client.get(f"{API}/lifecycle/features/{ref}", headers=s["arch"])).json()
+    assert cockpit["stage"] == "requirements"
+    assert cockpit["next_step"]["action"] == "fix"
+    assert cockpit["next_step"]["text"].startswith(
+        "Register the PRD and link it to the feature, then ask for the PRD's approval")
+    board = (await client.get(f"{API}/projects/{s['pay']}/features", headers=s["arch"])).json()
+    card = next(f for f in board["features"] if f["key"] == ref)
+    assert card["next_step"] == cockpit["next_step"]

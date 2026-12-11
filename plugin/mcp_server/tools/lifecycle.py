@@ -150,7 +150,7 @@ def register(mcp, client) -> None:
         project_id: int | None = None,
         initiative_id: int | None = None,
         include_closed: bool = False,
-    ) -> dict | list:
+    ) -> dict:
         """The lifecycle board of a project (or the strip of an initiative's projects): each
         feature's key, stage and state, its checks at a glance (passing, failing, blocking),
         the oldest wait on a person (`waiting`), its stories' progress and the next step.
@@ -169,8 +169,9 @@ def register(mcp, client) -> None:
         stage's exit checks with their status, detail, `todo` and evidence; the idea, the
         outcome, its documents, specs, decisions, plans and tasks (stories); what waits on a
         person (`waits`); the profile and efforts (connected); `next_step` in words to act on;
-        and `can`, what you may do. history=true adds every move: who, when, why, and what was
-        waived."""
+        and `can`, what you may do. history=true adds every move: who made it (`actor`;
+        `actor_kind` agent is a session acting for the person, its waivers included), when,
+        why, and what was waived."""
         cockpit = await _call(client.get(f"/lifecycle/features/{feature}"))
         if history and isinstance(cockpit, dict) and cockpit.get("ok") is not False:
             cockpit["history"] = await _call(client.get(f"/lifecycle/features/{feature}/history"))
