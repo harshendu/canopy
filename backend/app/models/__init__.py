@@ -17,8 +17,9 @@ from app.models.architecture import (
     DriftSuppression,
     TaskComponentLink,
 )
+from app.models.client_ref import ClientRef
 from app.models.doc import DocKindDef, DocLink, DocReference, DocRevision
-from app.models.draft import DraftPlan, DraftTask
+from app.models.draft import DraftDependency, DraftPlan, DraftTask
 from app.models.feature import FeatureFlag
 from app.models.gate import Gate
 from app.models.integration import (
@@ -62,7 +63,7 @@ from app.models.scenario import (
     ScenarioProject,
     ScenarioTask,
 )
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
 from app.models.sprint import Sprint, TaskSprintHistory
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.models.user import User
@@ -81,9 +82,11 @@ __all__ = [
     "ArchitectureDecision",
     "Baseline",
     "Blocker",
+    "ClientRef",
     "ComponentCodeBinding",
     "ComponentLink",
     "Connection",
+    "CriterionEvent",
     "DeliveryRule",
     "Dependency",
     "DevProfile",
@@ -91,6 +94,7 @@ __all__ = [
     "DocLink",
     "DocReference",
     "DocRevision",
+    "DraftDependency",
     "DraftPlan",
     "DraftTask",
     "DriftEvent",
@@ -134,6 +138,7 @@ __all__ = [
     "ScenarioTask",
     "Spec",
     "SpecCriterion",
+    "SpecStory",
     "Sprint",
     "StagePolicy",
     "SuiteLink",

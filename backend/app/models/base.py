@@ -573,6 +573,44 @@ class CriterionStatus(StrEnum):
     waived = "waived"  # consciously dropped (excluded from readiness)
 
 
+class StoryPriority(StrEnum):
+    """How much a story (or a criterion) matters to the feature: MoSCoW without the won't."""
+
+    must = "must"
+    should = "should"
+    could = "could"
+
+
+class CriterionKind(StrEnum):
+    """What a criterion states: behaviour, or a quality (performance, security, accessibility —
+    usually a feature-wide criterion, the suite's story 0)."""
+
+    functional = "functional"
+    non_functional = "non_functional"
+
+
+class ClientRefEntity(StrEnum):
+    """What a client reference names (docs/LEARNING_SUITE.md §5.4): the creates that take one."""
+
+    feature = "feature"
+    spec = "spec"
+    spec_story = "spec_story"
+    criterion = "criterion"
+    adr = "adr"  # a proposed decision
+    draft_plan = "draft_plan"
+    draft_task = "draft_task"
+    draft_dependency = "draft_dependency"
+    criterion_evidence = "criterion_evidence"  # a verdict with its evidence (a CriterionEvent)
+
+
+class CriterionSource(StrEnum):
+    """Where a criterion's verdict was recorded (`CriterionEvent.source`)."""
+
+    update = "update"  # the criterion's update (PATCH /criteria/{id}, update_spec_criterion)
+    evidence = "evidence"  # a verdict with its evidence (record_criterion_evidence)
+    seed = "seed"  # the demo seed
+
+
 class TokenScope(StrEnum):
     """Bounded agency for access tokens. A `full` (human) token can do anything its role
     allows; an `agent` token is restricted from one-way-door / external-write actions — the

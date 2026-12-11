@@ -10,10 +10,10 @@ review the plan here first.
 
 from datetime import datetime
 
-from sqlalchemy import Column, Text
+from sqlalchemy import JSON, Column, Text, UniqueConstraint
 from sqlmodel import Field
 
-from app.models.base import TaskType, TimestampMixin
+from app.models.base import DependencyType, TaskType, TimestampMixin
 
 # DraftPlan lifecycle: a plan under review, one whose tickets have been pushed, or one
 # the architect has set aside. Status is canopy-local (it is not a Jira status).
@@ -38,6 +38,11 @@ class DraftPlan(TimestampMixin, table=True):
     # The feature this plan delivers (docs/LEARNING_SUITE.md §4.2): finalising it is the plan
     # stage's exit check.
     feature_id: int | None = Field(default=None, foreign_key="productfeature.id", index=True)
+    # Finalise and delegate (docs/LEARNING_SUITE.md §5.3): a mirrored plan's tasks exist only
+    # once the sync brings its items back, so the plan keeps the person's "delegate" until the
+    # reconciliation links them, and who asked (a plain id, audit metadata).
+    delegate_on_link: bool = False
+    finalized_by_user_id: int | None = None
 
 
 class DraftTask(TimestampMixin, table=True):
@@ -60,3 +65,24 @@ class DraftTask(TimestampMixin, table=True):
     external_id: str | None = None
     external_key: str | None = None
     task_id: int | None = Field(default=None, foreign_key="task.id")
+    # C3 (docs/LEARNING_SUITE.md §5.3): the spec story it delivers, and a development profile
+    # for the task it becomes (applied only while the learning suite is connected).
+    story_id: int | None = Field(default=None, foreign_key="specstory.id", index=True)
+    profile: dict | None = Field(default=None, sa_column=Column(JSON))
+
+
+class DraftDependency(TimestampMixin, table=True):
+    """A dependency between two draft tasks of one plan (typed FS/SS/FF/SF with a lag, as a
+    `Dependency`). Finalising makes it a `Dependency` between the tasks they became — canopy's
+    own, never a tracker's link."""
+
+    __table_args__ = (
+        UniqueConstraint("predecessor_id", "successor_id", name="uq_draftdependency_pair"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    plan_id: int = Field(foreign_key="draftplan.id", index=True)
+    predecessor_id: int = Field(foreign_key="drafttask.id")
+    successor_id: int = Field(foreign_key="drafttask.id", index=True)
+    type: str = Field(default=DependencyType.FS.value, max_length=2)  # DependencyType
+    lag: int = 0  # working days
