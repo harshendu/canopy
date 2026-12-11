@@ -159,8 +159,8 @@ def record_stage(
 ) -> FeatureStageEvent:
     """Set a feature's stage and/or state and append the event that says who, when and why,
     with the checks as they stood and what was waived. The ONLY writer of `stage`, `state`,
-    `stage_entered_at` and `closed_at`. The feature must have an id (flush first); the caller
-    commits."""
+    `stage_entered_at` and `closed_at` (`retime`, for the demo seed alone, only re-dates what
+    this just recorded). The feature must have an id (flush first); the caller commits."""
     assert feature.id is not None
     now = at or utcnow()
     created = move == FeatureMove.created
@@ -191,6 +191,21 @@ def record_stage(
     )
     session.add(event)
     return event
+
+
+def retime(
+    feature: ProductFeature, events: Sequence[FeatureStageEvent], times: Sequence[datetime]
+) -> None:
+    """Give events just recorded the times they happened (the demo seed makes its moves
+    through this module, then dates them weeks back), and the feature's `stage_entered_at` and
+    `closed_at` follow them as `record_stage` set them. Never changes a stage or a state."""
+    for event, at in zip(events, times, strict=True):
+        event.at = at
+        if event.move == FeatureMove.created.value or event.to_stage != event.from_stage:
+            feature.stage_entered_at = at
+        if event.to_state in FINAL_STATES and event.from_state not in FINAL_STATES:
+            feature.closed_at = at
+        feature.updated_at = at
 
 
 # --------------------------------------------------------------------------- #
@@ -1576,7 +1591,7 @@ async def alert_facts(session: AsyncSession, project: Project) -> list[AlertFeat
             id=int(loaded.feature.id or 0), key=loaded.feature.key, title=loaded.feature.title,
             stage=inputs.stage,
             waiting_hours=_hours(pending[0].since, now) if pending else None,
-            waiting_check=(lifecycle.CHECKS_BY_KEY[pending[0].check].label
+            waiting_check=(lifecycle.WAIT_WORDS.get(pending[0].check, "a decision")
                            if pending else None),
             days_in_stage=lifecycle.days_in_stage(inputs, now),
             stall_days=thresholds.get(inputs.stage),

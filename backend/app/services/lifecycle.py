@@ -927,7 +927,8 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
     if blocking:
         first = blocking[0]
         if first.cls == CheckClass.approval:
-            return NextStep(f"{first.todo} (its {first.stage} stage runs at {first.effort}).",
+            return NextStep(f"{first.todo.rstrip('.')} (its {first.stage} stage runs at "
+                            f"{first.effort}).",
                             "approve")
         if first.cls == CheckClass.door:
             return NextStep(first.todo, "approve", "person")

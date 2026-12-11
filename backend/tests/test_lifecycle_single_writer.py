@@ -63,6 +63,19 @@ def test_stage_and_state_are_only_assigned_in_the_writer() -> None:
     assert offenders == [], f"a feature's stage written outside lifecycle_service: {offenders}"
 
 
+def test_only_the_demo_seed_retimes() -> None:
+    """`lifecycle_service.retime` re-dates moves the demo seed has just made through
+    `record_stage`; nothing else may call it."""
+    offenders = [
+        f"{path.relative_to(APP)}:{node.lineno}"
+        for path in _modules()
+        if "seed" not in path.relative_to(APP).parts
+        for node in ast.walk(ast.parse(path.read_text()))
+        if _called(node, "retime")
+    ]
+    assert offenders == [], f"retime called outside the demo seed: {offenders}"
+
+
 def test_stage_events_are_only_built_by_the_writer() -> None:
     offenders = [
         f"{path.relative_to(APP)}:{node.lineno}"

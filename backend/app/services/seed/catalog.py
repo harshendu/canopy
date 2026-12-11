@@ -241,6 +241,8 @@ class DocSpec:
     personal_for: str | None = None  # a demo user's email: a personal doc only they see
     links: tuple[DocLinkSpec, ...] = ()
     kind_stage: str | None = None  # stage for a custom kind the catalog has not seen
+    # In review: how long ago its review was asked (what a feature waiting on it counts from).
+    review_asked_days_ago: float | None = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +392,55 @@ class LearningSuiteSpec:
     handshake_by_email: str | None = None  # whose session made the handshake
     session_ref: str | None = None
     profiles: tuple[ProfileSpec, ...] = ()
+
+
+# --------------------------------------------------------------------------- #
+# The feature lifecycle (docs/LEARNING_SUITE.md §4)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class FeatureMoveSpec:
+    """One move of a seeded feature, made through `lifecycle_service` as ``by`` (else the
+    feature's ``by``) and then back-dated ``days_ago``. ``to`` is a stage ahead (an advance,
+    past the exit checks: ``waivers`` and ``go_on`` answer the ones that block), a stage behind
+    (a reopen, ``note`` its reason), or a state action: pause | resume | close | abandon.
+    ``followed_days_ago`` times canopy's own moves right after it (following the stories)."""
+
+    to: str
+    days_ago: float
+    note: str | None = None
+    waivers: tuple[tuple[str, str], ...] = ()  # (check key, reason)
+    go_on: bool = False
+    by: str | None = None  # a demo user's email
+    followed_days_ago: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
+class FeatureSpec:
+    """A feature of the lifecycle (docs/LEARNING_SUITE.md §4): made as an idea by ``by`` (a
+    demo user who may add it) ``created_days_ago``, linked to its project's specs, decisions,
+    draft plans and documents by title, then moved through ``moves``. It must end at ``stage``
+    in ``state``; tests/test_demo_seed.py pins that, and every name it uses."""
+
+    project_key: str
+    title: str
+    idea: str
+    by: str  # a demo user's email
+    created_days_ago: float
+    stage: str  # where its moves leave it
+    state: str = "active"
+    for_whom: str | None = None
+    why_now: str | None = None
+    size: str | None = None  # xs | s | m | l | xl
+    owner: str | None = None  # engineer name
+    outcome: str | None = None  # an outcome of its project or of the project's initiative
+    no_outcome: bool = False
+    specs: tuple[str, ...] = ()  # spec titles in its project
+    decisions: tuple[str, ...] = ()  # ADR titles in its project
+    plans: tuple[str, ...] = ()  # draft plan titles in its project
+    docs: tuple[str, ...] = ()  # titles of documents filed in its project (or its tasks)
+    source_kind: str | None = None  # where the idea came from
+    source_label: str | None = None
+    moves: tuple[FeatureMoveSpec, ...] = ()
 
 
 # --------------------------------------------------------------------------- #
@@ -645,6 +696,7 @@ class Dataset:
     rules: tuple[RuleSpec, ...] = ()  # working agreements + the Definition of Done
     webhooks: tuple[WebhookSpec, ...] = ()  # push starts and gate notifications (switched off)
     learning_suite: LearningSuiteSpec | None = None  # the link, connected, and its profiles
+    features: tuple[FeatureSpec, ...] = ()  # the feature lifecycle's board and cockpits
 
     def accounts(self) -> list[DemoAccount]:
         return [DemoAccount(u.email, u.full_name, u.role.value, u.function.value)

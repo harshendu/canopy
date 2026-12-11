@@ -154,6 +154,23 @@ async def test_keys_per_project_and_the_created_event(db_session: Any) -> None:
     assert found is not None and found.id == second.id
 
 
+async def test_retime_dates_the_moves_and_changes_no_stage_or_state(db_session: Any) -> None:
+    w = await _world(db_session)
+    feature = await _feature(db_session, w)
+    await _at(db_session, feature, "requirements")
+    lifecycle_service.record_stage(db_session, feature, move=FeatureMove.paused,
+                                   actor=lifecycle_service.SYSTEM, to_state="paused")
+    await db_session.flush()
+    events = await _events(db_session, feature)
+    then = utcnow() - timedelta(days=9)
+    times = [then, then + timedelta(days=2), then + timedelta(days=3)]
+    lifecycle_service.retime(feature, events, times)
+    assert (feature.stage, feature.state) == ("requirements", "paused")
+    assert [e.at for e in events] == times
+    assert feature.stage_entered_at == times[1]  # the pause did not enter a stage
+    assert feature.closed_at is None
+
+
 async def test_who_adds_and_edits_an_idea(db_session: Any) -> None:
     w = await _world(db_session)
     with pytest.raises(LifecycleError) as raised:
@@ -489,6 +506,8 @@ async def test_waiting_alert_and_notification(db_session: Any) -> None:
     assert [(a.kind, a.entity_type, a.entity_id) for a in found] == [
         ("feature_waiting", "feature", feature.id)]
     assert "PAY-F1" in found[0].message
+    # What it waits for, in canopy's words (never the document's title).
+    assert "(the requirements wait for a person's approval)" in found[0].message
     hook = OutboundWebhook(scope_level="project", scope_id=w["project"].id or 0, name="ops",
                            url="https://hooks.example.com/x", events=["feature.waiting"])
     db_session.add(hook)

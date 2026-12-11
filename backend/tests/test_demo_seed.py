@@ -173,6 +173,74 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 
 
 @pytest.mark.asyncio
+async def test_seed_features_fill_the_lifecycle(db_session):
+    """Every seeded feature is made and moved through the lifecycle service and lands where the
+    dataset says, its history dated back move by move (canopy's own moves among them); each
+    record it links names it; and the board shows a wait past the SLA and a stalled idea."""
+    from sqlmodel import col
+
+    from app.models.architecture import ArchitectureDecision
+    from app.models.base import utcnow
+    from app.models.doc import DocLink
+    from app.models.draft import DraftPlan
+    from app.models.lifecycle import FeatureStageEvent, ProductFeature
+    from app.models.project import Project
+    from app.models.spec import Spec
+    from app.services import alerts, lifecycle_service
+
+    ds = seed.get_dataset()
+    counts = await seed.load_seed_data(db_session, set())
+    assert counts["features"] == len(ds.features) >= 8
+    now = utcnow()
+    projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}
+    features = {
+        (f.project_id, f.title): f
+        for f in (await db_session.execute(select(ProductFeature))).scalars().all()
+    }
+    assert {(f.stage, f.state) for f in features.values()} >= {
+        ("idea", "active"), ("idea", "paused"), ("requirements", "active"),
+        ("design", "active"), ("plan", "active"), ("build", "active"), ("verify", "active"),
+        ("learn", "closed"), ("requirements", "abandoned")}
+    for spec in ds.features:
+        project = projects[spec.project_key]
+        feature = features[(project.id, spec.title)]
+        assert (feature.stage, feature.state) == (spec.stage, spec.state), spec.title
+        events = (await db_session.execute(
+            select(FeatureStageEvent).where(FeatureStageEvent.feature_id == feature.id)
+            .order_by(col(FeatureStageEvent.id))
+        )).scalars().all()
+        people = [e for e in events if e.actor_kind != "system"]
+        assert len(people) == 1 + len(spec.moves), spec.title  # made, then each move
+        assert len(events) - len(people) == sum(len(m.followed_days_ago) for m in spec.moves)
+        ats = [e.at for e in events]
+        assert ats == sorted(ats) and ats[-1] < now, spec.title
+        assert abs((now - ats[0]).total_seconds() / 86400 - spec.created_days_ago) < 0.01
+        assert feature.created_at == ats[0]
+        entered = [e.at for e in events if e.move == "created" or e.to_stage != e.from_stage]
+        assert feature.stage_entered_at == entered[-1], spec.title
+        assert (feature.closed_at is not None) == (spec.state in ("closed", "abandoned"))
+        waived = {(w["check"], w["reason"]) for e in events for w in e.waived}
+        for move in spec.moves:
+            assert set(move.waivers) <= waived, (spec.title, move.to)
+        for model, titles in ((Spec, spec.specs), (ArchitectureDecision, spec.decisions),
+                              (DraftPlan, spec.plans)):
+            for title in titles:
+                row = (await db_session.execute(select(model).where(
+                    model.project_id == project.id, model.title == title))).scalars().one()
+                assert row.feature_id == feature.id, (spec.title, title)
+        links = (await db_session.execute(select(DocLink).where(
+            DocLink.entity_type == "feature", DocLink.entity_id == feature.id))).scalars().all()
+        assert len(links) == len(spec.docs), spec.title
+
+    # The two alerts the demo shows: a wait on a person past the SLA, and a stalled idea.
+    found = []
+    for key in ("ONEPAGE", "PAYMENTS", "SEARCH"):
+        facts = await lifecycle_service.alert_facts(db_session, projects[key])
+        found += [(key, a.kind) for a in alerts.feature_alerts(facts)]
+    assert sorted(found) == [("ONEPAGE", "feature_waiting"), ("PAYMENTS", "feature_stalled")]
+
+
+@pytest.mark.asyncio
 async def test_seed_rules_resolve_per_project(db_session):
     """Workspace, team and project rules resolve the way §10 says: nearest wins, locks hold,
     a switched-off rule disappears, and a rule names the decision it comes from."""
@@ -285,6 +353,7 @@ async def test_seed_proposals_are_reviewable(db_session):
     tracking = previews["TRACKING"]
     assert tracking.projects[0].end_delta_days == 0
     assert tracking.counts.milestones_edited == 1 and tracking.counts.risks_edited == 1
+    assert tracking.counts.features_added == 1  # an idea raised in the sync
 
 
 @pytest.mark.asyncio
@@ -603,6 +672,39 @@ def _check_references(ds: Dataset) -> None:
             assert prof.project_key in projects, prof
             assert prof.task is None or prof.task in tasks[prof.project_key], prof
             assert dev_profile.validate(dict(prof.profile), checked.vocabulary) == [], prof
+
+    # The feature lifecycle: people who log in, names in the feature's own project, real
+    # stages, actions and checks, moves in the order they happened, and each spec, decision
+    # and plan linked to one feature at most (it holds a single `feature_id`).
+    from app.services import lifecycle
+
+    states = ("active", "paused", "closed", "abandoned")
+    actions = ("pause", "resume", "close", "abandon")
+    linked: Counter[tuple[str, str, str]] = Counter()
+    assert len({(f.project_key, f.title) for f in ds.features}) == len(ds.features)
+    for f in ds.features:
+        assert f.project_key in projects, f.title
+        p = projects[f.project_key]
+        assert f.by in users and all(m.by is None or m.by in users for m in f.moves), f.title
+        eng(f.owner)
+        if f.outcome is not None:
+            bets = {o.statement for o in (*p.outcomes,
+                                          *initiatives[p.initiative_key or ""].outcomes)}
+            assert f.outcome in bets, f.title
+        assert set(f.specs) <= {s.title for s in p.specs}, f.title
+        assert set(f.decisions) <= {a.title for a in p.adrs}, f.title
+        assert set(f.plans) <= {p.draft.title} if p.draft else not f.plans, f.title
+        assert set(f.docs) <= {d.title for d in p.docs}, f.title
+        assert f.stage in lifecycle.STAGES and f.state in states, f.title
+        when = [f.created_days_ago]
+        for m in f.moves:
+            assert m.to in lifecycle.STAGES or m.to in actions, (f.title, m.to)
+            assert {k for k, _ in m.waivers} <= set(lifecycle.CHECKS_BY_KEY), (f.title, m.to)
+            when += [m.days_ago, *m.followed_days_ago]
+        assert when == sorted(when, reverse=True), f.title
+        linked.update((f.project_key, kind, title) for kind, titles in (
+            ("spec", f.specs), ("decision", f.decisions), ("plan", f.plans)) for title in titles)
+    assert all(n == 1 for n in linked.values()), linked
 
     # Webhooks live at real scopes and hear real events.
     from app.services.notify import EVENTS, FORMATS

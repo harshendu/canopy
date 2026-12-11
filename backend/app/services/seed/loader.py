@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 from typing import TypeVar
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import and_, delete, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import SQLModel, col, select
 
@@ -97,6 +97,7 @@ from app.models.integration import (
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
 from app.models.learning import DevProfile, ProjectRepository
+from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook
 from app.models.org import Pod, Team, TeamMember
 from app.models.outcome import Outcome
@@ -151,6 +152,8 @@ from app.services.seed import catalog
 from app.services.seed.catalog import (
     Dataset,
     DocSpec,
+    FeatureMoveSpec,
+    FeatureSpec,
     ProjectSpec,
     ProposalItemSpec,
     ProposalSpec,
@@ -784,6 +787,9 @@ async def _add_doc(
         link_health=DocLinkHealth.ok if d.version else DocLinkHealth.unchecked,
         last_checked_at=utcnow() - timedelta(days=2) if d.version else None,
     ))
+    if d.review_asked_days_ago is not None:
+        # A review is dated by the row's last change (a feature waiting on it counts from it).
+        doc.updated_at = utcnow() - timedelta(days=d.review_asked_days_ago)
     versions = [v for v in (d.approved_version, d.version) if v]
     for i, version in enumerate(dict.fromkeys(versions)):
         await _add(session, DocRevision(
@@ -1479,6 +1485,160 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
             continue  # tests/test_demo_seed.py pins that every profile is written
 
 
+_Linked = Spec | ArchitectureDecision | DraftPlan
+
+
+async def _feature_links(
+    session: AsyncSession, refs: _Refs, spec: FeatureSpec, project: Project
+) -> tuple[dict[str, object], list[_Linked], list[DocReference]]:
+    """A seeded feature's fields, with the outcome it serves (by statement, in its project or
+    the project's initiative), and the specs, decisions, plans and documents it links (by
+    title). A name that does not resolve is left out; tests/test_demo_seed.py pins them all."""
+    pid = _req(project.id)
+    fields: dict[str, object] = {"title": spec.title, "idea": spec.idea}
+    for name in ("for_whom", "why_now", "size", "source_kind", "source_label"):
+        value = getattr(spec, name)
+        if value is not None:
+            fields[name] = value
+    if spec.owner is not None:
+        fields["owner_engineer_id"] = refs.eng(spec.owner)
+    if spec.no_outcome:
+        fields["no_outcome"] = True
+    if spec.outcome is not None:
+        scopes = [and_(col(Outcome.scope_level) == OutcomeScope.project.value,
+                       col(Outcome.scope_id) == pid)]
+        if project.initiative_id is not None:
+            scopes.append(and_(col(Outcome.scope_level) == OutcomeScope.initiative.value,
+                               col(Outcome.scope_id) == project.initiative_id))
+        outcome = (await session.execute(
+            select(Outcome).where(Outcome.statement == spec.outcome, or_(*scopes))
+        )).scalars().first()
+        fields["outcome_id"] = outcome.id if outcome is not None else None
+    rows: list[_Linked] = []
+    for title in spec.specs:
+        rows.extend((await session.execute(
+            select(Spec).where(Spec.project_id == pid, Spec.title == title))).scalars().all())
+    for title in spec.decisions:
+        rows.extend((await session.execute(
+            select(ArchitectureDecision).where(ArchitectureDecision.project_id == pid,
+                                               ArchitectureDecision.title == title)
+        )).scalars().all())
+    for title in spec.plans:
+        rows.extend((await session.execute(
+            select(DraftPlan).where(DraftPlan.project_id == pid, DraftPlan.title == title)
+        )).scalars().all())
+    task_ids = [_req(t.id) for t in refs.tasks.get(spec.project_key, {}).values()]
+    docs: list[DocReference] = []
+    for title in spec.docs:
+        doc = (await session.execute(
+            select(DocReference).where(
+                DocReference.title == title,
+                or_(and_(col(DocReference.scope_level) == DocScope.project.value,
+                         col(DocReference.scope_id) == pid),
+                    and_(col(DocReference.scope_level) == DocScope.task.value,
+                         col(DocReference.scope_id).in_(task_ids))),
+            )
+        )).scalars().first()
+        if doc is not None:
+            docs.append(doc)
+    return fields, rows, docs
+
+
+async def _move_feature(
+    session: AsyncSession, feature: ProductFeature, move: FeatureMoveSpec,
+    caller: work_service.Caller,
+) -> None:
+    """One move through the service the API calls (its checks, waivers and "go on")."""
+    from app.services import lifecycle_service
+
+    if move.to in lifecycle_service.STATE_ACTIONS:
+        await lifecycle_service.set_state(session, feature, caller, action=move.to,
+                                          reason=move.note, waivers=dict(move.waivers))
+    elif lifecycle.stage_index(move.to) < lifecycle.stage_index(feature.stage):
+        await lifecycle_service.reopen(session, feature, caller, target=move.to,
+                                       reason=move.note or "")
+    else:
+        await lifecycle_service.advance(session, feature, caller, target=move.to,
+                                        waivers=dict(move.waivers), go_on=move.go_on,
+                                        note=move.note)
+    await session.flush()
+
+
+async def _build_features(session: AsyncSession, refs: _Refs) -> None:
+    """The feature lifecycle (docs/LEARNING_SUITE.md §4): each feature made and moved through
+    `lifecycle_service` as the people who did it — its exit checks assessed, its waivers and
+    "go on"s recorded, canopy following its stories — then each move dated back, so the board,
+    the cockpits' history and the stalled and waiting alerts read like weeks of work."""
+    from app.services import lifecycle_service
+
+    base = utcnow()
+    callers: dict[str, work_service.Caller] = {}
+
+    async def caller_for(email: str) -> work_service.Caller | None:
+        if email not in callers:
+            user = refs.users.get(email)
+            if user is None:
+                return None
+            callers[email] = await work_service.caller_for(session, user, None, is_agent=False)
+        return callers[email]
+
+    for spec in refs.ds.features:
+        project = refs.projects.get(spec.project_key)
+        creator = await caller_for(spec.by)
+        if project is None or project.id is None or creator is None:
+            continue
+        fields, rows, docs = await _feature_links(session, refs, spec, project)
+        try:
+            feature = await lifecycle_service.create_feature(session, project, creator, fields)
+        except lifecycle_service.LifecycleError:
+            continue  # tests/test_demo_seed.py pins that every feature is made
+        fid = _req(feature.id)
+        for row in rows:
+            await lifecycle_service.check_link(session, _req(project.id), fid)
+            row.feature_id = fid
+        for doc in docs:
+            session.add(DocLink(doc_id=_req(doc.id), entity_type=DocLinkEntity.feature.value,
+                                entity_id=fid, relation=DocRelation.reference.value))
+        created = base - timedelta(days=spec.created_days_ago)
+        feature.created_at = created
+        seen: set[int] = set()
+        await _retime_feature(session, feature, seen, created, ())
+        for move in spec.moves:
+            caller = await caller_for(move.by or spec.by)
+            if caller is None:
+                break
+            try:
+                await _move_feature(session, feature, move, caller)
+            except lifecycle_service.LifecycleError:
+                break  # tests/test_demo_seed.py pins where every feature ends
+            at = base - timedelta(days=move.days_ago)
+            followed = tuple(base - timedelta(days=d) for d in move.followed_days_ago)
+            await _retime_feature(session, feature, seen, at, followed)
+    lifecycle.take_story_events(session.info)
+
+
+async def _retime_feature(
+    session: AsyncSession, feature: ProductFeature, seen: set[int], at: datetime,
+    followed: tuple[datetime, ...],
+) -> None:
+    """Date the events a move just made: the move at `at`, canopy's follow-ups after it at
+    `followed` (a minute apart when not given)."""
+    from app.services import lifecycle_service
+
+    await session.flush()
+    events = [e for e in (await session.execute(
+        select(FeatureStageEvent).where(FeatureStageEvent.feature_id == feature.id)
+        .order_by(col(FeatureStageEvent.id))
+    )).scalars().all() if e.id not in seen]
+    seen.update(_req(e.id) for e in events)
+    times = [at, *[
+        followed[i - 1] if i - 1 < len(followed) else at + timedelta(minutes=i)
+        for i in range(1, len(events))
+    ]]
+    lifecycle_service.retime(feature, events, times)
+    await session.flush()
+
+
 async def load_seed_data(
     session: AsyncSession, keep_user_ids: set[int], dataset: Dataset | None = None
 ) -> dict[str, int]:
@@ -1505,6 +1665,7 @@ async def load_seed_data(
     await _build_webhooks(session, refs)
     await _build_repositories(session, refs)
     await _build_learning_suite(session, refs)
+    await _build_features(session, refs)
     await session.commit()
     return await seed_summary(session)
 
@@ -1536,5 +1697,6 @@ async def seed_summary(session: AsyncSession) -> dict[str, int]:
         "work_claims": WorkClaim, "gates": Gate, "stage_policies": StagePolicy,
         "rules": DeliveryRule, "webhooks": OutboundWebhook,
         "repositories": ProjectRepository, "dev_profiles": DevProfile,
+        "features": ProductFeature, "feature_events": FeatureStageEvent,
     }
     return {name: await _count(session, model) for name, model in models.items()}

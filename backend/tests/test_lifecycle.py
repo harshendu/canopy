@@ -339,6 +339,9 @@ def test_the_next_step_in_words() -> None:
     assert step.action == "advance" and "3 checks failing" in step.text
     heavy = lifecycle.next_step(_inputs(efforts={"idea": "heavy"}))
     assert heavy.action == "fix" and "a person waives it" in heavy.text
+    approval = lifecycle.next_step(_inputs("design"))
+    assert (approval.action, approval.text) == (
+        "approve", "Ask for the design's approval in canopy (its design stage runs at medium).")
     learn = _inputs("learn", no_outcome=True, docs=[
         DocInput(3, "Record", "feature_record", "learn", True, None)],
         retros=[lifecycle.RetroInput(1, "Retro", NOW)], release_entered_at=NOW - timedelta(1))

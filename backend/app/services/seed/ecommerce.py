@@ -31,6 +31,8 @@ from app.services.seed.catalog import (
     DemoEngineer,
     DemoUser,
     DocSpec,
+    FeatureMoveSpec,
+    FeatureSpec,
     InitiativeSpec,
     LeadershipNoteSpec,
     LearningSuiteSpec,
@@ -667,6 +669,16 @@ PROPOSALS: tuple[ProposalSpec, ...] = (
                              "hourly polling as the fallback.",
                  "reversibility": "two_way"},
                 reason="Agreed in the sync; needs an owner and a written record."),
+            ProposalItemSpec(
+                "feature", "create",
+                {"title": "Proactive delay alerts",
+                 "idea": "Shoppers find out a parcel is late when it does not arrive. Tell them "
+                         "as soon as a carrier reports a delay, with the new date.",
+                 "for_whom": "Shoppers waiting on a delivery.",
+                 "why_now": "'Where is my order' contacts double in the weeks carriers slip.",
+                 "size": "m", "owner": "Amina Diallo"},
+                reason="Raised in the sync: an idea for the lifecycle board, not yet work.",
+                source_kind="meeting", source_label="Carrier sync — Thursday"),
         ),
     ),
 )
@@ -762,6 +774,169 @@ LEARNING_SUITE = LearningSuiteSpec(
 )
 
 
+# The feature lifecycle (docs/LEARNING_SUITE.md §4): features at most stages of the board, made
+# and moved through the lifecycle service by the people who did it — the exit checks assessed,
+# each waiver and "go on" recorded, canopy following the stories — then dated back. Two alerts
+# come of it: the wallet idea has waited on a person past the SLA, and the orchestration idea
+# has sat in its stage far longer than the team's ideas usually do.
+FEATURES: tuple[FeatureSpec, ...] = (
+    # The flagship, building: product framed it, the tech lead took it through design, and
+    # canopy moved it to build when its first story started.
+    FeatureSpec(
+        "ONEPAGE", "One-page checkout",
+        "Shoppers abandon a five-step checkout. Let them review the cart, give an address, "
+        "choose delivery and pay on a single page.",
+        _email("sarah"), 70, "build",
+        for_whom="Every shopper, guests and signed-in alike.",
+        why_now="Forced steps are the largest drop-off in the funnel analysis, and the new "
+                "page has to land before peak.",
+        size="xl", owner="Rahul Verma", outcome="Faster checkout",
+        specs=("One-page checkout",),
+        decisions=("Server-side checkout session as the source of truth",),
+        docs=("One-page checkout PRD",),
+        moves=(
+            FeatureMoveSpec("requirements", 64, "The funnel analysis is in: writing the PRD."),
+            FeatureMoveSpec("design", 52, "Product signed the PRD off at the kickoff.",
+                            go_on=True),
+            FeatureMoveSpec("plan", 41, "Design approved, with the session decision accepted.",
+                            by=_email("rahul"), followed_days_ago=(36,)),
+        ),
+    ),
+    # Waiting on a person: its requirements have been in review for five days, past the
+    # project's 72-hour decision SLA.
+    FeatureSpec(
+        "ONEPAGE", "Express wallet checkout",
+        "Returning shoppers on phones type a card number on a small screen. Let them pay with "
+        "the wallet on their device in one tap.",
+        _email("sarah"), 21, "requirements",
+        for_whom="Shoppers on phones, most of them returning.",
+        why_now="Mobile checkout converts at half the desktop rate.",
+        size="m", owner="Leo Martins", outcome="Lift checkout conversion",
+        docs=("Wallet checkout: requirements",),
+        moves=(FeatureMoveSpec("requirements", 13,
+                               "Which wallets ship at GA is the open question."),),
+    ),
+    # Planned with its design stage skipped: each skipped check waived with a reason, the
+    # approvals answered with "go on". Its plan is still a draft.
+    FeatureSpec(
+        "ONEPAGE", "Checkout fast-follows",
+        "The small requests that piled up in the beta: saved addresses, gift messages, and "
+        "editing an order just after placing it.",
+        _email("sarah"), 30, "plan",
+        for_whom="Returning shoppers and gift buyers.",
+        why_now="Support tickets from the beta name these three most often.",
+        size="s", owner="Rahul Verma", outcome="Halve checkout abandonment",
+        plans=("Checkout fast-follows",),
+        moves=(
+            FeatureMoveSpec("requirements", 26),
+            FeatureMoveSpec(
+                "plan", 9, "Small changes inside the one-page design: no design stage.",
+                go_on=True, by=_email("rahul"),
+                waivers=(("design_registered", "They build on the one-page checkout design."),
+                         ("components_known", "Only web-checkout and checkout-api change."))),
+        ),
+    ),
+    # Paused as an idea: it waits for tokenized payments, as its decision does.
+    FeatureSpec(
+        "ONEPAGE", "Saved cards for returning shoppers",
+        "Returning shoppers enter their card on every order. Offer to keep a token of it for "
+        "next time.",
+        _email("sarah"), 47, "idea", "paused",
+        for_whom="Signed-in shoppers who order more than once a quarter.",
+        size="m", owner="Sarah Chen", outcome="Lift checkout conversion",
+        decisions=("Save cards for returning shoppers",),
+        moves=(FeatureMoveSpec("pause", 33, "Waits for tokenized payments to go live."),),
+    ),
+    # In verify, waiting on QA's sign-off: Payments runs verify at heavy (PCI scope), so the
+    # approval must be given. canopy carried it from plan to verify as its story finished.
+    FeatureSpec(
+        "PAYMENTS", "Separate payments ledger",
+        "Keep payment records in a ledger of their own, written once per idempotency key, "
+        "instead of in the orders database.",
+        _email("priya"), 50, "verify",
+        for_whom="Finance, who reconcile settlements, and every service that reads orders.",
+        why_now="The cut-over needs a ledger that reconciles with the new provider.",
+        size="l", owner="Priya Shah", no_outcome=True,
+        specs=("Separate payments ledger",),
+        decisions=("Store payment data in the shared orders database",),
+        docs=("Payments reference architecture", "Payments ledger: validation report"),
+        moves=(
+            FeatureMoveSpec("requirements", 45),
+            FeatureMoveSpec("design", 38, "The PCI scope review stands in for a PRD.",
+                            go_on=True),
+            FeatureMoveSpec("plan", 31, "Reviewed with the architect at the design sync.",
+                            go_on=True, followed_days_ago=(29, 23.1, 23)),
+        ),
+    ),
+    # Stalled: an idea for five weeks, where the team's ideas usually move on within a week.
+    FeatureSpec(
+        "PAYMENTS", "Payment orchestration layer",
+        "One provider is a single point of failure at peak. Route payments through a thin "
+        "layer that can fail over to a second provider and route by cost.",
+        _email("priya"), 36, "idea",
+        for_whom="Shoppers at peak, and finance (processing cost).",
+        why_now="The sandbox outage showed what a provider outage would cost at peak.",
+        size="xl", owner="Gabriel Silva", outcome="Lower payment processing cost",
+        decisions=("Single provider vs payment orchestration layer",),
+        source_kind="slack", source_label="#payments, the sandbox outage thread",
+    ),
+    # Abandoned in requirements, with the reason: the provider's vault won.
+    FeatureSpec(
+        "PAYMENTS", "Run our own card vault",
+        "Keep card tokens in a vault we run, so we are not tied to one provider.",
+        _email("priya"), 58, "requirements", "abandoned",
+        for_whom="The payments team, for portability between providers.",
+        size="l", owner="Gabriel Silva", outcome="Lower payment processing cost",
+        # Raised by an engineer, moved by a planner: only its owner or a planner moves it.
+        moves=(
+            FeatureMoveSpec("requirements", 55, by=_email("rahul")),
+            FeatureMoveSpec("abandon", 49, "The provider's vault keeps our services out of PCI "
+                            "scope; running our own is not worth it.", by=_email("rahul")),
+        ),
+    ),
+    # The whole lifecycle, closed: the outcome was validated and the feature record kept.
+    FeatureSpec(
+        "SEARCH", "Typo-tolerant search",
+        "Shoppers who misspell a product name get zero results and leave.",
+        _email("tobias"), 80, "learn", "closed",
+        for_whom="Every shopper who searches, most of them on phones.",
+        why_now="Zero-result searches were 8% of all searches.",
+        size="m", owner="Tobias Klein", outcome="Fewer zero-result searches",
+        specs=("Typo-tolerant search",),
+        docs=("Search indexing design", "Relevance test set", "Typo tolerance: release notes",
+              "Typo tolerance: feature record"),
+        moves=(
+            FeatureMoveSpec("requirements", 76),
+            FeatureMoveSpec("design", 71, "Agreed at the relevance review.", go_on=True),
+            FeatureMoveSpec("plan", 64, "The indexing design covers it.", go_on=True,
+                            followed_days_ago=(40, 30, 29)),
+            FeatureMoveSpec("release", 22, "Signed off at the relevance review.", go_on=True),
+            FeatureMoveSpec("learn", 15),
+            FeatureMoveSpec("close", 8, "Validated: zero-result searches at 3.1%."),
+        ),
+    ),
+    # In design after a step back: reopened to requirements once, for merchandisers' pins.
+    FeatureSpec(
+        "SEARCH", "Learning-to-rank results",
+        "Hand-tuned boosts have plateaued. Rank results with a model trained on what shoppers "
+        "click and buy.",
+        _email("nina"), 34, "design",
+        for_whom="Shoppers with broad queries, where the order of results decides the click.",
+        why_now="Offline NDCG is up 9% on the relevance test set.",
+        size="l", owner="Nina Kowalski", outcome="Raise search conversion",
+        decisions=("Ranking: learning-to-rank vs hand-tuned boosts",),
+        moves=(
+            FeatureMoveSpec("requirements", 30),
+            FeatureMoveSpec("design", 25, go_on=True),
+            FeatureMoveSpec("requirements", 22, "Merchandisers must still pin products for "
+                            "campaigns: back to the requirements."),
+            FeatureMoveSpec("design", 19, "Pinning stays, as a rule applied after ranking.",
+                            go_on=True),
+        ),
+    ),
+)
+
+
 ECOMMERCE = Dataset(
     key="ecommerce",
     name="Online retail — e-commerce",
@@ -796,4 +971,5 @@ ECOMMERCE = Dataset(
     rules=RULES,
     webhooks=WEBHOOKS,
     learning_suite=LEARNING_SUITE,
+    features=FEATURES,
 )
