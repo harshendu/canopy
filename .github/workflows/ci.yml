@@ -292,6 +292,10 @@ jobs:
           learning = {"connect_learning_suite", "find_projects_for_repo", "link_repository",
                       "get_dev_profile", "set_dev_profile", "record_profile_waiver"}
           assert learning <= names, f"learning-suite tools missing: {sorted(learning - names)}"
+          # The feature lifecycle's verbs (docs/LEARNING_SUITE.md §12.1, C2).
+          lifecycle = {"create_feature", "list_features", "get_feature", "update_feature",
+                       "advance_feature", "reopen_feature", "set_feature_state"}
+          assert lifecycle <= names, f"lifecycle tools missing: {sorted(lifecycle - names)}"
           hooks = json.loads(pathlib.Path("../hooks/hooks.json").read_text())["hooks"]
           called = {h["tool"] for groups in hooks.values() for g in groups for h in g["hooks"]
                     if h.get("type") == "mcp_tool"}

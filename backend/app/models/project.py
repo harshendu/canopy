@@ -75,6 +75,8 @@ class Project(TimestampMixin, table=True):
     # Native task keys are `<task_key_prefix or key>-<n>`; this is the next `n` to hand out.
     next_task_number: int = 1
     task_key_prefix: str | None = None
+    # Feature keys are `<key>-F<n>` (docs/LEARNING_SUITE.md §4.2); the next `n` to hand out.
+    next_feature_number: int = 1
     # Agent work (docs/AGENT_EXECUTION.md §6.1): off | on | paused (`AgentIntake`). Nothing in a
     # project is offered to agents until a planner switches this on; `off` is its kill switch.
     agent_intake: str = AgentIntake.off.value

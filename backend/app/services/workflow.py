@@ -35,7 +35,7 @@ from app.models.base import (
 )
 from app.models.project import Project, Task, TaskStatusHistory
 from app.models.workflow import Workflow, WorkflowStatus
-from app.services import flow
+from app.services import flow, lifecycle
 from app.services.burndown import DONE_STATUSES
 from app.services.org import project_team_id, team_project_ids
 
@@ -592,11 +592,15 @@ async def save_workflow(
         key = (task.status or "").casefold()
         if key in renames:
             target = renames[key]
+            if task.status_category != target.category:
+                lifecycle.queue_story_event(session.info, task.id)
             _set_status(task, target.name, target.category)
         elif key in new_by_key:
             column_in = new_by_key[key]
             if task.status != column_in.name or task.status_category != column_in.category:
                 # Same column, new spelling or meaning: no transition happened.
+                if task.status_category != column_in.category:
+                    lifecycle.queue_story_event(session.info, task.id)
                 _set_status(task, column_in.name, column_in.category)
         elif key and key in moves:
             target = new_by_key[moves[key].strip().casefold()]
@@ -609,6 +613,7 @@ async def save_workflow(
                 author=actor,
             )
     await session.flush()
+    await _follow_stories(session)
     return await _view_of(session, workflow, inherited=False)
 
 
@@ -719,6 +724,9 @@ def record_transition(
     if previous == to_status:
         return None
     assert task.id is not None
+    # A feature follows its stories (§4.4 of docs/LEARNING_SUITE.md): note the task, for
+    # `lifecycle_service.follow_stories` at the end of the operation.
+    lifecycle.queue_story_event(session.info, task.id)
     row = TaskStatusHistory(
         task_id=task.id,
         from_status=previous,
@@ -844,6 +852,14 @@ async def initialise_native_task(
             source=StatusSource.canopy,
             author=author,
         )
+        await _follow_stories(session)
+
+
+async def _follow_stories(session: AsyncSession) -> None:
+    """Move the features whose stories this operation moved (docs/LEARNING_SUITE.md §4.4)."""
+    from app.services import lifecycle_service
+
+    await lifecycle_service.follow_stories(session)
 
 
 # --------------------------------------------------------------------------- #
@@ -1033,4 +1049,6 @@ async def move_task(
             position=position,
         )
     task.updated_at = utcnow()
+    if changing:
+        await _follow_stories(session)
     return MoveOutcome(task=task, changed=changing, warnings=warnings)

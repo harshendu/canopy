@@ -105,6 +105,7 @@ export const STAGE_LABEL: Record<DocStage, string> = {
 };
 
 export const ENTITY_LABEL: Record<DocLinkEntity, string> = {
+  feature: "Feature",
   project: "Project",
   initiative: "Initiative",
   task: "Task",

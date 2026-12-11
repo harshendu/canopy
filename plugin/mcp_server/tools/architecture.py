@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tools.lifecycle import feature_id_for
+
 
 def register(mcp, client) -> None:
     @mcp.tool
@@ -124,12 +126,19 @@ def register(mcp, client) -> None:
         alternatives: list[str] | None = None,
         reversibility: str | None = None,
         stakeholder_ids: list[int] | None = None,
+        feature: str | None = None,
     ) -> dict:
         """Propose a decision (engineer flow): creates an ADR in `proposed` status.
 
         Use this when an engineer raises a decision for the owner to triage, rather than
         an architect recording an already-made one. `proposed_by_id` is the author.
+        `feature` (its key, e.g. PAY-F3, or id) names the feature whose design made it: a
+        one-way decision (reversibility one_way) holds the feature's design stage until a
+        person accepts or rejects it.
         """
+        feature_id = await feature_id_for(client, feature)
+        if isinstance(feature_id, dict):
+            return feature_id
         return await client.post(
             "/architecture/adrs",
             {
@@ -142,6 +151,7 @@ def register(mcp, client) -> None:
                 "reversibility": reversibility,
                 "stakeholder_ids": stakeholder_ids or [],
                 "status": "proposed",
+                "feature_id": feature_id,
             },
         )
 

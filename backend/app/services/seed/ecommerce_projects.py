@@ -275,6 +275,12 @@ _ONEPAGE = ProjectSpec(
                 f"{_CLAUDE}/{_CLAUDE_IDS[4]}", "agent", format="document",
                 version="r5", visibility="owner", personal_for=_LEO,
                 summary="Personal working notes on address-step latency."),
+        # The wallet feature's requirements, waiting for a person's approval (past the SLA).
+        DocSpec("prd", "Wallet checkout: requirements", f"{_WIKI}/checkout/wallet-prd",
+                review_status="in_review", version="v2",
+                summary="Which device wallets ship at GA, where the buttons sit, and how a "
+                        "wallet payment falls back to the card form.",
+                review_asked_days_ago=5),
     ),
     blockers=(
         BlockerSpec("Integrate tokenized payments",
@@ -475,6 +481,24 @@ _PAYMENTS = ProjectSpec(
                  ),
                  task_names=("Card tokenization API", "3-D Secure challenge flow",
                              "Refunds & partial captures", "Dual-run reconciliation")),
+        SpecSpec("Separate payments ledger",
+                 "Payment records kept in the orders database would pull it into PCI scope, "
+                 "and a retried charge could be recorded twice.",
+                 "in_progress", "Priya Shah",
+                 context="The cut-over needs a ledger that reconciles with the new provider.",
+                 out_of_scope="Seller balances (the payouts ledger).",
+                 criteria=(
+                     CriterionSpec("Charges, refunds and captures are written to the payments "
+                                   "ledger, never to the orders database.", "met",
+                                   "Ledger contract tests in CI."),
+                     CriterionSpec("A retried request with the same idempotency key never "
+                                   "charges twice.", "met",
+                                   "10,000 replayed duplicates in staging: no double charge."),
+                     CriterionSpec("The ledger reconciles with the provider's settlement "
+                                   "report every day.", "met",
+                                   "Seven days of staging settlements matched to the cent."),
+                 ),
+                 task_names=("Ledger & idempotency keys",)),
     ),
     risks=(
         RiskSpec("Card tokenization API slips again", "schedule", "high", "high", "open",
@@ -498,6 +522,13 @@ _PAYMENTS = ProjectSpec(
                 f"{_DRIVE}/doc-payments-arch/view", "drive"),
         DocSpec("tech_design", "Tokenization API design", f"{_REPO}/docs/tokenization.md",
                 "repo", "Card tokenization API"),
+        # Waiting for QA's sign-off: at heavy (PCI scope) it is given, never waived.
+        DocSpec("validation_report", "Payments ledger: validation report",
+                f"{_WIKI}/payments/ledger-validation", review_status="in_review",
+                version="v1",
+                summary="Replay, reconciliation and failure-injection results for the ledger "
+                        "in staging.",
+                review_asked_days_ago=1.1),
     ),
     blockers=(
         BlockerSpec("Card tokenization API",
@@ -682,6 +713,11 @@ _SEARCH = ProjectSpec(
         DocSpec("tech_design", "Search indexing design", f"{_WIKI}/discovery/search-indexing"),
         DocSpec("qa", "Relevance test set", f"{_DRIVE}/doc-relevance-set/view", "drive",
                 "Relevance test set"),
+        DocSpec("release", "Typo tolerance: release notes",
+                f"{_WIKI}/discovery/typo-tolerance-release"),
+        DocSpec("feature_record", "Typo tolerance: feature record",
+                f"{_WIKI}/discovery/typo-tolerance-record",
+                summary="What shipped, what the outcome read, and what we would do again."),
     ),
     retro=RetroSpec("Typo tolerance rollout retro", "project_retro",
                     "## Went well\n- The relevance test set caught two regressions early.\n\n"

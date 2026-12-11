@@ -58,7 +58,8 @@ from app.services.features import feature_enabled
 
 log = logging.getLogger(__name__)
 
-EVENTS = ("work.ready", "gate.opened", "gate.reminder", "gate.escalated", "gate.decided")
+EVENTS = ("work.ready", "gate.opened", "gate.reminder", "gate.escalated", "gate.decided",
+          "feature.waiting")
 FORMATS = ("json", "slack")
 WEBHOOK = "webhook"
 COMMENT = "tracker_comment"
@@ -110,6 +111,11 @@ def message_text(event: str, payload: dict[str, Any]) -> str:
     task = payload.get("task_key") or f"task #{payload.get('task_id')}"
     project = payload.get("project_key") or ""
     where = f" ({project})" if project else ""
+    if event == "feature.waiting":
+        # The check's label and the wait's words are canopy's own, never a document's title.
+        feature = payload.get("feature_key") or f"feature #{payload.get('feature_id')}"
+        waiting = payload.get("waiting") or "it waits on a person"
+        return f"{feature}{where}: {waiting} in canopy — {payload.get('url') or ''}"
     if event == "work.ready":
         return f"{task}{where} is ready for a {payload.get('role')} session"
     what = _GATE_WORDS.get(str(payload.get("kind")), "A decision")
@@ -419,6 +425,11 @@ async def sweep(session: AsyncSession, now: datetime | None = None) -> int:
         select(Project).where(Project.agent_intake == AgentIntake.on.value)
     )).scalars().all():
         count += await queue_ready(session, project, now=now)
+    # A feature waiting on a person past its project's decision SLA (docs/LEARNING_SUITE.md
+    # §4.7): a no-op with `planning.lifecycle` off.
+    from app.services import lifecycle_service
+
+    count += await lifecycle_service.notify_waiting(session, now)
     await session.commit()
     return count
 

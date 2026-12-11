@@ -660,7 +660,10 @@ def register(mcp, client) -> None:
             claim_id = claim.get("id")
             if not isinstance(claim_id, int):
                 continue
-            if now - _last_beat.get(claim_id, 0.0) < _HOOK_SECONDS:
+            # A claim that never beat is due: `time.monotonic()` counts from boot on Linux, so
+            # a default of 0.0 would read as "just beat" on a machine up less than a minute.
+            last = _last_beat.get(claim_id)
+            if last is not None and now - last < _HOOK_SECONDS:
                 continue
             _last_beat[claim_id] = now
             try:

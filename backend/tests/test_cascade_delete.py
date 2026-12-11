@@ -198,13 +198,15 @@ async def _orphaned_learning_rows(session: AsyncSession) -> list[str]:
     """Profiles whose project or task is gone, and repository rows whose project is gone. A
     profile's scope is polymorphic (no foreign key), so only a check like this catches one."""
     from app.models.learning import DevProfile, ProjectRepository
+    from app.models.lifecycle import ProductFeature
 
     projects = set((await session.execute(select(Project.id))).scalars().all())
     tasks = set((await session.execute(select(Task.id))).scalars().all())
+    features = set((await session.execute(select(ProductFeature.id))).scalars().all())
+    alive_by_level = {"project": projects, "task": tasks, "feature": features}
     out: list[str] = []
     for row in (await session.execute(select(DevProfile))).scalars().all():
-        alive = projects if row.scope_level == "project" else tasks
-        if row.scope_id not in alive:
+        if row.scope_id not in alive_by_level[row.scope_level]:
             out.append(f"profile {row.scope_level} {row.scope_id}")
     for repo in (await session.execute(select(ProjectRepository))).scalars().all():
         if repo.project_id not in projects:
@@ -247,3 +249,102 @@ async def test_cascades_leave_no_profile_or_repository_behind(fk_session: AsyncS
     assert await _orphaned_learning_rows(fk_session) == []
     assert await _count(fk_session, ProjectRepository) > 0  # other projects keep theirs
     assert await _count(fk_session, DevProfile) > 0
+
+
+async def _feature_world(session: AsyncSession) -> tuple[int, int, int, int]:
+    """A project with two features carrying every row the lifecycle adds: stage events, an
+    epic, a spec, a draft plan and a decision that name the feature, a feature profile and a
+    doc link (docs/LEARNING_SUITE.md §4)."""
+    from app.models.architecture import ArchitectureDecision
+    from app.models.base import ActorKind, DocLinkEntity, DocScope, FeatureMove, UserRole
+    from app.models.doc import DocLink, DocReference
+    from app.models.draft import DraftPlan
+    from app.models.learning import DevProfile
+    from app.models.spec import Spec
+    from app.models.user import User
+    from app.services import lifecycle_service
+    from app.services.lifecycle_service import Actor
+    from app.services.workflow import initialise_native_task
+
+    user = User(email="pm@example.com", hashed_password="x", role=UserRole.architect)
+    project = Project(key="FEA", name="Features")
+    session.add_all([user, project])
+    await session.flush()
+    assert project.id is not None and user.id is not None
+    epic = Task(project_id=project.id, name="Refund epic", type="summary")
+    session.add(epic)
+    await session.flush()
+    story = Task(project_id=project.id, name="Refund story", parent_id=epic.id)
+    session.add(story)
+    await session.flush()
+    await initialise_native_task(session, story, status="To Do", native_enabled=True,
+                                 author="test")
+    actor = Actor(ActorKind.human.value, user.id)
+    ids: list[int] = []
+    for title, epic_id in (("Faster refunds", epic.id), ("Gift wrap", None)):
+        feature = await lifecycle_service.create(
+            session, project, {"title": title, "epic_task_id": epic_id}, actor=actor,
+            created_by_user_id=user.id)
+        lifecycle_service.record_stage(session, feature, move=FeatureMove.advanced,
+                                       actor=actor, to_stage="design")
+        assert feature.id is not None
+        session.add_all([
+            Spec(project_id=project.id, title=f"{title} spec", problem="Slow.",
+                 feature_id=feature.id),
+            DraftPlan(project_id=project.id, title=f"{title} plan", feature_id=feature.id),
+            ArchitectureDecision(project_id=project.id, number=len(ids) + 1,
+                                 title=f"{title} ADR", feature_id=feature.id),
+            DevProfile(scope_level="feature", scope_id=feature.id, effort="light"),
+        ])
+        doc = DocReference(url=f"https://docs.example.com/{feature.key}", kind="prd",
+                           title=f"{title} PRD", scope_level=DocScope.project,
+                           scope_id=project.id)
+        session.add(doc)
+        await session.flush()
+        session.add(DocLink(doc_id=doc.id or 0, entity_type=DocLinkEntity.feature,
+                            entity_id=feature.id))
+        ids.append(feature.id)
+    await session.commit()
+    assert epic.id is not None
+    return project.id, epic.id, ids[0], ids[1]
+
+
+@pytest.mark.asyncio
+async def test_cascades_clear_the_feature_lifecycle(fk_session: AsyncSession) -> None:
+    """Deleting a feature's epic leaves the feature without one; deleting a feature takes its
+    events, profile and links and leaves its spec, plan and decision unlinked; deleting the
+    project takes the rest (docs/LEARNING_SUITE.md §4.1)."""
+    from app.models.architecture import ArchitectureDecision
+    from app.models.doc import DocLink
+    from app.models.draft import DraftPlan
+    from app.models.learning import DevProfile
+    from app.models.lifecycle import FeatureStageEvent, ProductFeature
+    from app.models.spec import Spec
+    from app.services.cascade import delete_feature_cascade
+
+    pid, epic_id, first, second = await _feature_world(fk_session)
+    assert (await fk_session.get(ProductFeature, first)).epic_task_id == epic_id  # type: ignore[union-attr]
+    assert await _count(fk_session, FeatureStageEvent) == 4
+
+    await delete_task_cascade(fk_session, epic_id)
+    await fk_session.commit()
+    fk_session.expire_all()
+    assert (await fk_session.get(ProductFeature, first)).epic_task_id is None  # type: ignore[union-attr]
+
+    await delete_feature_cascade(fk_session, first)
+    await fk_session.commit()
+    assert await fk_session.get(ProductFeature, first) is None
+    assert await _count(fk_session, FeatureStageEvent,
+                        col(FeatureStageEvent.feature_id) == first) == 0
+    assert await _count(fk_session, DocLink, col(DocLink.entity_type) == "feature",
+                        col(DocLink.entity_id) == first) == 0
+    for model in (Spec, DraftPlan, ArchitectureDecision):
+        assert await _count(fk_session, model, col(model.feature_id) == first) == 0, model  # type: ignore[attr-defined]
+        assert await _count(fk_session, model, col(model.project_id) == pid) == 2, model  # type: ignore[attr-defined]
+    assert await _orphaned_learning_rows(fk_session) == []
+
+    await delete_project_cascade(fk_session, pid)
+    await fk_session.commit()
+    assert await fk_session.get(ProductFeature, second) is None
+    for model in (FeatureStageEvent, DevProfile, DocLink, Spec, DraftPlan, ArchitectureDecision):
+        assert await _count(fk_session, model) == 0, model

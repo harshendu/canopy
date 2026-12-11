@@ -510,6 +510,10 @@ async def apply_switch(
             if task is not None:
                 await _adopt(session, binding, task, item)
     project.tracking_mode = plan.to_mode
+    # Remapped or adopted stories may move their feature (docs/LEARNING_SUITE.md §4.4).
+    from app.services import lifecycle_service
+
+    await lifecycle_service.follow_stories(session)
     await session.commit()
     await publish({"type": "tracking", "project_id": project.id, "mode": plan.to_mode})
     return binding

@@ -2,7 +2,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import type { DevProfileRead, DevProfileWrite, EffectiveProfileRead } from "../../api/types";
+import type {
+  DevProfileRead,
+  DevProfileWrite,
+  EffectiveProfileRead,
+  FeatureProfile,
+} from "../../api/types";
 import {
   LEVELS,
   effectiveRows,
@@ -19,23 +24,33 @@ import {
 /**
  * A development profile (docs/LEARNING_SUITE.md §3), shown only while the learning suite is
  * connected. A task shows its effective profile — each value with the level it came from, the
- * floor, and anything below it — and edits its own layer; a project shows and edits its own.
- * Who may edit is the server's rule (§3.3): a project's planners; a task's planners, or its
- * assignee above the floor. The floor (`minimum`, `required`) is a planner's.
+ * floor, and anything below it — and edits its own layer; a feature shows its effective profile
+ * as its cockpit reads it (the feature over the project) and edits its own layer; a project
+ * shows and edits its own. Who may edit is the server's rule (§3.3): a project's planners; a
+ * task's planners, or its assignee above the floor; a feature's planners, or its owner above
+ * the floor. The floor (`minimum`, `required`) is a planner's.
  */
 export default function DevProfileEditor({
   scope,
   scopeId,
   mayEdit,
   mayEditFloor,
+  featureProfile,
 }: {
-  scope: "project" | "task";
+  scope: "project" | "task" | "feature";
   scopeId: number;
   mayEdit: boolean;
   mayEditFloor: boolean;
+  /** A feature's effective profile, from its cockpit. */
+  featureProfile?: FeatureProfile | null;
 }) {
   const qc = useQueryClient();
-  const base = scope === "task" ? `/tasks/${scopeId}/dev-profile` : `/projects/${scopeId}/dev-profile`;
+  const base =
+    scope === "task"
+      ? `/tasks/${scopeId}/dev-profile`
+      : scope === "feature"
+        ? `/lifecycle/features/${scopeId}/dev-profile`
+        : `/projects/${scopeId}/dev-profile`;
   const own = useQuery({
     queryKey: ["dev-profile", scope, scopeId],
     queryFn: () => api.get<DevProfileRead>(base),
@@ -51,6 +66,7 @@ export default function DevProfileEditor({
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["dev-profile"] });
     qc.invalidateQueries({ queryKey: ["dev-profile-effective"] });
+    if (scope === "feature") qc.invalidateQueries({ queryKey: ["feature"] });
   };
   const save = useMutation({
     mutationFn: (body: DevProfileWrite) => api.put<DevProfileRead>(base, body),
@@ -72,7 +88,21 @@ export default function DevProfileEditor({
     return <p className="text-xs text-slate-400">{refusalDetail(own.error).message}</p>;
   }
   const stored = own.data?.profile ?? {};
-  const read = effective.data;
+  // A feature's effective profile comes with its cockpit: the levels are named without keys.
+  const read: EffectiveProfileRead | undefined =
+    effective.data ??
+    (featureProfile
+      ? {
+          task: "",
+          effective: featureProfile.effective,
+          from: featureProfile.from,
+          violations: featureProfile.violations,
+          raised: [],
+          layers: [],
+          unknown: [],
+          names_checked: own.data?.names_checked ?? true,
+        }
+      : undefined);
   const rows: ProfileRow[] = read ? effectiveRows(read) : ownRows(stored);
   const unknown = read?.unknown ?? own.data?.unknown ?? [];
   const failure = save.isError ? refusalDetail(save.error) : remove.isError ? refusalDetail(remove.error) : null;
@@ -114,7 +144,7 @@ export default function DevProfileEditor({
             }}
             className="text-xs font-medium text-sky-700 hover:underline"
           >
-            Edit {scope === "task" ? "this task's" : "the project's"}
+            Edit {scope === "task" ? "this task's" : scope === "feature" ? "this feature's" : "the project's"}
           </button>
         )}
       </div>

@@ -8,6 +8,8 @@ Who may set what (§3.3):
 
 * **project** — a planner of the project, and a person: an agent token stages a `dev_profile`
   proposal item instead, which a planner applies.
+* **feature** — a planner of the project, or the feature's owner if they are a contributor
+  (an agent token acting for either too). The floor only a planner, and only a person.
 * **task** — a planner of the project, or the task's assignee if they are a contributor (an
   agent token acting for either too). The floor (`minimum`, `required`) only a planner, and
   only a person.
@@ -33,6 +35,7 @@ from sqlmodel import col, select
 
 from app.models.base import ClaimState, DevProfileScope, UserRole, WorkEventKind, utcnow
 from app.models.learning import DevProfile
+from app.models.lifecycle import ProductFeature
 from app.models.project import Project, Task
 from app.models.user import User
 from app.models.work import WorkClaim, WorkEvent
@@ -40,7 +43,9 @@ from app.services import dev_profile, learning_suite, work_service
 from app.services.learning_suite import SuiteError
 from app.services.work_service import Caller
 
-LEVELS: tuple[str, ...] = (DevProfileScope.project.value, DevProfileScope.task.value)
+LEVELS: tuple[str, ...] = (
+    DevProfileScope.project.value, DevProfileScope.feature.value, DevProfileScope.task.value,
+)
 FLOOR_FIELDS: tuple[str, ...] = ("minimum", "required")
 # Fields whose empty value means "unset" (an empty `kits` list is a choice: no kits).
 _EMPTY_IS_UNSET = ("stages", "skip", "required", "note")
@@ -55,15 +60,20 @@ _VIOLATION_KEYS = ("field", "stage", "value", "floor", "chosen_at", "floor_at")
 
 @dataclass
 class Target:
-    """A profile's scope: a project, or a task (with its project)."""
+    """A profile's scope: a project, a feature or a task (with its project)."""
 
     level: str
     project: Project
     task: Task | None = None
+    feature: ProductFeature | None = None
 
     @property
     def scope_id(self) -> int:
-        row = self.task if self.task is not None else self.project
+        row: Task | ProductFeature | Project = (
+            self.task if self.task is not None
+            else self.feature if self.feature is not None
+            else self.project
+        )
         assert row.id is not None
         return row.id
 
@@ -71,10 +81,18 @@ class Target:
     def key(self) -> str:
         if self.task is not None:
             return self.task.key or f"T{self.task.id}"
+        if self.feature is not None:
+            return self.feature.key
         return self.project.key
 
 
 async def target_for(session: AsyncSession, level: str, scope_id: int) -> Target:
+    if level == DevProfileScope.feature.value:
+        feature = await session.get(ProductFeature, scope_id)
+        project = await session.get(Project, feature.project_id) if feature is not None else None
+        if feature is None or project is None:
+            raise SuiteError("not_found", "Feature not found", 404)
+        return Target(level, project, feature=feature)
     if level == DevProfileScope.task.value:
         task = await session.get(Task, scope_id)
         project = await session.get(Project, task.project_id) if task is not None else None
@@ -105,10 +123,10 @@ Overlay = dict[tuple[str, int], dict[str, Any]]
 async def layers_for(
     session: AsyncSession, target: Target, overlay: Overlay | None = None
 ) -> list[dict[str, Any]]:
-    """The layers canopy holds for a scope, most specific first: a task's own, then its
-    project's (a feature's comes between them with the feature lifecycle). `overlay` holds
-    profiles not written yet, by (level, scope id) — a proposal's earlier items — and a layer
-    it holds is read from there instead of the database."""
+    """The layers canopy holds for a scope, most specific first: a task's own, its feature's
+    (the first live feature it belongs to, with `planning.lifecycle` on), then its project's.
+    `overlay` holds profiles not written yet, by (level, scope id) — a proposal's earlier
+    items — and a layer it holds is read from there instead of the database."""
 
     async def profile(level: str, scope_id: int) -> dict[str, Any]:
         if overlay is not None and (level, scope_id) in overlay:
@@ -117,9 +135,16 @@ async def layers_for(
         return row.as_profile() if row is not None else {}
 
     layers: list[dict[str, Any]] = []
+    feature = target.feature
     if target.task is not None:
         layers.append({"level": DevProfileScope.task.value, "key": target.key,
                        "profile": await profile(DevProfileScope.task.value, target.scope_id)})
+        from app.services import lifecycle_service
+
+        feature = await lifecycle_service.feature_for_profile(session, target.task)
+    if feature is not None and feature.id is not None:
+        layers.append({"level": DevProfileScope.feature.value, "key": feature.key,
+                       "profile": await profile(DevProfileScope.feature.value, feature.id)})
     assert target.project.id is not None
     layers.append({"level": DevProfileScope.project.value, "key": target.project.key,
                    "profile": await profile(DevProfileScope.project.value, target.project.id)})
@@ -129,6 +154,12 @@ async def layers_for(
 def _kit_names(vocab: dict[str, Any] | None) -> list[str] | None:
     kits = (vocab or {}).get("kits")
     return list(kits) if isinstance(kits, dict) else None
+
+
+def resolve(layers: list[dict[str, Any]], vocab: dict[str, Any] | None) -> dict[str, Any]:
+    """Layers a caller assembled itself, resolved against the suite's kit names (the feature
+    lifecycle reads a whole board's profiles in one pass, `lifecycle_service.load_many`)."""
+    return dev_profile.resolve(layers, _kit_names(vocab))
 
 
 def _unknown(layers: list[dict[str, Any]], vocab: dict[str, Any] | None) -> list[str]:
@@ -236,22 +267,23 @@ async def check_permission(
     planner = await _may_plan(session, caller, target)
     if planner:
         return
-    assignee = (
-        target.task is not None
-        and _contributor(caller)
-        and caller.engineer_id is not None
-        and target.task.assignee_engineer_id == caller.engineer_id
+    mine = _contributor(caller) and caller.engineer_id is not None and (
+        (target.task is not None and target.task.assignee_engineer_id == caller.engineer_id)
+        or (target.task is None and target.feature is not None
+            and target.feature.owner_engineer_id == caller.engineer_id)
     )
-    if not assignee:
+    if not mine:
         raise SuiteError(
             "not_permitted",
-            "Only the project's planners (or, on a task, its assignee) can change this profile",
+            "Only the project's planners (or, on a task, its assignee; on a feature, its owner) "
+            "can change this profile",
             403,
         )
     if floor_change:
+        who = "owner" if target.task is None else "assignee"
         raise SuiteError(
             "floor_planners_only",
-            "The assignee may change anything above the floor, and not the floor itself: ask "
+            f"The {who} may change anything above the floor, and not the floor itself: ask "
             "a planner of the project, or stage a `dev_profile` proposal item.",
             403,
         )

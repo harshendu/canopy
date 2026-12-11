@@ -11,6 +11,7 @@ export const EVENT_LABEL: Record<WebhookEvent, string> = {
   "gate.reminder": "A decision waits past its reminder",
   "gate.escalated": "A decision escalates",
   "gate.decided": "A decision is made",
+  "feature.waiting": "A feature waits on a person",
 };
 
 export const EVENT_HELP: Record<WebhookEvent, string> = {
@@ -20,6 +21,8 @@ export const EVENT_HELP: Record<WebhookEvent, string> = {
   "gate.reminder": "It has waited past its reminder.",
   "gate.escalated": "More people may decide it now.",
   "gate.decided": "Someone decided it (resume a paused session here).",
+  "feature.waiting":
+    "A feature's approval or one-way decision has waited past the project's decision time. The payload names the feature's key and canopy's words for the wait, never a document's content.",
 };
 
 /** "200 · 4 min ago", "failing (3 in a row): 500 from the destination", "never sent". */

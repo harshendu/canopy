@@ -23,7 +23,7 @@ from app.schemas.entities import (
     SpecRead,
     SpecUpdate,
 )
-from app.services import design_docs
+from app.services import design_docs, lifecycle_service
 from app.services import specs as spec_service
 
 router = APIRouter()
@@ -62,12 +62,21 @@ async def list_specs(
     return list(rows.scalars().all())
 
 
+async def _check_feature(session: SessionDep, project_id: int, feature_id: int | None) -> None:
+    """A spec names a feature of its own project (docs/LEARNING_SUITE.md §4.2)."""
+    try:
+        await lifecycle_service.check_link(session, project_id, feature_id)
+    except lifecycle_service.LifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+
+
 @router.post("/specs", response_model=SpecRead, status_code=status.HTTP_201_CREATED)
 async def create_spec(session: SessionDep, _: PlannerWriter, payload: SpecCreate) -> Spec:
     if await session.get(Project, payload.project_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Project {payload.project_id} not found"
         )
+    await _check_feature(session, payload.project_id, payload.feature_id)
     spec = Spec(**payload.model_dump())
     session.add(spec)
     await session.commit()
@@ -107,6 +116,8 @@ async def update_spec(
 ) -> Spec:
     spec = await _get_spec(session, spec_id)
     changes = payload.model_dump(exclude_unset=True)
+    if "feature_id" in changes:
+        await _check_feature(session, spec.project_id, changes["feature_id"])
     approving = changes.get("status") == SpecStatus.approved and spec.status != SpecStatus.approved
     for field, value in changes.items():
         setattr(spec, field, value)

@@ -58,7 +58,7 @@ from app.schemas.entities import (
     ReplanResult,
     WhatIfRequest,
 )
-from app.services import design_docs
+from app.services import design_docs, lifecycle_service
 from app.services.access import ensure_project_editable, project_can_edit
 from app.services.alerts import (
     AgentWorkFacts,
@@ -665,6 +665,12 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         for flag in flags
         if flag.flag in ATTENTION_FLAGS
     ]
+    # The feature lifecycle's alerts (gate planning.lifecycle; none with it off).
+    project_row = await session.get(Project, project_id)
+    alert_features = (
+        await lifecycle_service.alert_facts(session, project_row)
+        if project_row is not None else []
+    )
     computed = compute_alerts(
         date.today(),
         alert_tasks,
@@ -678,6 +684,7 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         claim_overrun_hours=settings.WORK_CLAIM_OVERRUN_HOURS,
         agent_work=flow_facts,
         doc_flags=doc_flags,
+        features=alert_features,
     )
     return AlertsResponse(
         project_id=project_id,

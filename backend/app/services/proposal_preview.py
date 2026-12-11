@@ -351,6 +351,9 @@ def stage_items(
             counts["docs_linked"] += 1
         elif entity == ProposalEntity.dev_profile:
             counts["profiles_changed"] += 1  # no schedule effect
+        elif entity == ProposalEntity.feature:
+            # An idea or its edit: no schedule effect (an epic is linked in canopy, never staged).
+            counts["features_added" if create else "features_edited"] += 1
 
     plan.counts = PreviewCounts(**counts)
     return plan

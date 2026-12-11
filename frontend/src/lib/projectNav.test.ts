@@ -14,10 +14,10 @@ const ALL_ON = () => true;
 const ALL_OFF = () => false;
 
 describe("PROJECT_GROUPS / TAB_GROUP", () => {
-  it("places every one of the 23 leaf views under exactly one group", () => {
+  it("places every one of the 24 leaf views under exactly one group", () => {
     const tabs = PROJECT_GROUPS.flatMap((g) => g.tabs);
-    expect(tabs).toHaveLength(23);
-    expect(new Set(tabs).size).toBe(23); // no duplicates
+    expect(tabs).toHaveLength(24);
+    expect(new Set(tabs).size).toBe(24); // no duplicates
     for (const tab of tabs) expect(TAB_GROUP[tab]).toBeTruthy();
   });
 
@@ -57,6 +57,12 @@ describe("resolveProjectTab", () => {
       group: "overview",
       tab: null,
     });
+  });
+
+  it("opens the feature board under Execution, behind the lifecycle gate", () => {
+    expect(TAB_LABELS.lifecycle).toBe("Features");
+    expect(resolveProjectTab("lifecycle", ALL_ON)).toEqual({ group: "execution", tab: "lifecycle" });
+    expect(resolveProjectTab("lifecycle", (f) => f !== "planning.lifecycle").tab).toBeNull();
   });
 
   it("opens Notifications under Integrations, behind the outbound gate", () => {
@@ -136,7 +142,7 @@ describe("visibleProjectNav", () => {
     const isOn = (f: string) =>
       f !== "tracking.board" && f !== "tracking.delivery" && f !== "ai.work_queue";
     const execution = visibleProjectNav(isOn).find((v) => v.group.key === "execution");
-    expect(execution?.tabs).toEqual(["capacity", "burndown", "activity"]);
+    expect(execution?.tabs).toEqual(["lifecycle", "capacity", "burndown", "activity"]);
   });
 });
 
@@ -150,8 +156,12 @@ describe("defaultTabForGroup", () => {
   });
 
   it("skips gated-off leaves when choosing the landing view", () => {
-    const isOn = (f: string) => f !== "tracking.board" && f !== "ai.work_queue";
+    const isOn = (f: string) =>
+      f !== "tracking.board" && f !== "planning.lifecycle" && f !== "ai.work_queue";
     expect(defaultTabForGroup("execution", isOn)).toBe("capacity");
-    expect(defaultTabForGroup("execution", (f) => f !== "tracking.board")).toBe("agents");
+    expect(defaultTabForGroup("execution", (f) => f !== "tracking.board")).toBe("lifecycle");
+    expect(
+      defaultTabForGroup("execution", (f) => f !== "tracking.board" && f !== "planning.lifecycle"),
+    ).toBe("agents");
   });
 });

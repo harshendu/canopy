@@ -42,6 +42,7 @@ const TeamView = lazy(() => import("./pages/TeamView")); // board, sprints, char
 const Connectors = lazy(() => import("./pages/Connectors"));
 const DocsLibrary = lazy(() => import("./pages/DocsLibrary"));
 const AdminIntegrations = lazy(() => import("./pages/AdminIntegrations"));
+const FeatureCockpit = lazy(() => import("./pages/FeatureCockpit")); // the feature lifecycle (§FL)
 
 function Loading() {
   return <div className="p-6 text-sm text-slate-400">Loading…</div>;
@@ -155,6 +156,14 @@ export default function App() {
         />
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:projectId" element={<ProjectView />} />
+        <Route
+          path="/projects/:projectId/features/:featureKey"
+          element={
+            <Suspense fallback={<Loading />}>
+              <FeatureCockpit />
+            </Suspense>
+          }
+        />
         <Route path="/reviews" element={<Reviews />} />
         <Route path="/reviews/gates/:gateId" element={<GateReview />} />
         <Route path="/reviews/:proposalId" element={<ReviewWorkspace />} />

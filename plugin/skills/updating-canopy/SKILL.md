@@ -32,6 +32,14 @@ Call `canopy:get_workspace_context` before anything else. It tells you:
 - **`agent`** — the agent work queue: claims this token already holds (resume them first —
   `working-the-queue`), gates waiting on the user's decision (tell them; they decide in the
   UI), and which projects have agent intake on. Null when the queue is switched off.
+- **`lifecycle`** — each project's features by stage and `waiting_for_you`: features whose
+  approval or one-way decision waits on this user (tell them; they decide in canopy). Null
+  when features are off. Working a feature: skill `working-a-feature`.
+
+If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
+(`get_feature`), the learning suite does this step: run its `feature` command for the feature
+(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
+without that command leaves the step to this skill.
 
 ## 2. The write ladder — decide *how* a change lands
 
@@ -62,7 +70,8 @@ Work out which rung every intended change sits on **before** calling any write t
    `review_url` and a one-line summary of what awaits them there.
 4. **Human-only, never you** — applying proposals, accepting a **one-way-door** ADR,
    pushing drafts to Jira (unless the human runs it), applying a scenario, **approving a
-   design doc**, minting tokens, anything admin. Your job is to *prepare* these perfectly and hand over the link.
+   design doc**, waiving a feature's check that blocks, abandoning or deleting a feature,
+   minting tokens, anything admin. Your job is to *prepare* these perfectly and hand over the link.
 
 When in doubt between rungs 2 and 3, stage. A proposal that gets applied unchanged
 costs the human one click; an unwanted direct write costs them trust.
@@ -85,6 +94,14 @@ Every proposal item derived from an external source carries:
 
 The reviewer must be able to audit every line without asking you. An item with no
 provenance is your own inference — say so in its `reason`.
+
+**An idea is a `feature` item.** An idea you found in a thread, a meeting or a document is
+staged as `{"entity_type": "feature", "action": "create", "payload": {"project_id": …,
+"title": …, "idea": …, "for_whom": …, "why_now": …, "size": …, "source_kind": …,
+"source_label": …, "source_url": …}}`; applying it puts it on the project's lifecycle board in
+its idea stage ("New idea" in the queue). An `update` item edits an idea's fields, owner or
+outcome. Never a stage or a state: features move through `advance_feature` (skill
+`working-a-feature`).
 
 ## 4. Source-of-truth rules (never violate)
 

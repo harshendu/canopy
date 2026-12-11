@@ -94,7 +94,7 @@ const NAV: NavDef[] = [
   },
   {
     to: "/admin/features",
-    label: "Features",
+    label: "Feature gates",
     icon: "admin-features",
     group: "admin",
     visible: (c) => c.isAdmin,

@@ -32,6 +32,7 @@ from app.models.integration import (
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
 from app.models.learning import DevProfile, ProjectRepository, SuiteLink
+from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.org import Pod, Team, TeamMember
 from app.models.outcome import Outcome
@@ -100,6 +101,7 @@ __all__ = [
     "EngineerIdentity",
     "ExternalRef",
     "FeatureFlag",
+    "FeatureStageEvent",
     "Gate",
     "Holiday",
     "Initiative",
@@ -111,6 +113,7 @@ __all__ = [
     "OutboxMessage",
     "Outcome",
     "Pod",
+    "ProductFeature",
     "Project",
     "ProjectRepository",
     "Proposal",

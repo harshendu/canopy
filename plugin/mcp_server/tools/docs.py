@@ -184,7 +184,8 @@ def register(mcp, client) -> None:
         pinned_version: str | None = None,
     ) -> dict:
         """Link a tracked doc to the work it serves. entity_type: project | initiative | task |
-        decision | spec | milestone | outcome | risk | retro | component. relation: `basis`
+        decision | spec | milestone | outcome | risk | retro | component | feature (its id,
+        from get_feature: the feature's exit checks read the docs linked to it). relation: `basis`
         (the entity was derived from / decided on this doc — pins its current version, and a
         later version raises an alert), `gate` (the entity should not complete until the doc
         is approved), `reference` (context). Idempotent per doc + entity. You may link only to

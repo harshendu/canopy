@@ -12,6 +12,7 @@ from app.api.deps import (
     AdminUser,
     AgentTokenDep,
     CurrentUser,
+    FeatureGate,
     HumanOnly,
     SessionDep,
     TokenScopeDep,
@@ -30,8 +31,9 @@ from app.schemas.learning_suite import (
     WaiverCreate,
 )
 from app.schemas.work import WorkEventRead
-from app.services import dev_profile_service, learning_suite, work_service
+from app.services import dev_profile_service, learning_suite, lifecycle_service, work_service
 from app.services.learning_suite import SuiteError
+from app.services.lifecycle_service import LifecycleError
 from app.services.work_service import Caller
 
 router = APIRouter()
@@ -210,6 +212,52 @@ async def delete_task_profile(
     session: SessionDep, caller: CallerDep, _on: Connected, task_id: int
 ) -> Response:
     return await _remove(session, caller, DevProfileScope.task.value, task_id)
+
+
+# A feature's profile sits between its tasks' and its project's (§3.2): with the lifecycle's
+# gate as well as the link's.
+_LIFECYCLE = [FeatureGate("planning.lifecycle")]
+
+
+async def _feature_id(session: SessionDep, ref: str) -> int:
+    try:
+        feature = await lifecycle_service.require(session, ref)
+    except LifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+    assert feature.id is not None
+    return feature.id
+
+
+@router.get("/lifecycle/features/{ref}/dev-profile", response_model=DevProfileRead,
+            dependencies=_LIFECYCLE)
+async def get_feature_profile(
+    session: SessionDep, _: CurrentUser, _on: Connected, ref: str
+) -> dict[str, Any]:
+    return await dev_profile_service.view(
+        session, await _target(session, DevProfileScope.feature.value,
+                               await _feature_id(session, ref))
+    )
+
+
+@router.put("/lifecycle/features/{ref}/dev-profile", response_model=DevProfileRead,
+            dependencies=_LIFECYCLE)
+async def put_feature_profile(
+    session: SessionDep, caller: CallerDep, _on: Connected, ref: str,
+    payload: DevProfileWrite,
+) -> dict[str, Any]:
+    """A planner, or the feature's owner above the floor; the floor only a planner, a
+    person. Its stages' efforts decide which exit checks block (§4.3)."""
+    return await _write(session, caller, DevProfileScope.feature.value,
+                        await _feature_id(session, ref), payload)
+
+
+@router.delete("/lifecycle/features/{ref}/dev-profile", status_code=204,
+               dependencies=_LIFECYCLE)
+async def delete_feature_profile(
+    session: SessionDep, caller: CallerDep, _on: Connected, ref: str
+) -> Response:
+    return await _remove(session, caller, DevProfileScope.feature.value,
+                         await _feature_id(session, ref))
 
 
 @router.get("/tasks/{task_id}/dev-profile/effective", response_model=EffectiveProfileRead)

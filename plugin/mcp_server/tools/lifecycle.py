@@ -1,0 +1,262 @@
+"""The feature lifecycle — docs/LEARNING_SUITE.md §4 and §12.
+
+A **feature** (`PAY-F3`) is one idea and what became of it, through nine stages: idea,
+requirements, design, plan, build, review, verify, release, learn. Each stage has **exit
+checks** canopy computes (`get_feature` shows them with their evidence and the next step):
+a `record` check (a record exists or is complete), an `approval` (a person's approval of a
+document, or a sign-off) and a `door` (a one-way decision). What a failing check does depends
+on its stage's effort — medium standalone; the feature's development profile when the
+learning suite is connected:
+
+- light: a record shows; an approval is not asked; a door blocks.
+- medium: a record shows; an approval waits for the approval or a "go on"; a door blocks.
+- heavy: a record blocks until a person waives it; an approval blocks until approved; a door
+  blocks (never waived).
+
+`advance_feature` moves a feature forward when nothing blocks; build, review and verify also
+follow its stories on their own (canopy's moves). Waiving a check that blocks, abandoning and
+deleting are a person's decisions: an agent token gets `human_only` — tell the user what
+blocks and let them decide in canopy. The skill `working-a-feature` is the runbook.
+"""
+
+from __future__ import annotations
+
+import httpx
+
+FEATURE_FIELDS = ("title", "idea", "for_whom", "why_now", "size", "owner_engineer_id",
+                  "outcome_id", "no_outcome", "epic_task_id", "source_kind", "source_label",
+                  "source_url")
+STAGES = ("idea", "requirements", "design", "plan", "build", "review", "verify", "release",
+          "learn")
+
+# What to do about each refusal — appended to the error the tool returns.
+HINTS: dict[str, str] = {
+    "exit_checks_failing": "Checks block the move (`checks` lists each with `todo`, what to "
+    "do). Do what each `todo` says and advance again. A check with `people_only` is waived by "
+    "a person only: tell the user which check blocks and why, and let them decide in canopy "
+    "(the feature cockpit). An approval at medium also passes with go_on=true, if the user "
+    "said in this chat to go on without it.",
+    "human_only": "That is a person's decision (waiving a check that blocks, abandoning or "
+    "deleting a feature). Tell the user what you found and let them do it in canopy, in the "
+    "feature cockpit.",
+    "not_permitted": "Only the feature's owner or a planner of its project changes or moves "
+    "it (and sessions acting for them); a viewer adds no ideas; a token scoped to some "
+    "projects works in those alone. Tell the user who can.",
+    "feature_not_active": "The feature is paused: resume it first (set_feature_state "
+    "action=resume), if its owner agrees.",
+    "feature_not_paused": "The feature is not paused.",
+    "feature_closed": "The feature is closed or abandoned, which is final. Start a new idea "
+    "with create_feature if the work comes back.",
+    "feature_in_progress": "A feature past its idea stage is abandoned (a person's decision), "
+    "not deleted.",
+    "not_in_learn": "A feature closes from its learn stage: advance it there first.",
+    "invalid_target": "Name a stage: idea, requirements, design, plan, build, review, verify, "
+    "release or learn — ahead of the current one to advance, behind it to reopen.",
+    "invalid_waiver": "Waive only checks of the stages the move leaves or skips, by their key "
+    "(get_feature lists them).",
+    "reason_required": "Say why, in a line: the move keeps it in the feature's history.",
+    "invalid_field": "A field is wrong (`field` names it): sizes are xs, s, m, l or xl; an "
+    "outcome must be a bet of the project or its initiative; an epic a summary task of the "
+    "project; a source_url an http(s) link.",
+    "epic_taken": "That epic is already another feature's (`feature` names it).",
+    "not_found": "No such feature: list_features shows a project's features and their keys.",
+    "feature_disabled": "An admin switched features (planning.lifecycle) off in canopy: carry "
+    "on without them.",
+    "learning_suite_off": "A feature's development profile exists only while the learning "
+    "suite is connected; standalone, every stage runs at medium.",
+    "below_floor": "That goes below a floor set above it (`violations` names it). Choose at "
+    "or above the floor; a person changes the floor itself in canopy.",
+    "floor_planners_only": "Only a planner of the project changes a floor (minimum, "
+    "required). Stage it with propose_changes (a dev_profile item) for a person to apply.",
+}
+
+
+def _refusal(exc: httpx.HTTPStatusError) -> dict:
+    try:
+        detail = exc.response.json().get("detail")
+    except ValueError:
+        detail = exc.response.text
+    out: dict = {"ok": False, "status_code": exc.response.status_code, "error": detail}
+    code = detail.get("code") if isinstance(detail, dict) else None
+    if code in HINTS:
+        out["what_to_do"] = HINTS[code]
+    return out
+
+
+async def feature_id_for(client, feature: str | int | None) -> int | dict | None:
+    """A feature's id from its key (`PAY-F3`) or id, for the tools whose records name a
+    feature (create_spec, create_draft_plan, propose_adr); a refusal dict when it is not
+    found or features are off."""
+    if feature is None or str(feature).strip() == "":
+        return None
+    text = str(feature).strip()
+    if text.isdigit():
+        return int(text)
+    try:
+        found = await client.get(f"/lifecycle/features/{text}")
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (403, 404):
+            return _refusal(exc)
+        raise
+    return int(found["id"])
+
+
+def _waivers(waive: dict | None) -> list[dict]:
+    return [{"check": str(check), "reason": str(reason)}
+            for check, reason in (waive or {}).items()]
+
+
+def register(mcp, client) -> None:
+    async def _call(coro) -> dict | list:
+        try:
+            return await coro
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (400, 403, 404, 409, 422):
+                return _refusal(exc)
+            raise
+
+    @mcp.tool
+    async def create_feature(
+        project_id: int,
+        title: str,
+        idea: str | None = None,
+        for_whom: str | None = None,
+        why_now: str | None = None,
+        size: str | None = None,
+        owner_engineer_id: int | None = None,
+        outcome_id: int | None = None,
+        no_outcome: bool | None = None,
+        source_kind: str | None = None,
+        source_label: str | None = None,
+        source_url: str | None = None,
+    ) -> dict:
+        """Add an idea to a project's lifecycle board: a feature in its `idea` stage, keyed
+        `<PROJECT>-F<n>`. Any contributor may (a session too). State the problem in `idea`
+        and who has it in `for_whom`; `why_now` if it is urgent; `size` a guess (xs, s, m, l,
+        xl). Name the bet it serves with `outcome_id` (list_outcomes), or `no_outcome=true`
+        to say on purpose that it serves none. The owner defaults to the user. When the idea
+        came from a thread, a meeting or a document, say so in `source_kind` / `source_label`
+        / `source_url`. Ideas you only *inferred* from signals go through propose_changes (a
+        `feature` item) for a person to accept instead. Answers the feature's cockpit."""
+        body = {"title": title, "idea": idea, "for_whom": for_whom, "why_now": why_now,
+                "size": size, "owner_engineer_id": owner_engineer_id, "outcome_id": outcome_id,
+                "no_outcome": no_outcome, "source_kind": source_kind,
+                "source_label": source_label, "source_url": source_url}
+        return await _call(client.post(f"/projects/{project_id}/features",
+                                       {k: v for k, v in body.items() if v is not None}))
+
+    @mcp.tool
+    async def list_features(
+        project_id: int | None = None,
+        initiative_id: int | None = None,
+        include_closed: bool = False,
+    ) -> dict:
+        """The lifecycle board of a project (or the strip of an initiative's projects): each
+        feature's key, stage and state, its checks at a glance (passing, failing, blocking),
+        the oldest wait on a person (`waiting`), its stories' progress and the next step.
+        Closed and abandoned features only with include_closed=true."""
+        if project_id is not None:
+            return await _call(client.get(f"/projects/{project_id}/features",
+                                          params={"include_closed": include_closed}))
+        if initiative_id is not None:
+            return await _call(client.get(f"/initiatives/{initiative_id}/features",
+                                          params={"include_closed": include_closed}))
+        return {"ok": False, "error": "Name a project_id or an initiative_id."}
+
+    @mcp.tool
+    async def get_feature(feature: str, history: bool = False) -> dict:
+        """A feature's cockpit, by its key (`PAY-F3`) or id: the stage it is in and each
+        stage's exit checks with their status, detail, `todo` and evidence; the idea, the
+        outcome, its documents, specs, decisions, plans and tasks (stories); what waits on a
+        person (`waits`); the profile and efforts (connected); `next_step` in words to act on;
+        and `can`, what you may do. history=true adds every move: who made it (`actor`;
+        `actor_kind` agent is a session acting for the person, its waivers included), when,
+        why, and what was waived."""
+        cockpit = await _call(client.get(f"/lifecycle/features/{feature}"))
+        if history and isinstance(cockpit, dict) and cockpit.get("ok") is not False:
+            cockpit["history"] = await _call(client.get(f"/lifecycle/features/{feature}/history"))
+        return cockpit
+
+    @mcp.tool
+    async def update_feature(
+        feature: str,
+        title: str | None = None,
+        idea: str | None = None,
+        for_whom: str | None = None,
+        why_now: str | None = None,
+        size: str | None = None,
+        owner_engineer_id: int | None = None,
+        outcome_id: int | None = None,
+        no_outcome: bool | None = None,
+        epic_task_id: int | None = None,
+        source_kind: str | None = None,
+        source_label: str | None = None,
+        source_url: str | None = None,
+        clear: list[str] | None = None,
+    ) -> dict:
+        """Edit a feature's idea, owner, outcome or epic (its owner or a planner of the
+        project, and sessions acting for them). Each field you pass replaces it; `clear` names
+        fields to unset. `epic_task_id` links the summary task its plan made (a finalised
+        native plan sets it itself). Never the stage or the state: advance_feature,
+        reopen_feature and set_feature_state move a feature."""
+        given = {"title": title, "idea": idea, "for_whom": for_whom, "why_now": why_now,
+                 "size": size, "owner_engineer_id": owner_engineer_id,
+                 "outcome_id": outcome_id, "no_outcome": no_outcome,
+                 "epic_task_id": epic_task_id, "source_kind": source_kind,
+                 "source_label": source_label, "source_url": source_url}
+        body: dict = {k: v for k, v in given.items() if v is not None}
+        unknown = [name for name in (clear or []) if name not in FEATURE_FIELDS]
+        if unknown:
+            return {"ok": False, "error": f"Unknown fields to clear: {', '.join(unknown)}.",
+                    "fields": list(FEATURE_FIELDS)}
+        for name in clear or []:
+            body[name] = None
+        if not body:
+            return {"ok": False, "error": "Nothing to change: pass a field or `clear`."}
+        return await _call(client.patch(f"/lifecycle/features/{feature}", body))
+
+    @mcp.tool
+    async def advance_feature(
+        feature: str,
+        target: str | None = None,
+        waive: dict | None = None,
+        go_on: bool = False,
+        note: str | None = None,
+    ) -> dict:
+        """Move a feature forward past its stage's exit checks (to the next stage, or to
+        `target`). Read get_feature first. A failing check that does not block is recorded in
+        the move (`recorded`); a blocking one answers `exit_checks_failing` with the checks and
+        what to do. `go_on=true` answers an approval at medium — send it only when the user
+        said in this chat to go on without the approval. `waive` ({check: reason}) waives a
+        failing check that does not block, or a check of a stage you skip; waiving a check
+        that blocks is a person's (`human_only`). `note` says why, in the history. Build,
+        review and verify also follow the feature's stories on their own."""
+        body: dict = {"waive": _waivers(waive), "go_on": go_on}
+        if target:
+            body["target"] = target
+        if note:
+            body["note"] = note
+        return await _call(client.post(f"/lifecycle/features/{feature}/advance", body))
+
+    @mcp.tool
+    async def reopen_feature(feature: str, target: str, reason: str) -> dict:
+        """Move a feature back to an earlier stage (`target`), with the reason — the design
+        needs rework, the requirements changed. Its owner, a planner, or a session acting for
+        them. A story that verify sends back does not move the feature: the cockpit shows it
+        as `behind`."""
+        return await _call(client.post(f"/lifecycle/features/{feature}/reopen",
+                                       {"target": target, "reason": reason}))
+
+    @mcp.tool
+    async def set_feature_state(
+        feature: str, action: str, reason: str | None = None, waive: dict | None = None
+    ) -> dict:
+        """Pause, resume, close or abandon a feature. `pause` / `resume`: its owner or a
+        planner (sessions too). `close`: from the learn stage once its checks pass, or with
+        each failing one waived in `waive` ({check: reason}); a check that blocks is waived by
+        a person only. `abandon`: a person's decision, with a reason (`human_only` for a
+        session: tell the user). Closed and abandoned are final."""
+        body: dict = {"action": action, "waive": _waivers(waive)}
+        if reason:
+            body["reason"] = reason
+        return await _call(client.post(f"/lifecycle/features/{feature}/state", body))

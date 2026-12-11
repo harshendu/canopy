@@ -63,7 +63,7 @@ from app.schemas.traceability import (
     TracedReview,
     TracedTask,
 )
-from app.services import design_docs, traceability
+from app.services import design_docs, lifecycle_service, traceability
 from app.services.access import ensure_project_editable
 from app.services.decisions import review_summary, valid_transition
 from app.services.impact import downstream_components
@@ -258,6 +258,7 @@ def _adr_read(
         pr_links=adr.pr_links,
         component_ids=component_ids,
         stakeholder_ids=stakeholder_ids,
+        feature_id=adr.feature_id,
     )
 
 
@@ -297,6 +298,14 @@ async def list_adrs(
     ]
 
 
+async def _check_feature(session: AsyncSession, project_id: int, feature_id: int | None) -> None:
+    """A decision names a feature of its own project (docs/LEARNING_SUITE.md §4.2)."""
+    try:
+        await lifecycle_service.check_link(session, project_id, feature_id)
+    except lifecycle_service.LifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+
+
 async def _next_number(session: AsyncSession, project_id: int) -> int:
     result = await session.execute(
         select(func.max(ArchitectureDecision.number)).where(
@@ -309,6 +318,7 @@ async def _next_number(session: AsyncSession, project_id: int) -> int:
 @router.post("/adrs", response_model=ADRRead, status_code=status.HTTP_201_CREATED)
 async def create_adr(session: SessionDep, user: ContributorWriter, payload: ADRCreate) -> ADRRead:
     await ensure_project_editable(session, user, payload.project_id)
+    await _check_feature(session, payload.project_id, payload.feature_id)
     if payload.status == ADRStatus.deferred and payload.decide_by is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -578,6 +588,8 @@ async def update_adr(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR not found")
     await ensure_project_editable(session, user, adr.project_id)
     data = payload.model_dump(exclude_unset=True, exclude={"component_ids", "stakeholder_ids"})
+    if "feature_id" in data:
+        await _check_feature(session, adr.project_id, data["feature_id"])
 
     new_status = data.get("status", adr.status)
     if "status" in data and new_status != adr.status:

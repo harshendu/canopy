@@ -30,7 +30,7 @@ from app.schemas.entities import (
     DraftTaskRead,
     DraftTaskUpdate,
 )
-from app.services import draft_sync
+from app.services import draft_sync, lifecycle_service
 from app.services.access import ensure_project_editable
 
 router = APIRouter()
@@ -53,6 +53,15 @@ async def list_draft_plans(
         .order_by(col(DraftPlan.id).desc())
     )
     return list(rows.scalars().all())
+
+
+async def _check_feature(session: SessionDep, project_id: int, feature_id: int | None) -> None:
+    """A plan names a feature of its own project (docs/LEARNING_SUITE.md §4.2): finalising it
+    is the feature's plan stage."""
+    try:
+        await lifecycle_service.check_link(session, project_id, feature_id)
+    except lifecycle_service.LifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
 
 
 async def _check_source_doc(session: SessionDep, doc_id: int | None) -> None:
@@ -80,6 +89,7 @@ async def create_draft_plan(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     await ensure_project_editable(session, user, project_id)
     await _check_source_doc(session, payload.source_doc_id)
+    await _check_feature(session, project_id, payload.feature_id)
     plan = DraftPlan(project_id=project_id, **payload.model_dump())
     session.add(plan)
     await session.commit()
@@ -109,6 +119,8 @@ async def update_draft_plan(
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("source_doc_id") is not None:
         await _check_source_doc(session, changes["source_doc_id"])
+    if "feature_id" in changes:
+        await _check_feature(session, plan.project_id, changes["feature_id"])
     for field, value in changes.items():
         setattr(plan, field, value)
     await session.commit()

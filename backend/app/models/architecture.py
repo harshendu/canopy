@@ -56,6 +56,8 @@ class ArchitectureDecision(TimestampMixin, table=True):
     rfc_url: str | None = None  # optional link to an external RFC doc (Drive/repo)
     supersedes_id: int | None = Field(default=None, foreign_key="architecturedecision.id")
     pr_links: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    # The feature whose design stage made this decision (docs/LEARNING_SUITE.md §4.2).
+    feature_id: int | None = Field(default=None, foreign_key="productfeature.id", index=True)
 
 
 class ADRComponentLink(TimestampMixin, table=True):

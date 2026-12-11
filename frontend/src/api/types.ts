@@ -345,6 +345,8 @@ export interface ADR {
   pr_links: string[];
   component_ids: number[];
   stakeholder_ids: number[];
+  /** The feature this decision belongs to (docs/LEARNING_SUITE.md §4.2). */
+  feature_id?: number | null;
 }
 
 export interface ADRComment {
@@ -1268,6 +1270,8 @@ export interface DraftPlan {
   /** The tracked design doc the plan was drafted from, and the version read (§V9). */
   source_doc_id?: number | null;
   source_doc_version?: string | null;
+  /** The feature the plan is for (docs/LEARNING_SUITE.md §4.2). */
+  feature_id?: number | null;
 }
 
 export interface DraftTask {
@@ -1501,6 +1505,8 @@ export interface Spec {
   adr_id: number | null;
   source_url: string | null;
   created_at: string;
+  /** The feature the spec describes (docs/LEARNING_SUITE.md §4.2). */
+  feature_id?: number | null;
 }
 
 export interface SpecCriterion {
@@ -1559,7 +1565,8 @@ export type DocLinkEntity =
   | "outcome"
   | "risk"
   | "retro"
-  | "component";
+  | "component"
+  | "feature";
 export type DocStage =
   | "frame"
   | "define"
@@ -1974,7 +1981,8 @@ export type ProposalEntityType =
   | "doc_reference"
   | "doc_link"
   | "rule"
-  | "dev_profile";
+  | "dev_profile"
+  | "feature";
 export type ProposalActionType = "create" | "update" | "resolve";
 
 export interface ProposalItem {
@@ -2056,7 +2064,10 @@ export interface ProposalSourceDoc {
 
 /** Display names for the ids a proposal's items mention: `{kind: {"<id>": name}}`. */
 export type ProposalLookups = Partial<
-  Record<"task" | "engineer" | "project" | "initiative" | "spec" | "doc", Record<string, string>>
+  Record<
+    "task" | "engineer" | "project" | "initiative" | "spec" | "doc" | "outcome",
+    Record<string, string>
+  >
 >;
 
 export interface ProposalDetail extends Proposal {
@@ -2144,6 +2155,9 @@ export interface PreviewCounts {
   rules_added?: number;
   docs_linked?: number;
   profiles_changed?: number;
+  /** Ideas added to, or features changed on, the lifecycle board (no schedule effect). */
+  features_added?: number;
+  features_edited?: number;
 }
 
 export interface ProposalPreview {
@@ -2712,7 +2726,13 @@ export interface AgentFlow {
 
 // --- Outbound notifications (USER_FLOWS §AE9) ---
 
-export type WebhookEvent = "work.ready" | "gate.opened" | "gate.reminder" | "gate.escalated" | "gate.decided";
+export type WebhookEvent =
+  | "work.ready"
+  | "gate.opened"
+  | "gate.reminder"
+  | "gate.escalated"
+  | "gate.decided"
+  | "feature.waiting";
 
 export interface OutboundWebhook {
   id: number;
@@ -2897,4 +2917,250 @@ export interface EffectiveProfileRead {
   layers: { level: string; key: string; profile: DevProfile }[];
   unknown: string[];
   names_checked: boolean;
+}
+
+// --- The feature lifecycle (docs/LEARNING_SUITE.md §4; gate planning.lifecycle) ---
+export type LifecycleStage =
+  | "idea"
+  | "requirements"
+  | "design"
+  | "plan"
+  | "build"
+  | "review"
+  | "verify"
+  | "release"
+  | "learn";
+export type FeatureState = "active" | "paused" | "closed" | "abandoned";
+export type FeatureSize = "xs" | "s" | "m" | "l" | "xl";
+export type CheckStatus = "pass" | "fail" | "n/a";
+export type CheckClass = "record" | "approval" | "door";
+export type Effort = "light" | "medium" | "heavy";
+
+export interface CheckGlance {
+  key: string;
+  label: string;
+  status: CheckStatus;
+  cls: CheckClass;
+  effort: Effort;
+  /** a check that is evaluated at this effort (a light stage asks fewer) */
+  asked: boolean;
+  /** failing, it stops the feature from leaving the stage */
+  blocks: boolean;
+}
+
+export interface CheckEvidence {
+  label: string;
+  kind: string;
+  id: number | null;
+}
+
+export interface CheckRead extends CheckGlance {
+  detail: string;
+  todo: string;
+  waivable: boolean;
+  /** only a person may waive it (an agent token is refused) */
+  people_only: boolean;
+  evidence: CheckEvidence[];
+}
+
+export interface FeatureWait {
+  check: string;
+  /** canopy's own words for the wait ("The requirements wait for a person's approval") */
+  what: string;
+  since: string;
+  hours: number;
+}
+
+export interface StoryProgress {
+  total: number;
+  started: number;
+  built: number;
+  reviewed: number;
+  done: number;
+}
+
+export interface FeatureNextStep {
+  text: string;
+  action: "advance" | "approve" | "fix" | "close" | "resume" | "wait" | null;
+  waiting_on: "person" | "stories" | null;
+}
+
+export interface FeatureCard {
+  id: number;
+  key: string;
+  number: number;
+  project_id: number;
+  project_key: string;
+  title: string;
+  size: FeatureSize | null;
+  stage: LifecycleStage;
+  state: FeatureState;
+  stage_entered_at: string;
+  days_in_stage: number;
+  closed_at: string | null;
+  created_at: string;
+  owner_engineer_id: number | null;
+  owner_name: string | null;
+  outcome_id: number | null;
+  epic_task_id: number | null;
+  checks: CheckGlance[];
+  passing: number;
+  failing: number;
+  blocking: number;
+  waiting: FeatureWait | null;
+  stories: StoryProgress;
+  behind: { task_id: number; label: string; where: string }[];
+  next_step: FeatureNextStep;
+}
+
+export interface LifecycleColumn {
+  stage: LifecycleStage;
+  label: string;
+}
+
+export interface FeatureBoard {
+  project_id: number;
+  columns: LifecycleColumn[];
+  features: FeatureCard[];
+}
+
+export interface StageView {
+  stage: LifecycleStage;
+  index: number;
+  current: boolean;
+  reached: boolean;
+  effort: Effort;
+  checks: CheckRead[];
+  kinds_expected: string[];
+  kinds_present: string[];
+}
+
+export interface FeatureDoc {
+  id: number;
+  title: string;
+  kind: string;
+  kind_label: string;
+  stage: string;
+  url: string;
+  review_status: string | null;
+  provider: string | null;
+}
+
+export interface FeatureSpec {
+  id: number;
+  title: string;
+  status: string;
+  criteria: { id: number; text: string; status: string; verification: string | null }[];
+}
+
+export interface FeatureTask {
+  id: number;
+  key: string | null;
+  name: string;
+  status: string | null;
+  category: string | null;
+  built: boolean;
+  reviewed: boolean;
+  has_handoff: boolean;
+  review_verdict: string | null;
+  has_qa_report: boolean;
+  merged_at: string | null;
+  pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
+}
+
+export interface FeatureProfile {
+  effective: EffectiveProfile;
+  from: Record<string, string>;
+  violations: ProfileViolation[];
+}
+
+export interface FeatureAbilities {
+  edit: boolean;
+  advance: boolean;
+  reopen: boolean;
+  pause: boolean;
+  resume: boolean;
+  close: boolean;
+  abandon: boolean;
+  waive: boolean;
+  delete: boolean;
+  /** plans the feature's own project: links its specs, decisions and plans, edits the floors */
+  plan: boolean;
+}
+
+export interface FeatureCockpit extends FeatureCard {
+  idea: string | null;
+  for_whom: string | null;
+  why_now: string | null;
+  no_outcome: boolean;
+  source_kind: string | null;
+  source_label: string | null;
+  source_url: string | null;
+  project_name: string;
+  initiative_id: number | null;
+  outcome: { id: number; statement: string; target_date: string | null; status: string } | null;
+  epic: { id: number; key: string | null; name: string } | null;
+  stages: StageView[];
+  docs: FeatureDoc[];
+  specs: FeatureSpec[];
+  decisions: { id: number; number: number; title: string; status: string; reversibility: string | null }[];
+  plans: { id: number; title: string; status: string }[];
+  tasks: FeatureTask[];
+  waits: FeatureWait[];
+  /** the learning suite is connected (the profile shows) */
+  connected: boolean;
+  profile: FeatureProfile | null;
+  /** connected: where its verify runs, in order */
+  verify_on: string[] | null;
+  efforts: Record<LifecycleStage, Effort>;
+  can: FeatureAbilities;
+}
+
+export interface FeatureEvent {
+  id: number;
+  at: string;
+  move: string;
+  from_stage: LifecycleStage | null;
+  to_stage: LifecycleStage;
+  from_state: FeatureState | null;
+  to_state: FeatureState;
+  actor_kind: "human" | "agent" | "system";
+  actor: string;
+  reason: string | null;
+  checks: { key: string; status: string; blocks?: boolean }[];
+  waived: { check: string; reason: string; kind?: string }[];
+  source: string;
+}
+
+export interface FeatureMoveResult {
+  feature: FeatureCockpit;
+  event: FeatureEvent;
+  followed: FeatureEvent[];
+  recorded: CheckRead[];
+  unused_waivers: string[];
+}
+
+export interface FeatureFields {
+  title?: string;
+  idea?: string | null;
+  for_whom?: string | null;
+  why_now?: string | null;
+  size?: FeatureSize | null;
+  owner_engineer_id?: number | null;
+  outcome_id?: number | null;
+  no_outcome?: boolean | null;
+  epic_task_id?: number | null;
+}
+
+export interface WaiverIn {
+  check: string;
+  reason: string;
+}
+
+export interface InitiativeFeatures {
+  initiative_id: number;
+  columns: LifecycleColumn[];
+  by_stage: Record<LifecycleStage, number>;
+  waiting_on_person: number;
+  features: FeatureCard[];
 }

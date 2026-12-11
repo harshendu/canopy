@@ -35,9 +35,10 @@ Connected, a claimed task's brief carries two more sections. `learning` is label
 `trust: "policy"`: planners wrote the profile, canopy wrote the rest, and it holds only short
 names (tokens), never free text:
 
-- `profile.effective` — the task's profile resolved over the task and its project: `effort`,
-  per-stage `stages`, `kits`, `skip`, `lead`, the floor (`minimum`, `required`), `verify_on`;
-  `profile.from` says which level set each value ("project PAY", "task PAY-43");
+- `profile.effective` — the task's profile resolved over the task, its feature and its
+  project: `effort`, per-stage `stages`, `kits`, `skip`, `lead`, the floor (`minimum`,
+  `required`), `verify_on`; `profile.from` says which level set each value ("project PAY",
+  "feature PAY-F3", "task PAY-43");
   `profile.violations` lists choices below a floor. The block stays under 1 KB:
   `more: "get_dev_profile"` means it left something out (`profile.omitted` names the fields):
   read the whole profile with `get_dev_profile(task_id=…)`.
@@ -68,8 +69,12 @@ hand off with `submit_work` / `submit_review`. The suite's output is evidence fo
 | review | the suite, as reviewer, under a reviewer's claim | the review artifact and its verdict |
 | verify | the suite, as QA; a person signs off | the QA report; each criterion's verdict and evidence |
 
-Requirements, design, plan, release and learn arrive with canopy's feature lifecycle; until
-then, use `spec-driven-development`, `writing-adrs` and `drafting-tickets` as before.
+canopy's feature lifecycle (skill `working-a-feature`) keeps a feature's nine stages and their
+exit checks. The suite does a feature's requirements, design and plan through its `feature`
+command (`/review-context:feature next <KEY>`) once it has one; until then, use
+`spec-driven-development`, `writing-adrs` and `drafting-tickets` with the feature named. A
+feature's profile (`get_dev_profile(feature=…)`) also sets each stage's effort, which decides
+which of its exit checks block.
 
 **Verify runs where the application runs.** `verify_on` names where (a repository's target,
 `anywhere`, `machine:<name>`, a `url`). Claim the QA role only if this machine can start the
@@ -81,9 +86,12 @@ reviews; connected, the suite's critics review (`review-context:change-reviewer`
 
 ## 4. Profiles: reading, setting, and the floor
 
-- Read: `get_dev_profile(task_id=…)` (resolved, with the layers) or `get_dev_profile(project_id=…)`.
+- Read: `get_dev_profile(task_id=…)` (resolved, with the layers), `get_dev_profile(feature=…)`
+  or `get_dev_profile(project_id=…)`.
 - Set a task's: `set_dev_profile(task_id=…, effort=…, kits=[…], skip=[…], …)` — a planner or the
-  task's assignee, above the floor. `clear=["kits"]` unsets a field; `remove=True` drops the
+  task's assignee, above the floor. A feature's: `set_dev_profile(feature="PAY-F3", …)` — a
+  planner or the feature's owner, above the floor; it sits between its tasks' and the
+  project's. `clear=["kits"]` unsets a field; `remove=True` drops the
   profile.
 - **People-only:** a project's profile and every floor (`minimum`, `required`). On a bounded
   token you get `human_only` or `floor_planners_only`: stage the change instead —

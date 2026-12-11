@@ -24,7 +24,7 @@ from app.models.integration import Connection, EngineerIdentity, ExternalRef, Pu
 from app.models.project import Task
 from app.models.team import Engineer
 from app.schemas.entities import IngestIssue, IngestPullRequest
-from app.services import mapping, pr_signals, workflow
+from app.services import lifecycle, mapping, pr_signals, workflow
 
 if TYPE_CHECKING:
     from app.services.tracker_types import WorkItem
@@ -242,6 +242,12 @@ async def wire_parents(
             child = await session.get(Task, child_ref.entity_id)
             if child and child.parent_id != parent_ref.entity_id:
                 child.parent_id = parent_ref.entity_id
+                # Under a feature's epic now (or no longer): its feature may move.
+                lifecycle.queue_story_event(session.info, child.id)
+    # The end of a sync's pass: the features whose stories moved follow them (§4.4).
+    from app.services import lifecycle_service
+
+    await lifecycle_service.follow_stories(session)
 
 
 def item_from_ingest(issue: IngestIssue, epic_types: set[str]) -> WorkItem:
@@ -379,16 +385,19 @@ async def pull_request_effects(session: AsyncSession, rows: list[PullRequest]) -
     linked = [r for r in rows if r.task_id is not None]
     if not linked:
         return 0
-    from app.services import gates
+    from app.services import gates, lifecycle_service
     from app.services.features import feature_enabled
 
-    if not await feature_enabled(session, "ai.work_queue"):
-        return 0
     await session.flush()
-    count = 0
+    # A linked or merged pull request is half of a story being built (§4.4).
     for row in linked:
-        effects = await gates.on_pull_request(session, row)
-        count += effects.satisfied + effects.routed
+        lifecycle.queue_story_event(session.info, row.task_id)
+    count = 0
+    if await feature_enabled(session, "ai.work_queue"):
+        for row in linked:
+            effects = await gates.on_pull_request(session, row)
+            count += effects.satisfied + effects.routed
+    await lifecycle_service.follow_stories(session)
     return count
 
 

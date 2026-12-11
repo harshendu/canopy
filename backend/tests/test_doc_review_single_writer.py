@@ -72,3 +72,33 @@ def test_no_input_schema_can_carry_approval() -> None:
     for schema in (DocReferenceCreate, DocReferenceUpdate, DocRegisterIn, DocRevisionIn):
         fields = set(schema.model_fields)
         assert not fields & (_APPROVAL_FIELDS | {"review_status"}), (schema.__name__, fields)
+
+
+def test_only_request_review_stamps_when_a_review_was_asked() -> None:
+    """`review_requested_at` dates the wait on an approval (the feature lifecycle's waiting
+    alert and notification run from it), so only `request_review` writes it: a check of the
+    document, an edit or a sync leaves the wait where it was."""
+    setters: list[str] = []
+    for fn in ast.walk(ast.parse(WRITER.read_text())):
+        if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            if any(isinstance(t, ast.Attribute) and t.attr == "review_requested_at"
+                   for t in targets):
+                setters.append(fn.name)
+    assert setters == ["request_review"], setters
+    for path in _modules():
+        for node in ast.walk(ast.parse(path.read_text())):
+            targets = node.targets if isinstance(node, ast.Assign) else []
+            assert not any(
+                isinstance(t, ast.Attribute) and t.attr == "review_requested_at"
+                for t in targets
+            ), f"{path.relative_to(APP)}:{node.lineno} stamps a review's request"
+            assert not (
+                isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "DocReference"
+                and any(k.arg == "review_requested_at" for k in node.keywords)
+            ), f"{path.relative_to(APP)}:{node.lineno} stamps a review's request"
+    for schema in (DocReferenceCreate, DocReferenceUpdate, DocRegisterIn, DocRevisionIn):
+        assert "review_requested_at" not in schema.model_fields, schema.__name__

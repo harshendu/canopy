@@ -37,8 +37,8 @@ FEATURE_CATALOG: tuple[FeatureDef, ...] = (
     FeatureDef(
         "planning",
         "Planning & scheduling",
-        "What-if projections, baselines, scenario simulation, and draft plans on top of the "
-        "core Gantt/CPM scheduler (the scheduler itself is always on).",
+        "What-if projections, baselines, scenario simulation, draft plans and the feature "
+        "lifecycle on top of the core Gantt/CPM scheduler (the scheduler itself is always on).",
     ),
     FeatureDef(
         "planning.whatif", "What-if projections",
@@ -57,6 +57,12 @@ FEATURE_CATALOG: tuple[FeatureDef, ...] = (
     FeatureDef(
         "planning.draft_plans", "Draft plans → Jira",
         "Stage epic/story plans for review and push them to Jira as tickets (content only).",
+        "planning",
+    ),
+    FeatureDef(
+        "planning.lifecycle", "Feature lifecycle",
+        "Features from an idea to what was learned: nine stages with computed exit checks, "
+        "the lifecycle board, the feature cockpit and their alerts.",
         "planning",
     ),
     FeatureDef(

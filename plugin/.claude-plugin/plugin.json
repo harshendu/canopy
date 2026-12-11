@@ -1,7 +1,7 @@
 {
   "name": "canopy",
   "displayName": "Canopy Architecture Manager",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Manage software architecture, projects, milestones, teams, a Kanban board and sprints, work-tracker sync (Jira and other trackers \u2014 or none), and Gantt scheduling from Claude \u2014 with review-first change proposals: stage updates from any source (Slack, email, meetings, trackers, GitHub, Drive) for the architect to review and commit in the canopy UI.",
   "author": {
     "name": "Canopy"

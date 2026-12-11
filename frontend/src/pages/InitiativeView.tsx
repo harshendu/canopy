@@ -27,6 +27,7 @@ import { featureOn, useFeatures } from "../lib/useFeatures";
 import { canWriteProjects, isPlanner } from "../lib/permissions";
 
 const TrackerLinksPanel = lazy(() => import("../components/TrackerLinksPanel"));
+const InitiativeFeatureStrip = lazy(() => import("../components/lifecycle/InitiativeFeatureStrip"));
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -247,6 +248,14 @@ export default function InitiativeView() {
           }
         />
       </div>
+
+      {featureOn(features, "planning.lifecycle") && (
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <Suspense fallback={null}>
+            <InitiativeFeatureStrip initiativeId={id} />
+          </Suspense>
+        </div>
+      )}
 
       {cp && cp.tasks.length > 0 && (
         <div className="rounded-lg border border-slate-200 bg-white p-4">

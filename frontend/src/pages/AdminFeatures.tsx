@@ -58,7 +58,7 @@ export default function AdminFeatures() {
   return (
     <div className="max-w-3xl space-y-6">
       <PageHeader
-        title="Features"
+        title="Feature gates"
         subtitle="Turn whole surfaces (a group) or single features on and off. Changes apply immediately for everyone — gated pages, tabs, and API endpoints disappear/return without a restart. Core flows (projects, tasks, Gantt scheduling, team, sign-in) are always on."
       />
 

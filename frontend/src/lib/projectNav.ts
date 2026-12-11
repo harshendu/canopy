@@ -4,7 +4,7 @@ import type { IconName } from "../components/icons";
  * The project cockpit's two-level navigation, kept pure (no React) so the grouping, feature-gating,
  * and `?tab=` deep-link resolution are unit-testable — `ProjectView` just renders what these return.
  *
- * The 23 leaf views map onto the backend's own feature domains (`app/services/features.py`:
+ * The 24 leaf views map onto the backend's own feature domains (`app/services/features.py`:
  * planning / tracking / architecture / governance / integrations), plus an at-a-glance **Overview**
  * entry. Leaf keys are unchanged from the old flat tab bar, so every existing `?tab=<leaf>` deep
  * link (the preview drawer, the Drift Sentinel, shared URLs) keeps working and just auto-selects the
@@ -34,7 +34,8 @@ export type ProjectTab =
   | "agents"
   | "rules"
   | "notifications"
-  | "repositories";
+  | "repositories"
+  | "lifecycle";
 
 export type ProjectGroupKey =
   | "overview"
@@ -60,7 +61,9 @@ export const PROJECT_GROUPS: ProjectGroupDef[] = [
     key: "execution",
     label: "Execution",
     icon: "board",
-    tabs: ["board", "agents", "capacity", "delivery", "burndown", "activity"],
+    // "lifecycle" is the feature board (docs/LEARNING_SUITE.md §4.8): features by stage, above
+    // the stories the board moves.
+    tabs: ["board", "lifecycle", "agents", "capacity", "delivery", "burndown", "activity"],
   },
   {
     key: "architecture",
@@ -91,6 +94,7 @@ export const PROJECT_GROUPS: ProjectGroupDef[] = [
 /** The feature gate each leaf sits behind (absent = core, always on). Mirrors the backend catalog. */
 export const TAB_FEATURES: Partial<Record<ProjectTab, string>> = {
   board: "tracking.board",
+  lifecycle: "planning.lifecycle",
   agents: "ai.work_queue",
   rules: "ai.stage_policy",
   notifications: "integrations.outbound",
@@ -133,6 +137,7 @@ export const TAB_LABELS: Record<ProjectTab, string> = {
   rules: "Rules",
   notifications: "Notifications",
   repositories: "Repositories",
+  lifecycle: "Features",
 };
 
 export const TAB_ICONS: Record<ProjectTab, IconName> = {
@@ -159,6 +164,7 @@ export const TAB_ICONS: Record<ProjectTab, IconName> = {
   rules: "specs",
   notifications: "alerts",
   repositories: "links",
+  lifecycle: "lifecycle",
 };
 
 /** Leaf view → the group it lives under (derived from PROJECT_GROUPS). */

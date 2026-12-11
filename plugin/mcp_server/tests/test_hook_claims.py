@@ -125,6 +125,21 @@ def test_a_stop_reaches_only_the_session_whose_claim_it_is() -> None:
     assert "STOP on claim 1" in text and "STOP on claim 2" not in text
 
 
+def test_the_first_heartbeat_beats_on_a_machine_just_booted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`time.monotonic()` counts from boot on Linux: five seconds after boot, a claim that
+    never beat is still due, so the first heartbeat posts and its STOP is seen."""
+    monkeypatch.setattr(work.time, "monotonic", lambda: 5.0)
+    client = FakeClient([_claim(1, 10, "session-one")], stop=frozenset({1}))
+    tools = _tools(client)
+    text = _context(asyncio.run(tools["heartbeat"]()))
+    assert client.beats == [1]
+    assert "STOP on claim 1" in text
+    asyncio.run(tools["heartbeat"]())  # within the minute: no second beat
+    assert client.beats == [1]
+
+
 def test_a_per_caller_server_cannot_tell_sessions_apart() -> None:
     client = FakeClient([_claim(1, 10, None), _claim(2, 20, None)], per_caller=True)
     text = _context(asyncio.run(_tools(client)["heartbeat"]()))

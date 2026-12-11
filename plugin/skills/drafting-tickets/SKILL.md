@@ -17,6 +17,16 @@ that will become tasks/tickets; finalising is the human-approved commit. A **cha
 (`propose_changes`, see `updating-canopy`) stages changes to *existing canopy data*, committed
 from the Reviews queue. Don't route one through the other.
 
+If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
+(`get_feature`), the learning suite does this step: run its `feature` command for the feature
+(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
+without that command leaves the step to this skill.
+
+**A feature's plan.** When the plan delivers a feature (skill `working-a-feature`), create it
+with `feature="PAY-F3"`: finalising it is the feature's plan check. A native finalise with one
+top-level epic makes that epic the feature's (its stories are the epic's children); without one,
+the tasks it makes implement the feature's spec.
+
 ## Workflow
 1. **Gather the inputs.** Design docs / PRDs (`canopy:read_design_doc`, `canopy:read_repo_file`);
    what already exists (`canopy:list_tasks`, and for a mirrored project a fresh

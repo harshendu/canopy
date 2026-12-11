@@ -118,6 +118,25 @@ async def _learning_suite(client: CanopyClient, context: dict) -> dict:
     return out
 
 
+async def _features(client: CanopyClient, context: dict) -> dict | None:
+    """The feature lifecycle at a glance (docs/LEARNING_SUITE.md §10.4): each project's live
+    features by stage with the number waiting on a person, and the features that wait on
+    this user. None when features (planning.lifecycle) are off."""
+    gates = context.get("features") or {}
+    if isinstance(gates, dict) and gates.get("planning.lifecycle") is False:
+        return None
+    try:
+        summary = await client.get("/lifecycle/summary")
+    except httpx.HTTPStatusError:
+        return None  # gated off, or an older backend without features
+    return {
+        "projects": summary.get("projects", []),
+        "waiting_for_you": summary.get("waiting_for_you", []),
+        "how": "get_feature shows a feature's exit checks and next step; see the skill "
+               "working-a-feature.",
+    }
+
+
 def _compact_impact(preview: dict) -> dict:
     """The preview minus the two full Gantt payloads — everything needed to *narrate* the
     change (finish-date movement, which tasks are added / edited / pushed, apply-readiness)
@@ -386,6 +405,10 @@ def register(mcp, client) -> None:
         - `learning_suite`: whether canopy works with the learning suite (`mode`
           connected) or alone (standalone, with its `reason`), the contract's version and the
           rulebook's link (skill `working-with-the-learning-suite`).
+        - `lifecycle`: each project's live features by stage and how many wait on a person,
+          and `waiting_for_you` (features whose approval or one-way decision waits on this
+          user — tell them; only they decide, in canopy). Null when features are off (skill
+          `working-a-feature`).
         - `design_docs.checks_due`: tracked design docs a session should open and re-check
           (`get_doc_worklist`; skill `tracking-design-docs`). `design_docs.artifact_sync`:
           whether the organization artifact sync keeps versions/sharing current server-side.
@@ -473,4 +496,5 @@ def register(mcp, client) -> None:
             context["open_proposals"] = []  # ai.proposals gated off
         context["agent"] = await _agent_context(client, session, context)
         context["learning_suite"] = await _learning_suite(client, context)
+        context["lifecycle"] = await _features(client, context)
         return context

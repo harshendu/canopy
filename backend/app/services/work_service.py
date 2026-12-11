@@ -936,6 +936,11 @@ async def add_artifact(
                  task_id=task.id, caller=caller, claim_id=claim.id if claim else None,
                  artifact_id=artifact.id,
                  data={"kind": kind.value, "revision": artifact.revision})
+    # A hand-off or a review is half of a story being built or reviewed (§4.4 of
+    # docs/LEARNING_SUITE.md): its feature may follow.
+    from app.services import lifecycle_service
+
+    await lifecycle_service.on_story_event(session, task)
     return artifact
 
 

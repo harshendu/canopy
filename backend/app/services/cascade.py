@@ -47,6 +47,7 @@ from app.models.gate import Gate
 from app.models.integration import ExternalRef, PullRequest, TrackerBinding
 from app.models.leadership import LeadershipNote
 from app.models.learning import DevProfile, ProjectRepository
+from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.outcome import Outcome
 from app.models.policy import DeliveryRule, StagePolicy
@@ -107,6 +108,12 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     )
     await session.execute(
         update(Allocation).where(col(Allocation.task_id) == task_id).values(task_id=None)
+    )
+    # A feature whose epic this was keeps its record and loses the epic (a plain id, no FK).
+    await session.execute(
+        update(ProductFeature)
+        .where(col(ProductFeature.epic_task_id) == task_id)
+        .values(epic_task_id=None)
     )
     # A scenario's copy of a dependency outlives the live one (as in the project cascade).
     dep_ids = select(col(Dependency.id)).where(
@@ -191,8 +198,15 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         or_(col(Allocation.project_id) == pid, col(Allocation.task_id).in_(task_ids))
     )
     workflow_ids = select(col(Workflow.id)).where(col(Workflow.project_id) == pid)
+    feature_ids = select(col(ProductFeature.id)).where(col(ProductFeature.project_id) == pid)
 
     # 1) Break self-references and cross-project references that would block the deletes below.
+    # A spec, plan or decision (here or elsewhere) that names one of this project's features
+    # forgets it, so the features can go before or after them.
+    for model in (Spec, DraftPlan, ArchitectureDecision):
+        await session.execute(
+            update(model).where(col(model.feature_id).in_(feature_ids)).values(feature_id=None)
+        )
     await session.execute(
         update(Task).where(col(Task.project_id) == pid).values(parent_id=None)
     )
@@ -283,6 +297,7 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
             ),
         ),
     ]
+    doomed.append((DocLinkEntity.feature, feature_ids))
     for entity_type, ids_query in doomed:
         ids = [i for i in (await session.execute(ids_query)).scalars().all() if i is not None]
         await design_docs.drop_links_to(session, entity_type, ids)
@@ -383,6 +398,14 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
                 & col(RiskItem.scope_id).in_(task_ids),
             )
         ),
+        # the feature lifecycle: each feature's history and profile, then the features (they
+        # name the project's outcomes, deleted next)
+        delete(FeatureStageEvent).where(col(FeatureStageEvent.feature_id).in_(feature_ids)),
+        delete(DevProfile).where(
+            col(DevProfile.scope_level) == DevProfileScope.feature.value,
+            col(DevProfile.scope_id).in_(feature_ids),
+        ),
+        delete(ProductFeature).where(col(ProductFeature.project_id) == pid),
         delete(Outcome).where(
             col(Outcome.scope_level) == "project", col(Outcome.scope_id) == pid
         ),
@@ -439,3 +462,25 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     project = await session.get(Project, pid)
     if project is not None:
         await session.delete(project)
+
+
+async def delete_feature_cascade(session: AsyncSession, feature_id: int) -> None:
+    """Delete one feature and what only it holds (docs/LEARNING_SUITE.md §9.4): its stage
+    events, its profile and its document links; the specs, plans and decisions that name it
+    forget it. Documents are homed at projects, initiatives and tasks, never at a feature, so
+    none needs re-homing. The caller commits."""
+    for model in (Spec, DraftPlan, ArchitectureDecision):
+        await session.execute(
+            update(model).where(col(model.feature_id) == feature_id).values(feature_id=None)
+        )
+    await session.execute(
+        delete(FeatureStageEvent).where(col(FeatureStageEvent.feature_id) == feature_id)
+    )
+    await session.execute(
+        delete(DevProfile).where(
+            col(DevProfile.scope_level) == DevProfileScope.feature.value,
+            col(DevProfile.scope_id) == feature_id,
+        )
+    )
+    await design_docs.drop_links_to(session, DocLinkEntity.feature, [feature_id])
+    await session.execute(delete(ProductFeature).where(col(ProductFeature.id) == feature_id))
