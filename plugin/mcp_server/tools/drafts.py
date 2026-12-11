@@ -8,7 +8,9 @@ A draft task can deliver a story of the project's specs (`story_id`) and carry t
 profile of the task it becomes (`profile`, kept only while the learning suite is connected);
 draft tasks depend on each other (add_draft_dependency). Finalising gives each story its task,
 makes the dependencies and applies the profiles — a mirrored plan's when the sync brings its
-items back (docs/LEARNING_SUITE.md §5.3).
+items back (docs/LEARNING_SUITE.md §5.3), and then only for the draft tasks as the person
+finalised them: a change to a draft task after the finalise (an edit, a dependency, a recorded
+push) leaves its profile and delegation to the next finalise, with a note on the plan.
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ HINTS: dict[str, str] = {
     "invalid_source_doc": "The source doc must be a shared, tracked design doc "
     "(register_design_doc), not a personal one.",
 }
+
+_CLEAR = ("`clear` takes only profile or story_id; to change another field, pass its new "
+          "value.")
 
 FINALISE_IS_A_PERSONS = ("Finalising a draft plan is a person's decision: tell the user the "
                          "plan is ready and let them finalise it in canopy (the project's "
@@ -91,9 +96,12 @@ def register(mcp, client) -> None:
     @mcp.tool
     async def get_draft_plan(plan_id: int) -> dict:
         """A draft plan with its proposed tasks (estimates, story points, each one's story and
-        profile, tracker keys once pushed, the task it became once finalised), the
-        dependencies between them, and the stories it delivers — after finalising, each
-        story's task (`task_key`); a mirrored plan's once the sync brought its items back."""
+        profile — the profile only while the learning suite is connected — tracker keys once
+        pushed, the task it became once finalised), the dependencies between them, and the
+        stories it delivers — after finalising, each story's task (`task_key`); a mirrored
+        plan's once the sync brought its items back. `link_notes` are the latest things
+        linking could not do (`at`, `source` finalise or sync, `text`): a mirrored plan's
+        reconciliation after a sync says here what it left undone, and why."""
         return await _call(client.get(f"/draft-plans/{plan_id}"))
 
     @mcp.tool
@@ -148,7 +156,9 @@ def register(mcp, client) -> None:
         clear: list[str] | None = None,
     ) -> dict:
         """Update a draft task's planning fields (only args you pass are changed). `clear`
-        takes away its story (`story_id`) or its profile (`profile`)."""
+        takes away its story (`story_id`) or its profile (`profile`). Changing a draft task
+        of a finalised mirrored plan withdraws the person's approval of it: its profile and
+        delegation wait for a person to finalise the plan again."""
         body: dict = {}
         for field, value in (
             ("name", name),
@@ -164,7 +174,7 @@ def register(mcp, client) -> None:
         unknown = sorted(set(clear or []) - _CLEARABLE)
         if unknown:
             return {"ok": False, "error": f"Cannot clear {', '.join(unknown)}: clear only "
-                    f"{', '.join(sorted(_CLEARABLE))}."}
+                    f"{', '.join(sorted(_CLEARABLE))}.", "what_to_do": _CLEAR}
         for field in clear or []:
             body[field] = None
         return await _call(client.patch(f"/draft-tasks/{task_id}", body))
@@ -211,9 +221,10 @@ def register(mcp, client) -> None:
         instead of duplicating; `mode` in the result says which happened.
 
         Either way each story gets its task, the dependencies are made and the profiles
-        applied (`links` says what was linked, with notes on what was not). `delegate` marks
-        the plan's leaf tasks for agents and `open_intake` turns the project's agent intake
-        on (the agent work queue; a mirrored plan's at the sync)."""
+        applied (`links` says what was linked, with notes on what was not; the plan keeps the
+        notes, get_draft_plan's `link_notes`). `delegate` marks the plan's leaf tasks for
+        agents and `open_intake` turns the project's agent intake on (the agent work queue; a
+        mirrored plan's delegation at the sync, for the draft tasks as finalised)."""
         body: dict = {}
         if connection_id is not None:
             body["connection_id"] = connection_id
@@ -235,6 +246,8 @@ def register(mcp, client) -> None:
         "ENG-42"} — `provider` may be left out when the project is bound to a tracker (it
         defaults to that one). Idempotent — re-recording the same ids won't create duplicates,
         so a re-push stays safe. The next sync links the stories and dependencies to the
-        tasks it brings back."""
+        tasks it brings back — only tasks made after the draft task. No person finalised what
+        you record, so no profile is applied and nothing is delegated for them: a person
+        finalising the plan in canopy does that."""
         return await _call(client.post(f"/draft-plans/{plan_id}/record-push",
                                        {"results": results}))

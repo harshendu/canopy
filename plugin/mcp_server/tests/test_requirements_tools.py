@@ -92,10 +92,16 @@ def test_updates_send_what_changes_and_clear_only_what_may_go() -> None:
         ("PATCH", "/criteria/5", {"story_id": None, "design_ref": None}),
         ("PATCH", "/draft-tasks/3", {"story_id": 9, "profile": None}),
     ]
-    bad = run(tools["update_spec_criterion"](criterion_id=5, clear=["status"]))
-    assert bad["ok"] is False and "status" in bad["error"]
-    assert run(tools["update_spec_story"](story_id=9))["ok"] is False
-    assert run(tools["update_draft_task"](task_id=3, clear=["name"]))["ok"] is False
+    # What the tool refuses itself says what to do, as canopy's refusals do.
+    refused = [
+        run(tools["update_spec_criterion"](criterion_id=5, clear=["status"])),
+        run(tools["update_spec_criterion"](criterion_id=5)),
+        run(tools["update_spec_story"](story_id=9)),
+        run(tools["update_draft_task"](task_id=3, clear=["name"])),
+    ]
+    assert "status" in refused[0]["error"]
+    assert [(r["ok"], bool(r["what_to_do"])) for r in refused] == [(False, True)] * 4
+    assert "record_criterion_evidence" in refused[1]["what_to_do"]
     assert len(client.calls) == 3
 
 
@@ -112,32 +118,21 @@ def test_a_verdict_with_its_evidence() -> None:
 
 def test_a_specs_history_goes_on_its_criteria() -> None:
     """The local run's sessions found no criterion history (§16.6): they called get_spec
-    without loading its schema, so an argument they never saw could not help. get_spec reads
-    the spec's history by default, in one more call, and puts each criterion's changes on it;
-    history=false reads the bundle alone; a refusal is passed on as it came."""
-    events = [{"id": 1, "criterion_id": 5, "to_status": "met"},
-              {"id": 2, "criterion_id": 6, "to_status": "unmet"},
-              {"id": 3, "criterion_id": 5, "to_status": "waived"}]
-    spec = {"id": 4, "criteria": [{"id": 5, "ref": "AC-1.1"}, {"id": 6, "ref": "AC-0.1"},
-                                  {"id": 7, "ref": "AC-2.1"}]}
-    client = FakeClient({("GET", "/specs/4"): spec, ("GET", "/specs/4/history"): events})
+    without loading its schema, so an argument they never saw could not help. canopy's bundle
+    carries each criterion's latest changes (and how many earlier ones it leaves out), so
+    get_spec is one call; history=false asks for the bundle without them."""
+    spec = {"id": 4, "criteria": [{"id": 5, "history": [{"id": 3}], "history_omitted": 0}]}
+    client = FakeClient({("GET", "/specs/4"): spec})
     out = run(_tools(client, specs)["get_spec"](spec_id=4))
-    assert [[e["id"] for e in c["history"]] for c in out["criteria"]] == [[1, 3], [2], []]
-    assert [(m, p) for m, p, _ in client.calls] == [("GET", "/specs/4"),
-                                                   ("GET", "/specs/4/history")]
+    assert out == spec and client.calls == [("GET", "/specs/4", None)]
 
-    plain = FakeClient({("GET", "/specs/4"): {"id": 4, "criteria": [{"id": 5}]}})
-    out = run(_tools(plain, specs)["get_spec"](spec_id=4, history=False))
-    assert "history" not in out["criteria"][0] and len(plain.calls) == 1
+    lean = FakeClient({("GET", "/specs/4"): {"id": 4, "criteria": [{"id": 5}]}})
+    run(_tools(lean, specs)["get_spec"](spec_id=4, history=False))
+    assert lean.calls == [("GET", "/specs/4", {"history": "false"})]
 
     gone = FakeClient({("GET", "/specs/4"): _status(404, {"code": "not_found", "message": "No"})})
     out = run(_tools(gone, specs)["get_spec"](spec_id=4))
     assert out["ok"] is False and len(gone.calls) == 1
-    refused = FakeClient({("GET", "/specs/4"): {"id": 4, "criteria": [{"id": 5}]},
-                          ("GET", "/specs/4/history"):
-                          _status(403, {"code": "feature_disabled", "message": "Off"})})
-    out = run(_tools(refused, specs)["get_spec"](spec_id=4))
-    assert out["history"]["ok"] is False and "history" not in out["criteria"][0]
 
 
 def test_a_plan_with_stories_dependencies_and_delegation() -> None:

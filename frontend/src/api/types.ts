@@ -1276,8 +1276,19 @@ export interface DraftPlan {
    *  them back (docs/LEARNING_SUITE.md §5.3). */
   delegate_on_link?: boolean;
   finalized_by_user_id?: number | null;
+  /** The latest things linking the plan's tasks could not do: the finalise's, then each
+   *  reconciliation's after a sync (a mirrored plan's), newest last. */
+  link_notes?: DraftLinkNote[];
   /** A create answered by its client reference (§5.4). */
   existing?: boolean;
+}
+
+/** One thing linking a plan's tasks could not do (docs/LEARNING_SUITE.md §5.3). */
+export interface DraftLinkNote {
+  at: string;
+  /** finalise | sync */
+  source: string;
+  text: string;
 }
 
 export interface DraftTask {
@@ -1612,6 +1623,10 @@ export interface SpecCriterion {
   verified_at?: string | null;
   verified_by_kind?: string | null;
   verified_by_user_id?: number | null;
+  /** In a spec's bundle: its latest verdict changes, oldest first, and how many earlier
+   *  ones are left out (the whole history pages through `GET /criteria/{id}/history`). */
+  history?: CriterionEvent[] | null;
+  history_omitted?: number | null;
   existing?: boolean;
 }
 
@@ -1632,6 +1647,12 @@ export interface CriterionEvent {
   claim_id: number | null;
   /** update | evidence | seed */
   source: string;
+}
+
+/** A page of history, oldest first; `next_cursor`, passed as `cursor`, reads the next. */
+export interface CriterionEventPage {
+  events: CriterionEvent[];
+  next_cursor: number | null;
 }
 
 export interface CriterionEvidenceResult {

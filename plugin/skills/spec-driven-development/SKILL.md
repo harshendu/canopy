@@ -80,8 +80,10 @@ complete), and the computed `acceptance_ratio`. For **each** criterion, judge it
 actual implementation (read the code/PR, check the test or fitness function named in
 `verification`) and record the verdict with what showed it:
 `record_criterion_evidence(criterion_id, verdict, evidence_url=…, note="how I checked",
-case_refs=[…])`. The criterion keeps each verdict in its history, with who set it
-(`get_spec` shows each criterion's history):
+case_refs=[…])` (an http(s) link; a note up to 4,000 characters; up to 100 case references
+of 128 characters each). The criterion keeps each verdict in its history, with who set it
+(`get_spec` shows each criterion's latest five changes, and `history_omitted` counts the
+earlier ones canopy keeps):
 - `met` — verified true.
 - `unmet` — not satisfied yet (mint follow-up work).
 - `waived` — consciously dropped (note why); excluded from readiness.

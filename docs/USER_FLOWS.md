@@ -1098,10 +1098,12 @@ boundaries).
     `add_draft_dependency`;
   - a draft task's **profile** (`profile`, the development profile of the task it becomes) is
     kept only while the learning suite is connected (`409 learning_suite_off` standalone, nothing
-    stored; `422 invalid_profile` with its problems).
+    stored; `422 invalid_profile` with its problems), and shows only then: with the link or its
+    gate off every read answers `profile: null`, and the profile is kept, hidden.
   - `GET /api/v1/draft-plans/{plan_id}` returns the tasks (each with its story's reference and,
-    once made, its task's key), the dependencies and the **stories** the plan delivers (each
-    with its draft task and, once made, its task).
+    once made, its task's key), the dependencies, the **stories** the plan delivers (each
+    with its draft task and, once made, its task) and the **notes** linking could not do
+    (`link_notes`: the latest 20, each with `at`, `source` finalise | sync and `text`).
 - **UI:** each draft task's **story** is chosen from the stories of the project's live specs
   (of the plan's feature's specs when it has a feature; a story another draft task delivers
   shows "— in this plan", disabled); the plan's **dependencies** are listed ("Saved addresses →
@@ -1133,21 +1135,27 @@ boundaries).
   to date, skipped with a note when it would close a cycle); a draft task's **profile** becomes
   its task's development profile, written as the person who finalised with every check of
   `dev_profile_service.write`, while the learning suite is connected. The feature's epic follows
-  §FL6. A problem is a note in the result (`links.notes`), never a failed finalise.
+  §FL6. A problem is a note in the result (`links.notes`), never a failed finalise, and the plan
+  keeps the notes (`link_notes`: a finalise's replace the earlier ones, each reconciliation's
+  follow).
 - **Finalise and delegate:** `{delegate?, open_intake?}` (gate `ai.work_queue`, `403
   feature_disabled` with it off) mark the plan's leaf tasks for agents (`Task.delegation`, §AE1)
   and switch the project's intake on, as the person who finalised, in the same people-only
   action. A mirrored plan remembers the ask (`delegate_on_link`, `finalized_by_user_id`) and its
-  tasks are delegated when the sync links them. The result carries `links` — the stories linked
-  ("S-2 → PAY-41"), the specs, dependencies made or updated, profiles, delegated tasks, the
-  intake and the notes — and `delegate_on_link`.
+  tasks are delegated when the sync links them — with the delegation route's own rules as they
+  are then (the gate on; the person active, a contributor, and a planner who may edit the
+  project or the task's assignee), a note otherwise. The intake opens at the finalise only. The
+  result carries `links` — the stories linked ("S-2 → PAY-41"), the specs, dependencies made or
+  updated, profiles, delegated tasks, the intake and the notes — and `delegate_on_link`.
 - **UI:** expand a draft → **Create tasks** (native project; **Update tasks** once finalised) or
   **Create {tracker} tickets** (mirrored; **Update {tracker} tickets**) — `/finalize`. A
   **pre-flight confirm** states the split before the write — "create N new, update M existing"
   (M = draft tasks already created: a `task_id` natively, an `external_id` in a tracker) — since a tracker write is outbound and irreversible. Reports the mode and per-task
   created/updated/failed with the new keys; a partial failure doesn't abort the rest. With the
   work queue on, **Delegate the tasks to agents** and **Open the project’s agent intake** go
-  with the finalise; the result lists what was linked, a line each, and what was not.
+  with the finalise; the result lists what was linked, a line each, and what was not. The
+  expanded plan shows the notes it kept, newest first ("After a sync, …"), so what a mirrored
+  plan's reconciliation left undone is seen.
 - **How the tracker write goes:** logic in `app/services/draft_sync.py`, through the bound
   tracker's `WorkTracker.create_item` / `update_item` — for Jira `POST/PUT /rest/api/3/issue`
   (description as ADF). Epics (summary tasks) are created before their stories so the parent link
@@ -1160,12 +1168,23 @@ boundaries).
   creates tasks replans the project). This keeps the tracker the source of truth for the
   materialized tickets. After each sync, ingest, webhook or subtree mapping,
   `draft_sync.reconcile_synced_plans` matches the plan's pushed draft tasks to the tasks made of
-  their items (by the stamped provider and id, through `ExternalRef`) and links them as a native
-  finalise does — only what that pass matched, so a link a person changed since stays changed —
-  then replans when it made dependencies and refreshes open pages. It runs in a session of its
-  own after the sync committed: a failure is logged and the next sync tries again. A plan whose
-  items a session recorded (`record-push`) had no person finalise it in canopy, so its draft
-  profiles are not applied and its tasks are not delegated (a note says so).
+  their items (by the stamped provider and id, through `ExternalRef`; only a task a sync made
+  after the draft task, never one already in canopy) and links them as a native finalise does —
+  only what that pass matched, so a link a person changed since stays changed — then replans
+  when it made dependencies, refreshes open pages and moves the features that follow the stories
+  it linked (§FL). It runs in a session of its own after the sync committed: a failure is logged
+  and the next sync tries again.
+- **The person's acts wait for the person** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.5):
+  finalising a mirrored plan stamps each draft task it pushed with what the person approved
+  (when, and a digest of its id, item, story and profile). Any later change — an edit, a
+  dependency added or removed, a parent deleted, a recorded push — withdraws the stamp. The
+  reconciliation applies the profile and the delegation only to a draft task still approved
+  whose task a sync made after the stamp; for any other it links the task and notes why not
+  ("PLAT-1: it was not delegated: its draft task changed after the plan was finalised …;
+  finalising the plan again does so"), and finalising again does it at once. A plan whose items
+  a session recorded (`record-push`) had no person finalise it in canopy, and a draft task a
+  session records loses its stamp, so their profiles are not applied and their tasks are not
+  delegated (a note says so).
 - **Field and type mapping:** the binding's `mapping` (§C12, `PUT /projects/{id}/tracking`) —
   `estimate_field` (e.g. `customfield_10016`; without one, points are skipped), `epic_types`
   (the first is what epics are created as) and `item_type`. For Jira the connection's
@@ -2397,8 +2416,10 @@ verdict (§W2).
 - **API:** `POST /api/v1/specs/{id}/stories`, `PATCH /api/v1/spec-stories/{id}` (the parts
   reword the narrative unless it is given; `task_id: null` takes the task away), `DELETE
   /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — planner, as
-  spec writes are; `409 ref_taken`, `422 invalid_task` · **MCP:** `add_spec_story`,
-  `update_spec_story` (`clear_task`).
+  spec writes are; giving a story its task (`task_id`) takes the right `PATCH /tasks/{id}
+  {spec_id}` does, a planner who may edit the task's project (`403 not_initiative_lead`
+  otherwise); `409 ref_taken`, `422 invalid_task` (a task of another project, a summary, or one
+  implementing another spec) · **MCP:** `add_spec_story`, `update_spec_story` (`clear_task`).
 - **UI:** the Specs tab lists a spec's stories with their narrative, priority and task (add one
   from its parts, delete one); a story without criteria is named.
 
@@ -2417,28 +2438,32 @@ verdict (§W2).
   (`clear`).
 - **Evidence and history:** `POST /api/v1/criteria/{id}/evidence` `{verdict, evidence_url?,
   note?, case_refs?, client_ref?}` (contributor) records a verdict with what showed it — a link
-  (an evidence folder, a report, a CI run), a note, the validation cases (`V-3`); evidence a call
-  leaves out stays as it was, and a resend that changes nothing records nothing (`event: null`).
-  `GET /api/v1/criteria/{id}/history` lists each change, oldest first: from and to, the evidence,
-  who set it (a person, a person's agent with its claim, or canopy) and from where (`update`,
-  `evidence`, `seed`); `GET /api/v1/specs/{id}/history` lists every criterion's changes on the
-  spec in one read, each naming its criterion. The criterion keeps who verified it and when ·
-  **MCP:** `record_criterion_evidence`; `get_spec` puts each criterion's history on it
-  (`history=false` leaves it out).
+  (an evidence folder, a report, a CI run: http(s) only, up to 2048 characters), a note (up to
+  4000), the validation cases (`V-3`; up to 100, each 1 to 128 characters) — `422 invalid_field`
+  naming the field otherwise; evidence a call leaves out stays as it was, and a resend that
+  changes nothing records nothing (`event: null`). `GET /api/v1/criteria/{id}/history` lists each
+  change, oldest first: from and to, the evidence, who set it (a person, a person's agent with its
+  claim, or canopy) and from where (`update`, `evidence`, `seed`); `GET /api/v1/specs/{id}/history`
+  lists every criterion's changes on the spec, each naming its criterion. Both answer a page
+  (`{events, next_cursor}`; `limit` 200 by default, up to 1000; pass `next_cursor` as `cursor` for
+  the next). The criterion keeps who verified it and when · **MCP:** `record_criterion_evidence`;
+  `get_spec` carries each criterion's last 5 changes and how many earlier ones there are
+  (`history`, `history_omitted`; `history=false` leaves them out).
 - **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
   appends a `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
 - **UI:** the Specs tab groups criteria under their stories, feature-wide ones last, each with
   its reference, kind, priority and design reference; a verdict with its evidence (**Evidence**)
-  and the history (**History**) open under a criterion; the criteria not yet mapped to the design
-  are counted.
+  and the history (**History**, a page at a time) open under a criterion; an evidence link is
+  shown only when it is an http(s) one; the criteria not yet mapped to the design are counted.
 
 ### W3. Link work + self-audit
 - A task implements a spec via `Task.spec_id` (`PATCH /api/v1/tasks/{id}` with `spec_id`; planner,
   or an engineer on their own task) · **MCP:** `link_task_to_spec`. A story's task implements its
   spec; finalising a draft plan whose tasks deliver stories links them (§C10.2).
 - `GET /api/v1/specs/{id}` returns the **self-audit bundle**: the spec + its stories (each with
-  its task's key) + its criteria + the linked tasks (name/status/percent) + computed
+  its task's key) + its criteria (each with its last 5 changes and the count of the earlier
+  ones; `?history=false` leaves them out) + the linked tasks (name/status/percent) + computed
   **readiness** (`criteria_met` / `criteria_total` excluding waived, `acceptance_ratio`).
   Readiness is pure in `app/services/specs.py` · **MCP:** `get_spec`.
   The bundle also carries `docs_ready` / `docs_pending` (advisory — its source docs are approved;
@@ -3460,8 +3485,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   is the demo seed's alone). `design_docs.request_review` is the only writer of
   `DocReference.review_requested_at` (`tests/test_doc_review_single_writer.py`).
 - Story moves are noted in the session by `workflow.record_transition`,
-  `work_service.add_artifact`, ingest and the tracker sync, and followed at the end of the
-  operation (`lifecycle_service.follow_stories`), so `Task.status` keeps its one writer.
+  `work_service.add_artifact`, ingest, the tracker sync and a mirrored plan's reconciliation
+  (the tasks it just linked), and followed at the end of the operation
+  (`lifecycle_service.follow_stories`), so `Task.status` keeps its one writer.
 - Models `app/models/lifecycle.py` (`ProductFeature`, `FeatureStageEvent`); the pure checks, next
   step, following and stage times in `app/services/lifecycle.py`; loading, views, moves, alert
   facts and the notice in `lifecycle_service.py`; routes `api/v1/lifecycle.py`; the migration

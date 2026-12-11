@@ -6,8 +6,8 @@ title and "As a …, I want …, so that …"); each acceptance criterion belong
 none (feature-wide: performance, security, accessibility), and carries a reference
 (`AC-2.1`), a kind, a priority and where the design meets it (`design_ref`, which the
 feature's `criteria_mapped` check reads). A verdict is recorded with its evidence and kept in
-the criterion's history, which get_spec shows. Finalising a draft plan gives each story its
-task. The creates take `client_ref`: a create sent twice makes one record, and the
+the criterion's history; get_spec shows each criterion's latest changes. Finalising a draft
+plan gives each story its task. The creates take `client_ref`: a create sent twice makes one record, and the
 second answer says `existing: true`.
 """
 
@@ -24,13 +24,23 @@ HINTS: dict[str, str] = {
     "invalid_task": "A story's task is a leaf task of the spec's project that implements no "
     "other spec.",
     "invalid_field": "A field is wrong (`field` names it): a priority is must, should or "
-    "could; a kind functional or non_functional.",
+    "could; a kind functional or non_functional; evidence_url an http(s) link of up to 2048 "
+    "characters, a note up to 4000 characters, up to 100 case references of 1 to 128 "
+    "characters each.",
     "planner_only": "Only a planner changes a criterion's story, reference, kind, priority or "
     "design reference. Record the verdict with record_criterion_evidence, and tell the user "
     "what should change.",
 }
 
 _CLEARABLE = {"story_id", "priority", "design_ref", "verification", "ref"}
+_STORY_NOTHING = ("Pass what changes: title, as_a/i_want/so_that or narrative, ref, priority, "
+                  "sort_order, task_id, or clear_task=true. get_spec shows the story as it "
+                  "is.")
+_CRITERION_NOTHING = ("Pass what changes: status, text, verification, story_id, ref, kind, "
+                      "priority or design_ref, or `clear`. To record a verdict with what "
+                      "showed it, use record_criterion_evidence.")
+_CRITERION_CLEAR = (f"`clear` takes only {', '.join(sorted(_CLEARABLE))}; to change another "
+                    "field, pass its new value.")
 
 
 def _given(body: dict) -> dict:
@@ -93,23 +103,16 @@ def register(mcp, client) -> None:
     async def get_spec(spec_id: int, history: bool = True) -> dict:
         """The self-audit bundle for a spec: its stories (each with its task's key once the
         plan made it), its acceptance criteria (each with its story, reference, kind,
-        effective priority, design reference, verdict and evidence, and its `history`: every
-        verdict and evidence change, oldest first, with who set it — `actor_kind` agent is a
-        session acting for the person `user_id` — when, and what showed it), the tasks
+        effective priority, design reference, verdict and evidence, and its `history`: its
+        latest 5 verdict and evidence changes, oldest first, with who set it — `actor_kind`
+        agent is a session acting for the person `user_id` — when, and what showed it;
+        `history_omitted` counts the earlier ones, which canopy keeps), the tasks
         implementing it (Task.spec_id), and computed readiness (criteria_met /
         criteria_total, acceptance_ratio). Read this to judge each criterion against the
         implementation, then record verdicts with record_criterion_evidence. history=false
         leaves the histories out."""
-        spec = await _call(client.get(f"/specs/{spec_id}"))
-        if history and isinstance(spec, dict) and spec.get("ok") is not False:
-            events = await _call(client.get(f"/specs/{spec_id}/history"))
-            if not isinstance(events, list):
-                spec["history"] = events  # the refusal, as it came
-                return spec
-            for criterion in spec.get("criteria") or []:
-                criterion["history"] = [e for e in events
-                                        if e.get("criterion_id") == criterion.get("id")]
-        return spec
+        return await _call(client.get(f"/specs/{spec_id}",
+                                      params=None if history else {"history": "false"}))
 
     @mcp.tool
     async def set_spec_status(spec_id: int, status: str) -> dict:
@@ -167,7 +170,8 @@ def register(mcp, client) -> None:
         if clear_task:
             body["task_id"] = None
         if not body:
-            return {"ok": False, "error": "Nothing to change: pass a field to change."}
+            return {"ok": False, "error": "Nothing to change: pass a field to change.",
+                    "what_to_do": _STORY_NOTHING}
         return await _call(client.patch(f"/spec-stories/{story_id}", body))
 
     @mcp.tool
@@ -223,11 +227,12 @@ def register(mcp, client) -> None:
         unknown = sorted(set(clear or []) - _CLEARABLE)
         if unknown:
             return {"ok": False, "error": f"Cannot clear {', '.join(unknown)}: clear only "
-                    f"{', '.join(sorted(_CLEARABLE))}."}
+                    f"{', '.join(sorted(_CLEARABLE))}.", "what_to_do": _CRITERION_CLEAR}
         for field in clear or []:
             payload[field] = None
         if not payload:
-            return {"ok": False, "error": "Nothing to change: pass a field to change."}
+            return {"ok": False, "error": "Nothing to change: pass a field to change.",
+                    "what_to_do": _CRITERION_NOTHING}
         return await _call(client.patch(f"/criteria/{criterion_id}", payload))
 
     @mcp.tool
@@ -240,10 +245,11 @@ def register(mcp, client) -> None:
         client_ref: str | None = None,
     ) -> dict:
         """Record a criterion's verdict with what showed it: verdict met | unmet | waived |
-        open; `evidence_url` a link (an evidence folder, a report, a CI run), `note` a line on
-        how it was checked, `case_refs` the validation cases (V-3). The criterion keeps each
-        change in its history, with who set it (get_spec shows it); evidence you leave out
-        stays as it was.
+        open; `evidence_url` an http(s) link (an evidence folder, a report, a CI run; up to
+        2048 characters), `note` a line on how it was checked (up to 4000 characters),
+        `case_refs` the validation cases (V-3; up to 100, each up to 128 characters). The
+        criterion keeps each change in its history, with who set it (get_spec shows the
+        latest); evidence you leave out stays as it was.
         Contributors and their sessions may. `client_ref`: the same verdict sent twice is
         recorded once."""
         body = _given({"verdict": verdict, "evidence_url": evidence_url, "note": note,

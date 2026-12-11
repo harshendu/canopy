@@ -58,11 +58,18 @@ task and the task the story's spec, and one without a story implements the featu
    project's agent intake (the agent work queue) — the person's call, in the same act. A
    re-finalise updates what was created before instead of duplicating; `mode` in the result says
    native or tracker, and `links` what it linked (stories → tasks, dependencies, profiles,
-   delegation), with a note for anything it did not.
+   delegation), with a note for anything it did not. Finalising records what the person
+   approved, draft task by draft task: an edit, a dependency or a recorded item afterwards
+   withdraws that draft task's approval, so its profile and delegation wait until a person
+   finalises again. The delegation is made as the person who finalised, and only while the
+   agent work queue is on and they may still delegate the task (a planner who may edit the
+   project, or the task's assignee).
 7. **Fold it in.** Native: the tasks are live and replanned. Mirrored: run
    `canopy:sync_project_tracking(project_id)` to pull the new items back — the sync then links
-   them as a native finalise does (stories, dependencies, profiles, and the delegation asked
-   for) — then `canopy:replan_schedule`. `canopy:get_draft_plan` shows each story's task.
+   them as a native finalise does (stories and dependencies; profiles and the delegation asked
+   for, for the draft tasks as the person finalised them), and only to tasks made after their
+   draft tasks — then `canopy:replan_schedule`. `canopy:get_draft_plan` shows each story's task
+   and, in `link_notes`, what the latest finalise and syncs could not do.
 
 ## Conventions
 - The draft is the review surface — iterate there, not in the tracker.
@@ -73,6 +80,7 @@ task and the task the story's spec, and one without a story implements the featu
 - When the tracker's writes are MCP-managed, finalising can't write to it: create the items
   with your own tools and record them with `canopy:record_draft_push` (see `mcp-ingest`). The
   next sync links their stories and dependencies; their profiles and delegation, which only a
-  person's finalise in canopy carries, are left to a person.
+  person's finalise in canopy carries, are left to a person. Recording an item for a draft task
+  a person had finalised withdraws that approval too.
 - Report what was created/updated (with the new keys) and any failures — a failure doesn't
   abort the rest, and a re-finalise retries it.

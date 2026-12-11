@@ -6,6 +6,7 @@
 import type {
   Connection,
   DraftDependency,
+  DraftLinkNote,
   DraftLinkResult,
   DraftTask,
   ProjectTracking,
@@ -146,6 +147,15 @@ export function linkLines(links: DraftLinkResult | null | undefined, delegateOnL
   if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
   if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
   return [...lines, ...links.notes];
+}
+
+/** What linking a plan's tasks could not do, as the plan keeps it (newest first): the
+ *  finalise's notes, then each reconciliation's after a sync brought a mirrored plan's items
+ *  back — the only place a person sees those. */
+export function linkNoteLines(notes: DraftLinkNote[] | null | undefined): string[] {
+  return [...(notes ?? [])]
+    .reverse()
+    .map((n) => `${n.source === "sync" ? "After a sync" : "At the finalise"}, ${n.at.slice(0, 10)}: ${n.text}`);
 }
 
 export interface StoryChoice {

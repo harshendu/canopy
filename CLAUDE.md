@@ -138,9 +138,18 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `tracker_sync.reconcile_plans` in its own session after a sync commits) —
   `app/services/plan_links.py` links it: the story's `task_id` (never overwriting a live one),
   the spec, the dependencies as canopy `Dependency` rows (never tracker links), the profile, and
-  — `delegate`/`open_intake`, gate `ai.work_queue` — the delegation and the intake as the person
-  who finalised (a mirrored plan keeps `delegate_on_link`/`finalized_by_user_id` until then);
-  what it cannot link is a note in `links`, never a failed finalise. MCP:
+  — `delegate`/`open_intake`, gate `ai.work_queue` — the delegation as the person who finalised
+  (a mirrored plan keeps `delegate_on_link`/`finalized_by_user_id` until then; the intake opens
+  at the finalise itself). **A person's deferred acts apply only to what they approved:**
+  finalise stamps each pushed draft task (`finalise_approved_at`/`finalise_digest` over its id,
+  external id, story and profile); an edit, a dependency, a recorded item or a deletion around
+  it withdraws the stamp. Reconciliation links only tasks whose task and `ExternalRef` were made
+  after the draft task, applies a profile or the delegation only for a stamped draft task on a
+  task made after the stamp, and delegates only while the gate is on and the person may still
+  (active; a planner who may edit the project, or the assignee); a record-push carries no acts
+  (`tests/test_draft_finalize_links.py`). What it cannot do is a note in `links`, never a failed
+  finalise; the latest notes stay on the plan (`DraftPlan.link_notes`, capped). A draft task's
+  profile reads null while the suite is unlinked. MCP:
   `create_draft_plan`/`add_draft_task`/`add_draft_dependency`/`finalize_draft_plan`/
   `record_draft_push` (skill: `drafting-tickets`). USER_FLOWS §C10.
 - **Change proposals (agent → human review queue):** `Proposal`/`ProposalItem`
@@ -260,8 +269,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   feature's stage, state, `stage_entered_at` and `closed_at`** (`tests/test_lifecycle_single_writer.py`;
   `retime` re-dates the demo seed's moves alone). canopy **follows the stories** (plan → build →
   review → verify) as the system: `workflow.record_transition`, `work_service.add_artifact`,
-  ingest and the tracker sync note a story in `session.info` (`lifecycle.queue_story_event`) and
-  `follow_stories` runs at the end of the operation, so `Task.status` keeps its one writer; after
+  ingest, the tracker sync and a mirrored plan's reconciliation note a story in `session.info`
+  (`lifecycle.queue_story_event`) and `follow_stories` runs at the end of the operation, so
+  `Task.status` keeps its one writer; after
   a reopen only evidence newer than it counts, and time paused is not time in a stage. A
   feature's tasks are its specs' tasks, its stories' tasks, the tasks its finalised plans made
   and its epic's descendants (`epic_task_id` is a plain id, not a foreign key, so the table sort
@@ -411,12 +421,16 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   **`specs.set_criterion_status` is the only writer of `SpecCriterion.status`** and appends a
   `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`; `POST /criteria/{id}/evidence`,
-  `GET /criteria/{id}/history`, the whole spec's `GET /specs/{id}/history`). A task's sign-off
+  `GET /criteria/{id}/history`, the whole spec's `GET /specs/{id}/history`, both paged by
+  `limit` ≤ 1000 and `cursor`; the bundle shows each criterion's last 5 events and
+  `history_omitted`). Evidence is bounded: an http(s) `evidence_url` ≤ 2048, a note ≤ 4000,
+  ≤ 100 case refs of ≤ 128 characters. A story's `task_id` takes the right a task's spec does
+  (`ensure_project_editable` on the task's project, same project as the spec). A task's sign-off
   reads `specs.criteria_for_task` (its story's criteria where the spec has stories). **Client
   references** (`ClientRef`, `app/services/client_refs.py`): the spec/story/criterion/evidence/
   draft/feature/ADR creates take `client_ref` — a resend answers the first record (`existing:
   true`), another person's is `409 client_ref_taken`. MCP: `create_spec`/`add_spec_story`/
-  `update_spec_story`/`add_spec_criterion`/`get_spec` (with the history)/`update_spec_criterion`/
+  `update_spec_story`/`add_spec_criterion`/`get_spec` (with the latest history)/`update_spec_criterion`/
   `record_criterion_evidence`/`link_task_to_spec` (skill: `spec-driven-development`). Vision +
   roadmap in `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
 - **Delivery metrics (DORA + flow):** `GET /projects|initiatives/{id}/delivery` computes DORA

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
 import LinkedDocs from "./LinkedDocs";
 import type {
-  CriterionEvent,
+  CriterionEventPage,
   CriterionKind,
   CriterionStatus,
   Spec,
@@ -22,6 +22,7 @@ import {
   unmappedCount,
   verdictBy,
 } from "../lib/specs";
+import { httpUrl } from "../lib/traceability";
 
 const SPEC_STATUSES: SpecStatus[] = ["draft", "approved", "in_progress", "verified", "archived"];
 const CRITERION_STATUSES: CriterionStatus[] = ["open", "met", "unmet", "waived"];
@@ -411,6 +412,7 @@ function CriterionRow({
 }) {
   const [open, setOpen] = useState<"evidence" | "history" | null>(null);
   const by = verdictBy(c);
+  const evidenceHref = httpUrl(c.evidence_url);
   return (
     <li className="space-y-0.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -458,12 +460,12 @@ function CriterionRow({
           </button>
         </span>
       </div>
-      {(c.verification || by || c.evidence_url || c.evidence_note) && (
+      {(c.verification || by || evidenceHref || c.evidence_note) && (
         <div className="pl-2 text-xs text-slate-500">
           {c.verification && <span>check: {c.verification}. </span>}
           {by && <span>{by}. </span>}
-          {c.evidence_url && (
-            <a href={c.evidence_url} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
+          {evidenceHref && (
+            <a href={evidenceHref} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
               evidence
             </a>
           )}
@@ -544,31 +546,53 @@ function EvidenceForm({ criterion, onDone }: { criterion: SpecCriterion; onDone:
   );
 }
 
+/** A criterion's whole history, oldest first, a page at a time. */
 function CriterionHistory({ criterionId }: { criterionId: number }) {
-  const history = useQuery({
+  const history = useInfiniteQuery({
     queryKey: ["criterion-history", criterionId],
-    queryFn: () => api.get<CriterionEvent[]>(`/criteria/${criterionId}/history`),
+    queryFn: ({ pageParam }) =>
+      api.get<CriterionEventPage>(
+        `/criteria/${criterionId}/history${pageParam == null ? "" : `?cursor=${pageParam}`}`,
+      ),
+    initialPageParam: null as number | null,
+    getNextPageParam: (last) => last.next_cursor,
   });
   if (!history.data) return <p className="pl-2 text-xs text-slate-400">Loading…</p>;
-  if (history.data.length === 0) {
+  const events = history.data.pages.flatMap((p) => p.events);
+  if (events.length === 0) {
     return <p className="pl-2 text-xs text-slate-400">No verdict recorded yet.</p>;
   }
   return (
     <ul className="space-y-0.5 pl-2 text-xs text-slate-500">
-      {history.data.map((e) => (
-        <li key={e.id}>
-          {eventLine(e)}
-          {e.evidence_note && ` — ${e.evidence_note}`}
-          {e.evidence_url && (
-            <>
-              {" "}
-              <a href={e.evidence_url} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
-                evidence
-              </a>
-            </>
-          )}
+      {events.map((e) => {
+        const href = httpUrl(e.evidence_url);
+        return (
+          <li key={e.id}>
+            {eventLine(e)}
+            {e.evidence_note && ` — ${e.evidence_note}`}
+            {href && (
+              <>
+                {" "}
+                <a href={href} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
+                  evidence
+                </a>
+              </>
+            )}
+          </li>
+        );
+      })}
+      {history.hasNextPage && (
+        <li>
+          <button
+            type="button"
+            onClick={() => void history.fetchNextPage()}
+            disabled={history.isFetchingNextPage}
+            className="text-canopy-700 hover:underline disabled:opacity-50"
+          >
+            later changes…
+          </button>
         </li>
-      ))}
+      )}
     </ul>
   );
 }

@@ -23,6 +23,7 @@ import {
   finalizeModeOf,
   finalizeSplit,
   linkLines,
+  linkNoteLines,
   storyChoices,
   type FinalizeBlocker,
   type FinalizeMode,
@@ -351,6 +352,7 @@ function DraftPlanDetailPanel({
     specDetails.flatMap((q) => (q.data ? [q.data] : [])),
     tasks,
   );
+  const kept = linkNoteLines(plan.link_notes);
   const split = target ? finalizeSplit(tasks, target.mode) : null;
   const label = target && split ? finalizeLabel(target.mode, target.trackerLabel, split) : "Finalise";
 
@@ -413,6 +415,17 @@ function DraftPlanDetailPanel({
           );
         })}
       </ul>
+
+      {kept.length > 0 && (
+        <div className="space-y-0.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+          <div className="font-medium">What linking the tasks could not do</div>
+          <ul className="space-y-0.5">
+            {kept.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {mayPlan && (
         <form

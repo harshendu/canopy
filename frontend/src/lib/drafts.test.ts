@@ -10,6 +10,7 @@ import {
   finalizeModeOf,
   finalizeSplit,
   linkLines,
+  linkNoteLines,
   storyChoices,
 } from "./drafts";
 
@@ -162,6 +163,18 @@ describe("dependencies, links and stories", () => {
       "The tasks are delegated to agents when the sync brings them back.",
     ]);
     expect(linkLines(undefined)).toEqual([]);
+  });
+
+  it("shows the notes the plan kept, newest first, with where each came from", () => {
+    const notes = [
+      { at: "2026-06-01T09:00:00", source: "finalise", text: "Email was not delegated: it is a summary." },
+      { at: "2026-06-02T10:30:00", source: "sync", text: "1 task(s) not delegated: the agent work queue (ai.work_queue) is switched off." },
+    ];
+    expect(linkNoteLines(notes)).toEqual([
+      "After a sync, 2026-06-02: 1 task(s) not delegated: the agent work queue (ai.work_queue) is switched off.",
+      "At the finalise, 2026-06-01: Email was not delegated: it is a summary.",
+    ]);
+    expect(linkNoteLines(undefined)).toEqual([]);
   });
 
   it("offers the project's stories, marking those the plan already delivers", () => {
