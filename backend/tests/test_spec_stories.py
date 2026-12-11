@@ -43,6 +43,9 @@ def test_a_narrative_from_its_parts() -> None:
     assert specs.narrative("shopper", "to see my refund", "I stop calling support") == (
         "As a shopper, I want to see my refund, so that I stop calling support.")
     assert specs.narrative(None, "a CSV export", None) == "I want a CSV export."
+    assert specs.narrative("admin", "a switch", None) == "As an admin, I want a switch."
+    assert specs.narrative("user", "a switch", None) == "As a user, I want a switch."
+    assert specs.narrative("the owner", "a switch", None) == "As the owner, I want a switch."
     assert specs.narrative(None, None, " ") is None
 
 

@@ -103,6 +103,14 @@ async def test_stories_and_criteria_as_records(client: Any, db_session: Any) -> 
                                 headers=s["arch"])
     assert linked.status_code == 200, linked.text
     assert linked.json()["task_key"] == task["key"]
+    # An update's narrative parts make the narrative, as on a create.
+    reworded = await client.patch(f"{API}/spec-stories/{s6['id']}", json={
+        "as_a": "auditor", "i_want": "last year's refunds kept"}, headers=s["arch"])
+    assert reworded.json()["narrative"] == "As an auditor, I want last year's refunds kept."
+    kept = await client.patch(f"{API}/spec-stories/{s6['id']}", json={"priority": "could"},
+                              headers=s["arch"])
+    assert (kept.json()["narrative"], kept.json()["priority"]) == (
+        "As an auditor, I want last year's refunds kept.", "could")
     detail = (await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).json()
     assert [st["ref"] for st in detail["stories"]] == ["S-1", "S-5", "S-6"]
     assert detail["stories"][0]["task_key"] == task["key"]

@@ -279,10 +279,16 @@ async def add_story(
 async def update_story(
     session: SessionDep, _: PlannerWriter, story_id: int, payload: SpecStoryUpdate
 ) -> SpecStoryRead:
-    """A story's reference, title, narrative, priority, order or task (null takes it away)."""
+    """A story's reference, title, narrative (or its three parts), priority, order or task
+    (null takes it away)."""
     story = await _get_story(session, story_id)
+    parts = {"as_a", "i_want", "so_that"}
+    changes = payload.model_dump(exclude_unset=True, exclude=parts)
+    if "narrative" not in changes and parts & payload.model_fields_set:
+        changes["narrative"] = spec_service.narrative(payload.as_a, payload.i_want,
+                                                      payload.so_that)
     try:
-        await spec_service.update_story(session, story, payload.model_dump(exclude_unset=True))
+        await spec_service.update_story(session, story, changes)
     except spec_service.SpecError as exc:
         raise _http(exc) from exc
     await session.commit()

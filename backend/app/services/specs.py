@@ -85,11 +85,22 @@ def readiness(criteria: list[SpecCriterion]) -> tuple[int, int, float]:
     return met, total, ratio
 
 
+def _as(role: str) -> str:
+    """"As a shopper", "As an admin"; a role that brings its own article keeps it ("As the
+    owner"). A role starting with a vowel letter takes "an", except `u` ("a user")."""
+    first = role.split(" ", 1)[0].lower()
+    if first in {"a", "an", "the"}:
+        return f"As {role}"
+    return f"As {'an' if role[:1].lower() in 'aeio' else 'a'} {role}"
+
+
 def narrative(as_a: str | None, i_want: str | None, so_that: str | None) -> str | None:
     """"As a …, I want …, so that …" from the parts given (None when none is)."""
-    parts = [(label, (value or "").strip()) for label, value in
-             (("As a", as_a), ("I want", i_want), ("so that", so_that))]
-    given = [f"{label} {value}" for label, value in parts if value]
+    role = (as_a or "").strip()
+    given = [_as(role)] if role else []
+    given += [f"{label} {value}" for label, value in
+              (("I want", (i_want or "").strip()), ("so that", (so_that or "").strip()))
+              if value]
     if not given:
         return None
     text = ", ".join(given)

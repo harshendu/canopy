@@ -57,7 +57,6 @@ class ClientRefFields(BaseModel):
 CLIENT_REF_FIELDS: set[str] = {"client_ref", "client_namespace"}
 
 
-
 # --- Project ---
 class ProjectCreate(BaseModel):
     key: str
@@ -2215,6 +2214,10 @@ class SpecStoryCreate(ClientRefFields):
 class SpecStoryUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     narrative: str | None = None
+    # The narrative's parts, as on a create: they make the narrative unless it is given.
+    as_a: str | None = Field(default=None, max_length=500)
+    i_want: str | None = Field(default=None, max_length=2000)
+    so_that: str | None = Field(default=None, max_length=2000)
     ref: str | None = Field(default=None, max_length=128)
     priority: str | None = Field(default=None, max_length=16)
     sort_order: int | None = None
