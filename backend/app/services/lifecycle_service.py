@@ -17,9 +17,11 @@ its moves:
   and `.closed_at`, and the one place a `FeatureStageEvent` is made
   (`tests/test_lifecycle_single_writer.py`).
 
-A feature's tasks are its specs' tasks and its epic's descendants (stories come with C3). With
-the gate `planning.lifecycle` off the routes answer 403 and canopy follows nothing; the
-`feature_id` columns on specs, plans and decisions stay, unused.
+A feature's tasks are its specs' tasks, its stories' tasks, its epic's descendants and the
+tasks its finalised plans made (C3). Where its specs have stories, the checks count stories
+(`lifecycle.FeatureInputs.live_stories`). With the gate `planning.lifecycle` off the routes
+answer 403 and canopy follows nothing; the `feature_id` columns on specs, plans and decisions
+stay, unused.
 """
 
 from __future__ import annotations
@@ -52,13 +54,12 @@ from app.models.base import (
     LifecycleStage,
     MoveSource,
     OutcomeScope,
-    SpecStatus,
     TaskType,
     UserRole,
     utcnow,
 )
 from app.models.doc import DocLink, DocReference
-from app.models.draft import DraftPlan
+from app.models.draft import DraftPlan, DraftTask
 from app.models.gate import Gate
 from app.models.integration import PullRequest
 from app.models.learning import DevProfile
@@ -72,7 +73,7 @@ from app.models.notify import OutboxMessage
 from app.models.outcome import Outcome
 from app.models.project import Project, Task, TaskStatusHistory
 from app.models.retro import Retrospective
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import Spec, SpecCriterion, SpecStory
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact
@@ -602,8 +603,37 @@ async def feature_tasks(session: AsyncSession, feature: ProductFeature) -> list[
     return loaded[0].tasks
 
 
+async def _linked_features(
+    session: AsyncSession, task_ids: Sequence[int], feature_ids: Sequence[int] | None = None
+) -> dict[int, set[int]]:
+    """Task id → the features it belongs to through a story it delivers or a plan that made
+    it (C3), within `feature_ids` when given."""
+    out: dict[int, set[int]] = {}
+    if not task_ids:
+        return out
+    story = (
+        select(SpecStory.task_id, Spec.feature_id)
+        .join(Spec, col(Spec.id) == col(SpecStory.spec_id))
+        .where(col(SpecStory.task_id).in_(list(task_ids)), col(Spec.feature_id).is_not(None))
+    )
+    plan = (
+        select(DraftTask.task_id, DraftPlan.feature_id)
+        .join(DraftPlan, col(DraftPlan.id) == col(DraftTask.plan_id))
+        .where(col(DraftTask.task_id).in_(list(task_ids)), col(DraftPlan.feature_id).is_not(None))
+    )
+    if feature_ids is not None:
+        story = story.where(col(Spec.feature_id).in_(list(feature_ids)))
+        plan = plan.where(col(DraftPlan.feature_id).in_(list(feature_ids)))
+    for query in (story, plan):
+        for task_id, feature_id in (await session.execute(query)).all():
+            if task_id is not None and feature_id is not None:
+                out.setdefault(int(task_id), set()).add(int(feature_id))
+    return out
+
+
 async def features_for_task(session: AsyncSession, task: Task) -> list[ProductFeature]:
-    """The features a task belongs to: through the spec it implements, or an epic above it."""
+    """The features a task belongs to: through the spec it implements, a story it delivers, a
+    plan that made it, or an epic above it."""
     found: dict[int, ProductFeature] = {}
     if task.spec_id is not None:
         for feature in (
@@ -614,6 +644,12 @@ async def features_for_task(session: AsyncSession, task: Task) -> list[ProductFe
         ).scalars().all():
             if feature.id is not None:
                 found[feature.id] = feature
+    if task.id is not None:
+        linked = (await _linked_features(session, [task.id])).get(task.id, set())
+        for fid in sorted(linked - set(found)):
+            hit = await session.get(ProductFeature, fid)
+            if hit is not None:
+                found[fid] = hit
     ancestors: list[int] = []
     current = task.parent_id
     for _ in range(_DESCENDANT_DEPTH):
@@ -661,6 +697,7 @@ class Loaded:
     docs: list[DocReference] = field(default_factory=list)
     specs: list[Spec] = field(default_factory=list)
     criteria: dict[int, list[SpecCriterion]] = field(default_factory=dict)
+    stories: dict[int, list[SpecStory]] = field(default_factory=dict)  # by spec id
     decisions: list[ArchitectureDecision] = field(default_factory=list)
     plans: list[DraftPlan] = field(default_factory=list)
     outcome: Outcome | None = None
@@ -714,13 +751,31 @@ async def load_many(
     plans = list((await session.execute(
         select(DraftPlan).where(col(DraftPlan.feature_id).in_(fids)).order_by(col(DraftPlan.id))
     )).scalars().all())
+    stories_of = _group((await session.execute(
+        select(SpecStory).where(col(SpecStory.spec_id).in_(spec_ids))
+        .order_by(col(SpecStory.sort_order), col(SpecStory.id))
+    )).scalars().all(), "spec_id") if spec_ids else {}
+    plan_ids = [int(p.id or 0) for p in plans]
+    plan_task_ids: dict[int, list[int]] = {}
+    if plan_ids:
+        for plan_id, task_id in (await session.execute(
+            select(DraftTask.plan_id, DraftTask.task_id)
+            .where(col(DraftTask.plan_id).in_(plan_ids), col(DraftTask.task_id).is_not(None))
+        )).all():
+            plan_task_ids.setdefault(int(plan_id), []).append(int(task_id))
 
-    # The tasks: each epic's descendants, and the tasks of each spec.
+    # The tasks: each epic's descendants, the tasks of each spec and of its stories, and the
+    # tasks each plan made.
     under = await _descendants(session, list(epics))
     spec_tasks = _group((await session.execute(
         select(Task).where(col(Task.spec_id).in_(spec_ids))
     )).scalars().all(), "spec_id") if spec_ids else {}
+    linked_tasks = await _by_id(session, Task, {
+        *(st.task_id for sts in stories_of.values() for st in sts),
+        *(t for ts in plan_task_ids.values() for t in ts),
+    })
     specs_of = _group(specs, "feature_id")
+    plans_of = _group(plans, "feature_id")
     tasks_of: dict[int, list[Task]] = {}
     for feature in features:
         fid = int(feature.id or 0)
@@ -731,6 +786,15 @@ async def load_many(
         for spec in specs_of.get(fid, []):
             for task in spec_tasks.get(int(spec.id or 0), []):
                 pool[int(task.id or 0)] = task
+            for story in stories_of.get(int(spec.id or 0), []):
+                task_ = linked_tasks.get(story.task_id or -1)
+                if task_ is not None:
+                    pool[int(task_.id or 0)] = task_
+        for plan in plans_of.get(fid, []):
+            for task_id in plan_task_ids.get(int(plan.id or 0), []):
+                task_ = linked_tasks.get(task_id)
+                if task_ is not None and task_.project_id == feature.project_id:
+                    pool[task_id] = task_
         tasks_of[fid] = sorted((t for t in pool.values() if t.type != TaskType.summary),
                                key=lambda t: t.id or 0)
     task_ids = sorted({int(t.id or 0) for ts in tasks_of.values() for t in ts})
@@ -869,8 +933,12 @@ async def load_many(
                 lifecycle.SpecInput(
                     int(spec.id or 0), spec.title, str(spec.status),
                     [lifecycle.CriterionInput(int(c.id or 0), c.text, str(c.status),
-                                              c.verification)
+                                              c.verification, ref=c.ref, story_id=c.story_id,
+                                              design_ref=c.design_ref)
                      for c in criteria.get(int(spec.id or 0), [])],
+                    [lifecycle.SpecStoryInput(int(st.id or 0), st.ref, st.title, st.priority,
+                                              st.task_id)
+                     for st in stories_of.get(int(spec.id or 0), [])],
                 )
                 for spec in feature_specs
             ],
@@ -909,6 +977,7 @@ async def load_many(
             feature=feature, project=project, inputs=inputs, tasks=feature_tasks_,
             docs=feature_docs, specs=feature_specs,
             criteria={int(s.id or 0): criteria.get(int(s.id or 0), []) for s in feature_specs},
+            stories={int(s.id or 0): stories_of.get(int(s.id or 0), []) for s in feature_specs},
             decisions=feature_decisions, plans=[p for p in plans if p.feature_id == fid],
             outcome=outcome, epic=epic, owner=owner, profile=profile,
             prs={int(t.id or 0): prs.get(int(t.id or 0), []) for t in feature_tasks_},
@@ -1295,10 +1364,13 @@ async def follow_stories(session: AsyncSession) -> list[FeatureStageEvent]:
             select(Spec.id, Spec.feature_id).where(col(Spec.feature_id).in_(list(by_id)))
         )).all()
     }
+    linked = await _linked_features(session, [int(t.id or 0) for t in tasks], list(by_id))
     affected: dict[int, ProductFeature] = {}
     for task in tasks:
         fid = spec_feature.get(task.spec_id or -1)
         if fid is not None and fid in by_id:
+            affected[fid] = by_id[fid]
+        for fid in linked.get(int(task.id or 0), set()):
             affected[fid] = by_id[fid]
         current, seen = task.parent_id, 0
         while current is not None and seen < _DESCENDANT_DEPTH:
@@ -1324,33 +1396,20 @@ async def link_finalised_plan(
     session: AsyncSession, plan: DraftPlan, created: dict[int, int], *, top_level: list[int],
     summaries: set[int],
 ) -> None:
-    """A native finalise of a feature's plan (§4.2): its one top-level summary becomes the
-    feature's epic (when it has none); without one, the tasks it made implement the feature's
-    spec (when it has exactly one), so they are the feature's tasks either way. `created` maps
-    draft task ids to the tasks made; `top_level` lists the top-level drafts."""
+    """A finalised feature's plan (§4.2): its one top-level summary becomes the feature's epic
+    (when it has none). Its tasks are the feature's whatever its shape, through the plan
+    (`load_many`); their stories and specs are `plan_links`'. `created` maps draft task ids to
+    their tasks; `top_level` lists the top-level drafts."""
     if plan.feature_id is None or not await gate_on(session):
         return
     feature = await session.get(ProductFeature, plan.feature_id)
     if feature is None or feature.project_id != plan.project_id:
         return
     tops = [d for d in top_level if d in summaries]
-    if len(tops) == 1 and len(top_level) == 1:
-        if feature.epic_task_id is None and created.get(tops[0]) is not None:
-            feature.epic_task_id = created[tops[0]]
-            feature.updated_at = utcnow()
-        return
-    specs = (await session.execute(
-        select(Spec).where(Spec.feature_id == feature.id,
-                           col(Spec.status) != SpecStatus.archived.value)
-    )).scalars().all()
-    if len(specs) != 1:
-        return
-    for draft_id, task_id in created.items():
-        if draft_id in summaries:
-            continue
-        task = await session.get(Task, task_id)
-        if task is not None and task.spec_id is None:
-            task.spec_id = specs[0].id
+    if (len(tops) == 1 and len(top_level) == 1 and feature.epic_task_id is None
+            and created.get(tops[0]) is not None):
+        feature.epic_task_id = created[tops[0]]
+        feature.updated_at = utcnow()
 
 
 # --------------------------------------------------------------------------- #
@@ -1496,13 +1555,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         ),
         "stages": stages,
         "docs": docs,
-        "specs": [
-            {"id": s.id, "title": s.title, "status": str(s.status),
-             "criteria": [{"id": c.id, "text": c.text, "status": str(c.status),
-                           "verification": c.verification}
-                          for c in loaded.criteria.get(int(s.id or 0), [])]}
-            for s in loaded.specs
-        ],
+        "specs": [_spec_view(loaded, s) for s in loaded.specs],
         "decisions": [
             {"id": d.id, "number": d.number, "title": d.title, "status": str(d.status),
              "reversibility": str(d.reversibility) if d.reversibility is not None else None}
@@ -1525,6 +1578,30 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         "can": await abilities(session, caller, feature, project),
     })
     return view
+
+
+def _spec_view(loaded: Loaded, spec: Spec) -> dict[str, Any]:
+    """A spec on the cockpit: its stories (with their tasks) and criteria (C3)."""
+    from app.services import specs as spec_service
+
+    stories = loaded.stories.get(int(spec.id or 0), [])
+    by_story = {st.id: st for st in stories}
+    keys = {int(t.id or 0): t.key or t.name for t in loaded.tasks}
+    return {
+        "id": spec.id, "title": spec.title, "status": str(spec.status),
+        "criteria": [
+            {"id": c.id, "text": c.text, "status": str(c.status), "verification": c.verification,
+             "ref": c.ref, "story_id": c.story_id, "kind": c.kind,
+             "priority": spec_service.effective_priority(c, by_story.get(c.story_id)),
+             "design_ref": c.design_ref}
+            for c in loaded.criteria.get(int(spec.id or 0), [])
+        ],
+        "stories": [
+            {"id": st.id, "ref": st.ref, "title": st.title, "priority": st.priority,
+             "task_id": st.task_id, "task_key": keys.get(st.task_id or -1)}
+            for st in stories
+        ],
+    }
 
 
 def result_view(result: lifecycle.CheckResult) -> dict[str, Any]:

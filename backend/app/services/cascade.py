@@ -35,6 +35,7 @@ from app.models.architecture import (
     TaskComponentLink,
 )
 from app.models.base import (
+    ClientRefEntity,
     DevProfileScope,
     DocLinkEntity,
     DocScope,
@@ -42,7 +43,7 @@ from app.models.base import (
     ProposalScope,
     RiskScope,
 )
-from app.models.draft import DraftPlan, DraftTask
+from app.models.draft import DraftDependency, DraftPlan, DraftTask
 from app.models.gate import Gate
 from app.models.integration import ExternalRef, PullRequest, TrackerBinding
 from app.models.leadership import LeadershipNote
@@ -73,12 +74,12 @@ from app.models.scenario import (
     ScenarioProject,
     ScenarioTask,
 )
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
 from app.models.sprint import TaskSprintHistory
 from app.models.team import Allocation
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.models.workflow import Workflow, WorkflowStatus
-from app.services import design_docs
+from app.services import client_refs, design_docs
 
 
 async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
@@ -114,6 +115,13 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
         update(ProductFeature)
         .where(col(ProductFeature.epic_task_id) == task_id)
         .values(epic_task_id=None)
+    )
+    # A story it delivered, and a draft task that became it, keep their records (C3).
+    await session.execute(
+        update(SpecStory).where(col(SpecStory.task_id) == task_id).values(task_id=None)
+    )
+    await session.execute(
+        update(DraftTask).where(col(DraftTask.task_id) == task_id).values(task_id=None)
     )
     # A scenario's copy of a dependency outlives the live one (as in the project cascade).
     dep_ids = select(col(Dependency.id)).where(
@@ -199,6 +207,27 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     )
     workflow_ids = select(col(Workflow.id)).where(col(Workflow.project_id) == pid)
     feature_ids = select(col(ProductFeature.id)).where(col(ProductFeature.project_id) == pid)
+    story_ids = select(col(SpecStory.id)).where(col(SpecStory.spec_id).in_(spec_ids))
+    criterion_ids = select(col(SpecCriterion.id)).where(col(SpecCriterion.spec_id).in_(spec_ids))
+    draft_ids = select(col(DraftTask.id)).where(col(DraftTask.plan_id).in_(plan_ids))
+
+    # 0) The client references of every record deleted below (C3; no foreign key, so before
+    # the rows their subqueries read).
+    refs: list[tuple[ClientRefEntity, Any]] = [
+        (ClientRefEntity.feature, feature_ids),
+        (ClientRefEntity.spec, spec_ids),
+        (ClientRefEntity.spec_story, story_ids),
+        (ClientRefEntity.criterion, criterion_ids),
+        (ClientRefEntity.criterion_evidence,
+         select(col(CriterionEvent.id)).where(col(CriterionEvent.criterion_id).in_(criterion_ids))),
+        (ClientRefEntity.adr, adr_ids),
+        (ClientRefEntity.draft_plan, plan_ids),
+        (ClientRefEntity.draft_task, draft_ids),
+        (ClientRefEntity.draft_dependency,
+         select(col(DraftDependency.id)).where(col(DraftDependency.plan_id).in_(plan_ids))),
+    ]
+    for ref_type, ref_ids in refs:
+        await client_refs.forget(session, ref_type, ref_ids)
 
     # 1) Break self-references and cross-project references that would block the deletes below.
     # A spec, plan or decision (here or elsewhere) that names one of this project's features
@@ -220,6 +249,17 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         update(ArchitectureDecision)
         .where(col(ArchitectureDecision.supersedes_id).in_(adr_ids))
         .values(supersedes_id=None)
+    )
+    # Stories and draft tasks (C3) forget this project's tasks, and draft tasks its stories, so
+    # stories, plans and tasks can go in any order.
+    await session.execute(
+        update(SpecStory).where(col(SpecStory.task_id).in_(task_ids)).values(task_id=None)
+    )
+    await session.execute(
+        update(DraftTask).where(col(DraftTask.task_id).in_(task_ids)).values(task_id=None)
+    )
+    await session.execute(
+        update(DraftTask).where(col(DraftTask.story_id).in_(story_ids)).values(story_id=None)
     )
     # References from rows in *other* projects/scenarios → SET NULL (keep those referrers).
     await session.execute(
@@ -320,12 +360,16 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
             )
         ),
         delete(ComponentCodeBinding).where(col(ComponentCodeBinding.component_id).in_(comp_ids)),
-        # governance sub-tables
+        # governance sub-tables: a criterion's history, the criteria, then the stories they
+        # belong to (C3)
+        delete(CriterionEvent).where(col(CriterionEvent.criterion_id).in_(criterion_ids)),
         delete(SpecCriterion).where(col(SpecCriterion.spec_id).in_(spec_ids)),
+        delete(SpecStory).where(col(SpecStory.spec_id).in_(spec_ids)),
         delete(RetrospectiveComment).where(
             col(RetrospectiveComment.retrospective_id).in_(retro_ids)
         ),
         delete(ProposalItem).where(col(ProposalItem.proposal_id).in_(prop_ids)),
+        delete(DraftDependency).where(col(DraftDependency.plan_id).in_(plan_ids)),
         delete(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)),
         # scenario rows that snapshot this (now-deleted) live project
         delete(ScenarioDependency).where(
@@ -483,4 +527,5 @@ async def delete_feature_cascade(session: AsyncSession, feature_id: int) -> None
         )
     )
     await design_docs.drop_links_to(session, DocLinkEntity.feature, [feature_id])
+    await client_refs.forget(session, ClientRefEntity.feature, [feature_id])
     await session.execute(delete(ProductFeature).where(col(ProductFeature.id) == feature_id))

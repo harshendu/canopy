@@ -130,6 +130,58 @@ async def _repo_for(
     return None
 
 
+async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, Any]:
+    """The spec's intent for a task (C3): the feature it serves, the story it delivers, and the
+    criteria — the story's own first, then the feature-wide ones, then the other stories' as
+    context — each with its reference, story, kind and priority. A spec without stories lists
+    every criterion, as before."""
+    from app.services import lifecycle_service
+    from app.services import specs as spec_service
+
+    criteria = await spec_service.criteria_of(session, int(spec.id or 0))
+    stories = {s.id: s for s in await spec_service.stories_of(session, [int(spec.id or 0)])}
+    mine = next((s for s in stories.values() if s.task_id == task.id), None)
+
+    def rank(criterion: SpecCriterion) -> int:
+        if mine is not None and criterion.story_id == mine.id:
+            return 0
+        return 1 if criterion.story_id is None else 2
+
+    ordered = sorted(criteria, key=rank) if stories else criteria
+    feature = await lifecycle_service.feature_for_profile(session, task)
+    intent: dict[str, Any] = {
+        "trust": CONTENT,
+        "spec": {
+            "id": spec.id, "title": sanitize(spec.title),
+            "status": str(spec.status.value if hasattr(spec.status, "value") else spec.status),
+            "problem": cut(spec.problem, 2000)[0],
+            "context": cut(spec.context, 1500)[0] or None,
+            "out_of_scope": cut(spec.out_of_scope, 1000)[0] or None,
+        },
+        "criteria": [
+            {"id": c.id, "ref": c.ref, "text": cut(c.text, 400)[0],
+             "status": str(c.status.value if hasattr(c.status, "value") else c.status),
+             "verification": cut(c.verification, 300)[0] or None,
+             "story": stories[c.story_id].ref if c.story_id in stories else None,
+             "kind": c.kind,
+             "priority": spec_service.effective_priority(c, stories.get(c.story_id))}
+            for c in ordered[: CAPS["criteria"]]
+        ],
+    }
+    if feature is not None:
+        intent["feature"] = {"key": feature.key, "title": sanitize(feature.title),
+                             "stage": feature.stage}
+    if mine is not None:
+        intent["story"] = {"id": mine.id, "ref": mine.ref, "title": sanitize(mine.title),
+                           "narrative": cut(mine.narrative, 1000)[0] or None,
+                           "priority": mine.priority}
+    elif stories:
+        intent["story"] = None
+        intent["note"] = ("The spec has stories, but this task delivers none of them: no "
+                          "criterion is this task's own.")
+    return intent
+
+
 async def build_brief(
     session: AsyncSession,
     task: Task,
@@ -240,28 +292,7 @@ async def build_brief(
     # --- intent -----------------------------------------------------------------------------
     spec = await session.get(Spec, task.spec_id) if task.spec_id else None
     if spec is not None:
-        criteria = (
-            await session.execute(
-                select(SpecCriterion).where(SpecCriterion.spec_id == spec.id)
-                .order_by(col(SpecCriterion.sort_order), col(SpecCriterion.id))
-            )
-        ).scalars().all()
-        brief["intent"] = {
-            "trust": CONTENT,
-            "spec": {
-                "id": spec.id, "title": sanitize(spec.title),
-                "status": str(spec.status.value if hasattr(spec.status, "value") else spec.status),
-                "problem": cut(spec.problem, 2000)[0],
-                "context": cut(spec.context, 1500)[0] or None,
-                "out_of_scope": cut(spec.out_of_scope, 1000)[0] or None,
-            },
-            "criteria": [
-                {"id": c.id, "text": cut(c.text, 400)[0],
-                 "status": str(c.status.value if hasattr(c.status, "value") else c.status),
-                 "verification": cut(c.verification, 300)[0] or None}
-                for c in criteria[: CAPS["criteria"]]
-            ],
-        }
+        brief["intent"] = await _intent(session, task, spec)
     else:
         brief["intent"] = {"trust": CONTENT, "missing": True,
                            "note": "No spec: there are no recorded acceptance criteria."}

@@ -39,12 +39,14 @@ from app.models.architecture import (
     DriftScan,
 )
 from app.models.base import (
+    ActorKind,
     ADRCommentKind,
     ADRStatus,
     AgentIntake,
     ArtifactKind,
     BlockerCategory,
     BlockerSeverity,
+    CriterionSource,
     CriterionStatus,
     Delegation,
     DeliveryMethod,
@@ -142,6 +144,7 @@ from app.services import (
     workflow,
 )
 from app.services import proposals as proposal_svc
+from app.services import specs as spec_service
 from app.services import sprints as sprint_metrics
 from app.services.access import project_can_edit
 from app.services.doc_urls import classify_doc_url
@@ -709,9 +712,14 @@ async def _build_project_specs(
             source_url=s.source_url))
         built[s.title] = spec_row
         for i, c in enumerate(s.criteria):
-            await _add(session, SpecCriterion(
-                spec_id=_req(spec_row.id), text=c.text, status=CriterionStatus(c.status),
-                verification=c.verification, sort_order=i))
+            criterion = await _add(session, SpecCriterion(
+                spec_id=_req(spec_row.id), text=c.text, verification=c.verification,
+                sort_order=i))
+            # A verdict goes through its one writer, which keeps its history (C3).
+            await spec_service.set_criterion_status(
+                session, criterion, CriterionStatus(c.status),
+                by=spec_service.Verdictor(kind=ActorKind.system.value),
+                source=CriterionSource.seed)
         for tname in s.task_names:
             task = refs.tasks[spec.key].get(tname)
             if task is not None:

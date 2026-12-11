@@ -129,7 +129,7 @@ class StoryProgressRead(BaseModel):
 
 
 class BehindRead(BaseModel):
-    task_id: int
+    task_id: int | None = None  # None: a spec story with no task yet
     label: str
     where: str
 
@@ -221,6 +221,22 @@ class FeatureCriterionRead(BaseModel):
     text: str
     status: str
     verification: str | None = None
+    ref: str | None = None  # AC-2.1 (C3)
+    story_id: int | None = None  # None: feature-wide
+    kind: str = "functional"
+    priority: str | None = None  # its own, or its story's
+    design_ref: str | None = None
+
+
+class FeatureStoryRead(BaseModel):
+    """A story on the feature's spec (C3), with its task once the plan made one."""
+
+    id: int
+    ref: str
+    title: str
+    priority: str
+    task_id: int | None = None
+    task_key: str | None = None
 
 
 class FeatureSpecRead(BaseModel):
@@ -228,6 +244,7 @@ class FeatureSpecRead(BaseModel):
     title: str
     status: str
     criteria: list[FeatureCriterionRead] = []
+    stories: list[FeatureStoryRead] = []
 
 
 class FeatureDecisionRead(BaseModel):
