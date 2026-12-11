@@ -488,6 +488,7 @@ class ADRCreate(BaseModel):
     pr_links: list[str] = []
     component_ids: list[int] = []
     stakeholder_ids: list[int] = []
+    feature_id: int | None = None  # the feature whose design made it (§4.2)
 
 
 class ADRUpdate(BaseModel):
@@ -506,6 +507,7 @@ class ADRUpdate(BaseModel):
     pr_links: list[str] | None = None
     component_ids: list[int] | None = None
     stakeholder_ids: list[int] | None = None
+    feature_id: int | None = None
 
 
 class ADRRead(BaseModel):
@@ -528,6 +530,7 @@ class ADRRead(BaseModel):
     pr_links: list[str]
     component_ids: list[int] = []
     stakeholder_ids: list[int] = []
+    feature_id: int | None = None
 
 
 class ADRCommentCreate(BaseModel):
@@ -1647,6 +1650,7 @@ class DraftPlanCreate(BaseModel):
     # the tracked design doc it was drafted from + the version read (§V9)
     source_doc_id: int | None = None
     source_doc_version: str | None = Field(default=None, max_length=64)
+    feature_id: int | None = None  # the feature this plan delivers (§4.2)
 
 
 class DraftPlanUpdate(BaseModel):
@@ -1656,6 +1660,7 @@ class DraftPlanUpdate(BaseModel):
     source: str | None = None
     source_doc_id: int | None = None
     source_doc_version: str | None = Field(default=None, max_length=64)
+    feature_id: int | None = None
 
 
 class DraftPlanRead(BaseModel):
@@ -1670,6 +1675,7 @@ class DraftPlanRead(BaseModel):
     created_at: datetime
     source_doc_id: int | None = None
     source_doc_version: str | None = None
+    feature_id: int | None = None
 
 
 class DraftTaskCreate(BaseModel):
@@ -2089,6 +2095,7 @@ class SpecCreate(BaseModel):
     owner_engineer_id: int | None = None
     adr_id: int | None = None
     source_url: str | None = None
+    feature_id: int | None = None  # the feature whose requirements it states (§4.2)
 
 
 class SpecUpdate(BaseModel):
@@ -2100,6 +2107,7 @@ class SpecUpdate(BaseModel):
     owner_engineer_id: int | None = None
     adr_id: int | None = None
     source_url: str | None = None
+    feature_id: int | None = None
 
 
 class SpecRead(BaseModel):
@@ -2115,6 +2123,7 @@ class SpecRead(BaseModel):
     adr_id: int | None
     source_url: str | None
     created_at: datetime
+    feature_id: int | None = None
 
 
 class SpecLinkedTask(BaseModel):

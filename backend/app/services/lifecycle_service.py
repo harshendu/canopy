@@ -402,6 +402,21 @@ async def _validated(
     return out
 
 
+async def check_link(session: AsyncSession, project_id: int, feature_id: int | None) -> None:
+    """A spec, a draft plan or a decision names a feature of its own project, while the gate
+    is on (403 `feature_disabled` when off; 422 `invalid_field` across projects). Clearing the
+    link is always allowed."""
+    if feature_id is None:
+        return
+    if not await gate_on(session):
+        raise LifecycleError("feature_disabled", "Features (planning.lifecycle) are turned off",
+                             403, feature=GATE)
+    feature = await session.get(ProductFeature, feature_id)
+    if feature is None or feature.project_id != project_id:
+        raise LifecycleError("invalid_field", f"Feature {feature_id} is not in this project",
+                             422, field="feature_id")
+
+
 async def check_fields(
     session: AsyncSession,
     project: Project,
@@ -1339,6 +1354,14 @@ async def history(session: AsyncSession, feature: ProductFeature) -> list[dict[s
         select(FeatureStageEvent).where(FeatureStageEvent.feature_id == feature.id)
         .order_by(col(FeatureStageEvent.at), col(FeatureStageEvent.id))
     )).scalars().all()
+    return await event_views(session, rows)
+
+
+async def event_views(
+    session: AsyncSession, rows: Sequence[FeatureStageEvent]
+) -> list[dict[str, Any]]:
+    """Stage events as the history shows them: who made each move (canopy, a person, or a
+    person's agent), why, the checks as they stood and what was waived."""
     users = await _by_id(session, User, {r.user_id for r in rows})
     out: list[dict[str, Any]] = []
     for row in rows:
@@ -1381,7 +1404,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         stages.append({
             "stage": stage, "index": index, "current": index == current,
             "reached": index <= current, "effort": lifecycle.effort_of(inputs, stage),
-            "checks": [_result_view(r) for r in all_results[stage]],
+            "checks": [result_view(r) for r in all_results[stage]],
             "kinds_expected": sorted(set(expected) | set(named), key=(expected + named).index),
             "kinds_present": sorted({d["kind"] for d in docs if d["stage"] == doc_stage}),
         })
@@ -1433,7 +1456,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
     return view
 
 
-def _result_view(result: lifecycle.CheckResult) -> dict[str, Any]:
+def result_view(result: lifecycle.CheckResult) -> dict[str, Any]:
     return {
         "key": result.key, "label": result.label, "status": result.status, "cls": result.cls,
         "detail": result.detail, "todo": result.todo, "effort": result.effort,

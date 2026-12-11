@@ -9,6 +9,7 @@ import ast
 from pathlib import Path
 
 from app.models.base import ProposalAction, ProposalEntity
+from app.schemas.lifecycle import FeatureCreate, FeatureUpdate
 from app.services import lifecycle_service
 from app.services.proposals import _ALLOWED_FIELDS, _FeaturePayload
 
@@ -98,9 +99,11 @@ def test_no_bulk_update_moves_a_feature() -> None:
 
 
 def test_edits_and_proposals_cannot_reach_the_stage() -> None:
-    # The edit path is a setattr loop over EDITABLE; a staged feature item is validated by
-    # `_FeaturePayload` and the per-action whitelist. None of them may carry a stage or state.
+    # The edit path is a setattr loop over EDITABLE behind the routes' schemas; a staged
+    # feature item is validated by `_FeaturePayload` and the per-action whitelist. None of
+    # them may carry a stage or state.
     assert not _MOVED & set(lifecycle_service.EDITABLE)
+    assert not _MOVED & (set(FeatureCreate.model_fields) | set(FeatureUpdate.model_fields))
     assert not _MOVED & set(_FeaturePayload.model_fields)
     for action in (ProposalAction.create, ProposalAction.update):
         assert not _MOVED & _ALLOWED_FIELDS[(ProposalEntity.feature, action)]

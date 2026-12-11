@@ -1,0 +1,320 @@
+"""The feature lifecycle's routes — docs/LEARNING_SUITE.md §4 and §11. The router is gated by
+`planning.lifecycle` (403 `feature_disabled` when off). Reads are open to any signed-in
+caller; an idea is any contributor's; editing and moving are the owner's or a planner's (and
+sessions acting for them); waiving a check that blocks, abandoning and deleting are a
+person's (403 `human_only` for an agent token). A feature's profile lives with the other
+profiles (`learning_suite.py`, `/lifecycle/features/{ref}/dev-profile`)."""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlmodel import col, select
+
+from app.api.deps import (
+    AgentTokenDep,
+    CurrentUser,
+    FeatureGate,
+    SessionDep,
+    TokenScopeDep,
+)
+from app.core.events import publish
+from app.models.base import TokenScope
+from app.models.lifecycle import ProductFeature
+from app.models.project import Initiative, Project
+from app.schemas.lifecycle import (
+    FeatureAdvance,
+    FeatureBoard,
+    FeatureCard,
+    FeatureCockpit,
+    FeatureCreate,
+    FeatureEventRead,
+    FeatureMoveRead,
+    FeatureReopen,
+    FeatureStateChange,
+    FeatureUpdate,
+    InitiativeFeatures,
+    LifecycleSummary,
+)
+from app.services import lifecycle, lifecycle_service, work_service
+from app.services.lifecycle_service import LifecycleError, MoveResult
+from app.services.work_service import Caller
+
+router = APIRouter()
+
+
+async def get_caller(
+    session: SessionDep, user: CurrentUser, token: AgentTokenDep, scope: TokenScopeDep
+) -> Caller:
+    return await work_service.caller_for(
+        session, user, token, is_agent=scope == TokenScope.agent
+    )
+
+
+CallerDep = Annotated[Caller, Depends(get_caller)]
+
+
+def http(exc: LifecycleError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail())
+
+
+async def _feature(session: SessionDep, ref: str) -> ProductFeature:
+    try:
+        return await lifecycle_service.require(session, ref)
+    except LifecycleError as exc:
+        raise http(exc) from exc
+
+
+async def _project(session: SessionDep, project_id: int) -> Project:
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Project not found"})
+    return project
+
+
+async def _cockpit(session: SessionDep, feature: ProductFeature, caller: Caller) -> dict[str, Any]:
+    loaded = await lifecycle_service.load(session, feature)
+    return await lifecycle_service.cockpit(session, loaded, caller)
+
+
+async def _changed(feature: ProductFeature, what: str) -> None:
+    await publish({"type": "lifecycle", "project_id": feature.project_id,
+                   "feature_id": feature.id, "key": feature.key, "change": what})
+
+
+async def _moved(
+    session: SessionDep, caller: Caller, result: MoveResult, what: str
+) -> dict[str, Any]:
+    await session.commit()
+    feature = result.feature
+    await session.refresh(feature)
+    events = await lifecycle_service.event_views(session, [result.event, *result.followed])
+    await _changed(feature, what)
+    return {
+        "feature": await _cockpit(session, feature, caller),
+        "event": events[0],
+        "followed": events[1:],
+        "recorded": [lifecycle_service.result_view(r) for r in result.recorded],
+        "unused_waivers": result.unused_waivers,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# A project's features: the board, and adding an idea
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/projects/{project_id}/features", response_model=FeatureBoard)
+async def list_features(
+    session: SessionDep,
+    _: CurrentUser,
+    project_id: int,
+    include_closed: Annotated[bool, Query()] = True,
+) -> dict[str, Any]:
+    """The lifecycle board: a column per stage and a card per feature, with its checks at a
+    glance, the oldest wait on a person and its stories' progress."""
+    await _project(session, project_id)
+    return {
+        "project_id": project_id,
+        "columns": lifecycle_service.board_columns(),
+        "features": await lifecycle_service.list_cards(
+            session, [project_id], include_closed=include_closed
+        ),
+    }
+
+
+@router.post("/projects/{project_id}/features", response_model=FeatureCockpit,
+             status_code=status.HTTP_201_CREATED)
+async def create_feature(
+    session: SessionDep, caller: CallerDep, project_id: int, payload: FeatureCreate
+) -> dict[str, Any]:
+    """Add an idea (any contributor, a session too): the feature starts in its idea stage with
+    a key `<PROJECT>-F<n>`; its owner defaults to the caller."""
+    project = await _project(session, project_id)
+    try:
+        feature = await lifecycle_service.create_feature(
+            session, project, caller, payload.model_dump(exclude_unset=True)
+        )
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    await session.commit()
+    await session.refresh(feature)
+    await _changed(feature, "created")
+    return await _cockpit(session, feature, caller)
+
+
+# --------------------------------------------------------------------------- #
+# One feature
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/lifecycle/features/{ref}", response_model=FeatureCockpit)
+async def get_feature(session: SessionDep, caller: CallerDep, ref: str) -> dict[str, Any]:
+    """The cockpit: the stage strip with each check and its evidence, the idea, the outcome,
+    the documents, specs, decisions, plans and tasks, the waits, the profile (connected), the
+    next step and what the caller may do. `ref` is an id or a key (`PAY-F3`)."""
+    return await _cockpit(session, await _feature(session, ref), caller)
+
+
+@router.patch("/lifecycle/features/{ref}", response_model=FeatureCockpit)
+async def update_feature(
+    session: SessionDep, caller: CallerDep, ref: str, payload: FeatureUpdate
+) -> dict[str, Any]:
+    """The idea's fields, the owner, the outcome and the epic (the owner or a planner).
+    Never the stage or the state: advance, reopen and state move a feature."""
+    feature = await _feature(session, ref)
+    try:
+        await lifecycle_service.update_feature(
+            session, feature, caller, payload.model_dump(exclude_unset=True)
+        )
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    await session.commit()
+    await session.refresh(feature)
+    await _changed(feature, "updated")
+    return await _cockpit(session, feature, caller)
+
+
+@router.delete("/lifecycle/features/{ref}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_feature(session: SessionDep, caller: CallerDep, ref: str) -> Response:
+    """A planner's, a person's, while the feature is an idea or abandoned (otherwise abandon
+    it). Its specs, plans and decisions stay, unlinked."""
+    feature = await _feature(session, ref)
+    project_id, fid, key = feature.project_id, feature.id, feature.key
+    try:
+        await lifecycle_service.delete_feature(session, feature, caller)
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    await session.commit()
+    await publish({"type": "lifecycle", "project_id": project_id, "feature_id": fid,
+                   "key": key, "change": "deleted"})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/lifecycle/features/{ref}/history", response_model=list[FeatureEventRead])
+async def feature_history(session: SessionDep, _: CurrentUser, ref: str) -> list[dict[str, Any]]:
+    """Every move: who made it (canopy, a person, or a person's agent), why, the checks as
+    they stood and what was waived."""
+    return await lifecycle_service.history(session, await _feature(session, ref))
+
+
+@router.post("/lifecycle/features/{ref}/advance", response_model=FeatureMoveRead)
+async def advance_feature(
+    session: SessionDep, caller: CallerDep, ref: str, payload: FeatureAdvance
+) -> dict[str, Any]:
+    """Forward past the exit checks (§4.4): a pass moves it; a failing check that does not
+    block is recorded; a blocking one answers 409 `exit_checks_failing` with the list.
+    Waiving a check that blocks is a person's (403 `human_only`)."""
+    feature = await _feature(session, ref)
+    try:
+        result = await lifecycle_service.advance(
+            session, feature, caller, target=payload.target,
+            waivers={w.check: w.reason for w in payload.waive}, go_on=payload.go_on,
+            note=payload.note,
+        )
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    return await _moved(session, caller, result, "advanced")
+
+
+@router.post("/lifecycle/features/{ref}/reopen", response_model=FeatureMoveRead)
+async def reopen_feature(
+    session: SessionDep, caller: CallerDep, ref: str, payload: FeatureReopen
+) -> dict[str, Any]:
+    """Back to an earlier stage, with a reason (the owner, a planner, or a session)."""
+    feature = await _feature(session, ref)
+    try:
+        result = await lifecycle_service.reopen(
+            session, feature, caller, target=payload.target, reason=payload.reason
+        )
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    return await _moved(session, caller, result, "reopened")
+
+
+@router.post("/lifecycle/features/{ref}/state", response_model=FeatureMoveRead)
+async def set_feature_state(
+    session: SessionDep, caller: CallerDep, ref: str, payload: FeatureStateChange
+) -> dict[str, Any]:
+    """Pause or resume; close from learn once its checks pass or each is waived with a
+    reason; abandon (a person, with a reason). Closed and abandoned are final."""
+    feature = await _feature(session, ref)
+    try:
+        result = await lifecycle_service.set_state(
+            session, feature, caller, action=payload.action, reason=payload.reason,
+            waivers={w.check: w.reason for w in payload.waive},
+        )
+    except LifecycleError as exc:
+        await session.rollback()
+        raise http(exc) from exc
+    return await _moved(session, caller, result, payload.action)
+
+
+# --------------------------------------------------------------------------- #
+# An initiative's strip
+# --------------------------------------------------------------------------- #
+
+
+@router.get(
+    "/initiatives/{initiative_id}/features",
+    response_model=InitiativeFeatures,
+    dependencies=[FeatureGate("portfolio.initiatives")],
+)
+async def initiative_features(
+    session: SessionDep,
+    _: CurrentUser,
+    initiative_id: int,
+    include_closed: Annotated[bool, Query()] = False,
+) -> dict[str, Any]:
+    """The initiative cockpit's strip: its projects' features by stage, and how many wait on
+    a person."""
+    if await session.get(Initiative, initiative_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Initiative not found"})
+    project_ids = list((await session.execute(
+        select(Project.id).where(col(Project.initiative_id) == initiative_id)
+    )).scalars().all())
+    cards: list[dict[str, Any]] = await lifecycle_service.list_cards(
+        session, [int(p) for p in project_ids if p is not None], include_closed=include_closed
+    )
+    by_stage = dict.fromkeys(lifecycle.STAGES, 0)
+    for card in cards:
+        if card["state"] not in lifecycle_service.FINAL_STATES:
+            by_stage[card["stage"]] += 1
+    return {
+        "initiative_id": initiative_id,
+        "columns": lifecycle_service.board_columns(),
+        "by_stage": by_stage,
+        "waiting_on_person": sum(1 for c in cards if c["waiting"] is not None),
+        "features": [FeatureCard.model_validate(c) for c in cards],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# A session's orientation
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/lifecycle/summary", response_model=LifecycleSummary)
+async def lifecycle_summary(session: SessionDep, user: CurrentUser) -> dict[str, Any]:
+    """Each project's live features by stage with the number waiting on a person, and the
+    features that wait on the caller (approvals and one-way decisions in projects they
+    plan) — what `get_workspace_context` reports (§10.4)."""
+    projects = list((await session.execute(
+        select(Project).order_by(col(Project.key))
+    )).scalars().all())
+    ids = [int(p.id) for p in projects if p.id is not None]
+    counts = await lifecycle_service.stage_counts(session, ids)
+    return {
+        "projects": [
+            {"project_id": p.id, "project_key": p.key, "by_stage": counts[int(p.id)]["by_stage"],
+             "waiting_on_person": counts[int(p.id)]["waiting_on_person"]}
+            for p in projects if p.id is not None and int(p.id) in counts
+        ],
+        "waiting_for_you": await lifecycle_service.waiting_for(session, user, ids, limit=5),
+    }

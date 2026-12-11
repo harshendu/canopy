@@ -502,6 +502,13 @@ async def test_waiting_alert_and_notification(db_session: Any) -> None:
     text = notify.message_text(row.event, row.payload)
     assert "the requirements wait for a person's approval" in text
     assert "Refund PRD" not in text  # canopy's words, never a document's title
+    # The planners see it waiting on them; an engineer plans nothing here.
+    pid = w["project"].id or 0
+    assert await lifecycle_service.waiting_for(db_session, w["arch"].user, [pid]) == [
+        "PAY-F1: the requirements wait for a person's approval in canopy"]
+    assert await lifecycle_service.waiting_for(db_session, w["dev"].user, [pid]) == []
+    counts = await lifecycle_service.stage_counts(db_session, [pid])
+    assert counts[pid] == {"by_stage": {"requirements": 1}, "waiting_on_person": 1}
     # The gate off: no alert.
     await _gate_off(db_session)
     assert await lifecycle_service.alert_facts(db_session, w["project"]) == []

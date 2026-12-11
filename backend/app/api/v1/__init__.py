@@ -24,6 +24,7 @@ from app.api.v1 import (
     initiatives,
     leadership,
     learning_suite,
+    lifecycle,
     me,
     meta,
     milestones,
@@ -147,6 +148,11 @@ api_router.include_router(
     dependencies=[FeatureGate("integrations.learning_suite")],
 )
 api_router.include_router(repositories.router, tags=["repositories"])
+# The feature lifecycle: features, their exit checks, board and cockpit (docs/LEARNING_SUITE.md
+# §4); a feature's profile is with the other profiles in `learning_suite`.
+api_router.include_router(
+    lifecycle.router, tags=["lifecycle"], dependencies=[FeatureGate("planning.lifecycle")]
+)
 api_router.include_router(events.router, prefix="/events", tags=["events"])
 api_router.include_router(gantt.router, tags=["gantt"])
 api_router.include_router(
