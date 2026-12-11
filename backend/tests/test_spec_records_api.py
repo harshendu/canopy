@@ -173,6 +173,23 @@ async def test_verdicts_evidence_and_history(client: Any, db_session: Any) -> No
                                 headers=s["arch"])
     assert missing.status_code == 404
 
+    # The spec's history: every criterion's changes in one read, oldest first, each naming
+    # its criterion; another spec's stay out.
+    wide = (await client.post(f"{API}/specs/{sid}/criteria", json={
+        "text": "Pages load in 2s", "kind": "non_functional"}, headers=s["arch"])).json()
+    await client.post(f"{API}/criteria/{wide['id']}/evidence", json={"verdict": "met"},
+                      headers=s["agent"])
+    other = (await _spec(client, s, title="Other")).json()["id"]
+    elsewhere = (await client.post(f"{API}/specs/{other}/criteria", json={"text": "x"},
+                                   headers=s["arch"])).json()
+    await client.post(f"{API}/criteria/{elsewhere['id']}/evidence", json={"verdict": "met"},
+                      headers=s["arch"])
+    whole = (await client.get(f"{API}/specs/{sid}/history", headers=s["viewer"])).json()
+    assert [(h["criterion_id"], h["to_status"], h["actor_kind"]) for h in whole] == [
+        (cid, "met", "human"), (cid, "unmet", "agent"), (cid, "waived", "human"),
+        (wide["id"], "met", "agent")]
+    assert (await client.get(f"{API}/specs/99999/history", headers=s["viewer"])).status_code == 404
+
 
 async def test_client_references_on_creates(client: Any, db_session: Any) -> None:
     s = await _setup(client, db_session)

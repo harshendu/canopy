@@ -754,7 +754,8 @@ it leave, as apply writes them (§16.1).
 | `GET\|PUT\|DELETE /lifecycle/features/{id}/dev-profile` | §3.3 | the same, and the link | C2 |
 | `GET /initiatives/{id}/features` | who sees the initiative | the same | C2 |
 | `POST /specs/{id}/stories`, `PATCH\|DELETE /spec-stories/{id}` | planners | `governance.specs` | C3 |
-| `POST /criteria/{id}/evidence`, `GET /criteria/{id}/history` | contributors | the same | C3 |
+| `POST /criteria/{id}/evidence` | contributors | the same | C3 |
+| `GET /criteria/{id}/history`, `GET /specs/{id}/history` | any signed-in caller | the same | C3 |
 | `POST /draft-plans/{id}/dependencies`, `DELETE /draft-dependencies/{id}` | planners | `planning.draft_plans` | C3 |
 | `POST /draft-plans/{id}/finalize`, with `delegate` and `open_intake` | a person, as today | the same | C3 |
 | `POST /projects\|teams/{id}/workflow/apply-template`, with `template` | a person, as today | `ai.stage_policy` | C4 |
@@ -1413,7 +1414,7 @@ criterion is its own.
 **The plugin (0.5.0).** 196 tools, four new: `add_spec_story`, `update_spec_story`, `record_criterion_evidence` and
 `add_draft_dependency`. `create_spec`, `create_draft_plan` and `propose_adr` take `feature_id` (the contract's name)
 beside C2's `feature`; the criterion and draft task tools take the new fields; `finalize_draft_plan` takes `delegate`
-and `open_intake`. Every create sends a client reference. The spec, draft and ADR tools answer a refusal in the
+and `open_intake`; `get_spec` puts each criterion's history on it (§16.6). Every create sends a client reference. The spec, draft and ADR tools answer a refusal in the
 plugin's form (`ok`, `error`, `what_to_do`), as the lifecycle tools do. No tool removes a draft dependency: §5.3
 names four new tools, and the UI and the route remove one. Skills: `spec-driven-development`, `drafting-tickets`,
 `working-a-feature`, `implementing-tasks`, `verifying-changes` and `persona-playbooks`.
@@ -1435,10 +1436,70 @@ Payments' tokenization spec stays without stories; its criteria have design refe
 `tests/test_demo_seed.py` pins all of it and checks every new cross-reference in the dataset.
 
 **Checks.** The backend's 801 tests (800 passed, one skipped as before), `ruff` and `mypy app` (222 files) clean;
-the plugin's 29 tests, and its server's import with 196 tools (CI's smoke test now asks for the four new ones); the
+the plugin's 30 tests, and its server's import with 196 tools (CI's smoke test now asks for the four new ones); the
 frontend's lint, 372 tests and build. The migration as above on the three databases.
 
-The local run with a nested session is recorded in §16.6.
+The local run with nested sessions is recorded in §16.6.
+
+### 16.6 C3's local run
+
+On 2026-12-11 canopy ran locally as in §16.4: a scratch SQLite database migrated to head (`90456e0a1134`), the first
+admin with an engineer record, the native project `LOCAL`, and an agent token. A scratch copy of the plugin (0.5.0),
+with literal values in its `.mcp.json` and no `userConfig`, was loaded into four nested headless sessions (the small
+model):
+
+- **The tools as the session sees them.** All 196 of canopy's tools, the four new ones among them, and the skills
+  `drafting-tickets`, `spec-driven-development` and `working-a-feature`. No session loaded a skill: the tools and
+  their answers were enough.
+- **The first session** was asked to write down the requirements of a new idea, "Order notes", and plan it, without
+  finalising.
+  - `create_feature` made `LOCAL-F1`, and `create_spec` linked the spec to it. `add_spec_story` made `S-1` and `S-2`,
+    each narrative composed from its parts.
+  - `add_spec_criterion` made `AC-1.1` and `AC-2.1`, one for each story, and `AC-0.1`, feature-wide and
+    non-functional. Each has its design reference.
+  - `create_draft_plan` named the feature, with a client reference. `add_draft_task` made one task per story, each
+    with its `story_id`, and `add_draft_dependency` joined them (FS).
+  - It read the spec, the plan and the feature back, then reported the plan checks:
+    - `stories_have_criteria` ("3 criteria over 2 stories."), `criteria_verifiable` and `criteria_mapped` ("Each of
+      the 3 criteria maps to the design.") pass;
+    - `plan_finalised` ("Order notes: plan is still a draft.") and `stories_have_tasks` ("S-1, S-2 have no task
+      yet.") fail, as they should before a finalise.
+  - It listed the choices of its own a person should check: the problem statement, the verification methods and the
+    estimates.
+- **A person finalised the plan** over the REST route, with `delegate` and `open_intake`.
+  - The finalise made two tasks, `LOCAL-1` and `LOCAL-2`, and gave each story its task. It linked the spec and made
+    one dependency.
+  - It delegated both tasks, switched the intake on, and left no notes.
+  - The plan checks then passed ("Each of the 2 stories has its task."), and `stories_built` waited on "S-1
+    (LOCAL-1), S-2 (LOCAL-2)".
+- **The second session** was asked to record the shopper story's criterion as met, with its evidence, and to say who
+  set it and when.
+  - `record_criterion_evidence` recorded `open → met`, with the link, the note and the case `V-1`. It was set by the
+    session for the person (`actor_kind` agent, with the token's id).
+  - The feature's `criteria_met` read "1 of 3 met or waived."
+- **What it found, fixed: a session could not read a criterion's history.** The session said it "did not find a
+  separate criterion-history endpoint". The history was the REST route's and the UI's alone, although the tools'
+  descriptions spoke of it.
+  - `GET /specs/{id}/history` now answers every criterion's changes on a spec in one read, each naming its
+    criterion.
+  - `get_spec` first took `history=true`. A third session, asked for each criterion's history, called
+    `get_spec(spec_id=1)` without loading the tool's schema. That call succeeded, so the session never saw the
+    argument, and it told the user that canopy keeps no per-criterion history.
+  - A call that succeeds without the schema never shows the session the tool's description. What a session needs
+    must be in the default answer, so `get_spec` now puts each criterion's history on it by default, and
+    `history=false` leaves it out.
+  - A fourth session, asked the same question, answered with who set the verdict, when, and with what evidence.
+  - Tests: `test_verdicts_evidence_and_history` (the spec's history, with another spec's left out) and
+    `test_a_specs_history_goes_on_its_criteria` (the plugin). Both failed before the fix.
+- **Seen, not changed (older than C3).** The sessions called deferred tools with guessed arguments
+  (`get_feature(feature_id=…)`, `list_doc_references()`). Claude Code answered with the schema, and they called
+  again correctly.
+- **The cost.** $0.022, $0.012, $0.010 and $0.007, about $0.05 together.
+
+Not run here:
+- A mirrored plan's reconciliation after a sync, since no tracker was connected. The tests cover it.
+- Profiles on draft tasks, since the suite was not connected.
+- The UI.
 
 ---
 
@@ -1460,9 +1521,9 @@ The local run with a nested session is recorded in §16.6.
 | `test_criterion_single_writer.py` | only `set_criterion_status` writes a criterion's status | C3 |
 | `test_draft_finalize_links.py` | a native finalise links stories, the spec, the epic, dependencies, profiles and delegation; a mirrored plan's reconciliation after a sync | C3 |
 | `test_client_refs.py` | a resend answers the record; another caller's reference is refused | C3 |
-| `test_spec_records_api.py`, `test_draft_records_api.py` | the routes: stories, criteria's fields, evidence and history; draft stories, dependencies, the plan's detail, finalise and delegate behind its gate | C3 |
+| `test_spec_records_api.py`, `test_draft_records_api.py` | the routes: stories, criteria's fields, evidence and history (a criterion's and a spec's); draft stories, dependencies, the plan's detail, finalise and delegate behind its gate | C3 |
 | `test_lifecycle_stories.py` | the checks with stories (criteria of their own, design references, stories as the units, a story without a task) and canopy's following by them; without stories, the tasks; a feature's tasks through its stories and plans | C3 |
-| `plugin/mcp_server/tests/test_requirements_tools.py` | what the new and changed spec and draft tools send canopy; client references; the refusals' hints | C3 |
+| `plugin/mcp_server/tests/test_requirements_tools.py` | what the new and changed spec and draft tools send canopy; client references; the refusals' hints; `get_spec`'s histories | C3 |
 | `test_work_queue_connected.py` | the template; distinctness by session, with and without references; the hand-off's pull request, with its state left to the sync; QA cases setting criteria; the claim's profile | C4 |
 | `test_knowledge_index.py` | push; a complete push retiring; stale entries; visibility (personal, shared, an admin, impersonation); no entry per fact | C5 |
 | `test_rule_suggestions.py`, extended | findings citing a house rule left out; code and process themes | C5 |

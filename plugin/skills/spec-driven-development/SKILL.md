@@ -80,7 +80,8 @@ complete), and the computed `acceptance_ratio`. For **each** criterion, judge it
 actual implementation (read the code/PR, check the test or fitness function named in
 `verification`) and record the verdict with what showed it:
 `record_criterion_evidence(criterion_id, verdict, evidence_url=…, note="how I checked",
-case_refs=[…])`. The criterion keeps each verdict in its history, with who set it:
+case_refs=[…])`. The criterion keeps each verdict in its history, with who set it
+(`get_spec` shows each criterion's history):
 - `met` — verified true.
 - `unmet` — not satisfied yet (mint follow-up work).
 - `waived` — consciously dropped (note why); excluded from readiness.

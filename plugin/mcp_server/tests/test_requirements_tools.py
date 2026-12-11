@@ -110,6 +110,36 @@ def test_a_verdict_with_its_evidence() -> None:
         "client_ref": "acme/pay:run-7:AC-1.1", "client_namespace": NS})]
 
 
+def test_a_specs_history_goes_on_its_criteria() -> None:
+    """The local run's sessions found no criterion history (§16.6): they called get_spec
+    without loading its schema, so an argument they never saw could not help. get_spec reads
+    the spec's history by default, in one more call, and puts each criterion's changes on it;
+    history=false reads the bundle alone; a refusal is passed on as it came."""
+    events = [{"id": 1, "criterion_id": 5, "to_status": "met"},
+              {"id": 2, "criterion_id": 6, "to_status": "unmet"},
+              {"id": 3, "criterion_id": 5, "to_status": "waived"}]
+    spec = {"id": 4, "criteria": [{"id": 5, "ref": "AC-1.1"}, {"id": 6, "ref": "AC-0.1"},
+                                  {"id": 7, "ref": "AC-2.1"}]}
+    client = FakeClient({("GET", "/specs/4"): spec, ("GET", "/specs/4/history"): events})
+    out = run(_tools(client, specs)["get_spec"](spec_id=4))
+    assert [[e["id"] for e in c["history"]] for c in out["criteria"]] == [[1, 3], [2], []]
+    assert [(m, p) for m, p, _ in client.calls] == [("GET", "/specs/4"),
+                                                   ("GET", "/specs/4/history")]
+
+    plain = FakeClient({("GET", "/specs/4"): {"id": 4, "criteria": [{"id": 5}]}})
+    out = run(_tools(plain, specs)["get_spec"](spec_id=4, history=False))
+    assert "history" not in out["criteria"][0] and len(plain.calls) == 1
+
+    gone = FakeClient({("GET", "/specs/4"): _status(404, {"code": "not_found", "message": "No"})})
+    out = run(_tools(gone, specs)["get_spec"](spec_id=4))
+    assert out["ok"] is False and len(gone.calls) == 1
+    refused = FakeClient({("GET", "/specs/4"): {"id": 4, "criteria": [{"id": 5}]},
+                          ("GET", "/specs/4/history"):
+                          _status(403, {"code": "feature_disabled", "message": "Off"})})
+    out = run(_tools(refused, specs)["get_spec"](spec_id=4))
+    assert out["history"]["ok"] is False and "history" not in out["criteria"][0]
+
+
 def test_a_plan_with_stories_dependencies_and_delegation() -> None:
     client = FakeClient()
     tools = _tools(client, drafts)

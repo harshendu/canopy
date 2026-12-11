@@ -2421,8 +2421,10 @@ verdict (§W2).
   leaves out stays as it was, and a resend that changes nothing records nothing (`event: null`).
   `GET /api/v1/criteria/{id}/history` lists each change, oldest first: from and to, the evidence,
   who set it (a person, a person's agent with its claim, or canopy) and from where (`update`,
-  `evidence`, `seed`). The criterion keeps who verified it and when · **MCP:**
-  `record_criterion_evidence`.
+  `evidence`, `seed`); `GET /api/v1/specs/{id}/history` lists every criterion's changes on the
+  spec in one read, each naming its criterion. The criterion keeps who verified it and when ·
+  **MCP:** `record_criterion_evidence`; `get_spec` puts each criterion's history on it
+  (`history=false` leaves it out).
 - **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
   appends a `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
@@ -3647,7 +3649,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   (`add_spec_criterion`), approve it, plan + link the implementing work (a draft task per story,
   with `drafting-tickets`; or `link_task_to_spec`), then **self-audit** each criterion against the
   implementation (`get_spec` → `record_criterion_evidence` with the evidence, or
-  `update_spec_criterion` met/unmet) and mark the spec `verified` when all are met.
+  `update_spec_criterion` met/unmet; `get_spec` shows who set each verdict, in its history)
+  and mark the spec `verified` when all are met.
 
 ### L16. Daily standup / health digest (skill) **[new]**
 - The **`daily-standup`** skill builds a manage-by-exception briefing (§R5): it reads

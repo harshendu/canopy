@@ -487,6 +487,17 @@ async def history(session: AsyncSession, criterion_id: int) -> list[CriterionEve
     return list(rows.scalars().all())
 
 
+async def spec_history(session: AsyncSession, spec_id: int) -> list[CriterionEvent]:
+    """Every criterion's events on a spec, oldest first; each names its criterion."""
+    rows = await session.execute(
+        select(CriterionEvent)
+        .join(SpecCriterion, col(SpecCriterion.id) == col(CriterionEvent.criterion_id))
+        .where(SpecCriterion.spec_id == spec_id)
+        .order_by(col(CriterionEvent.at), col(CriterionEvent.id))
+    )
+    return list(rows.scalars().all())
+
+
 # --------------------------------------------------------------------------- #
 # What a task's sign-off reads (the stage policy's `criteria_met`)
 # --------------------------------------------------------------------------- #

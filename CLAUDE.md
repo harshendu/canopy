@@ -411,14 +411,14 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   **`specs.set_criterion_status` is the only writer of `SpecCriterion.status`** and appends a
   `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`; `POST /criteria/{id}/evidence`,
-  `GET /criteria/{id}/history`). A task's sign-off reads `specs.criteria_for_task` (its story's
-  criteria where the spec has stories). **Client references** (`ClientRef`,
-  `app/services/client_refs.py`): the spec/story/criterion/evidence/draft/feature/ADR creates take
-  `client_ref` — a resend answers the first record (`existing: true`), another person's is `409
-  client_ref_taken`. MCP: `create_spec`/`add_spec_story`/`update_spec_story`/
-  `add_spec_criterion`/`get_spec`/`update_spec_criterion`/`record_criterion_evidence`/
-  `link_task_to_spec` (skill: `spec-driven-development`). Vision + roadmap in
-  `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
+  `GET /criteria/{id}/history`, the whole spec's `GET /specs/{id}/history`). A task's sign-off
+  reads `specs.criteria_for_task` (its story's criteria where the spec has stories). **Client
+  references** (`ClientRef`, `app/services/client_refs.py`): the spec/story/criterion/evidence/
+  draft/feature/ADR creates take `client_ref` — a resend answers the first record (`existing:
+  true`), another person's is `409 client_ref_taken`. MCP: `create_spec`/`add_spec_story`/
+  `update_spec_story`/`add_spec_criterion`/`get_spec` (with the history)/`update_spec_criterion`/
+  `record_criterion_evidence`/`link_task_to_spec` (skill: `spec-driven-development`). Vision +
+  roadmap in `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
 - **Delivery metrics (DORA + flow):** `GET /projects|initiatives/{id}/delivery` computes DORA
   (deploy freq, change-fail rate, recovery time from the §J8 activity feed) + flow (throughput,
   cycle time started→done, lead time, WIP = in-progress category, aging from

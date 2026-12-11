@@ -446,3 +446,12 @@ async def criterion_history(
     """Each verdict and evidence change, oldest first: who set it, when, and what showed it."""
     await _get_criterion(session, criterion_id)
     return await spec_service.history(session, criterion_id)
+
+
+@router.get("/specs/{spec_id}/history", response_model=list[CriterionEventRead])
+async def spec_history(session: SessionDep, _: CurrentUser, spec_id: int) -> list[CriterionEvent]:
+    """Every criterion's verdict and evidence changes on the spec, oldest first, each naming its
+    criterion (`criterion_id`): the whole audit trail in one read (the plugin's
+    `get_spec(history=true)`)."""
+    await _get_spec(session, spec_id)
+    return await spec_service.spec_history(session, spec_id)
