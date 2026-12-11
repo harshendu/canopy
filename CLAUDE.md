@@ -234,8 +234,35 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   link); with the link or the gate off nothing shows or is stored
   (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
-  `record_profile_waiver`; skill `working-with-the-learning-suite`. Later steps (features,
-  stories, the knowledge index) are C2–C6 in the design.
+  `record_profile_waiver`; skill `working-with-the-learning-suite`. Features are C2 (below);
+  stories, the queue's connected additions, the knowledge index and the measures are C3–C6 in
+  the design.
+- **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
+  "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
+  project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
+  release, learn) and a state (active | paused | closed | abandoned). Gate `planning.lifecycle`;
+  design `docs/LEARNING_SUITE.md` §4, as built §16.3; USER_FLOWS §FL. Each stage's **exit
+  checks** are computed, never stored, by pure `app/services/lifecycle.py`: a check is a
+  `record`, an `approval` or a `door`, and acts by its stage's effort (medium standalone, the
+  feature's development profile when connected) — a record blocks only at heavy, an approval is
+  answered by `go_on` at medium only, a door is never waived; waiving a blocking check, abandoning
+  and deleting are human-only. **`lifecycle_service.record_stage` is the only writer of a
+  feature's stage, state, `stage_entered_at` and `closed_at`** (`tests/test_lifecycle_single_writer.py`;
+  `retime` re-dates the demo seed's moves alone). canopy **follows the stories** (plan → build →
+  review → verify) as the system: `workflow.record_transition`, `work_service.add_artifact`,
+  ingest and the tracker sync note a story in `session.info` (`lifecycle.queue_story_event`) and
+  `follow_stories` runs at the end of the operation, so `Task.status` keeps its one writer; after
+  a reopen only evidence newer than it counts, and time paused is not time in a stage. A
+  feature's tasks are its specs' tasks and its epic's descendants (`epic_task_id` is a plain id,
+  not a foreign key, so the table sort of a full delete has no cycle). Specs, draft plans and
+  ADRs carry a `feature_id`; `DocLink` takes `feature`; a `feature` proposal item stages an idea.
+  Alerts `feature_waiting` (an approval's wait counts from `DocReference.review_requested_at`,
+  written only by `design_docs.request_review` — `tests/test_doc_review_single_writer.py`),
+  `feature_stalled` (the team's P85 per stage) and `criteria_unmet_at_release`; the
+  `feature.waiting` notice. API `app/api/v1/lifecycle.py`; MCP `create_feature`/`list_features`/
+  `get_feature`/`update_feature`/`advance_feature`/`reopen_feature`/`set_feature_state` (and
+  `feature` on `create_spec`/`create_draft_plan`/`propose_adr`/the dev-profile tools); skill
+  `working-a-feature`.
 - **Kanban board + native tracking:** a project is `tracking_mode` native|mirrored. Board columns
   are a **workflow** (`app/models/workflow.py`: ordered statuses, each with a **category**
   todo|in_progress|done|cancelled + optional WIP limit, enforcement off|warn|block), resolved
@@ -519,8 +546,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
-  REST routes (~185 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
-  scenarios/specs/docs/delivery/outcomes/sprints/learning suite; tracker tools are neutral — `sync_tracker`,
+  REST routes (~192 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
+  scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
   `link_tracker_item`, `ingest_work_items`, `finalize_draft_plan`, `*_project_tracking`). Skills
   are runbooks (`updating-canopy` — the
   session operating guide every canopy session starts from, `harvesting-signals`,
@@ -528,7 +555,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `capacity-planning`, `decision-deadline-nudger`, `pr-to-adr-linker`, `drafting-tickets`,
   `mapping-epic-docs`, `tracking-design-docs`, `planning-sprints`, `working-the-board`,
   `spec-driven-development`, `daily-standup`, `working-the-queue`, `implementing-tasks`,
-  `reviewing-changes`, `verifying-changes`, `working-with-the-learning-suite`); subagents do
+  `reviewing-changes`, `verifying-changes`, `working-with-the-learning-suite`,
+  `working-a-feature`); subagents do
   isolated multi-step work
   (`tracker-sync`, `gantt-planner`, `risk-analyst`, `drift-sentinel`, `scenario-architect`,
   `delivery-enricher`, `signal-harvester`, `doc-sentinel`, `task-implementer`, `change-reviewer`,

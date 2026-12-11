@@ -311,15 +311,16 @@ user's behalf.
 An admin can turn whole product surfaces (a **group**) or single **features** on and off for the
 entire install — e.g. run canopy as "plan + Jira sync + Gantt only" by disabling `architecture`,
 `governance`, and `portfolio`.
-- **UI:** `/admin/features` (admin only) — grouped toggles with descriptions. A child whose own
-  toggle is on but whose **group** is off shows an "off via group" badge (its own choice is
-  remembered). Gated surfaces vanish **live** everywhere: sidebar items (Initiatives / Decisions /
-  Connectors), ProjectView workspaces + their sub-views (a whole group collapses when all its
-  features are off, §B3), header buttons (Set baseline, Export), and
-  panels (outcomes, blockers, task risk register) — every toggle publishes an SSE event (§K) that
-  refetches the map, no reload or restart.
+- **UI:** `/admin/features` (admin only), titled **Feature gates** — grouped toggles with
+  descriptions. A child whose own toggle is on but whose **group** is off shows an "off via group"
+  badge (its own choice is remembered). Gated surfaces vanish **live** everywhere: sidebar items
+  (Initiatives / Decisions / Connectors), ProjectView workspaces + their sub-views (a whole group
+  collapses when all its features are off, §B3), header buttons (Set baseline, Export), and panels
+  (outcomes, blockers, task risk register) — every toggle publishes an SSE event (§K) that refetches
+  the map, no reload or restart.
 - **Catalog (two levels, defaults all-on):** `planning` (whatif · baselines · scenarios ·
-  draft_plans) · `tracking` (board · burndown · forecast · alerts · blockers · delivery ·
+  draft_plans · **lifecycle** — the feature lifecycle: its board, cockpit, routes, alerts and
+  notice, §FL) · `tracking` (board · burndown · forecast · alerts · blockers · delivery ·
   capacity) · `architecture` (drift) · `portfolio` (initiatives · outcomes) · `governance` (risk ·
   retros · specs · docs) · `integrations` (webhooks · **outbound** — notifications and push
   starts, §AE10 · **learning_suite** — the learning-suite link: its admin card and routes, the
@@ -2093,11 +2094,15 @@ row per *document*, however many places use it:
   a session may send a SHA-256 of the exported text (the MCP server hashes it locally) into the
   version log (`DocRevision`).
 - **Kinds are data, not schema.** `kind` is an open slug (`Threat Model` → `threat_model`); the
-  workspace **kind catalog** (`DocKindDef`, seeded with prd, design, tech_design, architecture,
-  rfc, research, qa, release, runbook, other) gives each kind a label, a **lifecycle stage**
-  (frame | define | design | decide | plan | build | release | learn | other) and an
-  **expected** flag. An unknown kind joins under stage `other`; planners relabel/re-stage it;
-  admins **merge** one kind into another. Coverage and filters read the stage, never the name.
+  workspace **kind catalog** (`DocKindDef`, seeded with prd, design, tech_design, architecture, rfc,
+  research, qa, release, runbook, other — and, with the feature lifecycle (§FL), review,
+  validation_report, feature_record, rulebook and knowledge) gives each kind a label, a **lifecycle
+  stage** (frame | define | design | decide | plan | build | verify | release | learn | other) and
+  an **expected** flag. `qa` sits at `verify` on a new install (an existing one keeps its stage).
+  The lifecycle's kinds are not expected of a project: a feature's verify and learn checks ask each
+  feature for its validation report and its feature record. An unknown kind joins under stage
+  `other`; planners relabel/re-stage it; admins **merge** one kind into another. Coverage and
+  filters read the stage, never the name.
 - **Coverage** (`GET /docs/coverage`) now counts docs *linked* to the scope as well as filed
   there, ignores superseded / archived / personal docs, takes expected kinds from the catalog,
   and adds each expected kind's best state (approved | in_review | draft | linked | missing) and
@@ -2142,9 +2147,10 @@ row per *document*, however many places use it:
 
 ### V7. Links to the work a doc serves **[new]**
 - `DocLink` (doc ↔ project | initiative | task | decision | spec | milestone | outcome | risk |
-  retro | component) with a **relation**: `basis` (the entity was derived from / decided on the
-  doc — pins `pinned_version` = the doc's current version), `gate` (should not complete until
-  the doc is approved — advisory), `reference` (context). Idempotent per doc + entity.
+  retro | component | feature, §FL6) with a **relation**: `basis` (the entity was derived from /
+  decided on the doc — pins `pinned_version` = the doc's current version), `gate` (should not
+  complete until the doc is approved — advisory), `reference` (context). Idempotent per doc +
+  entity.
 - **Who may write:** a planner who may edit the doc's home (ownership rules, §R6; 403
   `not_initiative_lead`); a **contributor** for a doc they registered under a project or their
   own task, linking it to **their own tasks** only; a link's **target** must be work the caller
@@ -2171,15 +2177,18 @@ row per *document*, however many places use it:
   `GET …/revisions` lists the log. **MCP:** `record_design_doc_version` (hashes `content`
   locally).
 - **Review.** `draft → in_review` (`POST …/request-review {version?}`; the doc's writers, agents
-  included) names the version under review. **Approval** (`POST …/approve`) is **human-only**
+  included) names the version under review, and stamps `review_requested_at` when a review is asked
+  afresh or for a new version (asking again for the same version keeps it; a check or an edit never
+  touches it): what a feature's wait on the approval counts from (§FL5).
+  `design_docs.request_review` is its only writer. **Approval** (`POST …/approve`) is **human-only**
   (`HumanOnly`, an agent token 403s) by a **planner on the doc's home** (admins exempt; a
   contributor — the author included — gets 403 `not_approver`), stamps `approved_version`,
-  `approved_by_user_id`, `approved_at`. `design_docs.approve` is the **only** writer of the
-  approved state (`tests/test_doc_review_single_writer.py`). A newer version does not demote an
-  approved doc — it is flagged instead. `approved → in_review` again via request-review;
-  `POST …/archive` retires a doc; registering a replacement with `supersedes_id` marks the old
-  one `superseded`. Review and approval obey the sharing rule (409 `doc_not_shared`); a personal
-  doc has none (409 `doc_personal`). **MCP:** `request_design_doc_review` (no approve tool).
+  `approved_by_user_id`, `approved_at`. `design_docs.approve` is the **only** writer of the approved
+  state (`tests/test_doc_review_single_writer.py`). A newer version does not demote an approved doc
+  — it is flagged instead. `approved → in_review` again via request-review; `POST …/archive` retires
+  a doc; registering a replacement with `supersedes_id` marks the old one `superseded`. Review and
+  approval obey the sharing rule (409 `doc_not_shared`); a personal doc has none (409
+  `doc_personal`). **MCP:** `request_design_doc_review` (no approve tool).
 - **Health** (pure `app/services/doc_health.py`, computed per read — never stored):
   `unverified` (a Claude doc never opened since registration), `check_due` (a tracked doc not
   re-checked within `DOC_CHECK_DAYS`, default 14), `changed_since_approval`, `behind_pin` (a
@@ -2451,10 +2460,13 @@ the page is open**, watching it update live (§AA5).
   `doc_ref` staged here — to work in scope — `entity_id`, or an `entity_ref` of the right kind
   — with a relation, §V9), `rule.create` (a **project** delivery rule, §AE7 — with
   `ai.stage_policy` on and a key new to the project; how a session turns a recurring review note
-  into a rule a person accepts), `dev_profile.update` (a project's or a task's development
-  profile, §LS4 — staged only while the learning suite is connected; how a session asks for a
-  project profile or a floor, which only a person sets; applied through the profile's own checks,
-  `409 learning_suite_off` once the link is off). Payloads are **whitelisted per
+  into a rule a person accepts), `dev_profile.update` (a project's, a feature's or a task's
+  development profile, §LS4 — staged only while the learning suite is connected; how a session
+  asks for a project profile or a floor, which only a person sets; applied through the profile's
+  own checks, `409 learning_suite_off` once the link is off), `feature.create/update` (an idea
+  found in a signal, §FL5: its fields, the owner, the outcome and where it came from, never the
+  stage or the state; staged only with `planning.lifecycle` on; applying a create makes the
+  feature in its idea stage, as the reviewer). Payloads are **whitelisted per
   entity/action** and validated through the same schemas as the REST API — no
   mass-assignment; a create item may declare a `ref` handle that later items point at
   (`parent_ref`, `predecessor_ref`, `task_ref`, …), so one proposal can stage "create
@@ -2514,15 +2526,15 @@ the page is open**, watching it update live (§AA5).
     **milestones** before → after, any **new deadline miss**, and a note when the proposal
     doesn't touch the schedule at all. **Clicking a tinted row** (chart or table) jumps to
     the change behind it.
-  - **Changes tab — the fine-grained set to apply.** Changes are grouped by the part of the
-    plan they touch (Schedule · Milestones · Blockers · Risks · Outcomes · Decisions · Docs)
-    and each reads in plain words: an action label ("New task", "Update milestone", "Link
-    tasks", "Raise blocker"), the thing's name, and its values with human labels, units and
-    **names instead of ids** ("Assignee Isabel Moreno", "Under PCI hardening (new)",
-    "Duration 12d → 16d") — plus the reason and a provenance chip/link. Filters: **All ·
-    Needs attention · Just revised**. A change that would fail carries the reason inline
-    ("Can't apply: needs “PCI hardening”, which is excluded…"); one whose target moved since
-    staging shows the live value ("now 6d").
+  - **Changes tab — the fine-grained set to apply.** Changes are grouped by the part of the plan
+    they touch (Schedule · Milestones · Blockers · Risks · Outcomes · Features · Decisions · Docs ·
+    Rules · Development profiles) and each reads in plain words: an action label ("New task",
+    "Update milestone", "Link tasks", "Raise blocker", "New idea"), the thing's name, and its values
+    with human labels, units and **names instead of ids** ("Assignee Isabel Moreno", "Under PCI
+    hardening (new)", "Duration 12d → 16d") — plus the reason and a provenance chip/link. Filters:
+    **All · Needs attention · Just revised**. A change that would fail carries the reason inline
+    ("Can't apply: needs “PCI hardening”, which is excluded…"); one whose target moved since staging
+    shows the live value ("now 6d").
   - **Sticky action bar** — **Apply N changes** (disabled, with the reason, while anything is
     flagged), **Reject…** with a note, and what applying entails.
 - **API behind the plan view:** `GET /api/v1/proposals/{id}/preview` → per project the
@@ -3079,20 +3091,22 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **What it is:** which of the suite's kits review a scope's work and how hard — `effort`, a
   level per `stages`, `kits` (unset: every kit), `lead`, `skip`, `verify_on` — and the **floor**:
   `minimum` (a level, or one per stage) and `required` (names never skipped), with a `note`. A
-  project's and a task's now; a feature's comes with features.
+  project's, a feature's (§FL6) and a task's.
 - **UI:** task panel → **Development profile** (connected; not on phases): the effective
   profile, each value with the level it came from, the floor, anything below it or raised to it,
   names the suite no longer knows; **Edit** (a planner: all of it; the assignee: everything above
   the floor). The project's profile is edited in Project → Integrations → Repositories. A save
   sends only the fields the person changed, so a stored empty list (`kits: []`) stays.
-- **API:** `GET|PUT|DELETE /api/v1/projects/{id}/dev-profile` and `/tasks/{id}/dev-profile` ·
+- **API:** `GET|PUT|DELETE /api/v1/projects/{id}/dev-profile`, `/tasks/{id}/dev-profile` and
+  `/lifecycle/features/{ref}/dev-profile` ·
   `GET /api/v1/tasks/{id}/dev-profile/effective` (the layers, the result, where each value came
   from, violations, raised values, unknown names, `names_checked`) · `POST
   /api/v1/tasks/{id}/dev-profile/waivers` `{reason, violations, session}` (a session's run below
   the floor, the suite's `--below-floor`: a `profile_waived` work event the retrospective
   counts). **MCP:** `get_dev_profile`, `set_dev_profile`, `record_profile_waiver`.
-- **Who may set what:** a project's profile — its planners, people only; a task's — a planner,
-  or its assignee (a contributor, not a viewer) above the floor; the floor — people with
+- **Who may set what:** a project's profile — its planners, people only; a feature's — a
+  planner, or the feature's owner above the floor; a task's — a planner, or its assignee (a
+  contributor, not a viewer) above the floor; the floor — people with
   planning rights only; a waiver — a contributor who plans the project, is the task's assignee
   or holds its claim. A token scoped to some projects writes in those alone (`403
   not_permitted`). Every value is a token — a name, or a `path:`/`component:` of at most 200
@@ -3134,12 +3148,213 @@ means standalone. With the link off, canopy behaves as if this section did not e
   profiles (§Z1); `tests/test_demo_seed.py` pins them.
 
 ### LS7. Not built yet
-- The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16: features and their profiles
-  (C2), stories and criteria evidence (C3), the queue's connected additions — distinctness by
-  session, provenance, the claim's profile (C4) — the knowledge index (C5) and the measures (C6).
+- The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
+  profiles, C2, are built: §FL): stories and criteria evidence (C3), the queue's connected
+  additions — distinctness by session, provenance, the claim's profile (C4) — the knowledge
+  index (C5) and the measures (C6).
 - The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
   speaks contract 2.0 from a constant until then.
-- SessionStart's line about features waiting on the session's person comes with features.
+- SessionStart's line about the features waiting on the session's person (§FL8);
+  `get_workspace_context.lifecycle.waiting_for_you` carries them meanwhile.
+
+---
+
+## FL. Feature lifecycle — from an idea to what was learned **[new]**
+
+A **feature** is the unit between a project and its tasks: one idea, its requirements, its
+design, its plan, its stories and what was learned. It moves through nine **stages** — idea,
+requirements, design, plan, build, review, verify, release, learn — and is `active`, `paused`,
+`closed` or `abandoned`. Each stage has **exit checks** canopy computes from the records and
+never stores; people decide the approvals and the one-way doors. A feature is optional: a fix or
+a refactor stays a plain task. Design: [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §4, as built
+in its §16.3. Feature gate **`planning.lifecycle`** (§A10): off, the routes answer `403
+feature_disabled`, canopy follows nothing, no alert or notice fires, and the `feature_id`s on
+specs, plans and decisions stay, unused. "Feature" on screen, `ProductFeature` in code, routes
+under `/lifecycle`, because canopy's gates are "features" too: their admin page is now
+**Feature gates**.
+
+### FL1. The lifecycle board and a new idea
+- **UI:** Project → Execution → **Features**: a column per stage, a card per feature with its
+  checks as marks, the oldest wait on a person and for how long, its stories' progress, its
+  days in the stage and the next step; closed and abandoned features fold under a toggle.
+  **+ Idea** (any contributor): the title, the problem, who has it, why now and a size; the rest
+  is set in the cockpit.
+- **API:** `GET /api/v1/projects/{id}/features?include_closed=` (any signed-in user; closed and
+  abandoned included unless `false`) · `POST /api/v1/projects/{id}/features` `{title, idea?,
+  for_whom?, why_now?, size?, owner_engineer_id?, outcome_id?, no_outcome?, source_kind?,
+  source_label?, source_url?}` → 201 with the cockpit (§FL2). **MCP:** `list_features(project_id
+  | initiative_id, include_closed=false)`, `create_feature(project_id, title, …)`.
+- **Notes:** any contributor who sees the project adds an idea, and a session for them (a viewer,
+  or a token scoped to other projects, gets `403 not_permitted`); the owner defaults to the
+  caller's engineer record. The key is `<the whole project key>-F<n>`, from
+  `Project.next_feature_number` bumped with a row-locking UPDATE as a native task's key is; a key
+  already in use is skipped, and a project key over 255 characters is refused (`422
+  project_key_too_long`) rather than cut. A size is xs | s | m | l | xl; an outcome must be a bet
+  of the project or its initiative, and `no_outcome: true` says on purpose that it serves none; a
+  `source_url` is an http(s) link (`422 invalid_field` names the field). An idea a session only
+  *inferred* from a thread or a meeting is staged as a proposal item instead (§FL5).
+
+### FL2. The feature cockpit
+- **UI:** `/projects/:projectId/features/:featureKey` (from a card or the initiative strip):
+  the **stage strip** — each stage with its effort and its checks (pass, fail, n/a),
+  each with a line of detail, what to do and its evidence (a document, a spec, a decision, a
+  task, a deploy); the **next step**, in words a person or a session can act on; what **waits**
+  on a person, and since when; the **moves** (§FL3); the **idea** and the outcome it serves,
+  the owner and the epic (edited in place by the owner or a planner); the **work** it rests on —
+  its specs and their criteria, its decisions, its draft plans and its stories (built, reviewed,
+  QA's report, pull requests), where a planner links an existing spec, decision or plan of the
+  project; its **documents** (link or register one), with the kinds each stage expects and those
+  present; the **development profile** while the learning suite is connected (§FL6); and the
+  **history**.
+- **API:** `GET /api/v1/lifecycle/features/{ref}` (`ref` is an id or a key; any signed-in user)
+  — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks`, `waits`,
+  `efforts`, `profile`, `verify_on` and `can`, what the caller may do (`edit`, `advance`,
+  `reopen`, `pause`, `resume`, `close`, `abandon`, `waive`, `delete`, `plan`) · `PATCH
+  /api/v1/lifecycle/features/{ref}` (the idea's fields, the owner, the outcome, the epic — never
+  the stage or the state; the owner or a planner; `409 epic_taken`) · `DELETE …/{ref}` (a
+  planner, a person, while the feature is an idea or abandoned; otherwise `409
+  feature_in_progress`: abandon it). **MCP:** `get_feature(feature, history?)`,
+  `update_feature(feature, …, clear?)`.
+- **Notes:** a key opens its own feature: the key as written first, and a key in another case
+  only when one feature alone answers to it (`404 not_found` otherwise). The buttons follow
+  `can`, which reads the rights on the feature's own project, never the project in the URL.
+  Connected, `verify_on` lists where its verify runs (the next step says "Verify runs on
+  staging: open a session there"); standalone it is null. Where a check speaks of stories and
+  the feature has none yet, it reads the feature's tasks: its specs' tasks and its epic's
+  descendants. `criteria_mapped` is `n/a` until specs have stories (C3).
+
+### FL3. Moving a feature
+- **Forward:** **Advance** in the cockpit (a target, a note, a reason for each check waived, and
+  **Go on** past an approval at medium) · `POST /api/v1/lifecycle/features/{ref}/advance`
+  `{target?, waive: [{check, reason}], go_on?, note?}` · **MCP** `advance_feature(feature,
+  target?, waive?, go_on?, note?)`. A pass moves it; a failing check that does not block is
+  recorded in the move (`recorded`); one that blocks answers `409 exit_checks_failing` with each
+  check, its `todo` and whether a person alone waives it (`people_only`). A failing check acts by
+  its class and its stage's effort (medium standalone; the feature's profile when connected):
+
+  | Class | light | medium | heavy |
+  |---|---|---|---|
+  | record | shown | shown | blocks until a person waives it |
+  | approval | not asked | waits for the approval, or a "go on" | blocks until approved |
+  | door | blocks | blocks | blocks, never waived |
+
+  Waiving a check that blocks is a person's (`403 human_only` for an agent token). **Skipping**
+  a stage (a target past the next one) needs each of its failing checks answered as its class
+  allows at its effort: a record at light or medium is waived with a reason (by a session too,
+  with its person's reason); a record at heavy, by a person; an approval at medium, by a "go on"
+  or a waiver; at heavy, only by the approval; at light it is not asked; a door, never. So a
+  session may skip a light or medium stage for its person, and a heavy one waits for a person.
+- **canopy's own moves** (the system's, through the same checks): plan → build when the first
+  story starts, build → review when every story is built (a pull request linked and a hand-off,
+  or done), review → verify when every story is reviewed (its latest review passes or has
+  concerns, or done) — after a board move, a hand-off, a review, an ingest, a tracker sync or an
+  applied proposal, one stage at a time and never past a check that blocks. A story that verify
+  sends back leaves the feature in verify, shown as **behind** ("S-2 back in build").
+- **Back:** **Reopen** · `POST …/reopen` `{target, reason}` · **MCP** `reopen_feature`: the
+  owner, a planner, or a session for them. After a reopen, canopy's own moves count only what
+  happened since the latest one — a status change, a pull request together with a hand-off, a
+  review — so the stories' old state never undoes it. With nothing newer the feature stays where
+  the person put it, and the next step says "since it was reopened".
+- **State:** **Pause**, **Resume**, **Close**, **Abandon** · `POST …/state` `{action, reason?,
+  waive?}` · **MCP** `set_feature_state`. Pausing and resuming: the owner, a planner, sessions;
+  time paused is not time in the stage. Closing: from learn, once each failing check of learn
+  passes or is waived with a reason (one that blocks, by a person). Abandoning: a person, with a
+  reason. Closed and abandoned are final (`409 feature_closed`); a paused feature is resumed
+  before it moves forward (`409 feature_not_active`).
+- **History:** the cockpit's **History** · `GET …/{ref}/history` · `get_feature(history=true)`:
+  every move, with who made it (canopy, a person, or a person's agent), when, why, the checks as
+  they stood and each waiver (its check, its reason, `waiver` or `go_on`, and by whom).
+- **Who:** the feature's owner (a contributor) or a planner of its project, and sessions acting
+  for them (`403 not_permitted`); a token scoped to other projects is refused.
+
+### FL4. Across projects: the initiative strip and a session's summary
+- **UI:** the initiative cockpit's **Features by stage**: its projects' live features by stage
+  and how many wait on a person, each opening its cockpit.
+- **API:** `GET /api/v1/initiatives/{id}/features?include_closed=false` (gated
+  `portfolio.initiatives` as well) · `GET /api/v1/lifecycle/summary` (each project's live
+  features by stage and the number waiting on a person, and up to five features that wait on the
+  caller: approvals and one-way decisions in projects they plan). **MCP:**
+  `list_features(initiative_id=…)`; `get_workspace_context.lifecycle` (null with the gate off),
+  which the skill `working-a-feature` reads first.
+
+### FL5. Ideas from signals, alerts and the waiting notice
+- **Ideas from signals:** a `feature` proposal item (§AA) — `create` or `update`, with the idea's
+  fields, the owner, the outcome and where it came from, never the stage or the state — lets the
+  signal harvester stage an idea it found. It reads **New idea** in the review queue; applying
+  it makes the feature in its idea stage, as the reviewer. Staging needs the gate on.
+- **Alerts** (§I, `GET /api/v1/projects/{id}/alerts`): `feature_waiting` — an approval asked,
+  or a one-way decision open, longer than the project's `decision_sla_hours` (72 by default),
+  counted from when the review was asked (`DocReference.review_requested_at`, §V8) or the
+  decision last changed, and never from before the feature entered its stage;
+  `feature_stalled` — in its stage longer than its team's 85th percentile for that stage, once
+  five features have left it (time paused left out of both); `criteria_unmet_at_release` — in
+  release or learn with acceptance criteria neither met nor waived.
+- **Notice** `feature.waiting` (§AE10, gate `integrations.outbound`): the outbound sweep (on the
+  claim reaper's schedule) sends it once per feature, check and wait — to the webhooks that
+  subscribe to it and, with email set up, to the project's planners — in canopy's own words
+  ("PAY-F3 (PAY): the requirements wait for a person's approval in canopy — <link>"), never a
+  document's title. A check or an edit of the document neither restarts the wait nor sends it
+  again; asking again for a new version does.
+
+### FL6. What a feature links to
+- **Specs, draft plans, decisions:** each takes the `feature_id` of a feature of its own project
+  (`422 invalid_field` across projects, `403 feature_disabled` with the gate off; clearing it is
+  always allowed): the cockpit's work section (a planner), `PATCH /specs/{id}`, `PATCH
+  /draft-plans/{id}`, `PATCH /architecture/adrs/{id}`. **MCP:** `create_spec`,
+  `create_draft_plan` and `propose_adr` take `feature` (a key or an id).
+- **The epic:** finalising a native plan of the feature with one top-level summary gives the feature
+  that epic, when it has none; without one, the tasks it made implement the feature's spec, when it
+  has exactly one. Or set it: the idea panel, or `update_feature(epic_task_id=…)` — a summary task
+  of the project that is no other feature's (`409 epic_taken`).
+- **Documents:** `DocLink.entity_type` takes `feature` (§V7) — the cockpit's documents panel,
+  `link_design_doc(doc_id, "feature", id)`. The exit checks read the documents linked to the
+  feature by the stage of their kind: the PRD for requirements, the design for design, a
+  validation report for verify, release notes and a runbook for the release, the feature record
+  for learn.
+- **Development profile** *(connected, §LS4)*: a feature's sits between its project's and its
+  tasks' — the cockpit's profile panel, `GET|PUT|DELETE
+  /api/v1/lifecycle/features/{ref}/dev-profile`, `get_dev_profile(feature=…)`,
+  `set_dev_profile(feature=…)`: a planner, or the feature's owner above the floor; the floor, a
+  planner and a person. A task takes the profile of the first live feature it belongs to. Its
+  stages' efforts decide which exit checks block.
+
+### FL7. Where it's enforced / wired
+- `lifecycle_service.record_stage` is the **only writer** of a feature's stage, state,
+  `stage_entered_at` and `closed_at`, and the one place a stage event is made
+  (`tests/test_lifecycle_single_writer.py`; `retime`, which only re-dates moves just recorded,
+  is the demo seed's alone). `design_docs.request_review` is the only writer of
+  `DocReference.review_requested_at` (`tests/test_doc_review_single_writer.py`).
+- Story moves are noted in the session by `workflow.record_transition`,
+  `work_service.add_artifact`, ingest and the tracker sync, and followed at the end of the
+  operation (`lifecycle_service.follow_stories`), so `Task.status` keeps its one writer.
+- Models `app/models/lifecycle.py` (`ProductFeature`, `FeatureStageEvent`); the pure checks, next
+  step, following and stage times in `app/services/lifecycle.py`; loading, views, moves, alert
+  facts and the notice in `lifecycle_service.py`; routes `api/v1/lifecycle.py`; the migration
+  `a084cb2a2301`; deletes through `cascade.py`. Plugin: `mcp_server/tools/lifecycle.py` (seven
+  tools), the skill **`working-a-feature`**, and a line in `spec-driven-development`,
+  `drafting-tickets`, `writing-adrs`, `updating-canopy`, `harvesting-signals`,
+  `working-with-the-learning-suite` and the `signal-harvester` subagent. Frontend:
+  `components/lifecycle/`, `pages/FeatureCockpit.tsx`, `lib/lifecycle.ts`.
+- The demo seed (§Z1) has nine features over One-Page Checkout, Payments and Search;
+  `tests/test_demo_seed.py` pins them and validates each card and cockpit against the schemas.
+
+### FL8. Known gaps and not built yet
+- **A plan that leaves its tasks unlinked:** finalising links a plan's tasks to the feature only
+  as §FL6 says. A plan with several top-level drafts for a feature with no spec or several, or a
+  one-summary plan for a feature that already has an epic, makes tasks that belong to no
+  feature: they **do not count in the feature's checks** (`stories_have_tasks`,
+  `stories_built`, `stories_reviewed`) or in canopy's own moves. Link them by hand (to the spec,
+  or under the epic).
+- **After a reopen, old evidence never counts again:** a story untouched since the reopen does
+  not count toward canopy's moves, so a feature whose rework went into one story, or into a new
+  one, waits for a person to advance it.
+- **A move is committed before its answer is built:** if building the answer fails, the move
+  stands and the caller sees an error; reading the feature again shows it.
+- **Not built yet** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16): stories and their
+  criteria with design references (C3; `criteria_mapped` is `n/a` until then); the line about
+  features waiting on the session's person when a session starts, and the brief naming a
+  story's feature (§12.3 and §10.4 there); the lifecycle's measures and the feature's
+  traceability (C6).
 
 ---
 
@@ -3463,10 +3678,16 @@ profiles** — Payments with a floor (medium, and security always runs), its tok
 heavier, the checkout's kits, and a lighter flagged experiment — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
-Search switched off) — and
+Search switched off) — nine **features** (§FL) over One-Page Checkout, Payments and Search,
+made and moved through the lifecycle service by the people who did it, then dated back: one
+building since canopy followed its first story, one whose requirements have waited on a person
+past the SLA, one planned past a skipped design stage (its waivers and "go on"s recorded), one
+paused, one in verify waiting on QA's sign-off at heavy (Payments verifies on staging), one
+stalled as an idea, one abandoned, one closed after learn and one back in design after a
+reopen, while the Tracking proposal also stages a new idea — and
 project state that makes the **alerts** digest fire (deadline miss, overdue milestone,
-over-allocation, overdue risk, open blocker, a gate waiting on a person, a parked task) and the
-flow board flag **aging** work.
+over-allocation, overdue risk, open blocker, a gate waiting on a person, a parked task, a
+feature waiting past the SLA, a stalled feature) and the flow board flag **aging** work.
 
 ### Z1a. Datasets are pluggable
 The loader is generic over a `Dataset` holder (`catalog.py`): a narrative is a pure data module
@@ -3523,6 +3744,11 @@ backlog:
   revision in one step) isn't offered on the gate page — add a note or request changes instead;
   the per-claim **artifact history** (every plan revision) reads through `GET
   /tasks/{id}/artifacts`, while the panel shows the latest of each.
+- Feature lifecycle (§FL): the features that wait on a person reach a session through
+  `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
+  cards, the initiative strip and the alerts show the waits; where an idea came from
+  (`source_kind`, `source_label`, `source_url`) is set through the API, a tool or a proposal
+  item, and the cockpit shows it without editing it.
 - *(closed previously: G5 blast radius; Risk (§Q) + portfolio scores (§B1); user/role mgmt (A3) +
   engineer workspace (§M); per-role enforcement (§A3a); drift detection (§N); retros/postmortems
   (§P). Closed prior revision: **CI/observability events + Activity feed** (§J8) with incident
@@ -3552,9 +3778,9 @@ backlog:
   quality-risk family is fed by §J8 events instead.
 - **Agent execution** — the work queue, stage policy, human gates and rules — is **built**
   (§AE); what it still leaves out is in §AE13.
-- **The learning suite's later steps** (§LS7): the feature lifecycle, stories, the queue's
-  connected additions, the knowledge index and the lifecycle's measures
-  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C2 to C6).
+- **The learning suite's later steps** (§LS7): stories, the queue's connected additions, the
+  knowledge index and the lifecycle's measures ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16,
+  C3 to C6). The feature lifecycle (C2) is built (§FL); what it leaves out is in §FL8.
 - Smaller follow-ups: Slack/email **alert delivery** (I) + **decision SLA notifications** (G3);
   hard-enforced decision **approval gates** (G3, `can_accept` is advisory); connector **RBAC**;
   resource **leveling**; drift **suppression-management UI** + non-Python analysis. *(Nightly

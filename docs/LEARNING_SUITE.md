@@ -1136,6 +1136,138 @@ Not run here:
   a fake client in the plugin's checks.
 - The first `heartbeat`'s reminder with a claim held.
 
+### 16.3 C2, as built
+
+C2 is built as §4 says, with these decisions where the design left room, and with the fixes its review asked for
+(each marked "the review's fixes", with what was wrong before). They follow §16.1's principles: the gate off means
+canopy as it was; people decide the approvals and the one-way doors; a refusal says what to do next.
+
+**The record.**
+- A key is `<the whole project key>-F<n>`. The key column is VARCHAR(267): the longest project key MySQL holds (255),
+  then `-F` and ten digits, 1,068 bytes under utf8mb4. A longer project key, which PostgreSQL and SQLite would hold,
+  is refused with 422 `project_key_too_long`, never cut. (Before the review's fixes, a key kept only the first 24
+  characters of the project key, so two projects sharing them made the same key, and the second one's idea answered
+  500 on the unique key.)
+- The number comes from `Project.next_feature_number`, bumped with an UPDATE that row-locks the project until commit,
+  as a native task's key is. A key already in use anywhere is skipped.
+- `epic_task_id` is a plain id, not a foreign key: a task names its spec and a spec its feature, so a key back to
+  `task` would close a cycle the table sort of a full delete (`clear_all_data`) cannot order. `cascade.py` clears it
+  when the task goes.
+- `no_outcome`, beside `outcome_id`, is the owner saying on purpose that the feature serves no outcome, which
+  `outcome_named` accepts (§4.3's "or 'none' said").
+- A reference is an id or a key. The key as written matches first, then a key in another case, only where one
+  feature alone answers to it: PostgreSQL and SQLite hold projects `PAY` and `pay` side by side. (Before the review's
+  fixes, the lookup ignored case and could open another project's feature.)
+
+**The exit checks.**
+- Before stories (C3), a check that speaks of stories reads the feature's tasks: its specs' tasks and its epic's
+  descendants, summaries left out. A task that is done counts as built and reviewed, so a team that does not use the
+  agent work queue still moves through build and review.
+- `plan_finalised` passes with a finalised plan, or with an epic that holds its tasks (a plan made elsewhere, such as
+  a tracker's epic).
+- `retro_done` passes with a retrospective of the project held since the feature last entered release. Skipping one
+  is waiving the check with a reason (§4.3's "skipped with a reason").
+- `deployed` reads a deploy in the activity feed after the stories' latest merge, or after the feature entered
+  release when nothing merged.
+- `qa_reported` passes with a verify-stage document linked or a story's QA report; `qa_signed_off` with that document
+  approved or a story's sign-off gate passed.
+- `components_known` reads the components on the feature's decisions and on its tasks.
+- A check is `n/a` where it cannot apply: `criteria_mapped` until C3, `profiles_resolve` standalone or without tasks,
+  `rollback_written` below heavy, `criteria_verifiable` and `criteria_met` without criteria, and `outcome_check_set`
+  when the feature serves no outcome on purpose.
+- Closing asks each failing check of learn to be met or waived with a reason (one that blocks, by a person), where an
+  advance only records a failing check that does not block: nothing after learn would show it again.
+
+**Moving.**
+- **Skipping a stage (the review's finding 6, intended).** The review found that an agent token can skip stages at
+  light and medium. That follows from §4.3 (a record blocks only at heavy) and §4.4 (waiving a check that blocks is
+  people-only), so it stays. A skip's waivers follow each check's class at its effort: people-only where the check
+  would block (a record at heavy); a session's otherwise (a record at light or medium, with its person's reason);
+  `go_on`, or a waiver, for an approval at medium only, while at heavy the approval must be given and at light it is
+  not asked; a door is never waived. The `working-a-feature` skill says exactly this.
+- canopy's own moves go one stage at a time, as the system, through the same assessment, never past a check that
+  blocks. A story's move is noted in `session.info` by `workflow.record_transition`, `work_service.add_artifact`,
+  ingest and the tracker sync, and followed at the end of the operation (`follow_stories`), so `Task.status` keeps its
+  one writer and a feature never moves in the middle of a transition. Resuming a feature follows its stories at once.
+- **A reopen stands until new evidence (the review's fixes).** canopy's following counts only evidence dated after the
+  feature's latest reopen: a story's status change (its latest `TaskStatusHistory` row), its pull requests' activity
+  canopy saw (first seen, updated on the host, merged) together with a hand-off, and a review. With nothing newer, the
+  feature stays where the person put it, and the next step says "since it was reopened". (Before, following read the
+  stories' state, so a feature reopened from review to build went back to review at the next board move or sync,
+  every story being still built.) Fencing only the stories touched since the reopen, with some fresh evidence
+  required, was considered and not built: a feature whose rework went into one story waits for a person to advance it.
+- **Time paused is not time in a stage (the review's fixes).** `days_in_stage`, the stalled alert and the
+  percentiles behind it leave paused spans out, and a feature reopened while paused starts its new stay paused.
+  (Before, a feature paused for weeks counted as stalled, and its stay raised the team's thresholds.) The wait on a
+  person has no pause: a paused feature waits on no one, and once resumed its wait counts from the ask.
+- A reopen keeps the state, so a paused feature reopened stays paused. Abandoning and deleting are people's; a planner
+  deletes a feature only while it is an idea or abandoned, and its specs, plans and decisions stay, unlinked.
+
+**Waits, alerts and the notice.**
+- **The wait counts from the ask (the review's fixes).** `DocReference.review_requested_at` (naive UTC, nullable),
+  added by C2's migration and backfilled from `updated_at` for documents in review, is written only by
+  `design_docs.request_review`: when a review is asked afresh or for a new version, while asking again for the same
+  version keeps it. The approval's wait, the `feature_waiting` alert and the notice's dedupe key read it. (Before, the
+  wait counted from the document's `updated_at`, which every check of the document restamps, so a session's routine
+  check cleared the alert and the same wait was announced again.) A decision's wait still counts from its
+  `updated_at`, and no wait counts from before the feature entered its stage.
+- canopy words each wait itself (`WAIT_WORDS`): the next step, a session's lines and the notice never carry a
+  document's title, which is content.
+- `feature_stalled` reads the 85th percentile over the team's projects (the project alone without a team), once five
+  features have left the stage.
+- The sweep that sends `feature.waiting` asks who may decide once per project for the whole sweep, not once per
+  feature (the review's fixes).
+
+**Documents and kinds.**
+- `DocStage.verify` and the kinds `review` (build), `validation_report` (verify), `feature_record`, `rulebook` and
+  `knowledge` (learn) are seeded by the migration where absent. `qa` moves to verify only where no project exists yet.
+- **A deviation from §4.6 (the review's fixes):** `validation_report` and `feature_record` are not expected. An
+  expected kind is one coverage asks of every project, with features or without, so §4.6's flags made every project
+  report two documents missing. The exit checks `qa_reported` and `feature_record` ask each feature for them instead.
+
+**The cockpit and the routes.**
+- **`verify_on` is a list (the review's fixes).** A profile's `verify_on` lists places, and the cockpit's schema said
+  a string, so any feature whose profile named one answered 500, from get, advance and create alike. It is
+  `list[str] | None` (`string[] | null` in the client, joined on screen). The seed's Payments profile names one, and
+  the seed's test validates every seeded card and cockpit through the schemas, which no other field failed.
+- **`can.plan` (the review's fixes):** the cockpit's planning and floor controls read the rights on the feature's own
+  project (`can.plan`), not on the project in the URL, and stay off until the feature has loaded.
+- A move's route commits, then builds its answer from the database, so a failure in the answer leaves the move made
+  (the 500 above did). Left as it is: the move is right, and reading the feature again shows it.
+- The board includes closed and abandoned features unless asked not to; the initiative's strip and `list_features`
+  leave them out unless asked.
+
+**Proposal items, profiles and plans.**
+- A `feature` item creates or updates the idea's fields, the owner, the outcome and the source, never the stage or the
+  state. Applying a create makes the feature as the reviewer (a person's move, from the UI). Staging needs the gate on.
+- A task's profile takes the layer of the first live feature it belongs to (through its spec, or an epic above it),
+  between its own and its project's. With the gate off a hidden feature's profile binds nothing.
+- **A finalised plan's links (the review's finding 9, deferred).** A native finalise links the tasks it made to the
+  feature only when the plan has one top-level summary (which becomes the epic, if the feature has none) or the
+  feature has exactly one live spec (which the tasks then implement). Otherwise, with several top-level drafts and no
+  spec or several, or with one summary for a feature that already has an epic, the tasks belong to no feature: they do
+  not count in its checks (`stories_have_tasks`, `stories_built`, `stories_reviewed`) or in canopy's following. C3's
+  finalise, which links stories, replaces this; until then a person links them (`USER_FLOWS.md` §FL8).
+
+**The plugin (0.4.0).** Seven tools (`create_feature`, `list_features`, `get_feature`, `update_feature`,
+`advance_feature`, `reopen_feature`, `set_feature_state`), each refusal with what to do next; `feature` on
+`create_spec`, `create_draft_plan`, `propose_adr` and the profile tools; the lifecycle in `get_workspace_context`; the
+skill `working-a-feature`; and `signal-harvester` stages the ideas it finds as `feature` items.
+
+**The demo seed.** Nine features over One-Page Checkout, Payments and Search, made and moved through
+`lifecycle_service` by the people who did it, then dated back with `retime`, which changes no stage or state and is
+called by the seed alone (a static test pins it). Every document the seed puts in review carries when its review was
+asked.
+
+**Checks.**
+- Each of the review's fixes has a regression test that failed before it: the cockpit with a list `verify_on`
+  (get, advance and create), a key in another case, coverage without the lifecycle's kinds, `can.plan` on another
+  project, keys of long project keys sharing a beginning, a reopen with a board move and a sync, a check of the
+  document under review, the stage times with a pause (pure and stored), the deciders asked once per project, and a
+  static test that only `request_review` stamps `review_requested_at`.
+- After the fixes: the backend's 760 tests (759 passed, one skipped as before), `ruff` and `mypy app` clean; the
+  plugin's 18 tests; the frontend's lint, 361 tests and build.
+
 ---
 
 ## 17. Test plan
@@ -1149,6 +1281,8 @@ Not run here:
 | `test_lifecycle.py` | each check, by class and effort; the next step; features without stories | C2 |
 | `test_lifecycle_service.py` | advance, reopen and state; waivers people-only; `go_on` at medium only; the moves `on_story_event` makes, native and through a sync | C2 |
 | `test_lifecycle_single_writer.py` | only `record_stage` writes a feature's stage and state | C2 |
+| `test_lifecycle_api.py` | the routes: the board, the cockpit by id or key, the moves' refusals, who may do what, the gate off; the review's fixes (a list `verify_on`, keys, kinds, `can.plan`) | C2 |
+| `test_doc_review_single_writer.py`, extended | only `request_review` stamps `review_requested_at` | C2 |
 | `test_spec_stories.py` | stories; criteria references; `criteria_met` per story, and without stories | C3 |
 | `test_criterion_single_writer.py` | only `set_criterion_status` writes a criterion's status | C3 |
 | `test_draft_finalize_links.py` | a native finalise links stories, the spec, the epic, dependencies, profiles and delegation; a mirrored plan's reconciliation after a sync | C3 |
