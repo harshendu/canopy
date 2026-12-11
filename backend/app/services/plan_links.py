@@ -31,6 +31,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +69,8 @@ class LinkReport:
     dependencies: int = 0  # dependencies made
     dependencies_updated: int = 0  # type or lag brought up to date
     profiles: int = 0  # task profiles written
+    # Each profile written: {"task_id", "task_key", "profile"} (the task's profile after it).
+    applied_profiles: list[dict[str, Any]] = field(default_factory=list)
     delegated: int = 0  # tasks marked for agents
     linked: int = 0  # draft tasks newly matched to a task (the reconciliation)
     notes: list[str] = field(default_factory=list)
@@ -85,6 +88,7 @@ class LinkReport:
         self.dependencies += other.dependencies
         self.dependencies_updated += other.dependencies_updated
         self.profiles += other.profiles
+        self.applied_profiles += other.applied_profiles
         self.delegated += other.delegated
         self.linked += other.linked
         for text in other.notes:
@@ -289,11 +293,16 @@ async def _write_profiles(
         try:
             target = await dev_profile_service.target_for(
                 session, DevProfileScope.task.value, task.id)
-            await dev_profile_service.write(session, target, dict(draft.profile or {}), person)
+            row = await dev_profile_service.write(
+                session, target, dict(draft.profile or {}), person)
         except learning_suite.SuiteError as exc:
             report.note(f"{_name(task)}'s profile was not applied: {exc.message}")
             continue
         report.profiles += 1
+        report.applied_profiles.append({
+            "task_id": task.id, "task_key": task.key,
+            "profile": row.as_profile() if row is not None else {},
+        })
 
 
 async def _delegate(

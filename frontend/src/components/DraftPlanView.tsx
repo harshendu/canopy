@@ -24,6 +24,7 @@ import {
   finalizeSplit,
   linkLines,
   linkNoteLines,
+  profileWords,
   storyChoices,
   type FinalizeBlocker,
   type FinalizeMode,
@@ -360,7 +361,8 @@ function DraftPlanDetailPanel({
   // (a tracker write is irreversible — §C10.3).
   const confirmFinalize = () => {
     if (!target || !split) return;
-    if (window.confirm(finalizeConfirm(plan.title, target.mode, target.trackerLabel, split))) {
+    const floors = tasks.filter((t) => profileWords(t.profile).floor).length;
+    if (window.confirm(finalizeConfirm(plan.title, target.mode, target.trackerLabel, split, floors))) {
       setFailure(null);
       finalize.mutate();
     }
@@ -374,6 +376,9 @@ function DraftPlanDetailPanel({
         {tasks.length === 0 && <li className="text-xs text-slate-400">No tasks yet.</li>}
         {tasks.map((t) => {
           const ticket = t.external_key;
+          // The profile shows only while the learning suite is connected (canopy hides it
+          // otherwise); its floor is what finalising writes as you.
+          const profile = profileWords(t.profile);
           return (
             <li key={t.id} className="flex flex-wrap items-center gap-2">
               <span
@@ -410,6 +415,19 @@ function DraftPlanDetailPanel({
                 >
                   remove
                 </button>
+              )}
+              {(profile.floor || profile.rest) && (
+                <span
+                  className={`basis-full text-xs text-slate-500 ${t.parent_id != null ? "pl-8" : "pl-4"}`}
+                  title="The development profile of the task it becomes: finalising writes it, floor included, as you"
+                >
+                  profile: {profile.rest ?? "—"}
+                  {profile.floor && (
+                    <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                      floor: {profile.floor}
+                    </span>
+                  )}
+                </span>
               )}
             </li>
           );

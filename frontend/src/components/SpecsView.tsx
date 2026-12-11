@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import {
   eventLine,
+  evidenceWords,
   groupCriteria,
   groupHeading,
   storiesWithoutCriteria,
@@ -413,6 +414,7 @@ function CriterionRow({
   const [open, setOpen] = useState<"evidence" | "history" | null>(null);
   const by = verdictBy(c);
   const evidenceHref = httpUrl(c.evidence_url);
+  const evidence = evidenceWords(c);
   return (
     <li className="space-y-0.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -460,7 +462,7 @@ function CriterionRow({
           </button>
         </span>
       </div>
-      {(c.verification || by || evidenceHref || c.evidence_note) && (
+      {(c.verification || by || evidenceHref || evidence) && (
         <div className="pl-2 text-xs text-slate-500">
           {c.verification && <span>check: {c.verification}. </span>}
           {by && <span>{by}. </span>}
@@ -469,7 +471,9 @@ function CriterionRow({
               evidence
             </a>
           )}
-          {c.evidence_note && <span> — {c.evidence_note}</span>}
+          {evidence && (
+            <span title={c.evidence_note_cut ? "The whole note and cases: history" : undefined}> — {evidence}</span>
+          )}
         </div>
       )}
       {open === "evidence" && (

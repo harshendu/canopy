@@ -30,6 +30,10 @@ HINTS: dict[str, str] = {
     "planner_only": "Only a planner changes a criterion's story, reference, kind, priority or "
     "design reference. Record the verdict with record_criterion_evidence, and tell the user "
     "what should change.",
+    "not_initiative_lead": "A spec's stories, a story's task and its criteria' structure are "
+    "planned by whoever plans the spec's project (its owner, its initiative's owners, its "
+    "team's directors), and the project of a task linked or unlinked. Verdicts, evidence and "
+    "a criterion's text stay yours: record them, and tell the user what should change.",
 }
 
 _CLEARABLE = {"story_id", "priority", "design_ref", "verification", "ref"}
@@ -108,9 +112,13 @@ def register(mcp, client) -> None:
         agent is a session acting for the person `user_id` — when, and what showed it;
         `history_omitted` counts the earlier ones, which canopy keeps), the tasks
         implementing it (Task.spec_id), and computed readiness (criteria_met /
-        criteria_total, acceptance_ratio). Read this to judge each criterion against the
-        implementation, then record verdicts with record_criterion_evidence. history=false
-        leaves the histories out."""
+        criteria_total, acceptance_ratio). The evidence here is a summary, so the bundle
+        stays small: a note is cut to 280 characters (`evidence_note_cut`), case references
+        are a count (`case_refs_count`), and links are kept — an event's is left to the
+        criterion when it is its current link (`evidence_url_current`). canopy keeps the
+        whole evidence (the UI's history shows it). Read this to judge each criterion
+        against the implementation, then record verdicts with record_criterion_evidence
+        (evidence you leave out is kept). history=false leaves the histories out."""
         return await _call(client.get(f"/specs/{spec_id}",
                                       params=None if history else {"history": "false"}))
 

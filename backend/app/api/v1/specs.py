@@ -10,6 +10,15 @@ with its task), criteria with their story, reference (`AC-2.1`), kind, priority 
 reference, and a verdict's **evidence and history** — `specs.set_criterion_status` is the one
 writer of a verdict, whichever route sets it. The creates take a `client_ref`, so a create sent
 twice makes one record.
+
+**Structural writes are planning writes on the spec's project** (docs/LEARNING_SUITE.md §16.5):
+creating, changing or deleting a spec or a story (setting or clearing its task included), a
+criterion's structural fields (its story, reference, kind, priority, design reference) and
+deleting a criterion each call `access.ensure_project_editable` on the spec's project, and on
+the project of a task they link or unlink (`_plan_spec`; 403 `not_initiative_lead`). A
+task's sign-off reads its story's criteria, so these writes decide what a hand-off must show.
+Verdicts, evidence and a criterion's text stay any contributor's. A project with no owners and
+no team keeps the plain role rules.
 """
 
 from typing import Any
@@ -28,6 +37,7 @@ from app.schemas.entities import (
     CLIENT_REF_FIELDS,
     CriterionEventPage,
     CriterionEventRead,
+    CriterionEventSummary,
     CriterionEvidenceCreate,
     CriterionEvidenceResult,
     SpecCreate,
@@ -78,15 +88,21 @@ async def _get_story(session: SessionDep, story_id: int) -> SpecStory:
     return story
 
 
-async def _check_task_owner(session: SessionDep, user: User, task_id: int | None) -> None:
-    """Giving a story its task makes the task implement the spec: the same right as
-    `PATCH /tasks/{id} {spec_id}` — a planner who may edit the task's project (403 otherwise).
-    A task of another project than the spec's is the service's 422."""
-    if task_id is None:
-        return
-    task = await session.get(Task, task_id)
-    if task is not None:
-        await ensure_project_editable(session, user, task.project_id)
+async def _plan_spec(
+    session: SessionDep, user: User, project_id: int, task_ids: list[int | None] | None = None
+) -> None:
+    """A structural spec write is a planning write on the spec's project, and on the project of
+    each task it links or unlinks (see the module docstring): `ensure_project_editable` on
+    each (403 `not_initiative_lead`). A story's task in another project than the spec's is the
+    service's 422."""
+    await ensure_project_editable(session, user, project_id)
+    others: set[int] = set()
+    for task_id in task_ids or []:
+        task = await session.get(Task, task_id) if task_id is not None else None
+        if task is not None and task.project_id != project_id:
+            others.add(task.project_id)
+    for other in sorted(others):
+        await ensure_project_editable(session, user, other)
 
 
 def _verdictor(caller: Caller) -> spec_service.Verdictor:
@@ -143,13 +159,14 @@ async def _check_feature(session: SessionDep, project_id: int, feature_id: int |
 
 @router.post("/specs", response_model=SpecRead, status_code=status.HTTP_201_CREATED)
 async def create_spec(
-    session: SessionDep, _: PlannerWriter, caller: CallerDep, payload: SpecCreate,
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, payload: SpecCreate,
     response: Response,
 ) -> SpecRead:
     if await session.get(Project, payload.project_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Project {payload.project_id} not found"
         )
+    await _plan_spec(session, user, payload.project_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.spec, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("project_id", payload.project_id),
@@ -177,7 +194,10 @@ async def get_spec(
     """The self-audit bundle: the spec, its stories (each with its task), its acceptance
     criteria, the tasks implementing it, and the computed readiness. Each criterion carries
     its latest verdict and evidence changes (`history`, the last 5, oldest first) and how many
-    earlier ones are left out (`history_omitted`); `history=false` leaves them out."""
+    earlier ones are left out (`history_omitted`); `history=false` leaves them out. Evidence is
+    a summary here, so the bundle stays small: notes cut to 280 characters, case references as
+    a count, links kept (an event's, when it is not the criterion's current one). The history
+    routes keep the whole events."""
     spec = await _get_spec(session, spec_id)
     criteria = await spec_service.criteria_of(session, spec_id)
     latest, counts = (
@@ -202,9 +222,14 @@ async def get_spec(
         read.effective_priority = spec_service.effective_priority(
             c, by_id.get(c.story_id) if c.story_id is not None else None
         )
+        read.evidence_note, read.evidence_note_cut = spec_service.cut_note(c.evidence_note)
+        read.case_refs_count, read.case_refs = len(c.case_refs or []), None
         if history:
             shown = latest.get(int(c.id or 0), [])
-            read.history = [CriterionEventRead.model_validate(e) for e in shown]
+            read.history = [
+                CriterionEventSummary(**spec_service.event_summary(e, c.evidence_url))
+                for e in shown
+            ]
             read.history_omitted = counts.get(int(c.id or 0), 0) - len(shown)
         detail.criteria.append(read)
     detail.stories = []
@@ -228,9 +253,10 @@ async def get_spec(
 
 @router.patch("/specs/{spec_id}", response_model=SpecRead)
 async def update_spec(
-    session: SessionDep, _: PlannerWriter, spec_id: int, payload: SpecUpdate
+    session: SessionDep, user: PlannerWriter, spec_id: int, payload: SpecUpdate
 ) -> Spec:
     spec = await _get_spec(session, spec_id)
+    await _plan_spec(session, user, spec.project_id)
     changes = payload.model_dump(exclude_unset=True)
     if "feature_id" in changes:
         await _check_feature(session, spec.project_id, changes["feature_id"])
@@ -246,13 +272,16 @@ async def update_spec(
 
 
 @router.delete("/specs/{spec_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_spec(session: SessionDep, _: PlannerWriter, spec_id: int) -> None:
+async def delete_spec(session: SessionDep, user: PlannerWriter, spec_id: int) -> None:
     """The spec with its stories, criteria and their history; its tasks stay, implementing
     nothing. Child rows go first: PostgreSQL and MySQL enforce the foreign keys."""
     spec = await session.get(Spec, spec_id)
     if spec is None:
         return
     linked = (await session.execute(select(Task).where(Task.spec_id == spec_id))).scalars().all()
+    stories = await spec_service.stories_of(session, [spec_id])
+    await _plan_spec(session, user, spec.project_id,
+                     [t.id for t in linked] + [s.task_id for s in stories])
     for task in linked:
         task.spec_id = None
     await spec_service.delete_records(session, [spec_id])
@@ -277,7 +306,7 @@ async def add_story(
     its three parts), priority and, when it exists, its task (a leaf task of the spec's
     project, by a planner who may edit that project)."""
     spec = await _get_spec(session, spec_id)
-    await _check_task_owner(session, user, payload.task_id)
+    await _plan_spec(session, user, spec.project_id, [payload.task_id])
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.spec_story, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("spec_id", spec_id),
@@ -310,9 +339,12 @@ async def update_story(
     """A story's reference, title, narrative (or its three parts), priority, order or task
     (null takes it away; a task, by a planner who may edit its project)."""
     story = await _get_story(session, story_id)
+    spec = await _get_spec(session, story.spec_id)
     parts = {"as_a", "i_want", "so_that"}
     changes = payload.model_dump(exclude_unset=True, exclude=parts)
-    await _check_task_owner(session, user, changes.get("task_id"))
+    # Setting or clearing its task touches both the task it had and the one it gets.
+    await _plan_spec(session, user, spec.project_id,
+                     [story.task_id, changes.get("task_id")] if "task_id" in changes else [])
     if "narrative" not in changes and parts & payload.model_fields_set:
         changes["narrative"] = spec_service.narrative(payload.as_a, payload.i_want,
                                                       payload.so_that)
@@ -326,11 +358,13 @@ async def update_story(
 
 
 @router.delete("/spec-stories/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_story(session: SessionDep, _: PlannerWriter, story_id: int) -> None:
+async def delete_story(session: SessionDep, user: PlannerWriter, story_id: int) -> None:
     """The story with its criteria and their history; its task stays."""
     story = await session.get(SpecStory, story_id)
     if story is None:
         return
+    spec = await _get_spec(session, story.spec_id)
+    await _plan_spec(session, user, spec.project_id, [story.task_id])
     await spec_service.delete_story(session, story)
     await session.commit()
 
@@ -346,11 +380,12 @@ async def delete_story(session: SessionDep, _: PlannerWriter, story_id: int) -> 
     status_code=status.HTTP_201_CREATED,
 )
 async def add_criterion(
-    session: SessionDep, _: PlannerWriter, caller: CallerDep, spec_id: int,
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int,
     payload: SpecCriterionCreate, response: Response,
 ) -> SpecCriterionRead:
     """A criterion, a story's or feature-wide; a new criterion is open."""
     spec = await _get_spec(session, spec_id)
+    await _plan_spec(session, user, spec.project_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.criterion, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("spec_id", spec_id),
@@ -382,7 +417,8 @@ async def update_criterion(
 ) -> SpecCriterionRead:
     """Record the self-audit result for one criterion (met / unmet / waived), or edit its text
     and verification — open to any contributor, the implementing engineer or the agent. Its
-    story, reference, kind, priority and design reference are a planner's."""
+    story, reference, kind, priority and design reference are a planner's who may edit the
+    spec's project."""
     criterion = await _get_criterion(session, criterion_id)
     changes = payload.model_dump(exclude_unset=True)
     structural = sorted(_STRUCTURAL & changes.keys())
@@ -394,6 +430,9 @@ async def update_criterion(
                 "message": f"A planner sets a criterion's {', '.join(structural)}.",
             },
         )
+    if structural:
+        spec = await _get_spec(session, criterion.spec_id)
+        await _plan_spec(session, user, spec.project_id)
     verdict = changes.pop("status", None)
     try:
         if changes:
@@ -410,9 +449,11 @@ async def update_criterion(
 
 
 @router.delete("/criteria/{criterion_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_criterion(session: SessionDep, _: PlannerWriter, criterion_id: int) -> None:
+async def delete_criterion(session: SessionDep, user: PlannerWriter, criterion_id: int) -> None:
     criterion = await session.get(SpecCriterion, criterion_id)
     if criterion is not None:
+        spec = await _get_spec(session, criterion.spec_id)
+        await _plan_spec(session, user, spec.project_id)
         await spec_service.delete_criterion(session, criterion)
         await session.commit()
 

@@ -1820,6 +1820,14 @@ class DraftFinalizeRequest(BaseModel):
     open_intake: bool = False
 
 
+class DraftAppliedProfile(BaseModel):
+    """A profile a finalise wrote: the task's key and its profile after the write."""
+
+    task_id: int
+    task_key: str | None = None
+    profile: dict[str, Any] = {}
+
+
 class DraftLinkResult(BaseModel):
     """What linking the plan's tasks did (docs/LEARNING_SUITE.md §5.3)."""
 
@@ -1828,6 +1836,7 @@ class DraftLinkResult(BaseModel):
     dependencies: int = 0  # dependencies made
     dependencies_updated: int = 0
     profiles: int = 0  # task profiles written (the learning suite connected)
+    applied_profiles: list[DraftAppliedProfile] = []  # each, with its task and floor
     delegated: int = 0  # tasks marked for agents
     intake: str | None = None  # the project's intake, when the finalise opened it
     notes: list[str] = []  # what was not linked, and why
@@ -2206,6 +2215,29 @@ class CriterionEventRead(BaseModel):
     source: str
 
 
+class CriterionEventSummary(BaseModel):
+    """One change in a spec's bundle, in short (docs/LEARNING_SUITE.md §16.5): its note cut to
+    280 characters (`evidence_note_cut`), its case references as a count, its link kept — or,
+    when it is the criterion's current link, left to the criterion (`evidence_url_current`).
+    The whole event: the history routes."""
+
+    id: int
+    criterion_id: int
+    at: datetime
+    from_status: str | None = None
+    to_status: str
+    evidence_url: str | None = None
+    evidence_url_current: bool = False
+    evidence_note: str | None = None
+    evidence_note_cut: bool = False
+    case_refs_count: int = 0
+    actor_kind: str
+    user_id: int | None = None
+    agent_token_id: int | None = None
+    claim_id: int | None = None
+    source: str
+
+
 class CriterionEventPage(BaseModel):
     """A page of a history, oldest first; `next_cursor` reads the next (none: the last)."""
 
@@ -2231,12 +2263,16 @@ class SpecCriterionRead(BaseModel):
     evidence_url: str | None = None
     evidence_note: str | None = None
     case_refs: list[str] | None = None
+    # In a spec's bundle the evidence is a summary: the note cut to 280 characters
+    # (`evidence_note_cut`) and the case references as a count (`case_refs` null).
+    evidence_note_cut: bool = False
+    case_refs_count: int | None = None
     verified_at: datetime | None = None
     verified_by_kind: str | None = None
     verified_by_user_id: int | None = None
-    # In a spec's bundle: the latest verdict and evidence changes, oldest first, and how many
-    # earlier ones are left out (the whole history: GET /criteria/{id}/history).
-    history: list[CriterionEventRead] | None = None
+    # In a spec's bundle: the latest verdict and evidence changes, oldest first, in short, and
+    # how many earlier ones are left out (the whole history: GET /criteria/{id}/history).
+    history: list[CriterionEventSummary] | None = None
     history_omitted: int | None = None
     existing: bool = False  # a create answered by its client reference
 

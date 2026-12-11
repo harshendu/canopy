@@ -281,6 +281,12 @@ def test_refusals_say_what_to_do() -> None:
          {"project_id": 3, "title": "Ledger"}),
         (architecture, "propose_adr", ("POST", "/architecture/adrs"), 422, "invalid_component",
          {"project_id": 3, "title": "Ledger", "component_ids": [40]}),
+        # The second round: a draft task's floor is a person's; a spec's structure, its
+        # project's planners'.
+        (drafts, "update_draft_task", ("PATCH", "/draft-tasks/7"), 403, "human_only",
+         {"task_id": 7, "profile": {"minimum": "heavy"}}),
+        (specs, "update_spec_story", ("PATCH", "/spec-stories/8"), 403, "not_initiative_lead",
+         {"story_id": 8, "title": "Export"}),
     ]
     for module, name, route, code, error, kwargs in cases:
         client = FakeClient({route: _status(code, {"code": error, "message": "No"})})

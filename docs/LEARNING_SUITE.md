@@ -1380,7 +1380,8 @@ to do next; a finalise never fails for a link it could not make.
   out stays as it was: the route passes only the fields the call sets, so a verdict sent alone keeps the link and the
   note. A verdict back to `open` clears who verified it.
 - `PATCH /criteria/{id}` keeps the verdict, the text and the verification a contributor's, as before C3; a criterion's
-  story, reference, kind, priority and design reference are a planner's (`403 planner_only`), as the create is.
+  story, reference, kind, priority and design reference are a planner's (`403 planner_only`), as the create is — a
+  planner who plans the spec's project, since the second review round (below).
 - A hand-off's `criteria_audit` stays the agent's attestation in its artifact; it sets no verdict. QA's cases set them
   in C4.
 
@@ -1502,8 +1503,8 @@ fix:
   `test_a_storys_task_takes_the_right_a_tasks_spec_does`.
 - **Bounds (medium).** The single writer refuses evidence out of bounds for every caller (`422 invalid_field`): a link
   of up to 2048 characters, a note of up to 4000, up to 100 case references of 1 to 128 characters. A spec's bundle
-  (`GET /specs/{id}`, so `get_spec`, one call again) carries each criterion's last 5 events (`history`) and the count
-  of the earlier ones (`history_omitted`), and `history=false` leaves them out. Both history routes answer a page
+  (`GET /specs/{id}`, so `get_spec`, one call again) carries each criterion's last 5 events (`history`, in short since
+  the second round) and the count of the earlier ones (`history_omitted`), and `history=false` leaves them out. Both history routes answer a page
   (`events`, `next_cursor`; `limit` 200 by default, up to 1000; `cursor`).
   `test_evidence_and_its_history_stay_bounded`.
 - **Isolation (medium).** A draft task's profile reads as null unless the suite is connected and its gate is on: the
@@ -1526,6 +1527,35 @@ create and a `PATCH`, are its own project's components (`422 invalid_component`)
 component. `propose_adr` takes `component_ids`. The plugin's `tests/test_requirements_tools.py` pins the 2.1 calls'
 arguments against the tools. `test_a_proposal_takes_the_callers_engineer`,
 `test_a_decision_names_its_own_projects_components`.
+
+**Second review round.** A re-check of the fixes found six holding, two that could be bypassed and a new low, and the
+bundle still too large. Each is fixed, with a test that failed before its fix:
+- **A floor set before the finalise (high).** An agent token could give a draft task a floor (`minimum`, `required`)
+  before the person finalised, and the finalise then wrote it as the person. A draft task's floor is a person's, as on
+  `PUT /tasks/{id}/dev-profile`: an agent token that sets, changes or clears it answers `403 human_only` (`field:
+  profile`, with `what_to_do`), on create and update (`drafts.check_floor`, comparing through
+  `dev_profile_service.changes_floor`, so the resolver keeps C1's importers); the other fields stay open to it. While
+  the suite is connected, the plan view shows each draft task's profile with its floor marked, the finalise confirm
+  counts the tasks it gives a floor, and the result lists each profile it applied (`links.applied_profiles`: the
+  task's id and key, the profile as written), not a count. `test_a_draft_tasks_floor_is_a_persons`.
+- **A task's sign-off emptied (high).** The story fix checked a task given; clearing a story's task, deleting a story,
+  moving a criterion to another story and deleting a criterion or a spec still emptied a task's sign-off on a role
+  alone. One rule closes the class: **every structural spec write is a planning write on the spec's project** — the
+  create, update and delete of a spec and of a story (its task set or cleared included), a criterion's create, its
+  structural fields and its delete — checked by `access.ensure_project_editable` on the spec's project and on the
+  project of each task the write links or unlinks (`403 not_initiative_lead`; `_plan_spec` in the specs router). A
+  verdict, its evidence and a criterion's text stay any contributor's, as before C3, and a project with no owners and
+  no team keeps the role rules. `test_structural_spec_writes_are_the_projects_planners`.
+- **An older item, unexplained (low).** A recorded item whose task was in canopy before its draft task stays unlinked,
+  now with a note naming the item and why, kept once however many syncs pass; a reconciliation that linked nothing
+  commits its notes. `test_an_item_older_than_its_draft_task_is_a_note`.
+- **The bundle's size (medium).** A criterion's history could still add about 115 KB to `get_spec`. The bundle now
+  carries evidence in short: the criterion's and each event's note cut to 280 characters (`evidence_note_cut`), case
+  references as a count (`case_refs_count`), links kept — an event's left to the criterion when it is the criterion's
+  current link (`evidence_url_current`). The history routes keep the whole events; no tool pages them (the UI does).
+  Measured: a criterion without evidence is about 0.5 KB of the bundle, and with one verdict at the maximum sizes
+  about 3.4 KB (the test asks under 4 KB); twelve such verdicts with one link, about 5.7 KB; five shown events each
+  with its own 2 KB link, about 14 KB, as links are kept. `test_a_specs_bundle_carries_evidence_in_short`.
 
 The local run with nested sessions is recorded in §16.6.
 

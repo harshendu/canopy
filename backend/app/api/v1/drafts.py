@@ -240,6 +240,7 @@ async def add_draft_task(
         refs.answered(response)
         return await _task_read(session, found, existing=True)
     try:
+        drafts.check_floor(caller.is_agent, None, payload.profile)
         await drafts.check_story(session, plan, payload.story_id)
         await drafts.check_profile(session, payload.profile)
     except drafts.DraftError as exc:
@@ -258,8 +259,12 @@ async def add_draft_task(
 
 @router.patch("/draft-tasks/{task_id}", response_model=DraftTaskRead)
 async def update_draft_task(
-    session: SessionDep, user: PlannerWriter, task_id: int, payload: DraftTaskUpdate
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, task_id: int,
+    payload: DraftTaskUpdate,
 ) -> DraftTaskRead:
+    """A draft task's fields; `profile` replaces its profile (null takes it away). Its floor
+    (`minimum`, `required`) is a person's: an agent token that sets or clears it gets 403
+    `human_only`."""
     task = await session.get(DraftTask, task_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft task not found")
@@ -267,6 +272,8 @@ async def update_draft_task(
     await ensure_project_editable(session, user, plan.project_id)
     changes = payload.model_dump(exclude_unset=True)
     try:
+        if "profile" in changes:
+            drafts.check_floor(caller.is_agent, task.profile, changes["profile"])
         if changes.get("story_id") is not None:
             await drafts.check_story(session, plan, changes["story_id"], draft_task_id=task.id)
         if changes.get("profile") is not None:

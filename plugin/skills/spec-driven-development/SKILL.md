@@ -82,8 +82,9 @@ actual implementation (read the code/PR, check the test or fitness function name
 `record_criterion_evidence(criterion_id, verdict, evidence_url=…, note="how I checked",
 case_refs=[…])` (an http(s) link; a note up to 4,000 characters; up to 100 case references
 of 128 characters each). The criterion keeps each verdict in its history, with who set it
-(`get_spec` shows each criterion's latest five changes, and `history_omitted` counts the
-earlier ones canopy keeps):
+(`get_spec` shows each criterion's latest five changes in short — notes cut to 280 characters,
+case references counted, links kept — and `history_omitted` counts the earlier ones; canopy's
+history keeps them whole):
 - `met` — verified true.
 - `unmet` — not satisfied yet (mint follow-up work).
 - `waived` — consciously dropped (note why); excluded from readiness.
@@ -96,5 +97,7 @@ When every effective criterion is `met`, `set_spec_status(spec_id, "verified")`.
   machine-checkable architecture rule — then the criterion defends itself continuously.
 - canopy stores the spec, stories, criteria, verdicts and links; Jira still owns ticket status
   (never written back).
-- Stories and criteria are a planner's to write; a contributor (and their session) records
-  verdicts. A refusal answers `ok: false` with `what_to_do`.
+- Stories and criteria are written by a planner who plans the spec's project (and the project
+  of a task a story gains or loses), since they decide a task's sign-off; a contributor (and
+  their session) records verdicts, evidence and a criterion's text. A refusal answers
+  `ok: false` with `what_to_do`.

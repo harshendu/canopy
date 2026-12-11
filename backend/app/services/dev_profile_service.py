@@ -300,6 +300,13 @@ async def form_problems(session: AsyncSession, profile: dict[str, Any]) -> list[
     return dev_profile.validate(profile, await learning_suite.vocabulary(session))
 
 
+def changes_floor(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether a change touches a profile's floor (`minimum`, `required`), which only people
+    set: the resolver's own comparison, for a draft task's profile (`drafts.check_floor`),
+    whose module does not import the resolver."""
+    return dev_profile.changes_floor(before, after)
+
+
 async def check_profile(
     session: AsyncSession,
     target: Target,

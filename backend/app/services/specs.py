@@ -63,6 +63,7 @@ from app.services import client_refs
 _REF = re.compile(rf"^[A-Za-z0-9][A-Za-z0-9._:/-]{{0,{REF_LIMIT - 1}}}$")
 _URL = re.compile(r"^https?://[^\s]+$")  # an evidence link, as C2's source_url
 HISTORY_SHOWN = 5  # each criterion's latest events in a spec's bundle
+SUMMARY_NOTE = 280  # a note's characters in a spec's bundle (the whole: the history routes)
 HISTORY_PAGE = 200  # a history read's page, by default
 HISTORY_PAGE_MAX = 1000
 _STORY_NUMBER = re.compile(r"^S-(\d+)$", re.IGNORECASE)
@@ -556,6 +557,31 @@ async def history_page(
     more = len(rows) > size
     page = rows[:size]
     return page, (page[-1].id if more and page else None)
+
+
+def cut_note(note: str | None) -> tuple[str | None, bool]:
+    """A note as a spec's bundle shows it: its first `SUMMARY_NOTE` characters, and whether it
+    was cut. Pure."""
+    if note is None or len(note) <= SUMMARY_NOTE:
+        return note, False
+    return note[:SUMMARY_NOTE], True
+
+
+def event_summary(event: CriterionEvent, current_url: str | None) -> dict[str, Any]:
+    """One change as a spec's bundle shows it (docs/LEARNING_SUITE.md §16.5): its note cut
+    (`cut_note`), its case references as a count, and its link — left out when it is the
+    criterion's current link, which the criterion carries (`evidence_url_current`). Pure."""
+    note, cut = cut_note(event.evidence_note)
+    current = event.evidence_url is not None and event.evidence_url == current_url
+    return {
+        "id": event.id, "criterion_id": event.criterion_id, "at": event.at,
+        "from_status": event.from_status, "to_status": event.to_status,
+        "evidence_url": None if current else event.evidence_url,
+        "evidence_url_current": current, "evidence_note": note, "evidence_note_cut": cut,
+        "case_refs_count": len(event.case_refs or []), "actor_kind": event.actor_kind,
+        "user_id": event.user_id, "agent_token_id": event.agent_token_id,
+        "claim_id": event.claim_id, "source": event.source,
+    }
 
 
 async def recent_history(

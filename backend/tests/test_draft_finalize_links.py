@@ -462,7 +462,23 @@ async def test_an_agent_cannot_set_a_floor_by_recording_an_item(
     direct = await client.put(f"{API}/tasks/{s['fix']}/dev-profile", json=FLOOR,
                               headers=s["agent"])
     assert direct.status_code == 403  # a floor is people-only
-    await _agent_records(client, s, OUTAGE_FIX, profile=FLOOR)
+    # Nor a draft task's floor (the second round)...
+    added = await client.post(f"{API}/draft-plans/{s['plan']}/tasks",
+                              json={"name": "Anything", "profile": FLOOR}, headers=s["agent"])
+    assert added.status_code == 403, added.text
+    assert added.json()["detail"]["code"] == "human_only"
+    # ...and recording an existing task's item for a draft task the person gave one does not
+    # give the task that floor.
+    made = await client.post(f"{API}/draft-plans/{s['plan']}/tasks",
+                             json={"name": "Anything", "profile": FLOOR}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    recorded = await client.post(
+        f"{API}/draft-plans/{s['plan']}/record-push",
+        json={"results": [{"draft_task_id": made.json()["id"], "provider": "jira",
+                           "external_id": OUTAGE_FIX.external_id,
+                           "external_key": OUTAGE_FIX.key}]},
+        headers=s["agent"])
+    assert recorded.status_code == 200, recorded.text
     await _sync(db_session, s, OUTAGE_FIX)
     assert await _task_profile(db_session, s["fix"]) is None
 
@@ -491,9 +507,10 @@ async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
 ) -> None:
     s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True,
                                        connected=True)
-    # Before the sync brings item 1001 back, the agent token changes the pushed draft task.
-    patched = await client.patch(f"{API}/draft-tasks/{s['login']}", json={"profile": FLOOR},
-                                 headers=s["agent"])
+    # Before the sync brings item 1001 back, the agent token changes the pushed draft task
+    # (above its floor: a floor is a person's).
+    patched = await client.patch(f"{API}/draft-tasks/{s['login']}",
+                                 json={"profile": {"effort": "heavy"}}, headers=s["agent"])
     assert patched.status_code == 200, patched.text
     await _sync(db_session, s, LOGIN)
     login = (await db_session.execute(select(Task).where(Task.key == "PLAT-1"))).scalars().one()
@@ -501,7 +518,7 @@ async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
     draft = await db_session.get(DraftTask, s["login"])
     assert draft is not None and draft.task_id == login_id  # linked, as any task is
     assert login.delegation is None  # but neither delegated...
-    assert await _task_profile(db_session, login_id) is None  # ...nor given the floor
+    assert await _task_profile(db_session, login_id) is None  # ...nor given the profile
     assert await _sync_notes(client, s) == [
         "PLAT-1: it was not delegated and its profile was not applied: its draft task changed "
         "after the plan was finalised (an edit, a dependency or a recorded item); finalising "
@@ -516,7 +533,7 @@ async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
     login = await db_session.get(Task, login_id)
     assert login is not None and login.delegation == "agent"
     profile = await _task_profile(db_session, login_id)
-    assert profile is not None and profile.as_profile().get("minimum") == "heavy"
+    assert profile is not None and profile.as_profile().get("effort") == "heavy"
 
 
 async def test_a_task_synced_before_the_finalise_is_not_acted_on(
@@ -583,6 +600,83 @@ async def test_deferred_delegation_needs_the_persons_current_rights(
     assert await _sync_notes(client, s) == [
         "1 task(s) not delegated (PLAT-1): the person who finalised the plan may no longer "
         "delegate them — a planner who may edit the project, or a task's assignee, can."]
+
+
+async def test_a_draft_tasks_floor_is_a_persons(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    """Finalising writes a draft task's profile as the person who finalises, so its floor
+    (`minimum`, `required`) is theirs, as on a task's own profile: an agent token that sets or
+    clears it is refused, and the rest of the profile stays open (the C3 review's second
+    round). The plan shows each profile, floor included, and the finalise lists those it
+    wrote."""
+    admin, _ = await _signed_in(client, db_session, "admin@example.com", UserRole.admin)
+    _, arch = await _signed_in(client, db_session, "arch@example.com", UserRole.architect)
+    await learning_suite.set_mode(db_session, SuiteMode.connected, admin)
+    await db_session.commit()
+    project = (await client.post(f"{API}/projects", json={"key": "PAY", "name": "Payments"},
+                                 headers=arch)).json()["id"]
+    plan = (await client.post(f"{API}/projects/{project}/draft-plans", json={"title": "P"},
+                              headers=arch)).json()["id"]
+    token = (await client.post(f"{API}/auth/agent-token", json={}, headers=arch)).json()
+    agent = {"Authorization": f"Bearer {token['access_token']}"}
+    refunds = (await client.post(f"{API}/draft-plans/{plan}/tasks", json={"name": "Refunds"},
+                                 headers=agent)).json()["id"]
+
+    async def by_agent(body: dict[str, Any]) -> Any:
+        return await client.patch(f"{API}/draft-tasks/{refunds}", json=body, headers=agent)
+
+    for body in ({"profile": FLOOR}, {"profile": {"effort": "heavy", "minimum": "heavy"}}):
+        refused = await by_agent(body)
+        assert refused.status_code == 403, refused.text
+        detail = refused.json()["detail"]
+        assert (detail["code"], detail["field"]) == ("human_only", "profile")
+        assert "get_draft_plan" in detail["what_to_do"]
+    added = await client.post(f"{API}/draft-plans/{plan}/tasks", json={
+        "name": "Audit", "profile": {"required": ["security"]}}, headers=agent)
+    assert (added.status_code, added.json()["detail"]["code"]) == (403, "human_only")
+    assert (await by_agent({"profile": {"effort": "heavy"}})).status_code == 200
+
+    # The person sets the floor. The agent may change the rest, sending the floor as it is,
+    # but may not clear it.
+    person = await client.patch(f"{API}/draft-tasks/{refunds}",
+                                json={"profile": {"effort": "heavy", **FLOOR}}, headers=arch)
+    assert person.status_code == 200, person.text
+    noted = {"effort": "heavy", **FLOOR, "note": "The refund export"}
+    assert (await by_agent({"profile": noted})).status_code == 200
+    for body in ({"profile": {"effort": "heavy"}}, {"profile": None}):
+        assert (await by_agent(body)).status_code == 403
+
+    shown = (await client.get(f"{API}/draft-plans/{plan}", headers=arch)).json()["tasks"]
+    assert [t["profile"] for t in shown] == [noted]
+    done = await client.post(f"{API}/draft-plans/{plan}/finalize", json={}, headers=arch)
+    assert done.status_code == 200, done.text
+    task = await db_session.get(Task, done.json()["results"][0]["task_id"])
+    assert task is not None
+    links = done.json()["links"]
+    assert links["profiles"] == 1
+    [applied] = links["applied_profiles"]
+    assert (applied["task_id"], applied["task_key"]) == (task.id, task.key)
+    assert {k: applied["profile"].get(k) for k in noted} == noted
+
+
+async def test_an_item_older_than_its_draft_task_is_a_note(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    """A recorded item whose task was in canopy before its draft task stays unlinked, and the
+    plan says which and why, once (the C3 review's second round)."""
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=False)
+    recorded = await _agent_records(client, s, OUTAGE_FIX)
+    await _sync(db_session, s, OUTAGE_FIX)
+    draft = await db_session.get(DraftTask, recorded)
+    assert draft is not None and draft.task_id is None
+    note = ('Item PLAT-99 (draft task "Anything") was not linked: its task, PLAT-99, was in '
+            "canopy before the draft task was made, and a plan links only the tasks its own "
+            "items become. Record the item this draft task's push made, or link that work by "
+            "hand.")
+    assert await _sync_notes(client, s) == [note]
+    await _sync(db_session, s, OUTAGE_FIX)  # the next sync finds it again: still one note
+    assert await _sync_notes(client, s) == [note]
 
 
 def test_a_plan_keeps_its_latest_link_notes() -> None:

@@ -53,19 +53,23 @@ function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-/** The pre-flight confirm: the split, stated before the write. */
+/** The pre-flight confirm: the split, stated before the write, and how many tasks get a
+ *  floor (finalising writes it as you). */
 export function finalizeConfirm(
   planTitle: string,
   mode: FinalizeMode,
   trackerLabel: string,
   split: FinalizeSplit,
+  floors = 0,
 ): string {
+  const floorLine = floors > 0 ? [`• give ${count(floors, "task")} the floor its draft task shows`] : [];
   if (mode === "native") {
     return [
       `Create the tasks of “${planTitle}”?`,
       "",
       `• create ${count(split.creates, "new task")}`,
       `• update ${count(split.updates, "existing task")}`,
+      ...floorLine,
       "",
       "They join this project's board and schedule, and the project replans.",
     ].join("\n");
@@ -75,9 +79,43 @@ export function finalizeConfirm(
     "",
     `• create ${count(split.creates, "new ticket")}`,
     `• update ${count(split.updates, "existing ticket")}`,
+    ...floorLine,
     "",
     `This writes to ${trackerLabel} directly — content only, never status. The new items sync back as tasks.`,
   ].join("\n");
+}
+
+/** A development profile in words, its floor apart (§5.3): the floor (`minimum`, a level or
+ *  a level per stage, and `required`) is what finalising writes as the person who finalises. */
+export function profileWords(profile: Record<string, unknown> | null | undefined): {
+  floor: string | null;
+  rest: string | null;
+} {
+  if (!profile) return { floor: null, rest: null };
+  const words = (value: unknown): string =>
+    Array.isArray(value)
+      ? value.map(String).join(", ")
+      : typeof value === "object" && value !== null
+        ? Object.entries(value as Record<string, unknown>)
+            .map(([key, inner]) => `${key} ${words(inner)}`)
+            .join(", ")
+        : String(value);
+  const empty = (value: unknown) =>
+    value == null || value === "" || (Array.isArray(value) && value.length === 0) ||
+    (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
+  const floor = (["minimum", "required"] as const)
+    .filter((key) => !empty(profile[key]))
+    .map((key) => `${key} ${words(profile[key])}`);
+  const rest = Object.entries(profile)
+    .filter(([key, value]) => key !== "minimum" && key !== "required" && !empty(value))
+    .map(([key, value]) => (key === "note" ? `note “${String(value)}”` : `${key} ${words(value)}`));
+  return { floor: floor.length > 0 ? floor.join(" · ") : null, rest: rest.length > 0 ? rest.join(" · ") : null };
+}
+
+/** A profile on one line: "floor: minimum heavy · required security; effort heavy". */
+export function profileLine(profile: Record<string, unknown> | null | undefined): string {
+  const { floor, rest } = profileWords(profile);
+  return [floor ? `floor: ${floor}` : null, rest].filter(Boolean).join("; ") || "empty";
 }
 
 export interface FinalizeBlocker {
@@ -143,7 +181,14 @@ export function linkLines(links: DraftLinkResult | null | undefined, delegateOnL
   const deps = (n: number) => `${n} ${n === 1 ? "dependency" : "dependencies"}`;
   if (links.dependencies > 0) lines.push(`${deps(links.dependencies)} made`);
   if (links.dependencies_updated > 0) lines.push(`${deps(links.dependencies_updated)} brought up to date`);
-  if (links.profiles > 0) lines.push(`${count(links.profiles, "task profile")} written`);
+  const applied = links.applied_profiles ?? [];
+  if (applied.length > 0) {
+    for (const a of applied) {
+      lines.push(`${a.task_key ?? `Task #${a.task_id}`}'s profile written: ${profileLine(a.profile)}`);
+    }
+  } else if (links.profiles > 0) {
+    lines.push(`${count(links.profiles, "task profile")} written`);
+  }
   if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
   if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
   return [...lines, ...links.notes];

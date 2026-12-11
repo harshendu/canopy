@@ -148,8 +148,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   task made after the stamp, and delegates only while the gate is on and the person may still
   (active; a planner who may edit the project, or the assignee); a record-push carries no acts
   (`tests/test_draft_finalize_links.py`). What it cannot do is a note in `links`, never a failed
-  finalise; the latest notes stay on the plan (`DraftPlan.link_notes`, capped). A draft task's
-  profile reads null while the suite is unlinked. MCP:
+  finalise; the latest notes stay on the plan (`DraftPlan.link_notes`, capped), as does a note
+  for a recorded item whose task is older than its draft task (never linked). A draft task's
+  profile reads null while the suite is unlinked; its floor (`minimum`, `required`) is a
+  person's — an agent token setting or clearing it gets 403 `human_only`
+  (`drafts.check_floor`) — and the finalise lists the profiles it wrote
+  (`links.applied_profiles`). MCP:
   `create_draft_plan`/`add_draft_task`/`add_draft_dependency`/`finalize_draft_plan`/
   `record_draft_push` (skill: `drafting-tickets`). USER_FLOWS §C10.
 - **Change proposals (agent → human review queue):** `Proposal`/`ProposalItem`
@@ -413,8 +417,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   criteria** — before work begins. Tasks implement a spec via `Task.spec_id`; an agent self-audits
   each criterion (met|unmet|waived) against the implementation. `GET /specs/{id}` returns the
   audit bundle (stories + criteria + linked tasks + readiness from pure `app/services/specs.py`).
-  Criterion verdicts are contributor-writable (the engineer/agent records them); spec CRUD is
-  planner-gated. **Requirements as records** (`docs/LEARNING_SUITE.md` §5, as built §16.5): a
+  Criterion verdicts, evidence and text are contributor-writable (the engineer/agent records
+  them); every **structural** spec write — a spec's or a story's create/update/delete (a story's
+  task set or cleared included), a criterion's create, structural fields and delete — is a
+  planning write on the spec's project and on the project of a task it links or unlinks
+  (`ensure_project_editable`, `api/v1/specs.py:_plan_spec`). **Requirements as records** (`docs/LEARNING_SUITE.md` §5, as built §16.5): a
   spec holds `SpecStory` rows (`S-<n>`, a narrative, a priority, its task once it exists); a
   criterion is a story's or feature-wide, with a reference (`AC-2.1`/`AC-0.1`/`AC-4`, unique per
   spec), a kind, a priority, a `design_ref` (`criteria_mapped` reads it) and its evidence.
@@ -423,9 +430,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`tests/test_criterion_single_writer.py`; `POST /criteria/{id}/evidence`,
   `GET /criteria/{id}/history`, the whole spec's `GET /specs/{id}/history`, both paged by
   `limit` ≤ 1000 and `cursor`; the bundle shows each criterion's last 5 events and
-  `history_omitted`). Evidence is bounded: an http(s) `evidence_url` ≤ 2048, a note ≤ 4000,
-  ≤ 100 case refs of ≤ 128 characters. A story's `task_id` takes the right a task's spec does
-  (`ensure_project_editable` on the task's project, same project as the spec). A task's sign-off
+  `history_omitted`, its evidence in short — notes cut to 280 characters, case refs as a
+  count, links kept: `specs.cut_note`/`event_summary`). Evidence is bounded: an http(s)
+  `evidence_url` ≤ 2048, a note ≤ 4000, ≤ 100 case refs of ≤ 128 characters. A story's task is
+  a task of the spec's project. A task's sign-off
   reads `specs.criteria_for_task` (its story's criteria where the spec has stories). **Client
   references** (`ClientRef`, `app/services/client_refs.py`): the spec/story/criterion/evidence/
   draft/feature/ADR creates take `client_ref` — a resend answers the first record (`existing:

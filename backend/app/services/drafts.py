@@ -7,7 +7,9 @@ foreign keys whole on every dialect. Finalising lives in `draft_sync`.
   `story_in_plan`, naming the first.
 - **A profile** is kept only while the learning suite is connected (409 `learning_suite_off`
   otherwise: standalone, canopy stores nothing of the suite's), checked for its form (422
-  `invalid_profile`); its floor is checked when finalising makes the task.
+  `invalid_profile`); its floor is checked when finalising makes the task. The floor
+  (`minimum`, `required`) is a person's, as on a task's own profile: an agent token that sets
+  or clears it gets 403 `human_only` (`check_floor`); the other fields stay open.
 - **A dependency** joins two draft tasks of the same plan, typed FS/SS/FF/SF with a lag; a
   self-dependency, a pair already joined or a cycle is refused (422 / 409).
 - **A person's approval** (`approve`): finalising a mirrored plan stamps each pushed draft task
@@ -101,6 +103,29 @@ async def check_profile(session: AsyncSession, profile: dict[str, Any] | None) -
     if problems:
         raise DraftError("invalid_profile", "The profile has problems; nothing was saved.", 422,
                          problems=problems)
+
+
+FLOOR_WHAT_TO_DO = (
+    "Send the profile with its floor as it is (get_draft_plan shows it): the other fields are "
+    "yours to change. Ask the user to set or clear the floor in canopy's draft plan; once the "
+    "task exists, a `dev_profile` proposal item stages a change to its floor."
+)
+
+
+def check_floor(
+    is_agent: bool, before: dict[str, Any] | None, after: dict[str, Any] | None
+) -> None:
+    """A draft task's floor (`minimum`, `required`) is a person's, as on a task's own profile
+    (`PUT /tasks/{id}/dev-profile`): finalising writes it as the person who finalises, so an
+    agent token that sets or clears it is refused (403 `human_only`). Pure."""
+    from app.services import dev_profile_service
+
+    if is_agent and dev_profile_service.changes_floor(before or {}, after or {}):
+        raise DraftError(
+            "human_only",
+            "A draft task's floor (minimum, required) is set by a person in canopy.", 403,
+            field="profile", what_to_do=FLOOR_WHAT_TO_DO,
+        )
 
 
 def approval_digest(task: DraftTask) -> str:

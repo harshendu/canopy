@@ -35,6 +35,10 @@ HINTS: dict[str, str] = {
     "predecessor. Join them the other way, or not at all.",
     "invalid_source_doc": "The source doc must be a shared, tracked design doc "
     "(register_design_doc), not a personal one.",
+    "human_only": "A draft task's floor (`minimum`, `required`) is a person's: finalising "
+    "writes it as them. Send the profile with its floor as it is (get_draft_plan shows it) to "
+    "change the rest, and ask the user to set or clear the floor in canopy's draft plan; once "
+    "the task exists, a `dev_profile` proposal item (propose_changes) stages a change to it.",
 }
 
 _CLEAR = ("`clear` takes only profile or story_id; to change another field, pass its new "
@@ -126,7 +130,9 @@ def register(mcp, client) -> None:
         plan): finalising gives the story this task, so its criteria are the task's.
         `profile` is the development profile of the task it becomes (e.g. {"effort":
         "heavy"}); canopy keeps it only while the learning suite is connected and writes it
-        when the plan is finalised. `client_ref`: a create sent twice makes one draft task.
+        when the plan is finalised. Its floor (`minimum`, `required`) is a person's: a session
+        acting for one is refused (`human_only`). `client_ref`: a create sent twice makes one
+        draft task.
         """
         body = {
             "name": name,
@@ -155,8 +161,10 @@ def register(mcp, client) -> None:
         profile: dict | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Update a draft task's planning fields (only args you pass are changed). `clear`
-        takes away its story (`story_id`) or its profile (`profile`). Changing a draft task
+        """Update a draft task's planning fields (only args you pass are changed). `profile`
+        replaces its profile; send its floor (`minimum`, `required`) as it is: setting or
+        clearing a floor is a person's (`human_only`). `clear` takes away its story
+        (`story_id`) or its profile (`profile`; not one with a floor). Changing a draft task
         of a finalised mirrored plan withdraws the person's approval of it: its profile and
         delegation wait for a person to finalise the plan again."""
         body: dict = {}
@@ -221,7 +229,8 @@ def register(mcp, client) -> None:
         instead of duplicating; `mode` in the result says which happened.
 
         Either way each story gets its task, the dependencies are made and the profiles
-        applied (`links` says what was linked, with notes on what was not; the plan keeps the
+        applied (`links` says what was linked — `applied_profiles` each task's key and the
+        profile written, floor included — with notes on what was not; the plan keeps the
         notes, get_draft_plan's `link_notes`). `delegate` marks the plan's leaf tasks for
         agents and `open_intake` turns the project's agent intake on (the agent work queue; a
         mirrored plan's delegation at the sync, for the draft tasks as finalised)."""

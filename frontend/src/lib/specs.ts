@@ -81,6 +81,18 @@ export function eventLine(e: CriterionEvent): string {
   return parts.join(" · ");
 }
 
+/** A criterion's evidence as a spec's bundle carries it, in words: its note (cut to 280
+ *  characters there, so "…" ends a cut one) and how many case references it names. */
+export function evidenceWords(
+  c: Pick<SpecCriterion, "evidence_note" | "evidence_note_cut" | "case_refs" | "case_refs_count">,
+): string | null {
+  const parts: string[] = [];
+  if (c.evidence_note) parts.push(c.evidence_note_cut ? `${c.evidence_note}…` : c.evidence_note);
+  const cases = c.case_refs_count ?? c.case_refs?.length ?? 0;
+  if (cases > 0) parts.push(`${cases} case${cases === 1 ? "" : "s"}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /** How many criteria do not yet say where the design meets them (`criteria_mapped`). */
 export function unmappedCount(criteria: readonly Pick<SpecCriterion, "design_ref">[]): number {
   return criteria.filter((c) => !(c.design_ref ?? "").trim()).length;

@@ -45,6 +45,7 @@ from app.models.draft import DraftPlan, DraftTask
 from app.models.integration import Connection, ExternalRef
 from app.models.project import Project, Task
 from app.schemas.entities import (
+    DraftAppliedProfile,
     DraftFinalizeResult,
     DraftLinkResult,
     DraftPushRecord,
@@ -332,6 +333,7 @@ def link_result(report: plan_links.LinkReport, intake: str | None = None) -> Dra
     return DraftLinkResult(
         stories=report.stories, specs=report.specs, dependencies=report.dependencies,
         dependencies_updated=report.dependencies_updated, profiles=report.profiles,
+        applied_profiles=[DraftAppliedProfile(**p) for p in report.applied_profiles],
         delegated=report.delegated, intake=intake, notes=report.notes,
     )
 
@@ -517,18 +519,19 @@ async def record_external_push(
 
 async def _match_tasks(
     session: AsyncSession, drafts: list[DraftTask], project_id: int
-) -> dict[int, tuple[int, datetime]]:
+) -> tuple[dict[int, tuple[int, datetime]], dict[int, int]]:
     """Draft task id → the task a sync made of its item, and when the later of the task and
     that link was made: through the item's `ExternalRef` (attached, of the stamped provider and
     id), in the plan's own project, both made after the draft task itself — never a task that
-    was in canopy before it, whatever id a session records."""
+    was in canopy before it, whatever id a session records. Second, the draft tasks whose item
+    is such an older task (draft task id → that task), which the caller notes."""
     wanted: dict[tuple[str, str], list[DraftTask]] = {}
     for draft in drafts:
         if draft.id is None or not draft.external_id or not draft.external_provider:
             continue
         wanted.setdefault((draft.external_provider, draft.external_id), []).append(draft)
     if not wanted:
-        return {}
+        return {}, {}
     refs = (await session.execute(
         select(ExternalRef).where(
             col(ExternalRef.external_id).in_(sorted({external for _, external in wanted})),
@@ -547,17 +550,32 @@ async def _match_tasks(
         )).all()
     } if task_ids else {}
     out: dict[int, tuple[int, datetime]] = {}
+    older: dict[int, int] = {}
     for key, for_key in wanted.items():
         for draft in for_key:
+            found = [(task_id, linked_at) for task_id, linked_at in candidates.get(key, [])
+                     if task_id in born]
             hits = [
-                (task_id, max(linked_at, born[task_id]))
-                for task_id, linked_at in candidates.get(key, [])
-                if task_id in born and linked_at >= draft.created_at
-                and born[task_id] >= draft.created_at
+                (task_id, max(linked_at, born[task_id])) for task_id, linked_at in found
+                if linked_at >= draft.created_at and born[task_id] >= draft.created_at
             ]
-            if hits and draft.id is not None:
+            if draft.id is None:
+                continue
+            if hits:
                 out[draft.id] = min(hits)
-    return out
+            elif found:
+                older[draft.id] = min(task_id for task_id, _ in found)
+    return out, older
+
+
+def _older_note(draft: DraftTask, task: Task | None) -> str:
+    """Why a draft task whose item is a task older than it stays unlinked."""
+    item = draft.external_key or draft.external_id
+    name = (task.key or task.name) if task is not None else "its task"
+    return (f"Item {item} (draft task \"{draft.name}\") was not linked: its task, {name}, was "
+            "in canopy before the draft task was made, and a plan links only the tasks its own "
+            "items become. Record the item this draft task's push made, or link that work by "
+            "hand.")
 
 
 def _withheld(plan: DraftPlan, draft: DraftTask, task: Task | None, *, approved: bool) -> str:
@@ -587,8 +605,9 @@ async def reconcile_synced_plans(
     feature's epic and dependencies — only for what this pass matched, so a link a person
     changed since stays changed. The person's acts (profiles, delegation when they asked)
     apply only to a draft task still as they approved it, whose task a sync made after they
-    did; the others get a note. The notes are kept on the plan, and a feature follows the
-    stories the pass linked. Idempotent; the caller commits."""
+    did; the others get a note. A recorded item whose task was in canopy before its draft task
+    stays unlinked, with a note (once). The notes are kept on the plan, and a feature follows
+    the stories the pass linked. Idempotent; the caller commits."""
     total = plan_links.LinkReport()
     ids = sorted(set(project_ids))
     if not ids:
@@ -604,8 +623,18 @@ async def reconcile_synced_plans(
         if plan is None:
             continue
         drafts = await _plan_tasks(session, plan_id)
-        matched = await _match_tasks(
+        matched, older = await _match_tasks(
             session, [d for d in drafts if d.task_id is None], plan.project_id)
+        if older:  # each once: a later sync finds the same
+            kept = {n.get("text") for n in plan.link_notes or []}
+            by_id = {d.id: d for d in drafts}
+            texts = [_older_note(by_id[i], await session.get(Task, t)) for i, t in older.items()]
+            fresh = [text for text in texts if text not in kept]
+            keep_notes(plan, fresh, source="sync", replace=False)
+            for text in fresh:
+                total.note(text)
+            if fresh:
+                total.project_ids.add(plan.project_id)
         if not matched:
             continue
         for draft in drafts:

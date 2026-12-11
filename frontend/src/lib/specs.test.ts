@@ -4,6 +4,7 @@ import type { CriterionEvent, SpecCriterion, SpecStory } from "../api/types";
 import {
   actorWord,
   eventLine,
+  evidenceWords,
   groupCriteria,
   groupHeading,
   storiesWithoutCriteria,
@@ -103,5 +104,17 @@ describe("verdicts and history", () => {
 
   it("counts the criteria not yet mapped to the design", () => {
     expect(unmappedCount([{ design_ref: "D-1" }, { design_ref: " " }, { design_ref: null }, {}])).toBe(3);
+  });
+});
+
+describe("a criterion's evidence in a spec's bundle", () => {
+  it("ends a cut note with an ellipsis and counts the cases", () => {
+    expect(evidenceWords({ evidence_note: "n".repeat(280), evidence_note_cut: true, case_refs: null, case_refs_count: 100 })).toBe(
+      `${"n".repeat(280)}… · 100 cases`,
+    );
+    expect(evidenceWords({ evidence_note: "Ran it", evidence_note_cut: false, case_refs_count: 1 })).toBe("Ran it · 1 case");
+    // A criterion read elsewhere carries its case references whole.
+    expect(evidenceWords({ evidence_note: null, case_refs: ["V-1", "V-2"] })).toBe("2 cases");
+    expect(evidenceWords({ evidence_note: null, case_refs_count: 0 })).toBeNull();
   });
 });

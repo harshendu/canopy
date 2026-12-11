@@ -421,7 +421,7 @@ async def reconcile_plans(session: AsyncSession, project_ids: set[int]) -> None:
     try:
         async with AsyncSession(bind=session.bind, expire_on_commit=False) as own:
             report = await draft_sync.reconcile_synced_plans(own, project_ids)
-            if not report.linked:
+            if not report.linked and not report.notes:
                 return
             await own.commit()
             if report.dependencies:

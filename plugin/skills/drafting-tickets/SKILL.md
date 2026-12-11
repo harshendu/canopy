@@ -43,7 +43,10 @@ task and the task the story's spec, and one without a story implements the featu
    spec has stories (`canopy:get_spec`), give each leaf the story it delivers (`story_id`; one
    draft task per story in a plan). With the learning suite connected, a leaf may carry the
    profile of the task it becomes (`profile`, e.g. `{"effort": "heavy"}`); standalone, leave it
-   out. Pass a `client_ref` of yours on each create, so a create you send twice makes one record.
+   out. Its floor (`minimum`, `required`) is a person's: on an agent token, send it as
+   `get_draft_plan` shows it (a change answers `human_only`) and ask the user to set it in
+   canopy's draft plan. Pass a `client_ref` of yours on each create, so a create you send twice
+   makes one record.
 4. **Order it.** `canopy:add_draft_dependency(plan_id, predecessor_id, successor_id, type, lag)`
    where one draft task waits on another (FS by default; SS, FF, SF; a lag in working days).
    Finalising makes them dependencies between the tasks, which the schedule reads. A cycle is
@@ -57,8 +60,9 @@ task and the task the story's spec, and one without a story implements the featu
    `delegate=true` the plan's leaf tasks are marked for agents and `open_intake=true` opens the
    project's agent intake (the agent work queue) — the person's call, in the same act. A
    re-finalise updates what was created before instead of duplicating; `mode` in the result says
-   native or tracker, and `links` what it linked (stories → tasks, dependencies, profiles,
-   delegation), with a note for anything it did not. Finalising records what the person
+   native or tracker, and `links` what it linked (stories → tasks, dependencies, the profiles
+   applied — `applied_profiles`, each task's key and profile — delegation), with a note for
+   anything it did not. Finalising records what the person
    approved, draft task by draft task: an edit, a dependency or a recorded item afterwards
    withdraws that draft task's approval, so its profile and delegation wait until a person
    finalises again. The delegation is made as the person who finalised, and only while the

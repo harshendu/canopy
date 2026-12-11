@@ -1,7 +1,9 @@
 """The spec routes as records (docs/LEARNING_SUITE.md §5 and §11): stories, criteria with their
 story, reference, kind, priority and design reference, a verdict's evidence and history, who
 may set what, and client references on every create. Evidence and its history stay bounded,
-and a story's task takes the right a task's spec does (the C3 review)."""
+and a story's task takes the right a task's spec does (the C3 review). Every structural spec
+write is a planning write on the spec's project, and a spec's bundle carries evidence in
+short (its second round)."""
 
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from app.models.base import UserRole
 from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
+from app.services import specs
 
 pytestmark = pytest.mark.asyncio
 
@@ -325,7 +328,9 @@ async def test_evidence_and_its_history_stay_bounded(client: Any, db_session: An
     assert (len(criterion["history"]), criterion["history_omitted"]) == (5, 7)
     assert [e["evidence_note"][:2] for e in criterion["history"]] == [
         "7n", "8n", "9n", "10", "11"]
-    assert len(bundle.content) < 150_000  # the criterion and its last 5 events, ~19 KB each
+    # In short: the link once, five notes of 280 characters, the case references counted
+    # (whole, the criterion and its last 5 events were ~115 KB).
+    assert len(bundle.content) < 8_000
     lean = (await client.get(f"{API}/specs/{sid}", params={"history": "false"},
                              headers=s["viewer"])).json()
     assert lean["criteria"][0]["history"] is None
@@ -365,3 +370,156 @@ async def test_evidence_links_are_http_only(client: Any, db_session: Any) -> Non
         "verdict": "met", "evidence_url": " https://ci.example.com/run/9 "}, headers=s["agent"])
     assert taken.status_code == 200, taken.text
     assert taken.json()["criterion"]["evidence_url"] == "https://ci.example.com/run/9"
+
+
+async def test_structural_spec_writes_are_the_projects_planners(
+    client: Any, db_session: Any
+) -> None:
+    """Every structural spec write is a planning write on the spec's project, and on the
+    project of a task it links or unlinks: a planner who does not plan the project cannot take
+    a story's task away, move or delete a criterion, or delete the story or the spec — each
+    would change what the task's sign-off asks. Verdicts, evidence and a criterion's text stay
+    any contributor's, and a project with no owners and no team keeps the plain role rules
+    (the C3 review's second round)."""
+    s = await _setup(client, db_session)
+    owner = (await db_session.execute(
+        select(Engineer).where(Engineer.name == "Arch"))).scalars().one()
+    project = await db_session.get(Project, s["project"])
+    assert project is not None
+    project.owner_engineer_id = owner.id  # Arch plans PAY; Ann, an architect too, does not
+    await db_session.commit()
+    task = (await client.post(f"{API}/tasks", json={
+        "project_id": s["project"], "name": "Refunds", "duration": 2}, headers=s["arch"])).json()
+    sid = (await _spec(client, s)).json()["id"]
+    story = (await client.post(f"{API}/specs/{sid}/stories", json={
+        "title": "Export", "task_id": task["id"]}, headers=s["arch"])).json()
+    other = (await client.post(f"{API}/specs/{sid}/stories", json={"title": "Email"},
+                               headers=s["arch"])).json()
+    crit = (await client.post(f"{API}/specs/{sid}/criteria", json={
+        "text": "Lists every refund", "story_id": story["id"]}, headers=s["arch"])).json()
+
+    async def sign_off() -> list[int | None]:
+        db_session.expire_all()
+        stored = await db_session.get(Task, task["id"])
+        assert stored is not None
+        return [c.id for c in await specs.criteria_for_task(db_session, stored)]
+
+    assert await sign_off() == [crit["id"]]
+    writes: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("POST", "/specs", {"project_id": s["project"], "title": "T", "problem": "p"}),
+        ("PATCH", f"/specs/{sid}", {"title": "Renamed"}),
+        ("POST", f"/specs/{sid}/stories", {"title": "Archive"}),
+        ("PATCH", f"/spec-stories/{story['id']}", {"task_id": None}),
+        ("PATCH", f"/spec-stories/{other['id']}", {"task_id": task["id"]}),
+        ("PATCH", f"/spec-stories/{story['id']}", {"title": "Renamed"}),
+        ("POST", f"/specs/{sid}/criteria", {"text": "Emails it", "story_id": story["id"]}),
+        ("PATCH", f"/criteria/{crit['id']}", {"story_id": other["id"]}),
+        ("PATCH", f"/criteria/{crit['id']}", {"ref": "AC-9"}),
+        ("DELETE", f"/criteria/{crit['id']}", None),
+        ("DELETE", f"/spec-stories/{story['id']}", None),
+        ("DELETE", f"/specs/{sid}", None),
+    ]
+    for method, path, body in writes:
+        resp = await client.request(method, f"{API}{path}", json=body, headers=s["ann"])
+        assert resp.status_code == 403, (method, path, resp.text)
+        assert resp.json()["detail"]["code"] == "not_initiative_lead", (method, path)
+    assert await sign_off() == [crit["id"]]
+    bundle = (await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).json()
+    assert [(st["title"], st["task_id"]) for st in bundle["stories"]] == [
+        ("Export", task["id"]), ("Email", None)]
+
+    # A contributor's writes stay open: the criterion's text, its verdict and evidence.
+    text = await client.patch(f"{API}/criteria/{crit['id']}",
+                              json={"text": "Lists every refund, daily"}, headers=s["ann"])
+    assert text.status_code == 200, text.text
+    for who in ("ann", "dev"):
+        verdict = await client.post(f"{API}/criteria/{crit['id']}/evidence",
+                                    json={"verdict": "met", "note": f"checked by {who}"},
+                                    headers=s[who])
+        assert verdict.status_code == 200, verdict.text
+    moved = await client.patch(f"{API}/criteria/{crit['id']}", json={"story_id": other["id"]},
+                               headers=s["dev"])
+    assert (moved.status_code, moved.json()["detail"]["code"]) == (403, "planner_only")
+    # The project's planner may.
+    cleared = await client.patch(f"{API}/spec-stories/{story['id']}", json={"task_id": None},
+                                 headers=s["arch"])
+    assert cleared.status_code == 200 and cleared.json()["task_id"] is None
+    assert await sign_off() == []
+
+    # No owners and no team: the plain role rules, so Ann plans a project nobody owns.
+    ops = (await client.post(f"{API}/projects", json={"key": "OPS", "name": "Operations"},
+                             headers=s["arch"])).json()["id"]
+    rota = (await client.post(f"{API}/tasks", json={
+        "project_id": ops, "name": "Pager rota", "duration": 1}, headers=s["arch"])).json()
+    ops_spec = await client.post(f"{API}/specs", json={
+        "project_id": ops, "title": "Paging", "problem": "Nobody is paged"}, headers=s["ann"])
+    assert ops_spec.status_code == 201, ops_spec.text
+    ops_sid = ops_spec.json()["id"]
+    ops_story = await client.post(f"{API}/specs/{ops_sid}/stories", json={
+        "title": "Rota", "task_id": rota["id"]}, headers=s["ann"])
+    assert ops_story.status_code == 201, ops_story.text
+    unlinked = await client.patch(f"{API}/spec-stories/{ops_story.json()['id']}",
+                                  json={"task_id": None}, headers=s["ann"])
+    assert unlinked.status_code == 200
+    assert (await client.delete(f"{API}/specs/{ops_sid}", headers=s["ann"])).status_code == 204
+
+    # A task of another project implementing the spec: deleting the spec unlinks it, so it
+    # takes the right to plan that project too.
+    elsewhere = (await client.post(f"{API}/specs", json={
+        "project_id": ops, "title": "Rota", "problem": "p"}, headers=s["ann"])).json()["id"]
+    linked = await client.patch(f"{API}/tasks/{task['id']}", json={"spec_id": elsewhere},
+                                headers=s["arch"])
+    assert linked.status_code == 200, linked.text
+    refused = await client.delete(f"{API}/specs/{elsewhere}", headers=s["ann"])
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (
+        403, "not_initiative_lead")
+    assert (await client.delete(f"{API}/specs/{elsewhere}", headers=s["arch"])).status_code == 204
+
+
+async def test_a_specs_bundle_carries_evidence_in_short(client: Any, db_session: Any) -> None:
+    """A criterion at the maximum evidence sizes adds under 4 KB to its spec's bundle (REST,
+    so `get_spec`): notes cut to 280 characters, case references as a count, links kept — an
+    event's own when it is not the criterion's current one. The history routes keep the
+    whole events (the C3 review's second round)."""
+    s = await _setup(client, db_session)
+    sid = (await _spec(client, s)).json()["id"]
+    before = len((await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).content)
+    cid = (await client.post(f"{API}/specs/{sid}/criteria", json={"text": "Lists every refund"},
+                             headers=s["arch"])).json()["id"]
+    link = "https://ci.example.com/" + "r" * 2025  # 2048 characters
+    refs = [f"V-{n:03d}-" + "c" * 122 for n in range(100)]  # 128 characters each
+    made = await client.post(f"{API}/criteria/{cid}/evidence", json={
+        "verdict": "met", "evidence_url": link, "note": "n" * 4000, "case_refs": refs},
+        headers=s["agent"])
+    assert made.status_code == 200, made.text[:300]
+    assert made.json()["criterion"]["case_refs"] == refs  # the write answers it whole
+    bundle = await client.get(f"{API}/specs/{sid}", headers=s["viewer"])
+    assert len(bundle.content) - before < 4096
+    criterion = bundle.json()["criteria"][0]
+    assert (criterion["evidence_url"], criterion["evidence_note"],
+            criterion["evidence_note_cut"]) == (link, "n" * 280, True)
+    assert (criterion["case_refs"], criterion["case_refs_count"]) == (None, 100)
+    [event] = criterion["history"]
+    assert (event["evidence_url"], event["evidence_url_current"]) == (None, True)
+    assert (event["evidence_note"], event["evidence_note_cut"], event["case_refs_count"]) == (
+        "n" * 280, True, 100)
+    assert "case_refs" not in event
+
+    # A new link: the older event keeps its own, and the case references stay counted.
+    other = "https://ci.example.com/run/2"
+    await client.post(f"{API}/criteria/{cid}/evidence", json={
+        "verdict": "unmet", "evidence_url": other, "note": "Two refunds missing"},
+        headers=s["agent"])
+    criterion = (await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).json()[
+        "criteria"][0]
+    assert [(e["evidence_url"], e["evidence_url_current"]) for e in criterion["history"]] == [
+        (link, False), (None, True)]
+    assert (criterion["evidence_url"], criterion["evidence_note"],
+            criterion["evidence_note_cut"], criterion["case_refs_count"]) == (
+        other, "Two refunds missing", False, 100)
+
+    # The whole events: both history routes.
+    for path in (f"/criteria/{cid}/history", f"/specs/{sid}/history"):
+        first = (await client.get(f"{API}{path}", headers=s["viewer"])).json()["events"][0]
+        assert (first["evidence_url"], len(first["evidence_note"]), first["case_refs"]) == (
+            link, 4000, refs)

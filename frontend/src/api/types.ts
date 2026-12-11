@@ -1363,6 +1363,13 @@ export interface DraftPushTaskResult {
 
 /** What finalising linked (§5.3): each story's task, the specs, the dependencies, the
  *  profiles and the delegation, with a note for anything it did not. */
+/** A profile a finalise wrote (§5.3): the task's key and its profile after the write. */
+export interface DraftAppliedProfile {
+  task_id: number;
+  task_key: string | null;
+  profile: Record<string, unknown>;
+}
+
 export interface DraftLinkResult {
   /** "S-2 → PAY-41" */
   stories: string[];
@@ -1370,6 +1377,8 @@ export interface DraftLinkResult {
   dependencies: number;
   dependencies_updated: number;
   profiles: number;
+  /** Each profile written, with its task and floor. */
+  applied_profiles?: DraftAppliedProfile[];
   delegated: number;
   /** The project's intake, when the finalise opened it. */
   intake: string | null;
@@ -1620,12 +1629,16 @@ export interface SpecCriterion {
   evidence_url?: string | null;
   evidence_note?: string | null;
   case_refs?: string[] | null;
+  /** In a spec's bundle the evidence is a summary: the note cut to 280 characters and the
+   *  case references counted (`case_refs` null there; the history has them whole). */
+  evidence_note_cut?: boolean;
+  case_refs_count?: number | null;
   verified_at?: string | null;
   verified_by_kind?: string | null;
   verified_by_user_id?: number | null;
-  /** In a spec's bundle: its latest verdict changes, oldest first, and how many earlier
-   *  ones are left out (the whole history pages through `GET /criteria/{id}/history`). */
-  history?: CriterionEvent[] | null;
+  /** In a spec's bundle: its latest verdict changes in short, oldest first, and how many
+   *  earlier ones are left out (the whole history pages through `GET /criteria/{id}/history`). */
+  history?: CriterionEventSummary[] | null;
   history_omitted?: number | null;
   existing?: boolean;
 }
@@ -1647,6 +1660,15 @@ export interface CriterionEvent {
   claim_id: number | null;
   /** update | evidence | seed */
   source: string;
+}
+
+/** One change in a spec's bundle, in short: its note cut to 280 characters, its case
+ *  references counted, its link — or, when it is the criterion's current link, left to the
+ *  criterion (`evidence_url_current`). */
+export interface CriterionEventSummary extends Omit<CriterionEvent, "case_refs"> {
+  evidence_url_current: boolean;
+  evidence_note_cut: boolean;
+  case_refs_count: number;
 }
 
 /** A page of history, oldest first; `next_cursor`, passed as `cursor`, reads the next. */

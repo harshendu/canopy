@@ -1099,7 +1099,11 @@ boundaries).
   - a draft task's **profile** (`profile`, the development profile of the task it becomes) is
     kept only while the learning suite is connected (`409 learning_suite_off` standalone, nothing
     stored; `422 invalid_profile` with its problems), and shows only then: with the link or its
-    gate off every read answers `profile: null`, and the profile is kept, hidden.
+    gate off every read answers `profile: null`, and the profile is kept, hidden. Its **floor**
+    (`minimum`, `required`) is a person's, as on `PUT /tasks/{id}/dev-profile`: an agent token
+    that sets, changes or clears it answers `403 human_only` (`field: profile`, with
+    `what_to_do`), on create and update alike; the other fields stay open to it, sent with the
+    floor as it is (`drafts.check_floor`).
   - `GET /api/v1/draft-plans/{plan_id}` returns the tasks (each with its story's reference and,
     once made, its task's key), the dependencies, the **stories** the plan delivers (each
     with its draft task and, once made, its task) and the **notes** linking could not do
@@ -1108,7 +1112,9 @@ boundaries).
   (of the plan's feature's specs when it has a feature; a story another draft task delivers
   shows "— in this plan", disabled); the plan's **dependencies** are listed ("Saved addresses →
   Edit an order (FS)"), added from two of its tasks and removed; the stories it delivers show
-  with their tasks.
+  with their tasks. While the suite is connected each draft task shows its **profile** under it,
+  its floor marked ("floor: minimum heavy"), so the person sees the floor they finalise, and the
+  finalise confirm counts the tasks it gives a floor.
 - **From a design doc (§V9):** `source_doc_id` + `source_doc_version` name the tracked (shared)
   doc the plan was drafted from (422 `invalid_source_doc` for a personal or unknown doc). On
   finalise, a **native** plan links the doc as a **reference** to every task it creates; a
@@ -1134,10 +1140,11 @@ boundaries).
   between the two tasks (canopy's own, never a tracker link; made once, its type and lag kept up
   to date, skipped with a note when it would close a cycle); a draft task's **profile** becomes
   its task's development profile, written as the person who finalised with every check of
-  `dev_profile_service.write`, while the learning suite is connected. The feature's epic follows
-  §FL6. A problem is a note in the result (`links.notes`), never a failed finalise, and the plan
-  keeps the notes (`link_notes`: a finalise's replace the earlier ones, each reconciliation's
-  follow).
+  `dev_profile_service.write`, while the learning suite is connected; the result lists each
+  profile it wrote (`links.applied_profiles`: the task's id and key and the profile as written).
+  The feature's epic follows §FL6. A problem is a note in the result (`links.notes`), never a
+  failed finalise, and the plan keeps the notes (`link_notes`: a finalise's replace the earlier
+  ones, each reconciliation's follow).
 - **Finalise and delegate:** `{delegate?, open_intake?}` (gate `ai.work_queue`, `403
   feature_disabled` with it off) mark the plan's leaf tasks for agents (`Task.delegation`, §AE1)
   and switch the project's intake on, as the person who finalised, in the same people-only
@@ -1146,14 +1153,16 @@ boundaries).
   are then (the gate on; the person active, a contributor, and a planner who may edit the
   project or the task's assignee), a note otherwise. The intake opens at the finalise only. The
   result carries `links` — the stories linked ("S-2 → PAY-41"), the specs, dependencies made or
-  updated, profiles, delegated tasks, the intake and the notes — and `delegate_on_link`.
+  updated, the profiles applied, delegated tasks, the intake and the notes — and
+  `delegate_on_link`.
 - **UI:** expand a draft → **Create tasks** (native project; **Update tasks** once finalised) or
   **Create {tracker} tickets** (mirrored; **Update {tracker} tickets**) — `/finalize`. A
   **pre-flight confirm** states the split before the write — "create N new, update M existing"
   (M = draft tasks already created: a `task_id` natively, an `external_id` in a tracker) — since a tracker write is outbound and irreversible. Reports the mode and per-task
   created/updated/failed with the new keys; a partial failure doesn't abort the rest. With the
   work queue on, **Delegate the tasks to agents** and **Open the project’s agent intake** go
-  with the finalise; the result lists what was linked, a line each, and what was not. The
+  with the finalise; the result lists what was linked, a line each ("PAY-41's profile written:
+  floor: minimum heavy; effort heavy"), and what was not. The
   expanded plan shows the notes it kept, newest first ("After a sync, …"), so what a mirrored
   plan's reconciliation left undone is seen.
 - **How the tracker write goes:** logic in `app/services/draft_sync.py`, through the bound
@@ -1169,7 +1178,8 @@ boundaries).
   materialized tickets. After each sync, ingest, webhook or subtree mapping,
   `draft_sync.reconcile_synced_plans` matches the plan's pushed draft tasks to the tasks made of
   their items (by the stamped provider and id, through `ExternalRef`; only a task a sync made
-  after the draft task, never one already in canopy) and links them as a native finalise does —
+  after the draft task, never one already in canopy — such an item stays unlinked with a note
+  naming it and saying why, kept once) and links them as a native finalise does —
   only what that pass matched, so a link a person changed since stays changed — then replans
   when it made dependencies, refreshes open pages and moves the features that follow the stories
   it linked (§FL). It runs in a session of its own after the sync committed: a failure is logged
@@ -2401,10 +2411,21 @@ document graph (§V) or `source_url`; the governing decision links via `adr_id`.
 reference, a kind, a priority, where the design meets it, and the evidence and history of its
 verdict (§W2).
 
+**Who shapes a spec.** Every **structural** spec write is a planning write on the spec's
+project: creating, changing or deleting a spec or a story (setting or clearing a story's task
+included), creating a criterion, changing its structural fields (story, reference, kind,
+priority, design reference) and deleting one. Each checks `access.ensure_project_editable` on
+the spec's project, and on the project of each task it links or unlinks (deleting a spec
+unlinks the tasks implementing it): `403 not_initiative_lead` for a planner who does not plan
+it. A task's sign-off reads its story's criteria (§W3), so these writes decide what a hand-off
+must show. A criterion's verdict, evidence and text stay any contributor's. A project with no
+owners and no team keeps the plain role rules.
+
 ### W1. Create / manage a spec
-- **API:** `GET /api/v1/specs?project_id=&status=` (open read), `POST /api/v1/specs` (planner;
-  validates the project exists), `PATCH/DELETE /api/v1/specs/{id}` (planner; delete unlinks its
-  tasks and drops its stories, its criteria and their history first — PG/MySQL enforce the FK) ·
+- **API:** `GET /api/v1/specs?project_id=&status=` (open read), `POST /api/v1/specs` (a planner
+  of the project; validates the project exists), `PATCH/DELETE /api/v1/specs/{id}` (a planner of
+  the project — of each implementing task's too, for a delete; delete unlinks its tasks and
+  drops its stories, its criteria and their history first — PG/MySQL enforce the FK) ·
   **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
 - **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
   draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
@@ -2423,19 +2444,20 @@ verdict (§W2).
   the task implement the spec). A spec without stories works as before.
 - **API:** `POST /api/v1/specs/{id}/stories`, `PATCH /api/v1/spec-stories/{id}` (the parts
   reword the narrative unless it is given; `task_id: null` takes the task away), `DELETE
-  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — planner, as
-  spec writes are; giving a story its task (`task_id`) takes the right `PATCH /tasks/{id}
-  {spec_id}` does, a planner who may edit the task's project (`403 not_initiative_lead`
+  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — a planner of
+  the spec's project, as every structural write (above): setting or clearing a story's task
+  checks the project of the task it had and of the task it gets (`403 not_initiative_lead`
   otherwise); `409 ref_taken`, `422 invalid_task` (a task of another project, a summary, or one
   implementing another spec) · **MCP:** `add_spec_story`, `update_spec_story` (`clear_task`).
 - **UI:** the Specs tab lists a spec's stories with their narrative, priority and task (add one
   from its parts, delete one); a story without criteria is named.
 
 ### W2. Acceptance criteria
-- **API:** `POST /api/v1/specs/{id}/criteria` (planner), `PATCH /api/v1/criteria/{id}`
-  (**contributor** — the implementing engineer or the agent records the verdict, the text and
-  the verification; the structural fields below are a planner's, `403 planner_only`),
-  `DELETE /api/v1/criteria/{id}` (planner). A criterion carries `text`, `status`
+- **API:** `POST /api/v1/specs/{id}/criteria` (a planner of the project), `PATCH
+  /api/v1/criteria/{id}` (**contributor** — the implementing engineer or the agent records the
+  verdict, the text and the verification; the structural fields below are a planner's who plans
+  the project, `403 planner_only` / `not_initiative_lead`), `DELETE /api/v1/criteria/{id}` (a
+  planner of the project). A criterion carries `text`, `status`
   (open|met|unmet|waived), an optional `verification` note (how it was checked), `sort_order`,
   and: its **story** (unset: feature-wide — performance, security, accessibility, checked at the
   feature's verify, not at a story's sign-off), a **reference** unique per spec (`AC-2.1` for a
@@ -2454,16 +2476,25 @@ verdict (§W2).
   claim, or canopy) and from where (`update`, `evidence`, `seed`); `GET /api/v1/specs/{id}/history`
   lists every criterion's changes on the spec, each naming its criterion. Both answer a page
   (`{events, next_cursor}`; `limit` 200 by default, up to 1000; pass `next_cursor` as `cursor` for
-  the next). The criterion keeps who verified it and when · **MCP:** `record_criterion_evidence`;
-  `get_spec` carries each criterion's last 5 changes and how many earlier ones there are
-  (`history`, `history_omitted`; `history=false` leaves them out).
+  the next). The criterion keeps who verified it and when · **MCP:** `record_criterion_evidence`
+  (it answers the criterion whole); `get_spec` carries each criterion's last 5 changes and how
+  many earlier ones there are (`history`, `history_omitted`; `history=false` leaves them out).
+- **The bundle carries evidence in short** (`GET /specs/{id}`, so `get_spec`): a criterion's
+  and each event's note cut to 280 characters (`evidence_note_cut`), case references as a count
+  (`case_refs_count`; `case_refs` null there), links kept — an event's left to the criterion
+  when it is the criterion's current link (`evidence_url_current`). A criterion at the
+  maximum evidence sizes adds under 4 KB to the bundle (twelve such verdicts with one link,
+  about 5.7 KB; five shown events each with its own 2 KB link, about 14 KB). The history routes
+  above keep the whole events.
 - **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
   appends a `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
 - **UI:** the Specs tab groups criteria under their stories, feature-wide ones last, each with
   its reference, kind, priority and design reference; a verdict with its evidence (**Evidence**)
-  and the history (**History**, a page at a time) open under a criterion; an evidence link is
-  shown only when it is an http(s) one; the criteria not yet mapped to the design are counted.
+  and the history (**History**, a page at a time, whole) open under a criterion; under it, the
+  evidence as the bundle carries it (a cut note ends "…", the cases counted); an evidence link
+  is shown only when it is an http(s) one; the criteria not yet mapped to the design are
+  counted.
 
 ### W3. Link work + self-audit
 - A task implements a spec via `Task.spec_id` (`PATCH /api/v1/tasks/{id}` with `spec_id`; planner,
