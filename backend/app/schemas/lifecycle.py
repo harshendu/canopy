@@ -289,6 +289,9 @@ class FeatureAbilities(BaseModel):
     abandon: bool
     waive: bool
     delete: bool
+    # Plans the feature's project: links its specs, decisions and plans, and edits the floors of
+    # its profile.
+    plan: bool
 
 
 class FeatureCockpit(FeatureCard):
@@ -314,7 +317,7 @@ class FeatureCockpit(FeatureCard):
     waits: list[WaitRead] = []
     connected: bool
     profile: FeatureProfileRead | None = None
-    verify_on: str | None = None
+    verify_on: list[str] | None = None  # connected: where its verify runs, in order
     efforts: dict[str, str]
     can: FeatureAbilities
 

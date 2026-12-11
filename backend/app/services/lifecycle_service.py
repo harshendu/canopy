@@ -31,6 +31,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, update
+from sqlalchemy import select as sa_select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -62,14 +63,14 @@ from app.models.gate import Gate
 from app.models.integration import PullRequest
 from app.models.learning import DevProfile
 from app.models.lifecycle import (
-    FEATURE_KEY_LIMIT,
     FEATURE_TITLE_LIMIT,
+    PROJECT_KEY_LIMIT,
     FeatureStageEvent,
     ProductFeature,
 )
 from app.models.notify import OutboxMessage
 from app.models.outcome import Outcome
-from app.models.project import Project, Task
+from app.models.project import Project, Task, TaskStatusHistory
 from app.models.retro import Retrospective
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
@@ -223,15 +224,21 @@ async def gate_on(session: AsyncSession) -> bool:
 
 
 async def find(session: AsyncSession, ref: str | int) -> ProductFeature | None:
-    """A feature by its id or its key (any case)."""
+    """A feature by its id or its key: the key as written first, then another case only where
+    one feature alone answers to it (two projects' keys may differ in case alone: `PAY`, `pay`)."""
     text = str(ref).strip()
     if text.isdigit():
         return await session.get(ProductFeature, int(text))
-    return (
-        await session.execute(
-            select(ProductFeature).where(func.upper(col(ProductFeature.key)) == text.upper())
-        )
-    ).scalars().first()
+    for feature in (await session.execute(
+        select(ProductFeature).where(col(ProductFeature.key) == text).limit(2)
+    )).scalars().all():
+        if feature.key == text:  # a case-blind collation (MySQL's) answers any case
+            return feature
+    rows = (await session.execute(
+        select(ProductFeature).where(func.upper(col(ProductFeature.key)) == text.upper())
+        .limit(2)
+    )).scalars().all()
+    return rows[0] if len(rows) == 1 else None
 
 
 async def require(session: AsyncSession, ref: str | int) -> ProductFeature:
@@ -325,6 +332,7 @@ async def abilities(
             feature.stage == LifecycleStage.idea.value
             or feature.state == FeatureState.abandoned.value
         ),
+        "plan": planner,
     }
 
 
@@ -450,10 +458,16 @@ def _outcome_serves(outcome: Outcome, project: Project) -> bool:
 
 
 async def _next_number(session: AsyncSession, project: Project) -> tuple[int, str]:
-    """The project's next feature number and key, bumped with an UPDATE that row-locks the
-    project until commit; a key already in use (anywhere) is skipped."""
+    """The project's next feature number and key (`<the whole project key>-F<n>`), bumped with
+    an UPDATE that row-locks the project until commit; a key already in use (anywhere) is
+    skipped."""
     assert project.id is not None
-    prefix = project.key.strip()[: FEATURE_KEY_LIMIT - 8]
+    prefix = project.key.strip()
+    if len(prefix) > PROJECT_KEY_LIMIT:
+        raise LifecycleError(
+            "project_key_too_long",
+            f"A feature key carries the whole project key, and this one is longer than "
+            f"{PROJECT_KEY_LIMIT} characters.", 422)
     for _ in range(10_000):
         await session.execute(
             update(Project)
@@ -736,6 +750,13 @@ async def load_many(
     task_components = _group((await session.execute(
         select(TaskComponentLink).where(col(TaskComponentLink.task_id).in_(task_ids))
     )).scalars().all(), "task_id") if task_ids else {}
+    status_changed = {
+        int(row[0]): row[1] for row in (await session.execute(
+            select(TaskStatusHistory.task_id, func.max(TaskStatusHistory.changed_at))
+            .where(col(TaskStatusHistory.task_id).in_(task_ids))
+            .group_by(col(TaskStatusHistory.task_id))
+        )).all()
+    } if task_ids else {}
 
     # Documents linked to the feature, its specs or its decisions (shared ones only).
     link_clauses = [and_(col(DocLink.entity_type) == DocLinkEntity.feature.value,
@@ -786,6 +807,26 @@ async def load_many(
             .group_by(col(FeatureStageEvent.feature_id))
         )).all()
     }
+    reopened = {
+        int(row[0]): row[1] for row in (await session.execute(
+            select(FeatureStageEvent.feature_id, func.max(FeatureStageEvent.at))
+            .where(col(FeatureStageEvent.feature_id).in_(fids),
+                   FeatureStageEvent.move == FeatureMove.reopened.value)
+            .group_by(col(FeatureStageEvent.feature_id))
+        )).all()
+    }
+    # The moves into and out of a pause (a reopen while paused stays paused).
+    paused = FeatureState.paused.value
+    pause_moves: dict[int, list[tuple[datetime, str | None, str | None]]] = {}
+    for row in (await session.execute(
+        select(FeatureStageEvent.feature_id, FeatureStageEvent.at,
+               FeatureStageEvent.from_state, FeatureStageEvent.to_state)
+        .where(col(FeatureStageEvent.feature_id).in_(fids),
+               or_(col(FeatureStageEvent.to_state) == paused,
+                   col(FeatureStageEvent.from_state) == paused))
+        .order_by(col(FeatureStageEvent.at), col(FeatureStageEvent.id))
+    )).all():
+        pause_moves.setdefault(int(row[0]), []).append((row[1], row[2], row[3]))
 
     connected = await learning_suite.is_connected(session) if with_profiles else False
     profiles: dict[tuple[str, int], dict[str, Any]] = {}
@@ -809,7 +850,8 @@ async def load_many(
         feature_docs = sorted(docs_of.get(fid, {}).values(), key=lambda d: d.id or 0)
         stories = [
             _story(task, prs.get(int(task.id or 0), []), artifacts.get(int(task.id or 0), []),
-                   signoffs.get(int(task.id or 0), []), task_components.get(int(task.id or 0), []))
+                   signoffs.get(int(task.id or 0), []), task_components.get(int(task.id or 0), []),
+                   status_changed.get(int(task.id or 0)))
             for task in feature_tasks_
         ]
         inputs = lifecycle.FeatureInputs(
@@ -848,6 +890,8 @@ async def load_many(
             retros=[lifecycle.RetroInput(int(r.id or 0), r.title, r.created_at)
                     for r in retros.get(feature.project_id, [])],
             release_entered_at=released.get(fid),
+            reopened_at=reopened.get(fid),
+            pauses=lifecycle.paused_spans(pause_moves.get(fid, []), feature.stage_entered_at),
             connected=connected,
         )
         profile: dict[str, Any] | None = None
@@ -893,13 +937,21 @@ def _story(
     artifacts: list[TaskArtifact],
     signoffs: list[Gate],
     components: list[TaskComponentLink],
+    status_at: datetime | None = None,
 ) -> lifecycle.StoryInput:
-    from app.services.workflow import category_of_task
+    from app.services.workflow import category_of_task, parse_remote_time
 
     merges = [pr.merged_at for pr in prs if pr.merged_at is not None]
     reviews = sorted((a for a in artifacts if a.kind == ArtifactKind.review.value),
                      key=lambda a: (a.revision, a.id or 0))
+    handoffs = [a.created_at for a in artifacts if a.kind == ArtifactKind.handoff.value]
     open_since = [g.created_at for g in signoffs if g.status == GateStatus.open.value]
+    # A pull request's last activity canopy saw: first seen, updated on the host, merged.
+    activity = [
+        at for pr in prs
+        for at in (pr.created_at, pr.merged_at, parse_remote_time(pr.remote_updated))
+        if at is not None
+    ]
     return lifecycle.StoryInput(
         id=int(task.id or 0), key=task.key, name=task.name, category=category_of_task(task),
         has_pr=bool(prs), merged_at=max(merges) if merges else None,
@@ -909,6 +961,10 @@ def _story(
         signoff_approved=any(g.status == GateStatus.approved.value for g in signoffs),
         signoff_open_since=min(open_since) if open_since else None,
         component_ids=[c.component_id for c in components],
+        status_at=status_at,
+        pr_at=max(activity) if activity else None,
+        handoff_at=max(handoffs) if handoffs else None,
+        review_at=reviews[-1].created_at if reviews else None,
     )
 
 
@@ -918,7 +974,7 @@ def _doc_input(doc: DocReference, catalog: dict[str, doc_kinds.KindInfo]) -> lif
     return lifecycle.DocInput(
         id=int(doc.id or 0), title=doc.title or info.label, kind=doc.kind, stage=info.stage,
         expected=info.expected, review_status=doc.review_status,
-        asked_at=doc.updated_at if in_review else None,
+        asked_at=doc.review_requested_at if in_review else None,
     )
 
 
@@ -1550,7 +1606,7 @@ async def waiting_for(
 
 async def stall_thresholds(session: AsyncSession, project: Project) -> dict[str, float]:
     """Days per stage past which a feature of this project's team is stalled: the team's 85th
-    percentile, once five features have left the stage."""
+    percentile, once five features have left the stage (time paused there left out)."""
     from app.services.org import project_team_id, team_project_ids
 
     team_id = await project_team_id(session, project)
@@ -1558,12 +1614,13 @@ async def stall_thresholds(session: AsyncSession, project: Project) -> dict[str,
     if project.id is not None and project.id not in project_ids:
         project_ids = [*project_ids, project.id]
     rows = (await session.execute(
-        select(FeatureStageEvent.feature_id, FeatureStageEvent.at,
-               FeatureStageEvent.from_stage, FeatureStageEvent.to_stage)
+        sa_select(col(FeatureStageEvent.feature_id), col(FeatureStageEvent.at),
+                  col(FeatureStageEvent.from_stage), col(FeatureStageEvent.to_stage),
+                  col(FeatureStageEvent.from_state), col(FeatureStageEvent.to_state))
         .join(ProductFeature, col(ProductFeature.id) == col(FeatureStageEvent.feature_id))
         .where(col(ProductFeature.project_id).in_(project_ids))
     )).all()
-    moves = [lifecycle.StageMove(int(r[0]), r[1], r[2], str(r[3])) for r in rows]
+    moves = [lifecycle.StageMove(int(r[0]), r[1], r[2], str(r[3]), r[4], r[5]) for r in rows]
     return lifecycle.stall_thresholds(lifecycle.stage_durations(moves))
 
 
@@ -1605,15 +1662,23 @@ def feature_url(project_id: int, key: str) -> str:
     return f"{settings.FRONTEND_BASE_URL.rstrip('/')}/projects/{project_id}/features/{key}"
 
 
-async def deciders(session: AsyncSession, project: Project) -> list[User]:
+async def deciders(
+    session: AsyncSession, project: Project, known: dict[int, list[User]] | None = None
+) -> list[User]:
     """The active people with an email address who may decide what a feature waits on: the
-    project's planners (who approve its documents and settle its decisions)."""
+    project's planners (who approve its documents and settle its decisions). `known` keeps
+    each project's answer for the rest of a sweep, so each person's right to plan a project is
+    asked once, however many of its features wait."""
+    if known is not None and project.id in known:
+        return known[project.id]
     out: list[User] = []
     for user in (await session.execute(
         select(User).where(col(User.is_active).is_(True))
     )).scalars().all():
         if user.email and await access.project_can_edit(session, user, project):
             out.append(user)
+    if known is not None and project.id is not None:
+        known[project.id] = out
     return out
 
 
@@ -1635,6 +1700,7 @@ async def notify_waiting(session: AsyncSession, now: datetime | None = None) -> 
     if not features:
         return 0
     count = 0
+    known: dict[int, list[User]] = {}  # each project's deciders, asked once per sweep
     # A connected profile can make an approval "not asked" (light); waits read the efforts, so
     # the profiles are loaded too.
     for loaded in await load_many(session, features):
@@ -1669,7 +1735,7 @@ async def notify_waiting(session: AsyncSession, now: datetime | None = None) -> 
                                   dedupe_key=f"feature.waiting:{stamp}:hook:{hook.id}"):
                 count += 1
         if notify.email_enabled():
-            for user in await deciders(session, project):
+            for user in await deciders(session, project, known):
                 if await notify.queue(session, channel=notify.EMAIL, event="feature.waiting",
                                       payload=payload, project_id=project.id,
                                       recipient=user.email,

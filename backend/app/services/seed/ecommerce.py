@@ -754,8 +754,9 @@ LEARNING_SUITE = LearningSuiteSpec(
         ProfileSpec("PAYMENTS", {
             "effort": "medium", "kits": ["pythonic", "design"], "lead": "pythonic",
             "stages": {"review": "heavy", "verify": "heavy"},
-            "minimum": "medium", "required": ["security"],
-            "note": "Card data is in PCI scope: never below medium, and security always runs.",
+            "minimum": "medium", "required": ["security"], "verify_on": ["staging"],
+            "note": "Card data is in PCI scope: never below medium, and security always runs. "
+                    "Verify runs against staging, where the card network's sandbox answers.",
         }),
         ProfileSpec("PAYMENTS", {
             "effort": "heavy", "verify_on": ["anywhere"],

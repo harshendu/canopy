@@ -27,7 +27,12 @@ from app.models.base import (
     utcnow,
 )
 
-FEATURE_KEY_LIMIT = 32
+# A feature key carries its project's whole key (never cut, so two projects whose keys share a
+# beginning keep apart): the longest project key MySQL holds (`project.key` is an unbounded
+# string, VARCHAR(255) there), then `-F` and up to ten digits. 1,068 bytes under utf8mb4, within
+# InnoDB's 3,072-byte index limit.
+PROJECT_KEY_LIMIT = 255
+FEATURE_KEY_LIMIT = PROJECT_KEY_LIMIT + len("-F") + 10
 FEATURE_TITLE_LIMIT = 200
 
 

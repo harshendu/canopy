@@ -3,7 +3,7 @@ import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client";
-import type { FeatureCockpit as Cockpit, LifecycleStage, ProjectAccess, StageView } from "../api/types";
+import type { FeatureCockpit as Cockpit, LifecycleStage, StageView } from "../api/types";
 import LinkedDocs from "../components/LinkedDocs";
 import { PageHeader } from "../components/PageHeader";
 import DevProfileEditor from "../components/learning/DevProfileEditor";
@@ -24,8 +24,6 @@ import {
   lifecycleRefusal,
   storiesText,
 } from "../lib/lifecycle";
-import { isPlanner } from "../lib/permissions";
-import { useCurrentUser } from "../lib/useCurrentUser";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 
 const STATE_TONE: Record<Cockpit["state"], string> = {
@@ -43,24 +41,16 @@ const STATE_TONE: Record<Cockpit["state"], string> = {
  * history. `/projects/:projectId/features/:featureKey`.
  */
 export default function FeatureCockpit() {
-  const { projectId, featureKey } = useParams();
-  const pid = Number(projectId);
+  const { featureKey } = useParams();
   const key = featureKey ?? "";
   const features = useFeatures();
   const lifecycleOn = featureOn(features, "planning.lifecycle");
-  const { data: me } = useCurrentUser();
   const [picked, setPicked] = useState<LifecycleStage | null>(null);
   const feature = useQuery({
     queryKey: ["feature", key],
     queryFn: () => api.get<Cockpit>(`/lifecycle/features/${encodeURIComponent(key)}`),
     enabled: lifecycleOn && key !== "",
   });
-  const access = useQuery({
-    queryKey: ["project-access", pid],
-    queryFn: () => api.get<ProjectAccess>(`/projects/${pid}/access`),
-    enabled: Number.isFinite(pid),
-  });
-  const mayPlan = isPlanner(me?.role) && (access.data?.can_edit ?? true);
 
   if (!lifecycleOn) {
     return <p className="text-sm text-slate-500">The feature lifecycle is switched off for this workspace.</p>;
@@ -70,6 +60,8 @@ export default function FeatureCockpit() {
     return <p className="text-sm text-red-600">{lifecycleRefusal(feature.error).message}</p>;
   }
   const f = feature.data;
+  // Planning rights on the feature's own project (never the project in the address).
+  const mayPlan = f.can.plan;
   const boardPath = `/projects/${f.project_id}?tab=lifecycle`;
   const shown = picked ?? f.stage;
   const view = f.stages.find((s) => s.stage === shown) ?? f.stages[0];
@@ -209,8 +201,8 @@ function StageChecks({ view, feature }: { view: StageView; feature: Cockpit }) {
           at {view.effort} effort{view.current ? "" : view.reached ? " (passed)" : " (ahead)"}
         </span>
       </h2>
-      {view.stage === "verify" && feature.verify_on && (
-        <p className="text-xs text-slate-500">Verify runs on {feature.verify_on}.</p>
+      {view.stage === "verify" && feature.verify_on && feature.verify_on.length > 0 && (
+        <p className="text-xs text-slate-500">Verify runs on {feature.verify_on.join(", ")}.</p>
       )}
       <ul className="space-y-1.5">
         {view.checks.map((check) => {

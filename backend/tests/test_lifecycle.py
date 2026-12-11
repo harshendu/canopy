@@ -420,3 +420,66 @@ def test_the_story_event_queue() -> None:
     lifecycle.queue_story_event(info, None)
     assert lifecycle.take_story_events(info) == [2, 5]
     assert lifecycle.take_story_events(info) == []
+
+
+# --------------------------------------------------------------------------- #
+# Found by the review of C2 (docs/LEARNING_SUITE.md §16.3)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_reopen_fences_the_following() -> None:
+    """After a reopen, canopy's following counts only what happened since: a start, a pull
+    request with a hand-off, a done status or a review older than the reopen does not count."""
+    fence = NOW - timedelta(days=1)
+    old, new = NOW - timedelta(days=2), NOW - timedelta(hours=1)
+    reworked = _story(1, "in_progress", has_pr=True, pr_at=old, has_handoff=True,
+                      handoff_at=old, status_at=old)
+    build = _inputs("build", stories=[reworked], reopened_at=fence)
+    assert lifecycle.follow_target(build) is None
+    reworked.handoff_at = new
+    assert lifecycle.follow_target(build) is None  # its pull request is older
+    reworked.pr_at = new
+    assert lifecycle.follow_target(build) == "review"
+    done = _inputs("build", stories=[_story(2, "done", status_at=old)], reopened_at=fence)
+    assert lifecycle.follow_target(done) is None
+    done.stories[0].status_at = new
+    assert lifecycle.follow_target(done) == "review"
+    review = _inputs("review", reopened_at=fence, stories=[
+        _story(3, "in_progress", review_verdict="pass", review_at=old)])
+    assert lifecycle.follow_target(review) is None
+    review.stories[0].review_at = new
+    assert lifecycle.follow_target(review) == "verify"
+    plan = _inputs("plan", stories=[_story(4, "in_progress", status_at=old)],
+                   reopened_at=fence)
+    assert lifecycle.follow_target(plan) is None
+    assert lifecycle.next_step(plan).text == (
+        "Planned: 1 task, none started since it was reopened. It moves to build when one "
+        "starts.")
+    plan.stories[0].status_at = new
+    assert lifecycle.follow_target(plan) == "build"
+    # Never reopened: evidence of any time counts, as before.
+    assert lifecycle.follow_target(_inputs("build", stories=[_story(5, "done")])) == "review"
+
+
+def test_paused_time_is_not_time_in_a_stage() -> None:
+    start, day = NOW - timedelta(days=30), timedelta(days=1)
+    moves = [
+        StageMove(1, start, None, "idea", None, "active"),
+        StageMove(1, start + 2 * day, "idea", "idea", "active", "paused"),
+        StageMove(1, start + 9 * day, "idea", "idea", "paused", "active"),
+        StageMove(1, start + 10 * day, "idea", "requirements", "active", "active"),
+        StageMove(1, start + 11 * day, "requirements", "requirements", "active", "paused"),
+        # Reopened while paused: the stage ends paused, and the next starts paused.
+        StageMove(1, start + 12 * day, "requirements", "idea", "paused", "paused"),
+        StageMove(1, start + 15 * day, "idea", "idea", "paused", "active"),
+        StageMove(1, start + 16 * day, "idea", "requirements", "active", "active"),
+    ]
+    assert lifecycle.stage_durations(moves) == {"idea": [3.0, 1.0], "requirements": [1.0]}
+    inputs = _inputs("requirements", stage_entered_at=NOW - 10 * day,
+                     pauses=[(NOW - 8 * day, NOW - 5 * day), (NOW - 2 * day, None)])
+    assert lifecycle.days_in_stage(inputs, NOW) == 5.0
+    assert lifecycle.paused_spans(
+        [(start, None, "active"), (start + day, "active", "paused"),
+         (start + 3 * day, "paused", "active"), (start + 4 * day, "active", "paused")],
+        since=start + 2 * day,
+    ) == [(start + 2 * day, start + 3 * day), (start + 4 * day, None)]

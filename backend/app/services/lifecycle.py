@@ -234,7 +234,7 @@ class DocInput:
     stage: str  # the kind's stage in the catalog
     expected: bool  # the catalog expects the kind
     review_status: str | None = None
-    asked_at: datetime | None = None  # when its review was last asked (its last change)
+    asked_at: datetime | None = None  # when its review was asked (`review_requested_at`)
 
 
 @dataclass
@@ -287,6 +287,13 @@ class StoryInput:
     signoff_approved: bool = False
     signoff_open_since: datetime | None = None  # a sign-off gate waiting on a person
     component_ids: list[int] = field(default_factory=list)
+    # When each piece of evidence happened, for the following after a reopen (§16.3): its
+    # status's last change, its pull requests' last activity canopy saw (first seen, updated on
+    # the host, merged), its latest hand-off and its latest review.
+    status_at: datetime | None = None
+    pr_at: datetime | None = None
+    handoff_at: datetime | None = None
+    review_at: datetime | None = None
 
     @property
     def label(self) -> str:
@@ -311,6 +318,27 @@ class StoryInput:
     @property
     def reviewed(self) -> bool:
         return self.done or self.review_verdict in _REVIEWED
+
+    # The same, counting only what happened at or after `at` (the feature's latest reopen).
+    def started_since(self, at: datetime) -> bool:
+        return self.started and _since(self.status_at, at)
+
+    def done_since(self, at: datetime) -> bool:
+        return self.done and _since(self.status_at, at)
+
+    def built_since(self, at: datetime) -> bool:
+        return self.done_since(at) or (
+            self.has_pr and _since(self.pr_at, at)
+            and self.has_handoff and _since(self.handoff_at, at)
+        )
+
+    def reviewed_since(self, at: datetime) -> bool:
+        return self.done_since(at) or (
+            self.review_verdict in _REVIEWED and _since(self.review_at, at))
+
+
+def _since(happened: datetime | None, at: datetime) -> bool:
+    return happened is not None and happened >= at
 
 
 @dataclass
@@ -349,6 +377,11 @@ class FeatureInputs:
     deploys: list[datetime] = field(default_factory=list)  # the project's deploy events
     retros: list[RetroInput] = field(default_factory=list)  # the project's retrospectives
     release_entered_at: datetime | None = None  # the last time it entered release
+    # The latest reopen: canopy's following counts only what happened since (§16.3).
+    reopened_at: datetime | None = None
+    # The spans it was paused in its current stage (the last open while it is paused): not
+    # time in the stage.
+    pauses: list[tuple[datetime, datetime | None]] = field(default_factory=list)
     connected: bool = False
     efforts: dict[str, str] = field(default_factory=dict)  # the effective effort per stage
     # Connected: the feature's tasks whose effective profile goes below its floor.
@@ -789,24 +822,41 @@ class StoryProgress:
     done: int
 
 
-def story_progress(inputs: FeatureInputs) -> StoryProgress:
+def story_progress(inputs: FeatureInputs, since: datetime | None = None) -> StoryProgress:
+    """How far the live stories are; with `since`, counting only what happened at or after it."""
     stories = inputs.live_stories
+    if since is None:
+        return StoryProgress(
+            total=len(stories),
+            started=sum(1 for s in stories if s.started),
+            built=sum(1 for s in stories if s.built),
+            reviewed=sum(1 for s in stories if s.reviewed),
+            done=sum(1 for s in stories if s.done),
+        )
     return StoryProgress(
         total=len(stories),
-        started=sum(1 for s in stories if s.started),
-        built=sum(1 for s in stories if s.built),
-        reviewed=sum(1 for s in stories if s.reviewed),
-        done=sum(1 for s in stories if s.done),
+        started=sum(1 for s in stories if s.started_since(since)),
+        built=sum(1 for s in stories if s.built_since(since)),
+        reviewed=sum(1 for s in stories if s.reviewed_since(since)),
+        done=sum(1 for s in stories if s.done_since(since)),
     )
+
+
+def following_progress(inputs: FeatureInputs) -> StoryProgress:
+    """What canopy's following reads: after a person reopened the feature, only the evidence
+    since the latest reopen counts (a start, a pull request with a hand-off, a done status, a
+    review), so the stories' old facts never undo the reopen (§16.3)."""
+    return story_progress(inputs, inputs.reopened_at)
 
 
 def follow_target(inputs: FeatureInputs) -> str | None:
     """Where canopy moves an active feature by itself, following its stories (§4.4): plan to
     build when the first story starts, build to review when every story is built, review to
-    verify when every story is reviewed. None when it stays."""
+    verify when every story is reviewed. None when it stays. After a reopen, only what happened
+    since counts (`following_progress`)."""
     if inputs.state != FeatureState.active.value or inputs.stage not in FOLLOWS_STORIES:
         return None
-    progress = story_progress(inputs)
+    progress = following_progress(inputs)
     if progress.total == 0:
         return None
     if inputs.stage == LifecycleStage.plan.value and progress.started > 0:
@@ -910,20 +960,26 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
         return NextStep(f"{words[0].upper()}{words[1:]} in canopy.", "approve", "person")
     blocking = [r for r in results if r.blocks]
     follow = inputs.stage in FOLLOWS_STORIES
-    progress = story_progress(inputs)
+    progress = following_progress(inputs)
+    reopened = inputs.reopened_at is not None
+    since, again = (" since it was reopened", " again") if reopened else ("", "")
     if follow and progress.total and not blocking:
         if inputs.stage == LifecycleStage.plan.value and progress.started == 0:
+            if reopened:
+                return NextStep(
+                    f"Planned: {_count(progress.total, 'task')}, none started since it was "
+                    "reopened. It moves to build when one starts.", "wait", "stories")
             return NextStep(
                 f"Planned: {_count(progress.total, 'task')}. It moves to build when the first "
                 "starts.", "wait", "stories")
         if inputs.stage == LifecycleStage.build.value and progress.built < progress.total:
             return NextStep(
-                f"Building: {progress.built} of {progress.total} built. It moves to review "
-                "when every story is built.", "wait", "stories")
+                f"Building: {progress.built} of {progress.total} built{since}. It moves to "
+                f"review when every story is built{again}.", "wait", "stories")
         if inputs.stage == LifecycleStage.review.value and progress.reviewed < progress.total:
             return NextStep(
-                f"In review: {progress.reviewed} of {progress.total} reviewed. It moves to "
-                "verify when every story is reviewed.", "wait", "stories")
+                f"In review: {progress.reviewed} of {progress.total} reviewed{since}. It moves "
+                f"to verify when every story is reviewed{again}.", "wait", "stories")
     if blocking:
         first = blocking[0]
         if first.cls == CheckClass.approval:
@@ -963,14 +1019,18 @@ class StageMove:
     at: datetime
     from_stage: str | None
     to_stage: str
+    from_state: str | None = None
+    to_state: str | None = None
 
 
 STALL_MIN_FEATURES = 5  # features that must have left a stage before it has a P85
 
 
 def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
-    """Days each feature spent in each stage it left, by stage. A move within a stage (a pause,
-    a state change) does not end the stay."""
+    """Days each feature spent in each stage it left, by stage, less the time it was paused
+    there. A move within a stage (a pause, a resume) does not end the stay; a feature reopened
+    while paused starts its new stay paused."""
+    paused_value = FeatureState.paused.value
     by_feature: dict[int, list[StageMove]] = {}
     for move in moves:
         by_feature.setdefault(move.feature_id, []).append(move)
@@ -979,13 +1039,24 @@ def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
         rows.sort(key=lambda m: m.at)
         current: str | None = None
         entered: datetime | None = None
+        paused_since: datetime | None = None
+        paused = 0.0  # seconds paused in the current stay, pauses that ended
         for move in rows:
-            if move.to_stage == current:
-                continue
-            if current is not None and entered is not None:
-                days = max(0.0, (move.at - entered).total_seconds() / 86400)
-                out.setdefault(current, []).append(days)
-            current, entered = move.to_stage, move.at
+            if move.to_stage != current:
+                if current is not None and entered is not None:
+                    seconds = (move.at - entered).total_seconds() - paused
+                    if paused_since is not None:
+                        seconds -= (move.at - paused_since).total_seconds()
+                    out.setdefault(current, []).append(max(0.0, seconds / 86400))
+                current, entered, paused = move.to_stage, move.at, 0.0
+                if paused_since is not None:
+                    paused_since = move.at
+            if move.to_state == paused_value:
+                if paused_since is None:
+                    paused_since = move.at
+            elif move.to_state is not None and paused_since is not None:
+                paused += (move.at - paused_since).total_seconds()
+                paused_since = None
     return out
 
 
@@ -1000,5 +1071,31 @@ def stall_thresholds(durations: dict[str, list[float]]) -> dict[str, float]:
     return out
 
 
+def paused_spans(
+    moves: Iterable[tuple[datetime, str | None, str | None]], since: datetime
+) -> list[tuple[datetime, datetime | None]]:
+    """The spans a feature was paused at or after `since`, from its moves in time order (when,
+    the state it left, the state it went to); the last is open while it is still paused."""
+    spans: list[tuple[datetime, datetime | None]] = []
+    start: datetime | None = None
+    for at, _left, to_state in moves:
+        if to_state == FeatureState.paused.value:
+            if start is None:
+                start = at
+        elif to_state is not None and start is not None:
+            spans.append((start, at))
+            start = None
+    if start is not None:
+        spans.append((start, None))
+    return [(max(begin, since), end) for begin, end in spans if end is None or end > since]
+
+
 def days_in_stage(inputs: FeatureInputs, now: datetime) -> float:
-    return max(0.0, (now - inputs.stage_entered_at).total_seconds() / 86400)
+    """Days since it entered its stage, less the time it was paused there: a paused feature's
+    clock stands still."""
+    seconds = (now - inputs.stage_entered_at).total_seconds()
+    for begin, end in inputs.pauses:
+        start, stop = max(begin, inputs.stage_entered_at), min(end or now, now)
+        if stop > start:
+            seconds -= (stop - start).total_seconds()
+    return max(0.0, seconds / 86400)

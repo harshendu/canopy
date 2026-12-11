@@ -232,6 +232,22 @@ async def test_seed_features_fill_the_lifecycle(db_session):
             DocLink.entity_type == "feature", DocLink.entity_id == feature.id))).scalars().all()
         assert len(links) == len(spec.docs), spec.title
 
+    # Every seeded feature's card and cockpit fit the API's schemas (the cockpit once declared
+    # a profile's `verify_on` a string); the Payments profile names where verify runs.
+    from app.schemas.lifecycle import FeatureCard, FeatureCockpit
+    from app.services import work_service
+
+    admin = (await db_session.execute(select(User).where(User.role == "admin"))).scalars().first()
+    caller = await work_service.caller_for(db_session, admin, None, is_agent=False)
+    verify_on = {}
+    for loaded in await lifecycle_service.load_many(db_session, list(features.values())):
+        FeatureCard.model_validate(lifecycle_service.card(loaded))
+        view = FeatureCockpit.model_validate(
+            await lifecycle_service.cockpit(db_session, loaded, caller))
+        verify_on[(loaded.project.key, loaded.feature.title)] = view.verify_on
+    assert verify_on[("PAYMENTS", "Separate payments ledger")] == ["staging"]
+    assert verify_on[("ONEPAGE", "One-page checkout")] is None
+
     # The two alerts the demo shows: a wait on a person past the SLA, and a stalled idea.
     found = []
     for key in ("ONEPAGE", "PAYMENTS", "SEARCH"):

@@ -69,18 +69,28 @@ development profile when connected — `get_dev_profile(feature=…)`):
 - **Forward:** `advance_feature("PAY-F3")` (to the next stage, or `target`). Failing checks that
   do not block are recorded in the move (`recorded`); say so to the user. A blocking one answers
   `exit_checks_failing` with the checks: do their `todo`, then advance again.
-- **Waivers:** `waive={"check": "reason"}` for a failing check that does not block, or for each
-  check of a stage you skip (skipping needs every one waived, with the user's reason, never one
-  you made up). A check that blocks is waived by a person only (`human_only`).
+- **Waivers:** `waive={"check": "reason"}` for a failing check that does not block, with the
+  user's reason, never one you made up. A check that blocks is waived by a person only
+  (`human_only`).
 - **"Go on" at medium:** `go_on=true` answers an approval — only when the user said in this
   chat to go on without it. Otherwise ask for the approval (the document's review in canopy).
+- **Skipping a stage** (`target` past the next one): each failing check of the stages skipped
+  must be answered, and the answer follows the check's class at that stage's effort, as in the
+  table above. A record at light or medium: you waive it, with the user's reason. A record at
+  heavy: a person waives it. An approval at medium: `go_on` (the user said so in this chat); at
+  heavy it must be given; at light it is not asked. A door: never waived. So a session may skip
+  a light or medium stage for the user; a heavy one waits for a person.
 - **canopy's own moves:** plan → build when the first story starts, build → review when every
   story is built, review → verify when every story is reviewed. Don't advance those by hand;
   move the stories. A story that verify sends back leaves the feature in verify, shown as
   `behind`.
 - **Back:** `reopen_feature(feature, target, reason)` — the requirements changed, the design
-  needs rework.
-- **Pause / resume:** `set_feature_state(feature, "pause" | "resume", reason)`.
+  needs rework. After a reopen, canopy's own moves count only what happens since: a story
+  started, a pull request with a hand-off, a done status or a review older than the reopen
+  does not move it again (the next step says "since it was reopened"). Advance it yourself
+  when the rework is done elsewhere.
+- **Pause / resume:** `set_feature_state(feature, "pause" | "resume", reason)`. Time paused is
+  not time in the stage: `days_in_stage` and the stalled alert leave it out.
 - **Close:** from learn, `set_feature_state(feature, "close", waive={…})` once its checks pass
   or each failing one is waived with a reason.
 

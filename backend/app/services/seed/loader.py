@@ -786,10 +786,12 @@ async def _add_doc(
         summary=d.summary,
         link_health=DocLinkHealth.ok if d.version else DocLinkHealth.unchecked,
         last_checked_at=utcnow() - timedelta(days=2) if d.version else None,
+        # When its review was asked (a feature waiting on it counts from it).
+        review_requested_at=(
+            utcnow() - timedelta(days=d.review_asked_days_ago or 0)
+            if d.review_status == DocReviewStatus.in_review.value else None
+        ),
     ))
-    if d.review_asked_days_ago is not None:
-        # A review is dated by the row's last change (a feature waiting on it counts from it).
-        doc.updated_at = utcnow() - timedelta(days=d.review_asked_days_ago)
     versions = [v for v in (d.approved_version, d.version) if v]
     for i, version in enumerate(dict.fromkeys(versions)):
         await _add(session, DocRevision(

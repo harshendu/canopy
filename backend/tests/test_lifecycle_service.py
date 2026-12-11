@@ -33,6 +33,7 @@ from app.models.base import (
 from app.models.doc import DocLink, DocReference
 from app.models.draft import DraftPlan, DraftTask
 from app.models.feature import FeatureFlag
+from app.models.integration import PullRequest
 from app.models.learning import DevProfile
 from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook, OutboxMessage
@@ -43,6 +44,7 @@ from app.models.spec import Spec
 from app.models.team import Engineer
 from app.models.user import User
 from app.services import (
+    access,
     alerts,
     cascade,
     design_docs,
@@ -50,7 +52,9 @@ from app.services import (
     draft_sync,
     ingest,
     learning_suite,
+    lifecycle,
     lifecycle_service,
+    notify,
     proposals,
     work_service,
     workflow,
@@ -483,13 +487,13 @@ async def test_a_sync_and_a_hand_off_move_the_feature(db_session: Any) -> None:
 
 
 async def _prd_in_review(session: Any, w: dict[str, Any], feature: ProductFeature,
-                         asked_days_ago: float) -> DocReference:
-    doc = DocReference(url="https://docs.example.com/refund-prd", kind="prd",
-                       title="Refund PRD", scope_level=DocScope.project,
+                         asked_days_ago: float,
+                         url: str = "https://docs.example.com/refund-prd") -> DocReference:
+    doc = DocReference(url=url, kind="prd", title="Refund PRD", scope_level=DocScope.project,
                        scope_id=w["project"].id, review_status="in_review")
     session.add(doc)
     await session.flush()
-    doc.updated_at = utcnow() - timedelta(days=asked_days_ago)
+    doc.review_requested_at = doc.updated_at = utcnow() - timedelta(days=asked_days_ago)
     session.add(DocLink(doc_id=doc.id or 0, entity_type="feature", entity_id=feature.id or 0))
     await session.flush()
     return doc
@@ -656,3 +660,140 @@ async def test_deleting_the_project_or_the_epic(db_session: Any) -> None:
     await db_session.commit()
     assert (await db_session.execute(select(ProductFeature))).scalars().all() == []
     assert (await db_session.execute(select(FeatureStageEvent))).scalars().all() == []
+
+
+# --------------------------------------------------------------------------- #
+# Found by the review of C2 (docs/LEARNING_SUITE.md §16.3)
+# --------------------------------------------------------------------------- #
+
+
+async def test_a_reopen_stands_until_new_evidence(db_session: Any) -> None:
+    """After a person reopens a feature, canopy follows its stories only on what happened since
+    (the review found the next story event undoing a reopen on the old facts)."""
+    w = await _world(db_session)
+    epic = await _native_task(db_session, w["project"], "Refund epic", summary=True)
+    story = await _native_task(db_session, w["project"], "Export the CSV", parent=epic)
+    feature = await _feature(db_session, w, epic_task_id=epic.id)
+    await _at(db_session, feature, "plan")
+    await workflow.move_task(db_session, story, to_status="In Progress", author="dev")
+    db_session.add(PullRequest(repo="shop/payments", number=7, title="Export", state="open",
+                               task_id=story.id))
+    await db_session.flush()
+    await work_service.add_artifact(db_session, story, ArtifactKind.handoff, body="Done",
+                                    caller=w["dev"])
+    assert feature.stage == "review"
+    await lifecycle_service.reopen(db_session, feature, w["arch"], target="build",
+                                   reason="The review found the CSV misses refunds")
+    assert feature.stage == "build"
+    # A board move and a sync pass bring nothing new: it stays where the person put it.
+    await workflow.move_task(db_session, story, to_status="In Review", author="dev")
+    lifecycle.queue_story_event(db_session.info, story.id)
+    await lifecycle_service.follow_stories(db_session)
+    assert feature.stage == "build"
+    card = lifecycle_service.card(await lifecycle_service.load(db_session, feature))
+    assert card["next_step"]["text"] == (
+        "Building: 0 of 1 built since it was reopened. It moves to review when every story "
+        "is built again.")
+    # A new pull request and a new hand-off since the reopen: built again, so it follows.
+    db_session.add(PullRequest(repo="shop/payments", number=8, title="Refunds in the CSV",
+                               state="open", task_id=story.id))
+    await db_session.flush()
+    await work_service.add_artifact(db_session, story, ArtifactKind.handoff,
+                                    body="Refunds are in", caller=w["dev"])
+    assert feature.stage == "review"
+    # In review, the review before the reopen does not count either: a new one does.
+    card = lifecycle_service.card(await lifecycle_service.load(db_session, feature))
+    assert card["next_step"]["text"].startswith("In review: 0 of 1 reviewed since it was")
+
+
+async def test_a_check_of_the_document_keeps_the_wait(db_session: Any) -> None:
+    """The wait on an approval runs from when its review was asked, not from the document's
+    last change: a session's check of the document (the review found it resetting the clock)
+    changes neither the alert nor the notification already sent."""
+    w = await _world(db_session)
+    feature = await _feature(db_session, w)
+    await _at(db_session, feature, "requirements")
+    feature.stage_entered_at = utcnow() - timedelta(days=10)
+    doc = await _prd_in_review(db_session, w, feature, asked_days_ago=5)
+    db_session.add(OutboundWebhook(scope_level="project", scope_id=w["project"].id or 0,
+                                   name="ops", url="https://hooks.example.com/x",
+                                   events=["feature.waiting"]))
+    await db_session.flush()
+    assert await lifecycle_service.notify_waiting(db_session) == 1
+    await design_docs.record_revision(db_session, w["architect"], doc, version=None)
+    assert doc.review_status == "in_review"
+    facts = await lifecycle_service.alert_facts(db_session, w["project"])
+    assert [a.kind for a in alerts.feature_alerts(facts)] == ["feature_waiting"]
+    assert (facts[0].waiting_hours or 0) >= 5 * 24 - 1
+    assert await lifecycle_service.notify_waiting(db_session) == 0  # the same wait
+    # Asking for the review again (a new version) starts a new wait.
+    await design_docs.request_review(db_session, w["architect"], doc, version="v2")
+    assert doc.review_requested_at is not None
+    assert utcnow() - doc.review_requested_at < timedelta(minutes=1)
+    facts = await lifecycle_service.alert_facts(db_session, w["project"])
+    assert [a.kind for a in alerts.feature_alerts(facts)] == []
+
+
+async def _dated(session: Any, w: dict[str, Any], title: str, days_ago: float,
+                 moves: list[tuple[FeatureMove, dict[str, str], float]]) -> ProductFeature:
+    """A feature made `days_ago` days back, then moved as `moves` say (move, the stage or
+    state it goes to, days ago)."""
+    feature = await _feature(session, w, title=title)
+    for move, fields, _ in moves:
+        lifecycle_service.record_stage(session, feature, move=move,
+                                       actor=lifecycle_service.SYSTEM, **fields)
+    await session.flush()
+    now = utcnow()
+    times = [now - timedelta(days=days_ago), *(now - timedelta(days=d) for *_, d in moves)]
+    lifecycle_service.retime(feature, await _events(session, feature), times)
+    await session.flush()
+    return feature
+
+
+async def test_paused_time_is_not_time_in_the_stage(db_session: Any) -> None:
+    """A pause stops a stage's clock: the time in the stage, the stalled alert and the team's
+    thresholds leave it out (the review found a resumed feature stalled by its pause)."""
+    w = await _world(db_session)
+    paused, resumed = FeatureMove.paused, FeatureMove.resumed
+    to_paused, to_active = {"to_state": "paused"}, {"to_state": "active"}
+    # Five features left their idea after nine days, seven of them paused: two days each.
+    for n in range(5):
+        await _dated(db_session, w, f"Left its idea {n}", 20, [
+            (paused, to_paused, 19), (resumed, to_active, 12),
+            (FeatureMove.advanced, {"to_stage": "requirements"}, 11)])
+    assert await lifecycle_service.stall_thresholds(db_session, w["project"]) == {"idea": 2.0}
+    rested = await _dated(db_session, w, "Rested", 4, [
+        (paused, to_paused, 3.5), (resumed, to_active, 0.5)])
+    plain = await _dated(db_session, w, "Plain", 3, [])
+    resting = await _dated(db_session, w, "Resting", 5, [(paused, to_paused, 4)])
+    found = alerts.feature_alerts(await lifecycle_service.alert_facts(db_session, w["project"]))
+    assert [(a.kind, a.entity_id) for a in found] == [("feature_stalled", plain.id)]
+    cards = {c["id"]: c for c in await lifecycle_service.list_cards(db_session,
+                                                                     [w["project"].id or 0])}
+    assert cards[rested.id]["days_in_stage"] == 1.0
+    assert cards[resting.id]["days_in_stage"] == 1.0  # its clock stopped when it paused
+    assert cards[plain.id]["days_in_stage"] == 3.0
+
+
+async def test_notify_waiting_asks_who_decides_once_per_project(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = await _world(db_session)
+    for n, title in enumerate(("Refund export", "Refund email")):
+        feature = await _feature(db_session, w, title=title)
+        await _at(db_session, feature, "requirements")
+        feature.stage_entered_at = utcnow() - timedelta(days=10)
+        await _prd_in_review(db_session, w, feature, asked_days_ago=5,
+                             url=f"https://docs.example.com/refund-prd-{n}")
+    monkeypatch.setattr(notify, "email_enabled", lambda: True)
+    calls: list[tuple[int, int]] = []
+    real = access.project_can_edit
+
+    async def counted(session: Any, user: User, project: Project) -> bool:
+        calls.append((int(user.id or 0), int(project.id or 0)))
+        return await real(session, user, project)
+
+    monkeypatch.setattr(access, "project_can_edit", counted)
+    # Two features waiting, each mailed to the project's two planners.
+    assert await lifecycle_service.notify_waiting(db_session) == 4
+    assert calls and len(calls) == len(set(calls))

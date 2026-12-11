@@ -6,10 +6,16 @@ of it, keyed `<PROJECT>-F<n>`, its stage and state written only by
 exit checks as they stood and what was waived). `project.next_feature_number` hands out the
 feature numbers; `spec`, `draftplan` and `architecturedecision` gain a nullable `feature_id`.
 
+`docreference` gains `review_requested_at`, when the review of the version in review was asked
+(the wait on its approval runs from it, so a check of the document no longer restarts the
+wait): a document in review now takes its last change as the best date there is.
+
 Portability: every closed set is VARCHAR, the idea's long fields, the reason and the source's
-link are TEXT and never indexed, the unique keys are over a VARCHAR(32) and integers (they fit
-MySQL's index limit under utf8mb4), and the added columns go through `batch_alter_table` with
-the default `recreate='auto'` and named foreign keys. A feature's `epic_task_id` is a plain id:
+link are TEXT and never indexed, the unique keys are over a VARCHAR(267) (a feature key carries
+the whole project key: 255 characters at most on MySQL, then `-F` and up to ten digits; 1,068
+bytes under utf8mb4, within InnoDB's 3,072) and integers, the new timestamp is a naive UTC
+DATETIME, and the added columns go through `batch_alter_table` with the default
+`recreate='auto'` and named foreign keys. A feature's `epic_task_id` is a plain id:
 a task names its spec and a spec its feature, so a key back to the task would close a cycle. The new members of `DocStage` (`verify`),
 `DocLinkEntity` (`feature`) and `ProposalEntity` (`feature`) are VARCHAR values and need no
 migration.
@@ -40,11 +46,13 @@ _STR = sqlmodel.sql.sqltypes.AutoString
 _FEATURE_TABLES = ("spec", "draftplan", "architecturedecision")
 
 # (key, label, stage, expected, sort_order): between the kinds the catalog was seeded with
-# (research 0 … rfc 50, qa 60, release 70, runbook 80, other 90).
+# (research 0 … rfc 50, qa 60, release 70, runbook 80, other 90). None is expected of every
+# project: the verify and learn exit checks ask each feature for its validation report and its
+# feature record.
 _NEW_KINDS = (
     ("review", "Review", "build", False, 55),
-    ("validation_report", "Validation report", "verify", True, 65),
-    ("feature_record", "Feature record", "learn", True, 85),
+    ("validation_report", "Validation report", "verify", False, 65),
+    ("feature_record", "Feature record", "learn", False, 85),
     ("rulebook", "Rulebook", "learn", False, 86),
     ("knowledge", "Knowledge", "learn", False, 87),
 )
@@ -62,6 +70,12 @@ _kind = sa.table(
     sa.column("sort_order", sa.Integer),
 )
 _project = sa.table("project", sa.column("id", sa.Integer))
+_doc = sa.table(
+    "docreference",
+    sa.column("review_status", sa.String),
+    sa.column("updated_at", sa.DateTime),
+    sa.column("review_requested_at", sa.DateTime),
+)
 
 
 def _now() -> datetime:
@@ -76,7 +90,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("project_id", sa.Integer(), nullable=False),
         sa.Column("number", sa.Integer(), nullable=False),
-        sa.Column("key", _STR(length=32), nullable=False),
+        sa.Column("key", _STR(length=267), nullable=False),
         sa.Column("title", _STR(length=200), nullable=False),
         sa.Column("idea", sa.Text(), nullable=True),
         sa.Column("for_whom", sa.Text(), nullable=True),
@@ -149,6 +163,14 @@ def upgrade() -> None:
                 ["feature_id"], ["id"],
             )
 
+    with op.batch_alter_table("docreference") as batch:
+        batch.add_column(sa.Column("review_requested_at", sa.DateTime(), nullable=True))
+    op.get_bind().execute(
+        _doc.update()
+        .where(_doc.c.review_status == "in_review")
+        .values(review_requested_at=_doc.c.updated_at)
+    )
+
     _seed_kinds()
 
 
@@ -185,6 +207,8 @@ def downgrade() -> None:
             _kind.c.key.in_([k[0] for k in _NEW_KINDS]), _kind.c.builtin.is_(True)
         )
     )
+    with op.batch_alter_table("docreference") as batch:
+        batch.drop_column("review_requested_at")
     for table in reversed(_FEATURE_TABLES):
         with op.batch_alter_table(table) as batch:
             batch.drop_constraint(f"fk_{table}_feature_id_productfeature", type_="foreignkey")

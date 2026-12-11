@@ -70,6 +70,10 @@ class DocReference(TimestampMixin, table=True):
     # --- review lifecycle + versions ---
     review_status: str | None = Field(default=None, max_length=32, index=True)
     review_version: str | None = Field(default=None, max_length=64)  # the version under review
+    # When the review of that version was asked: the wait on its approval runs from here (the
+    # feature lifecycle's waiting alert and notification). Written only by
+    # `design_docs.request_review`, so a check of the document never restarts the wait.
+    review_requested_at: datetime | None = None
     current_version: str | None = Field(default=None, max_length=64)
     approved_version: str | None = Field(default=None, max_length=64)
     approved_by_user_id: int | None = Field(default=None, foreign_key="app_user.id")

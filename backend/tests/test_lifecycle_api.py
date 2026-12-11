@@ -328,3 +328,138 @@ async def test_the_summary_a_session_starts_from(client: Any, db_session: Any) -
                                     "by_stage": {"idea": 1, "requirements": 1},
                                     "waiting_on_person": 0}]
     assert summary["waiting_for_you"] == []
+
+
+# --------------------------------------------------------------------------- #
+# Found by the review of C2 (docs/LEARNING_SUITE.md §16.3)
+# --------------------------------------------------------------------------- #
+
+
+async def test_verify_on_reaches_the_cockpit_from_either_profile(
+    client: Any, db_session: Any
+) -> None:
+    """A profile's `verify_on` is a list of places. The cockpit once declared it a string and
+    answered 500 once any profile named a place: for a project's profile, after a move had
+    already committed."""
+    s = await _setup(client, db_session)
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                     headers=s["admin"])
+    ref = (await _idea(client, s, who="dev"))["key"]
+    put = await client.put(f"{API}/lifecycle/features/{ref}/dev-profile",
+                           json={"verify_on": ["workstation"]}, headers=s["dev"])
+    assert put.status_code == 200, put.text
+    got = await client.get(f"{API}/lifecycle/features/{ref}", headers=s["dev"])
+    assert got.status_code == 200, got.text
+    assert got.json()["verify_on"] == ["workstation"]
+
+    # A project's profile reaches every feature of the project: made, read and moved.
+    put = await client.put(f"{API}/projects/{s['pay']}/dev-profile",
+                           json={"verify_on": ["ci", "workstation"]}, headers=s["arch"])
+    assert put.status_code == 200, put.text
+    made = await client.post(f"{API}/projects/{s['pay']}/features",
+                             json={"title": "Gift cards", "no_outcome": True}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    assert made.json()["verify_on"] == ["ci", "workstation"]
+    moved = await client.post(f"{API}/lifecycle/features/{made.json()['key']}/advance",
+                              json={}, headers=s["arch"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["feature"]["stage"] == "requirements"
+    assert moved.json()["feature"]["verify_on"] == ["ci", "workstation"]
+    # The feature's own profile still wins over the project's.
+    got = await client.get(f"{API}/lifecycle/features/{ref}", headers=s["dev"])
+    assert got.json()["verify_on"] == ["workstation"]
+
+
+async def test_a_key_opens_its_own_feature_whatever_the_case_of_others(
+    client: Any, db_session: Any
+) -> None:
+    """A key is matched exactly first; another case finds a feature only when one alone
+    answers to it (the review found `PAY-F1` opening project `pay`'s feature)."""
+    s = await _setup(client, db_session)
+    low = await client.post(f"{API}/projects", json={"key": "pay", "name": "Pay (lower)"},
+                            headers=s["admin"])
+    assert low.status_code == 201, low.text
+    lower = (await client.post(f"{API}/projects/{low.json()['id']}/features",
+                               json={"title": "Lower"}, headers=s["arch"])).json()
+    upper = await _idea(client, s, title="Upper")
+    assert (lower["key"], upper["key"]) == ("pay-F1", "PAY-F1")
+    for ref, wanted in ((upper["key"], upper["id"]), (lower["key"], lower["id"])):
+        got = await client.get(f"{API}/lifecycle/features/{ref}", headers=s["arch"])
+        assert got.status_code == 200 and got.json()["id"] == wanted, ref
+    # Two features answer to `Pay-f1`: neither is guessed.
+    assert (await client.get(f"{API}/lifecycle/features/Pay-f1",
+                             headers=s["arch"])).status_code == 404
+    # One alone answers to `pay-f2`: it is found.
+    gift = await _idea(client, s, title="Gift cards")
+    got = await client.get(f"{API}/lifecycle/features/pay-f2", headers=s["arch"])
+    assert got.status_code == 200 and got.json()["id"] == gift["id"]
+
+
+async def test_coverage_does_not_expect_the_lifecycle_kinds(
+    client: Any, db_session: Any
+) -> None:
+    """A validation report and a feature record are asked for per feature, by the verify and
+    learn exit checks; the coverage of a project with no feature does not list them as
+    missing, with the lifecycle on or off (§4.6 marked them expected)."""
+    s = await _setup(client, db_session)
+    for enabled in (True, False):
+        resp = await client.patch(f"{API}/admin/features/planning.lifecycle",
+                                  json={"enabled": enabled}, headers=s["admin"])
+        assert resp.status_code == 200, resp.text
+        cov = (await client.get(
+            f"{API}/docs/coverage?scope_level=project&scope_id={s['pay']}", headers=s["arch"]
+        )).json()
+        assert "prd" in cov["missing"]
+        assert "validation_report" not in cov["missing"]
+        assert "feature_record" not in cov["missing"]
+
+
+async def test_the_cockpit_says_who_may_plan_the_features_own_project(
+    client: Any, db_session: Any
+) -> None:
+    """`can.plan` is the caller's planning right on the feature's own project, which the
+    cockpit's links to specs, decisions and plans and its profile floors follow (they once
+    read the project in the page's address)."""
+    from sqlalchemy import select
+
+    from app.models.project import Project
+
+    s = await _setup(client, db_session)
+    ref = (await _idea(client, s))["key"]
+    by_arch = (await client.get(f"{API}/lifecycle/features/{ref}", headers=s["arch"])).json()
+    by_dev = (await client.get(f"{API}/lifecycle/features/{ref}", headers=s["dev"])).json()
+    assert by_arch["can"]["plan"] is True and by_dev["can"]["plan"] is False
+    # The project gains an owner who is not the architect: the architect still owns the
+    # feature (edits it) and no longer plans the project.
+    ann = (await db_session.execute(
+        select(Engineer).join(User, User.id == Engineer.user_id).where(User.email == "ann@e.com")
+    )).scalars().one()
+    project = await db_session.get(Project, s["pay"])
+    project.owner_engineer_id = ann.id
+    await db_session.commit()
+    by_arch = (await client.get(f"{API}/lifecycle/features/{ref}", headers=s["arch"])).json()
+    assert by_arch["can"]["edit"] is True and by_arch["can"]["plan"] is False
+
+
+async def test_feature_keys_keep_the_whole_project_key(client: Any, db_session: Any) -> None:
+    """A feature key is `<PROJECT>-F<n>` with the whole project key, so two projects whose
+    keys share a long beginning keep apart; a project key too long for the column is refused
+    in words, never a 500."""
+    s = await _setup(client, db_session)
+    stem = "CHECKOUT-PLATFORM-REWRITE"
+    keys = []
+    for suffix in ("ONE", "TWO"):
+        project = (await client.post(f"{API}/projects", json={"key": f"{stem}-{suffix}",
+                                                              "name": suffix},
+                                     headers=s["admin"])).json()["id"]
+        made = await client.post(f"{API}/projects/{project}/features", json={"title": "First"},
+                                 headers=s["arch"])
+        assert made.status_code == 201, made.text
+        keys.append(made.json()["key"])
+    assert keys == [f"{stem}-ONE-F1", f"{stem}-TWO-F1"]
+    long_key = (await client.post(f"{API}/projects", json={"key": "K" * 256, "name": "Long"},
+                                  headers=s["admin"])).json()["id"]
+    refused = await client.post(f"{API}/projects/{long_key}/features", json={"title": "No"},
+                                headers=s["arch"])
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "project_key_too_long"

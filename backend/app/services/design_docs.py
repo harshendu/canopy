@@ -1264,9 +1264,14 @@ async def request_review(
             session, doc, label, content_hash=None, recorded_by=user.id, source="review"
         )
         doc.current_version = label
+    now = utcnow()
+    # A new ask (not in review yet, or another version) starts the wait on its approval; asking
+    # again for the same version keeps it where it was.
+    if doc.review_status != DocReviewStatus.in_review.value or label != doc.review_version:
+        doc.review_requested_at = now
     doc.review_status = DocReviewStatus.in_review.value
     doc.review_version = label
-    doc.updated_at = utcnow()
+    doc.updated_at = now
     await session.flush()
     return doc
 

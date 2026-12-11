@@ -3084,6 +3084,8 @@ export interface FeatureAbilities {
   abandon: boolean;
   waive: boolean;
   delete: boolean;
+  /** plans the feature's own project: links its specs, decisions and plans, edits the floors */
+  plan: boolean;
 }
 
 export interface FeatureCockpit extends FeatureCard {
@@ -3108,7 +3110,8 @@ export interface FeatureCockpit extends FeatureCard {
   /** the learning suite is connected (the profile shows) */
   connected: boolean;
   profile: FeatureProfile | null;
-  verify_on: string | null;
+  /** connected: where its verify runs, in order */
+  verify_on: string[] | null;
   efforts: Record<LifecycleStage, Effort>;
   can: FeatureAbilities;
 }

@@ -48,11 +48,12 @@ class BuiltinKind:
     expected: bool
 
 
-# The starting catalog. The four expected kinds before the feature lifecycle are the ones
-# coverage has always flagged; the lifecycle adds a kind per stage it reads (LEARNING_SUITE
-# §4.6) and expects the validation report and the feature record. `qa` sits at `verify` on a new
-# install; an existing one keeps the stage it had (the migration moves it only where no project
-# exists yet), which a planner can change.
+# The starting catalog. The four expected kinds are the ones coverage has always flagged; the
+# lifecycle adds a kind per stage it reads (LEARNING_SUITE §4.6) and expects none of them of a
+# project: its verify and learn exit checks ask each feature for its validation report and its
+# feature record (§16.3). `qa` sits at `verify` on a new install; an existing one keeps the
+# stage it had (the migration moves it only where no project exists yet), which a planner can
+# change.
 BUILTIN_KINDS: tuple[BuiltinKind, ...] = (
     BuiltinKind(DocKind.research, "Research", DocStage.frame, False),
     BuiltinKind(DocKind.prd, "PRD", DocStage.define, True),
@@ -62,10 +63,10 @@ BUILTIN_KINDS: tuple[BuiltinKind, ...] = (
     BuiltinKind(DocKind.rfc, "RFC", DocStage.decide, False),
     BuiltinKind(DocKind.review, "Review", DocStage.build, False),
     BuiltinKind(DocKind.qa, "QA plan", DocStage.verify, False),
-    BuiltinKind(DocKind.validation_report, "Validation report", DocStage.verify, True),
+    BuiltinKind(DocKind.validation_report, "Validation report", DocStage.verify, False),
     BuiltinKind(DocKind.release, "Release notes", DocStage.release, False),
     BuiltinKind(DocKind.runbook, "Runbook", DocStage.release, False),
-    BuiltinKind(DocKind.feature_record, "Feature record", DocStage.learn, True),
+    BuiltinKind(DocKind.feature_record, "Feature record", DocStage.learn, False),
     BuiltinKind(DocKind.rulebook, "Rulebook", DocStage.learn, False),
     BuiltinKind(DocKind.knowledge, "Knowledge", DocStage.learn, False),
     BuiltinKind(DocKind.other, "Other", DocStage.other, False),
