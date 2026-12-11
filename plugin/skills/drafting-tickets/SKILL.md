@@ -53,7 +53,8 @@ task and the task the story's spec, and one without a story implements the featu
    refused.
 5. **Review with the architect.** `canopy:get_draft_plan` (the tasks, each with its story, the
    dependencies, the stories the plan delivers); refine with `update_draft_task` /
-   `delete_draft_task`. **Don't finalise until they approve.**
+   `delete_draft_task` (a draft task whose profile carries a floor, which a person set, is
+   theirs to remove too). **Don't finalise until they approve.**
 6. **Finalise — a human does it.** `canopy:finalize_draft_plan(plan_id)` is human-only: an agent
    token gets a refusal that says so, so ask the human to finalise in canopy (the draft plan
    view) unless this session runs on their full token and they asked you to. With

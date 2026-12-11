@@ -19,8 +19,8 @@ what differs per persona is *what you read and stage*, not the review rules.
   plan edits, `whatif_schedule`.
 - **Stage vs direct:** decisions harvested from threads/meetings → `decision.create`
   items in a proposal; WBS re-shapes → proposal; a one-line ADR comment or a transition
-  the architect just dictated → direct. Accepting a **one-way-door** ADR is theirs alone,
-  in the UI.
+  the architect just dictated → direct. A formal review (approve, request changes, reject)
+  and accepting a **one-way-door** ADR are theirs alone, in the UI.
 - **Chain:** `writing-adrs`, `planning-roadmaps`, `decision-deadline-nudger`,
   `pr-to-adr-linker`, `drift-sentinel` agent.
 
@@ -33,8 +33,9 @@ what differs per persona is *what you read and stage*, not the review rules.
   (`drafting-tickets`), specs (`spec-driven-development`).
 - **Stage vs direct:** metric movements, scope adds, milestone moves, and anything from
   customer/stakeholder email → proposal; recording the current_value they just read out
-  → direct. PMs are often not planners — staging is also how their judgment lands
-  without write permissions.
+  → direct. An outcome's verdict (on track, at risk, validated, invalidated) is theirs to
+  set in canopy: a session records the value and says what it shows. PMs are often not
+  planners — staging is also how their judgment lands without write permissions.
 - **Chain:** `harvesting-signals` (inbox → plan), `daily-standup` for the weekly update.
 
 ## Management (EM / delivery lead / director)
@@ -82,8 +83,8 @@ what differs per persona is *what you read and stage*, not the review rules.
 - **Core verbs:** `register_design_doc` (prototypes, design pages and Figma links — skill
   `tracking-design-docs`), `link_design_doc` (a `gate` on the milestone their design must
   clear), `record_design_doc_version` after each republish, `request_design_doc_review`,
-  `comment_adr` (design review), `raise_blocker` ("design not ready" is a real dependency
-  signal).
+  `comment_adr` (design comments; a formal review is theirs, in canopy), `raise_blocker`
+  ("design not ready" is a real dependency signal).
 - **Stage vs direct:** linking one doc they pasted → direct; a design-review sweep
   producing scope/risk changes → proposal.
 

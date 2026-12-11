@@ -13,6 +13,10 @@ HINTS = {
     "engineer's \"Link to a login\").",
     "invalid_component": "A decision names components of its own project only (`component_ids` "
     "in the error lists the others): list_components(project_id) shows the project's.",
+    "human_only": "A formal review of a decision (approve, request_changes, reject) is a "
+    "person's, and a session's comment is its issuer's own: post a plain comment without "
+    "engineer_id or author_name, and tell the user what you would approve or reject and why. "
+    "They review it in canopy.",
 }
 
 
@@ -188,8 +192,10 @@ def register(mcp, client) -> None:
         kind=`forbid` (source must NOT depend on target) | `require` (it MUST). When the ADR is
         accepted, a violation surfaces in the drift queue as a `fitness_violation` — the strongest
         signal that a decision isn't being honored. Components must be in the ADR's project.
+        The same rule again (its ADR, kind, source and target) is not added twice: the answer
+        is the rule already there, with `existing: true`.
         """
-        return await client.post(
+        return await answer(client.post(
             f"/architecture/adrs/{adr_id}/fitness",
             {
                 "kind": kind,
@@ -197,7 +203,7 @@ def register(mcp, client) -> None:
                 "target_component_id": target_component_id,
                 "description": description,
             },
-        )
+        ), HINTS)
 
     @mcp.tool
     async def transition_adr(adr_id: int, status: str, decide_by: str | None = None) -> dict:
@@ -222,10 +228,13 @@ def register(mcp, client) -> None:
         """Add to an ADR's discussion thread.
 
         kind is comment|approve|request_changes|reject. A non-`comment` kind is a formal
-        review action (counts toward the stakeholder-review summary). Pass `engineer_id`
-        so the action is attributed to a stakeholder.
+        review action (counts toward the stakeholder-review summary, and so toward accepting
+        the decision): a person's. A session (an agent token) posts plain comments, as the
+        person who issued its token: it leaves out `engineer_id` and `author_name`, and a
+        review kind, another engineer or another author gets `human_only`. On a person's own
+        session, `engineer_id` attributes a review to a stakeholder.
         """
-        return await client.post(
+        return await answer(client.post(
             f"/architecture/adrs/{adr_id}/comments",
             {
                 "body": body,
@@ -233,7 +242,7 @@ def register(mcp, client) -> None:
                 "engineer_id": engineer_id,
                 "author_name": author_name,
             },
-        )
+        ), HINTS)
 
     @mcp.tool
     async def decision_queue(project_id: int | None = None) -> dict:

@@ -173,8 +173,13 @@ def test_updates_send_what_changes_and_clear_only_what_may_go() -> None:
         run(tools["update_spec_story"](story_id=9)),
         run(tools["update_draft_task"](task_id=3, clear=["name"])),
     ]
-    assert "status" in refused[0]["error"]
+    assert "status" in refused[0]["error"]["message"]
     assert [(r["ok"], bool(r["what_to_do"])) for r in refused] == [(False, True)] * 4
+    # The spec tools' own refusals come in canopy's form: a 422 with a code (the C3
+    # follow-ups).
+    assert [(r["status_code"], r["error"]["code"]) for r in refused[:3]] == [
+        (422, "invalid_field"), (422, "nothing_to_change"), (422, "nothing_to_change")]
+    assert refused[0]["error"]["field"] == "clear"
     assert "record_criterion_evidence" in refused[1]["what_to_do"]
     assert len(client.calls) == 3
 

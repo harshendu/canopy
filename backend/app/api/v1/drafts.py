@@ -210,12 +210,24 @@ async def update_draft_plan(
 
 
 @router.delete("/draft-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_draft_plan(session: SessionDep, user: PlannerWriter, plan_id: int) -> None:
-    """The plan with its draft tasks and dependencies (the tasks it made stay)."""
+async def delete_draft_plan(
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, plan_id: int
+) -> None:
+    """The plan with its draft tasks and dependencies (the tasks it made stay). A plan holding
+    a draft task with a person's floor is a person's to delete (403 `human_only` for an agent
+    token, `drafts.check_delete`)."""
     plan = await session.get(DraftPlan, plan_id)
     if plan is None:
         return
     await ensure_project_editable(session, user, plan.project_id)
+    if caller.is_agent:
+        profiles = (await session.execute(
+            select(DraftTask.profile).where(col(DraftTask.plan_id) == plan_id)
+        )).scalars().all()
+        try:
+            drafts.check_delete(True, profiles)
+        except drafts.DraftError as exc:
+            raise _http(exc) from exc
     await drafts.delete_plans(session, [plan_id])
     await session.delete(plan)
     await session.commit()
@@ -290,13 +302,21 @@ async def update_draft_task(
 
 
 @router.delete("/draft-tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_draft_task(session: SessionDep, user: PlannerWriter, task_id: int) -> None:
-    """The draft task with its dependencies; its children move up to its parent."""
+async def delete_draft_task(
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, task_id: int
+) -> None:
+    """The draft task with its dependencies; its children move up to its parent. A draft task
+    with a person's floor (`minimum`, `required`) is a person's to delete: an agent token gets
+    403 `human_only` (`drafts.check_delete`)."""
     task = await session.get(DraftTask, task_id)
     if task is None:
         return
     plan = await _get_plan(session, task.plan_id)
     await ensure_project_editable(session, user, plan.project_id)
+    try:
+        drafts.check_delete(caller.is_agent, [task.profile])
+    except drafts.DraftError as exc:
+        raise _http(exc) from exc
     await drafts.delete_task(session, task)
     await session.commit()
 

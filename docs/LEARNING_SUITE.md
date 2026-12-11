@@ -899,17 +899,20 @@ Everything else rides on existing gates: `governance.specs`, `planning.draft_pla
 | Action | An agent token | A person |
 |---|---|---|
 | the handshake; reading profiles, features, checks and knowledge | yes | yes |
-| adding an idea; editing a feature's fields; documents; specs, stories, criteria and evidence; draft plans with their tasks and dependencies | yes | yes |
+| adding an idea; editing a feature's fields; documents; specs, stories, criteria and evidence (a verdict of met, unmet or open); draft plans with their tasks and dependencies | yes | yes |
+| commenting on a decision, as its issuer; an outcome's numbers, statement, metric and target | yes | yes |
 | advancing a feature whose checks pass, or with `go_on` at medium | yes | yes |
 | reopening a feature; closing it from learn | yes | yes |
 | setting a feature's or a task's profile above the floor, when its issuer may | yes | yes |
 | pushing to the knowledge index | yes | yes |
 | setting a project's profile; changing a floor; waiving a blocking check; abandoning a feature | no: `HumanOnly` (a session stages a `dev_profile` proposal for a profile) | yes |
+| a decision's formal review (approve, request_changes, reject), or a comment as someone else; an outcome's verdict; waiving a criterion, or changing one a person waived; removing a draft task with a floor, or a plan holding one | no: 403 `human_only`, with the field and what to do (the C3 follow-ups, §16.5) | yes |
 | turning the link on or off | no | an admin |
 | finalising a draft plan; approving a document; accepting a one-way ADR; applying a proposal; deciding a gate; applying a policy template | no, as today | yes |
 
 The contract's forbidden list is this table's "no" rows, and the stand-in canopy in the suite's tests refuses the same
-calls.
+calls. The row the C3 follow-ups added came after contract 2.1: canopy refuses those calls whatever the contract lists,
+and the suite's copy of the list does not name them yet.
 
 ---
 
@@ -1558,6 +1561,39 @@ bundle still too large. Each is fixed, with a test that failed before its fix:
   with its own 2 KB link, about 14 KB, as links are kept. `test_a_specs_bundle_carries_evidence_in_short`.
 
 The local run with nested sessions is recorded in §16.6.
+
+**C3 follow-ups.** The L-4 contract review found acts that decide for a person still open to an agent token, and some
+rough edges in the tools. Each is held or fixed, with a test that fails without its fix
+(`backend/tests/test_agent_person_only.py`, `plugin/mcp_server/tests/test_person_only_tools.py`); §14.2 lists the acts:
+- **A decision's formal review.** `POST /architecture/adrs/{id}/comments` took any kind and `engineer_id` from a
+  contributor, so a session could approve as a stakeholder and move `can_accept`. An agent token now posts kind
+  `comment` only, as its issuer: the issuer's engineer, or, for an issuer with no engineer record, `author_name` "Name
+  (agent: its label)". A review kind, another `engineer_id` or an `author_name` answers `403 human_only` with the
+  field. A person's posts are as they send them.
+- **An outcome's verdict.** An agent token that sets or changes an outcome's `status`, on the create or the update,
+  answers `403 human_only`; resending the verdict it has passes, and a new outcome starts `pending`. Its numbers,
+  statement, metric and target stay a planner's, a session's too, and `update_outcome` takes the `target_date` the
+  learn stage asks for.
+- **A criterion's waiver.** `waived` is a person's verdict: an agent token may not set it, nor change a criterion a
+  person waived (its verdict, or the evidence behind the waiver). The check (`specs.check_waiver`) runs in
+  `set_criterion_status`, the one writer, where the actor is known, so every path to it holds. Nor may it edit what a
+  waiver covers (the criterion's text, verification or structure: `specs.check_waived_edit`, in the PATCH route, after
+  the edit and before the commit). A resend that changes nothing passes. A session records met or unmet and says in
+  a note why a criterion might be waived; the skills and `CLAUDE.md` say so. A hand-off's `criteria_audit` still sets
+  no verdict.
+- **A draft task's floor, removed.** Deleting a draft task takes its floor away as clearing it would, so an agent token
+  that deletes a draft task whose profile carries a floor, or a plan holding one, answers `403 human_only`
+  (`drafts.check_delete`, which reads the stored profile as `check_floor` does).
+- **The same fitness rule twice.** `POST /architecture/adrs/{id}/fitness` with a rule the decision has (the same kind,
+  source and target) adds nothing: it answers the rule there, `existing: true` with a 200, its description as first
+  written, as a create resent with its client reference answers (§5.4). Another kind or the other direction is
+  another rule. A rule carries no client reference, so the match is by content: an identical second rule only
+  counted the same violation twice in the drift score (each rule's violation is its own, `fitness:<id>`).
+- **The tools.** A `feature_disabled` refusal's `what_to_do` names the gate the route reported (`error.feature`), not
+  always `planning.lifecycle`. An empty `update_spec_story` or `update_spec_criterion`, and a `clear` of a field it
+  cannot empty, answer in canopy's refusal form: `status_code` 422, an `error` with its code (`nothing_to_change`,
+  `invalid_field`) and `what_to_do`. `comment_adr`, `add_adr_fitness`, `add_outcome` and `update_outcome` return
+  canopy's refusals in that form, with their hints, where they raised before.
 
 ### 16.6 C3's local run
 

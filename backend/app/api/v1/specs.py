@@ -17,8 +17,10 @@ criterion's structural fields (its story, reference, kind, priority, design refe
 deleting a criterion each call `access.ensure_project_editable` on the spec's project, and on
 the project of a task they link or unlink (`_plan_spec`; 403 `not_initiative_lead`). A
 task's sign-off reads its story's criteria, so these writes decide what a hand-off must show.
-Verdicts, evidence and a criterion's text stay any contributor's. A project with no owners and
-no team keeps the plain role rules.
+Verdicts, evidence and a criterion's text stay any contributor's, but `waived` is a person's
+verdict: an agent token that waives a criterion, or changes one a person waived, gets 403
+`human_only` (`specs.check_waiver`, in the one writer). A project with no owners and no team
+keeps the plain role rules.
 """
 
 from typing import Any
@@ -415,10 +417,11 @@ async def update_criterion(
     session: SessionDep, user: ContributorWriter, caller: CallerDep, criterion_id: int,
     payload: SpecCriterionUpdate,
 ) -> SpecCriterionRead:
-    """Record the self-audit result for one criterion (met / unmet / waived), or edit its text
-    and verification — open to any contributor, the implementing engineer or the agent. Its
-    story, reference, kind, priority and design reference are a planner's who may edit the
-    spec's project."""
+    """Record the self-audit result for one criterion (met / unmet; waived is a person's), or
+    edit its text and verification — open to any contributor, the implementing engineer or the
+    agent. Its story, reference, kind, priority and design reference are a planner's who may
+    edit the spec's project. A criterion a person waived is theirs as it stands: an agent
+    token's change to it is refused (`specs.check_waiver`, `specs.check_waived_edit`)."""
     criterion = await _get_criterion(session, criterion_id)
     changes = payload.model_dump(exclude_unset=True)
     structural = sorted(_STRUCTURAL & changes.keys())
@@ -434,12 +437,15 @@ async def update_criterion(
         spec = await _get_spec(session, criterion.spec_id)
         await _plan_spec(session, user, spec.project_id)
     verdict = changes.pop("status", None)
+    by = _verdictor(caller)
     try:
         if changes:
+            before = spec_service.criterion_fields(criterion)
             await spec_service.update_criterion(session, criterion, changes)
+            spec_service.check_waived_edit(by, criterion, before)
         if verdict is not None:
             await spec_service.set_criterion_status(
-                session, criterion, verdict, by=_verdictor(caller), source=CriterionSource.update
+                session, criterion, verdict, by=by, source=CriterionSource.update
             )
     except spec_service.SpecError as exc:
         raise _http(exc) from exc

@@ -456,25 +456,27 @@ async def set_criterion_status(
     """THE writer of `SpecCriterion.status`: set the verdict (None keeps it) and the evidence
     named, and append a `CriterionEvent` when either changed. Returns the event, or None when
     nothing changed (a resend). Evidence out of bounds is refused (422 `invalid_field`) before
-    anything changes. The caller commits."""
+    anything changes, and so is a waiver from an agent token (`check_waiver`). The caller
+    commits."""
     before = _status_value(criterion.status)
     after = before if status is None else _choice(_status_value(status), CriterionStatus,
                                                   "status") or before
     url = None if evidence_url is _UNSET else _evidence_url(evidence_url)
     note = None if evidence_note is _UNSET else _evidence_note(evidence_note)
     refs = None if case_refs is _UNSET else _case_refs(case_refs)
-    changed_evidence = False
-    if evidence_url is not _UNSET and url != criterion.evidence_url:
-        criterion.evidence_url = url
-        changed_evidence = True
-    if evidence_note is not _UNSET and note != criterion.evidence_note:
-        criterion.evidence_note = note
-        changed_evidence = True
-    if refs is not None and refs != list(criterion.case_refs or []):
-        criterion.case_refs = refs
-        changed_evidence = True
+    new_url = evidence_url is not _UNSET and url != criterion.evidence_url
+    new_note = evidence_note is not _UNSET and note != criterion.evidence_note
+    new_refs = refs is not None and refs != list(criterion.case_refs or [])
+    changed_evidence = new_url or new_note or new_refs
     if after == before and not changed_evidence:
         return None
+    check_waiver(by, before, after)
+    if new_url:
+        criterion.evidence_url = url
+    if new_note:
+        criterion.evidence_note = note
+    if new_refs and refs is not None:
+        criterion.case_refs = refs
     now = utcnow()
     if after != before:
         criterion.status = CriterionStatus(after)
@@ -496,6 +498,59 @@ async def set_criterion_status(
     session.add(event)
     await session.flush()
     return event
+
+
+WAIVER_WHAT_TO_DO = (
+    "Record met or unmet with what showed it, and tell the user why the criterion might be "
+    "waived (a note on it, or in the chat): waiving a criterion, and changing one a person "
+    "waived, is theirs to do in canopy."
+)
+
+
+def check_waiver(by: Verdictor, before: str, after: str) -> None:
+    """`waived` is a person's verdict: it takes a criterion out of the spec's readiness and
+    passes `criteria_met`, which at heavy only a person may waive. A session (an agent token)
+    that sets it, or changes a criterion a person waived (its verdict or the evidence behind
+    the waiver), is refused (403 `human_only`); a resend that changes nothing is not. Pure."""
+    waived = CriterionStatus.waived.value
+    if by.kind == ActorKind.agent.value and waived in (before, after):
+        raise SpecError(
+            "human_only",
+            "A criterion's waiver is a person's: a session records met or unmet.", 403,
+            field="status", what_to_do=WAIVER_WHAT_TO_DO,
+        )
+
+
+# A criterion's own fields, as `update_criterion` writes them (its verdict and evidence are
+# `set_criterion_status`'s).
+_CRITERION_FIELDS = ("text", "verification", "sort_order", "story_id", "ref", "kind", "priority",
+                     "design_ref")
+
+
+def criterion_fields(criterion: SpecCriterion) -> tuple[Any, ...]:
+    """The criterion's own fields, to compare after an edit (`check_waived_edit`). Pure."""
+    return tuple(getattr(criterion, name) for name in _CRITERION_FIELDS)
+
+
+def check_waived_edit(by: Verdictor, criterion: SpecCriterion, before: tuple[Any, ...]) -> None:
+    """A criterion a person waived stays as they waived it: a session (an agent token) that
+    edits its text, verification or structure would change what the waiver covers, so it is
+    refused (403 `human_only`), as a change of its verdict or evidence is (`check_waiver`). An
+    edit that changes nothing passes. Called after `update_criterion` and before the commit,
+    so a refusal leaves nothing behind. Pure."""
+    if by.kind != ActorKind.agent.value:
+        return
+    if _status_value(criterion.status) != CriterionStatus.waived.value:
+        return
+    after = criterion_fields(criterion)
+    changed = [name for name, old, new in zip(_CRITERION_FIELDS, before, after, strict=True)
+               if old != new]
+    if changed:
+        raise SpecError(
+            "human_only",
+            "A criterion a person waived stays as they waived it: a session does not edit it.",
+            403, field=changed[0], what_to_do=WAIVER_WHAT_TO_DO,
+        )
 
 
 def _invalid(field: str, message: str) -> SpecError:

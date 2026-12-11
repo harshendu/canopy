@@ -9,8 +9,8 @@ description: Turns intent into a reviewable spec with explicit, checkable accept
 bottleneck and the artifact that aligns everyone: the agent that struggles is almost always
 working from a weak spec. A canopy `Spec` captures the *problem* and explicit, checkable
 *acceptance criteria* up front; tasks implement it (`Task.spec_id`); and afterward each criterion
-is **self-audited** (met / unmet / waived) against the implementation. See
-`docs/AI_NATIVE_EXECUTION.md`.
+is **self-audited** (met / unmet) against the implementation. Waiving a criterion is a person's
+call. See `docs/AI_NATIVE_EXECUTION.md`.
 
 If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
 (`get_feature`), the learning suite does this step: run its `feature` command for the feature
@@ -86,8 +86,11 @@ of 128 characters each). The criterion keeps each verdict in its history, with w
 case references counted, links kept — and `history_omitted` counts the earlier ones; canopy's
 history keeps them whole):
 - `met` — verified true.
-- `unmet` — not satisfied yet (mint follow-up work).
-- `waived` — consciously dropped (note why); excluded from readiness.
+- `unmet` — not satisfied yet (mint follow-up work). If you think it should be dropped
+  instead, record `unmet` with a note saying why it might be waived, and tell the user.
+- `waived` — consciously dropped, and excluded from readiness: a **person's** call, made in
+  canopy. A session (an agent token) that waives a criterion, or changes one a person waived
+  (its verdict, its evidence, its text or fields), gets `human_only`.
 When every effective criterion is `met`, `set_spec_status(spec_id, "verified")`.
 
 ## Notes
@@ -99,5 +102,5 @@ When every effective criterion is `met`, `set_spec_status(spec_id, "verified")`.
   (never written back).
 - Stories and criteria are written by a planner who plans the spec's project (and the project
   of a task a story gains or loses), since they decide a task's sign-off; a contributor (and
-  their session) records verdicts, evidence and a criterion's text. A refusal answers
-  `ok: false` with `what_to_do`.
+  their session) records verdicts, evidence and a criterion's text, except that a waiver is
+  the person's own. A refusal answers `ok: false` with `what_to_do`.

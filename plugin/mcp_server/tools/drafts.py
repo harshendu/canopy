@@ -38,7 +38,9 @@ HINTS: dict[str, str] = {
     "human_only": "A draft task's floor (`minimum`, `required`) is a person's: finalising "
     "writes it as them. Send the profile with its floor as it is (get_draft_plan shows it) to "
     "change the rest, and ask the user to set or clear the floor in canopy's draft plan; once "
-    "the task exists, a `dev_profile` proposal item (propose_changes) stages a change to it.",
+    "the task exists, a `dev_profile` proposal item (propose_changes) stages a change to it. "
+    "A draft task with a floor, and a plan holding one, is removed by a person too: ask the "
+    "user to remove it in canopy.",
 }
 
 _CLEAR = ("`clear` takes only profile or story_id; to change another field, pass its new "
@@ -189,7 +191,9 @@ def register(mcp, client) -> None:
 
     @mcp.tool
     async def delete_draft_task(task_id: int) -> dict:
-        """Remove a proposed task from its draft plan, with its dependencies."""
+        """Remove a proposed task from its draft plan, with its dependencies. A draft task
+        whose profile carries a person's floor (`minimum`, `required`) is a person's to remove:
+        a session gets `human_only`."""
         return await _call(client.delete(f"/draft-tasks/{task_id}"))
 
     @mcp.tool

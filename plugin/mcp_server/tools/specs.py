@@ -30,6 +30,10 @@ HINTS: dict[str, str] = {
     "planner_only": "Only a planner changes a criterion's story, reference, kind, priority or "
     "design reference. Record the verdict with record_criterion_evidence, and tell the user "
     "what should change.",
+    "human_only": "Waiving a criterion, or changing one a person waived, is a person's "
+    "decision: record met or unmet with what showed it, and tell the user why it might be "
+    "waived (a note on the criterion, or in the chat). They waive it in canopy.",
+    "nothing_to_change": "Pass a field to change (the tool's description lists them).",
     "not_initiative_lead": "A spec's stories, a story's task and its criteria' structure are "
     "planned by whoever plans the spec's project (its owner, its initiative's owners, its "
     "team's directors), and the project of a task linked or unlinked. Verdicts, evidence and "
@@ -49,6 +53,13 @@ _CRITERION_CLEAR = (f"`clear` takes only {', '.join(sorted(_CLEARABLE))}; to cha
 
 def _given(body: dict) -> dict:
     return {k: v for k, v in body.items() if v is not None}
+
+
+def _local_refusal(code: str, message: str, what_to_do: str, **extra: object) -> dict:
+    """A refusal the tool makes before calling canopy, in the form canopy's own take (a 422
+    with the route's kind of detail), so a session reads both the same way."""
+    return {"ok": False, "status_code": 422,
+            "error": {"code": code, "message": message, **extra}, "what_to_do": what_to_do}
 
 
 def register(mcp, client) -> None:
@@ -178,8 +189,8 @@ def register(mcp, client) -> None:
         if clear_task:
             body["task_id"] = None
         if not body:
-            return {"ok": False, "error": "Nothing to change: pass a field to change.",
-                    "what_to_do": _STORY_NOTHING}
+            return _local_refusal("nothing_to_change",
+                                  "Nothing to change: pass a field to change.", _STORY_NOTHING)
         return await _call(client.patch(f"/spec-stories/{story_id}", body))
 
     @mcp.tool
@@ -223,24 +234,28 @@ def register(mcp, client) -> None:
         design_ref: str | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Change a criterion, or record a bare verdict. status: open | met | unmet | waived
-        (with evidence, prefer record_criterion_evidence). Add a short `verification` note
-        saying how you checked it (test name, fitness function, observed behavior). Its story,
-        reference, kind, priority and design reference are a planner's to change; `clear`
-        empties fields (story_id makes it feature-wide; priority falls back to the story's;
-        design_ref, verification, ref). Only the arguments you pass change."""
+        """Change a criterion, or record a bare verdict. status: open | met | unmet (with
+        evidence, prefer record_criterion_evidence); `waived` is a person's: a session that
+        waives a criterion, or changes one a person waived (its verdict, evidence, text or
+        fields), gets `human_only`. Add a short `verification` note saying how you checked it
+        (test name, fitness function, observed behavior). Its story, reference, kind, priority
+        and design reference are a planner's to change; `clear` empties fields (story_id makes
+        it feature-wide; priority falls back to the story's; design_ref, verification, ref).
+        Only the arguments you pass change."""
         payload = _given({"status": status, "text": text, "verification": verification,
                           "story_id": story_id, "ref": ref, "kind": kind,
                           "priority": priority, "design_ref": design_ref})
         unknown = sorted(set(clear or []) - _CLEARABLE)
         if unknown:
-            return {"ok": False, "error": f"Cannot clear {', '.join(unknown)}: clear only "
-                    f"{', '.join(sorted(_CLEARABLE))}.", "what_to_do": _CRITERION_CLEAR}
+            return _local_refusal(
+                "invalid_field", f"Cannot clear {', '.join(unknown)}: clear only "
+                f"{', '.join(sorted(_CLEARABLE))}.", _CRITERION_CLEAR, field="clear")
         for field in clear or []:
             payload[field] = None
         if not payload:
-            return {"ok": False, "error": "Nothing to change: pass a field to change.",
-                    "what_to_do": _CRITERION_NOTHING}
+            return _local_refusal("nothing_to_change",
+                                  "Nothing to change: pass a field to change.",
+                                  _CRITERION_NOTHING)
         return await _call(client.patch(f"/criteria/{criterion_id}", payload))
 
     @mcp.tool
@@ -252,12 +267,13 @@ def register(mcp, client) -> None:
         case_refs: list[str] | None = None,
         client_ref: str | None = None,
     ) -> dict:
-        """Record a criterion's verdict with what showed it: verdict met | unmet | waived |
-        open; `evidence_url` an http(s) link (an evidence folder, a report, a CI run; up to
-        2048 characters), `note` a line on how it was checked (up to 4000 characters),
-        `case_refs` the validation cases (V-3; up to 100, each up to 128 characters). The
-        criterion keeps each change in its history, with who set it (get_spec shows the
-        latest); evidence you leave out stays as it was.
+        """Record a criterion's verdict with what showed it: verdict met | unmet | open
+        (`waived` is a person's: a session gets `human_only`, as it does for any change to a
+        criterion a person waived); `evidence_url` an http(s) link (an evidence folder, a
+        report, a CI run; up to 2048 characters), `note` a line on how it was checked (up to
+        4000 characters), `case_refs` the validation cases (V-3; up to 100, each up to 128
+        characters). The criterion keeps each change in its history, with who set it
+        (get_spec shows the latest); evidence you leave out stays as it was.
         Contributors and their sessions may. `client_ref`: the same verdict sent twice is
         recorded once."""
         body = _given({"verdict": verdict, "evidence_url": evidence_url, "note": note,

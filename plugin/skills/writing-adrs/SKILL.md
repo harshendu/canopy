@@ -50,7 +50,11 @@ rejects or reclassifies it — never you.
   plus `deferred` (a conscious postponement — requires a `decide_by` date). Move between
   states with `canopy:transition_adr`; only legal transitions are accepted.
 - Discuss with `canopy:comment_adr`. A `kind` of approve / request_changes / reject is a
-  formal review action (attribute it with `engineer_id`); plain `comment` is just a note.
+  formal review action, and it counts toward accepting the decision, so it is a **person's**,
+  given in canopy. A session (an agent token) posts plain `comment`s, as the person who issued
+  its token: leave out `engineer_id` and `author_name`. A review kind, another engineer or
+  another author gets `human_only`. Tell the user what you would approve or reject, and why.
+  On a person's own full token, `engineer_id` attributes their review to a stakeholder.
 - `canopy:get_adr` shows the thread and a review summary (who approved, what's pending,
   and whether the project's decision rule is satisfied to accept) — plus `docs_ready`
   (advisory): the design docs it rests on are approved. Accepting the ADR **pins** each basis

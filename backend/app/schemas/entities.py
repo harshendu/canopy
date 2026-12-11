@@ -594,6 +594,7 @@ class FitnessFunctionRead(BaseModel):
     source_component_id: int
     target_component_id: int
     description: str | None
+    existing: bool = False  # the same rule was there already (POST answers it, a 200)
 
 
 class ADRDetail(ADRRead):
