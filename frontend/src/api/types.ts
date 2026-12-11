@@ -1272,6 +1272,12 @@ export interface DraftPlan {
   source_doc_version?: string | null;
   /** The feature the plan is for (docs/LEARNING_SUITE.md §4.2). */
   feature_id?: number | null;
+  /** A mirrored plan finalised with delegation: its tasks are delegated when the sync brings
+   *  them back (docs/LEARNING_SUITE.md §5.3). */
+  delegate_on_link?: boolean;
+  finalized_by_user_id?: number | null;
+  /** A create answered by its client reference (§5.4). */
+  existing?: boolean;
 }
 
 export interface DraftTask {
@@ -1290,10 +1296,46 @@ export interface DraftTask {
   external_key: string | null;
   /** The canopy task a native finalise created (a re-finalise updates it). */
   task_id: number | null;
+  /** The spec story it delivers (one draft task per story in a plan), and its reference. */
+  story_id?: number | null;
+  story_ref?: string | null;
+  /** The development profile of the task it becomes (kept only while the suite is connected). */
+  profile?: Record<string, unknown> | null;
+  /** The key of the task it became, in a plan's detail. */
+  task_key?: string | null;
+  existing?: boolean;
+}
+
+export type DependencyKind = "FS" | "SS" | "FF" | "SF";
+
+/** One draft task waiting on another (§5.3): finalising makes it a dependency between the
+ *  tasks they become. */
+export interface DraftDependency {
+  id: number;
+  plan_id: number;
+  predecessor_id: number;
+  successor_id: number;
+  type: DependencyKind;
+  lag: number;
+  existing?: boolean;
+}
+
+/** A story the plan delivers, with its task once the plan is finalised (a mirrored plan's
+ *  once the sync brought its item back). */
+export interface DraftPlanStory {
+  story_id: number;
+  ref: string;
+  title: string;
+  spec_id: number;
+  draft_task_id: number;
+  task_id: number | null;
+  task_key: string | null;
 }
 
 export interface DraftPlanDetail extends DraftPlan {
   tasks: DraftTask[];
+  dependencies?: DraftDependency[];
+  stories?: DraftPlanStory[];
 }
 
 export interface DraftPushTaskResult {
@@ -1308,6 +1350,21 @@ export interface DraftPushTaskResult {
   task_id: number | null;
 }
 
+/** What finalising linked (§5.3): each story's task, the specs, the dependencies, the
+ *  profiles and the delegation, with a note for anything it did not. */
+export interface DraftLinkResult {
+  /** "S-2 → PAY-41" */
+  stories: string[];
+  specs: number;
+  dependencies: number;
+  dependencies_updated: number;
+  profiles: number;
+  delegated: number;
+  /** The project's intake, when the finalise opened it. */
+  intake: string | null;
+  notes: string[];
+}
+
 /** `POST /draft-plans/{id}/finalize`: canopy tasks (native) or the bound tracker's items. */
 export interface DraftFinalizeResult {
   plan_id: number;
@@ -1318,6 +1375,9 @@ export interface DraftFinalizeResult {
   updated: number;
   failed: number;
   results: DraftPushTaskResult[];
+  links?: DraftLinkResult | null;
+  /** A mirrored plan: its tasks are delegated when the sync brings them back. */
+  delegate_on_link?: boolean;
 }
 
 export interface ExportToDriveResult {
@@ -1509,6 +1569,26 @@ export interface Spec {
   feature_id?: number | null;
 }
 
+export type StoryPriority = "must" | "should" | "could";
+export type CriterionKind = "functional" | "non_functional";
+
+/** A story on a spec (docs/LEARNING_SUITE.md §5.1): `S-2`, "As a …, I want …, so that …". */
+export interface SpecStory {
+  id: number;
+  spec_id: number;
+  ref: string;
+  title: string;
+  narrative: string | null;
+  priority: StoryPriority;
+  sort_order: number;
+  /** The story's task, once the plan made it (or a planner named one). */
+  task_id: number | null;
+  draft_task_id: number | null;
+  created_at: string;
+  task_key?: string | null;
+  existing?: boolean;
+}
+
 export interface SpecCriterion {
   id: number;
   spec_id: number;
@@ -1517,6 +1597,47 @@ export interface SpecCriterion {
   verification: string | null;
   sort_order: number;
   created_at: string;
+  /** §5.2: its story (null: feature-wide), reference, kind and priority (its own, or its
+   *  story's — `effective_priority`), and where the design meets it. */
+  story_id?: number | null;
+  ref?: string | null;
+  kind?: CriterionKind;
+  priority?: StoryPriority | null;
+  effective_priority?: StoryPriority | null;
+  design_ref?: string | null;
+  /** What showed the verdict, and who set it when. */
+  evidence_url?: string | null;
+  evidence_note?: string | null;
+  case_refs?: string[] | null;
+  verified_at?: string | null;
+  verified_by_kind?: string | null;
+  verified_by_user_id?: number | null;
+  existing?: boolean;
+}
+
+/** One change of a criterion's verdict (`GET /criteria/{id}/history`). */
+export interface CriterionEvent {
+  id: number;
+  criterion_id: number;
+  at: string;
+  from_status: CriterionStatus | null;
+  to_status: CriterionStatus;
+  evidence_url: string | null;
+  evidence_note: string | null;
+  case_refs: string[] | null;
+  /** human | agent | system */
+  actor_kind: string;
+  user_id: number | null;
+  agent_token_id: number | null;
+  claim_id: number | null;
+  /** update | evidence | seed */
+  source: string;
+}
+
+export interface CriterionEvidenceResult {
+  criterion: SpecCriterion;
+  event: CriterionEvent | null;
+  existing: boolean;
 }
 
 export interface SpecLinkedTask {
@@ -1529,6 +1650,8 @@ export interface SpecLinkedTask {
 
 export interface SpecDetail extends Spec {
   criteria: SpecCriterion[];
+  /** In their order, each with its task's key. */
+  stories?: SpecStory[];
   linked_tasks: SpecLinkedTask[];
   criteria_total: number;
   criteria_met: number;
@@ -3009,7 +3132,8 @@ export interface FeatureCard {
   blocking: number;
   waiting: FeatureWait | null;
   stories: StoryProgress;
-  behind: { task_id: number; label: string; where: string }[];
+  /** A spec story with no task yet has no task id. */
+  behind: { task_id: number | null; label: string; where: string }[];
   next_step: FeatureNextStep;
 }
 
@@ -3046,11 +3170,35 @@ export interface FeatureDoc {
   provider: string | null;
 }
 
+export interface FeatureCriterion {
+  id: number;
+  text: string;
+  status: string;
+  verification: string | null;
+  /** C3: its reference, its story (null: feature-wide), kind, priority and design reference. */
+  ref?: string | null;
+  story_id?: number | null;
+  kind?: string;
+  priority?: string | null;
+  design_ref?: string | null;
+}
+
+/** A story on the feature's spec, with its task once the plan made one. */
+export interface FeatureStory {
+  id: number;
+  ref: string;
+  title: string;
+  priority: string;
+  task_id: number | null;
+  task_key: string | null;
+}
+
 export interface FeatureSpec {
   id: number;
   title: string;
   status: string;
-  criteria: { id: number; text: string; status: string; verification: string | null }[];
+  criteria: FeatureCriterion[];
+  stories?: FeatureStory[];
 }
 
 export interface FeatureTask {

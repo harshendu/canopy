@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { TrackerBinding, TrackerCapabilities } from "../api/types";
 import {
   alreadyFinalized,
+  dependencyLabel,
   finalizeBlocker,
   finalizeConfirm,
   finalizeLabel,
   finalizeModeOf,
   finalizeSplit,
+  linkLines,
+  storyChoices,
 } from "./drafts";
 
 const CAPS: TrackerCapabilities = {
@@ -114,5 +117,66 @@ describe("finalizeBlocker", () => {
     expect(finalizeBlocker({ ...input, connection: { ...conn, authorized: false, user_connected: true } })).toBeNull();
     // Unknown connection (integrations off): the server decides.
     expect(finalizeBlocker({ ...input, connection: null })).toBeNull();
+  });
+});
+
+describe("dependencies, links and stories", () => {
+  const names = new Map([
+    [1, "Export"],
+    [2, "Email"],
+  ]);
+
+  it("words a dependency with its type and lag", () => {
+    expect(dependencyLabel({ predecessor_id: 1, successor_id: 2, type: "FS", lag: 0 }, names)).toBe(
+      "Export → Email (FS)",
+    );
+    expect(dependencyLabel({ predecessor_id: 1, successor_id: 2, type: "SS", lag: 2 }, names)).toBe(
+      "Export → Email (SS +2d)",
+    );
+    expect(dependencyLabel({ predecessor_id: 1, successor_id: 9, type: "FF", lag: -1 }, names)).toBe(
+      "Export → #9 (FF −1d)",
+    );
+  });
+
+  it("says what finalising linked, then what it did not", () => {
+    const links = {
+      stories: ["S-1 → PAY-1"],
+      specs: 2,
+      dependencies: 1,
+      dependencies_updated: 2,
+      profiles: 1,
+      delegated: 2,
+      intake: "on",
+      notes: ["Email was not delegated: it is a summary."],
+    };
+    expect(linkLines(links)).toEqual([
+      "Stories: S-1 → PAY-1",
+      "1 dependency made",
+      "2 dependencies brought up to date",
+      "1 task profile written",
+      "2 tasks delegated to agents",
+      "The project's agent intake is on.",
+      "Email was not delegated: it is a summary.",
+    ]);
+    expect(linkLines(null, true)).toEqual([
+      "The tasks are delegated to agents when the sync brings them back.",
+    ]);
+    expect(linkLines(undefined)).toEqual([]);
+  });
+
+  it("offers the project's stories, marking those the plan already delivers", () => {
+    const specs = [
+      { title: "Refunds", stories: [{ id: 5, ref: "S-1", title: "Export" }, { id: 6, ref: "S-2", title: "Email" }] },
+    ];
+    expect(storyChoices(specs, [{ story_id: 6 }, { story_id: null }])).toEqual([
+      { id: 5, label: "S-1 Export", taken: false },
+      { id: 6, label: "S-2 Email", taken: true },
+    ]);
+    const two = [...specs, { title: "Search", stories: [{ id: 9, ref: "S-1", title: "Facets" }] }];
+    expect(storyChoices(two, []).map((c) => c.label)).toEqual([
+      "S-1 Export (Refunds)",
+      "S-2 Email (Refunds)",
+      "S-1 Facets (Search)",
+    ]);
   });
 });

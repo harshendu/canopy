@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import type { ADR, DraftPlan, FeatureCockpit, Spec } from "../../api/types";
+import type { ADR, DraftPlan, FeatureCockpit, FeatureCriterion, Spec } from "../../api/types";
 import { lifecycleRefusal } from "../../lib/lifecycle";
+import { groupCriteria, groupHeading } from "../../lib/specs";
 
 type Linkable = "spec" | "decision" | "plan";
 
@@ -38,39 +39,48 @@ export default function FeatureWork({ feature, mayPlan }: { feature: FeatureCock
 
   return (
     <div className="space-y-4">
-      <Section title="Requirements" hint="the spec and its acceptance criteria">
+      <Section title="Requirements" hint="the spec, its stories and their acceptance criteria">
         {feature.specs.length === 0 && <Empty>No spec linked.</Empty>}
-        {feature.specs.map((spec) => (
-          <div key={spec.id} className="text-sm">
-            <div className="flex items-center gap-1.5">
-              <Link to={`/projects/${project}?tab=specs`} className="font-medium text-canopy-700 hover:underline">
-                {spec.title}
-              </Link>
-              <span className={`${chip} bg-slate-100 text-slate-500`}>{spec.status.replace(/_/g, " ")}</span>
-              {mayPlan && <Unlink onClick={() => drop("spec", spec.id)} />}
+        {feature.specs.map((spec) => {
+          const stories = spec.stories ?? [];
+          return (
+            <div key={spec.id} className="text-sm">
+              <div className="flex items-center gap-1.5">
+                <Link to={`/projects/${project}?tab=specs`} className="font-medium text-canopy-700 hover:underline">
+                  {spec.title}
+                </Link>
+                <span className={`${chip} bg-slate-100 text-slate-500`}>{spec.status.replace(/_/g, " ")}</span>
+                {mayPlan && <Unlink onClick={() => drop("spec", spec.id)} />}
+              </div>
+              {groupCriteria(stories, spec.criteria).map((g) => {
+                const heading = groupHeading(g, stories.length > 0);
+                return (
+                  <div key={g.story?.id ?? "wide"} className="mt-0.5 pl-3">
+                    {heading && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-medium text-slate-600">{heading}</span>
+                        {g.story && (
+                          <span className={`${chip} bg-slate-100 text-slate-500`}>
+                            {g.story.task_key ?? "no task yet"}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {g.criteria.length === 0 ? (
+                      <p className="pl-2 text-xs text-amber-700">No criteria of its own.</p>
+                    ) : (
+                      <ul className={`space-y-0.5 text-xs ${heading ? "pl-2" : ""}`}>
+                        {g.criteria.map((c) => (
+                          <CriterionLine key={c.id} criterion={c} />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            {spec.criteria.length > 0 && (
-              <ul className="mt-0.5 space-y-0.5 pl-3 text-xs">
-                {spec.criteria.map((c) => (
-                  <li key={c.id} className="flex gap-1.5">
-                    <span
-                      className={
-                        c.status === "met"
-                          ? "text-emerald-700"
-                          : c.status === "waived"
-                            ? "text-slate-400"
-                            : "text-amber-700"
-                      }
-                    >
-                      {c.status}
-                    </span>
-                    <span className="text-slate-600">{c.text}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
+          );
+        })}
         {mayPlan && (
           <Picker
             label="Link a spec"
@@ -269,5 +279,20 @@ function Picker({
         Cancel
       </button>
     </div>
+  );
+}
+
+/** A criterion in the cockpit: its verdict, reference, text and where the design meets it. */
+function CriterionLine({ criterion: c }: { criterion: FeatureCriterion }) {
+  const tone =
+    c.status === "met" ? "text-emerald-700" : c.status === "waived" ? "text-slate-400" : "text-amber-700";
+  return (
+    <li className="flex flex-wrap gap-1.5">
+      <span className={tone}>{c.status}</span>
+      {c.ref && <span className="font-mono text-slate-400">{c.ref}</span>}
+      <span className="text-slate-600">{c.text}</span>
+      {c.kind === "non_functional" && <span className={`${chip} bg-violet-50 text-violet-700`}>non-functional</span>}
+      {c.design_ref && <span className="text-slate-400">design: {c.design_ref}</span>}
+    </li>
   );
 }

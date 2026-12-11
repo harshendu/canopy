@@ -3,7 +3,15 @@
  * project's tracker items, the create/update split stated before the write, the button and
  * confirm wording, and what stops it. The project's tracking mode decides — never assume Jira.
  */
-import type { Connection, DraftTask, ProjectTracking, TrackerCapabilities } from "../api/types";
+import type {
+  Connection,
+  DraftDependency,
+  DraftLinkResult,
+  DraftTask,
+  ProjectTracking,
+  SpecStory,
+  TrackerCapabilities,
+} from "../api/types";
 
 /** native: canopy tasks; tracker: the bound tracker's items (content only, never status). */
 export type FinalizeMode = "native" | "tracker";
@@ -110,4 +118,55 @@ export function finalizeBlocker(input: {
     return { message: `The ${label} connection isn't authorized yet.`, fix: "connectors" };
   }
   return null;
+}
+
+/** "Export → Email (FS)", "Export → Email (SS +2d)": one draft task waiting on another. */
+export function dependencyLabel(
+  dep: Pick<DraftDependency, "predecessor_id" | "successor_id" | "type" | "lag">,
+  names: ReadonlyMap<number, string>,
+): string {
+  const name = (id: number) => names.get(id) ?? `#${id}`;
+  const lag = dep.lag === 0 ? "" : ` ${dep.lag > 0 ? "+" : "−"}${Math.abs(dep.lag)}d`;
+  return `${name(dep.predecessor_id)} → ${name(dep.successor_id)} (${dep.type}${lag})`;
+}
+
+/** What finalising linked, a line each (§5.3): the stories' tasks, the dependencies, the
+ *  profiles and the delegation, then a note for anything it did not link. */
+export function linkLines(links: DraftLinkResult | null | undefined, delegateOnLink = false): string[] {
+  const lines: string[] = [];
+  if (delegateOnLink) {
+    lines.push("The tasks are delegated to agents when the sync brings them back.");
+  }
+  if (!links) return lines;
+  if (links.stories.length > 0) lines.push(`Stories: ${links.stories.join(", ")}`);
+  const deps = (n: number) => `${n} ${n === 1 ? "dependency" : "dependencies"}`;
+  if (links.dependencies > 0) lines.push(`${deps(links.dependencies)} made`);
+  if (links.dependencies_updated > 0) lines.push(`${deps(links.dependencies_updated)} brought up to date`);
+  if (links.profiles > 0) lines.push(`${count(links.profiles, "task profile")} written`);
+  if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
+  if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
+  return [...lines, ...links.notes];
+}
+
+export interface StoryChoice {
+  id: number;
+  label: string;
+  /** Another draft task of the plan already delivers it (one draft task per story). */
+  taken: boolean;
+}
+
+/** The stories a draft task may deliver: every story of the project's specs, in order, with
+ *  the ones another draft task of the plan delivers marked. */
+export function storyChoices(
+  specs: readonly { title: string; stories?: readonly Pick<SpecStory, "id" | "ref" | "title">[] }[],
+  tasks: readonly Pick<DraftTask, "story_id">[],
+): StoryChoice[] {
+  const taken = new Set(tasks.map((t) => t.story_id).filter((id): id is number => id != null));
+  return specs.flatMap((spec) =>
+    (spec.stories ?? []).map((s) => ({
+      id: s.id,
+      label: specs.length > 1 ? `${s.ref} ${s.title} (${spec.title})` : `${s.ref} ${s.title}`,
+      taken: taken.has(s.id),
+    })),
+  );
 }
