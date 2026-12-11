@@ -1115,3 +1115,156 @@ def agentic_delivery_template() -> tuple[list[tuple[str, str]], dict[str, dict[s
         },
     }
     return columns, policies
+
+
+# --------------------------------------------------------------------------- #
+# The story template (docs/LEARNING_SUITE.md §6.1)
+# --------------------------------------------------------------------------- #
+
+FEATURE_STORIES_KEY = "feature-stories"
+
+
+def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[str, Any]]]:
+    """The columns a feature's stories move through, for the learning suite to work them
+    (§6.1). Every check exists in `CHECKS`, and the checks are the same at every effort: the
+    effort changes the work behind them. Review and Verify ask for another session than the
+    build's — by session, so one person whose plugin carries one token can still review their
+    own build in a separate session (§6.2)."""
+    columns = [
+        ("Backlog", flow.TODO),
+        ("Ready", flow.TODO),
+        ("Build", flow.IN_PROGRESS),
+        ("Review", flow.IN_PROGRESS),
+        ("Verify", flow.IN_PROGRESS),
+        ("Sign-off", flow.IN_PROGRESS),
+        ("Done", flow.DONE),
+        ("Cancelled", flow.CANCELLED),
+    ]
+    distinct = {"check": "distinct_actor", "params": {"role": "implementer", "by": "session"},
+                "enforcement": "block"}
+    policies: dict[str, dict[str, Any]] = {
+        "Ready": {
+            "worked_by": None,
+            "enter": {"checks": [
+                {"check": "spec_approved", "enforcement": "block"},
+                {"check": "dependencies_done", "enforcement": "block"},
+                {"check": "no_open_blockers", "enforcement": "block"},
+            ]},
+        },
+        "Build": {
+            "worked_by": "implementer",
+            "artifact": "handoff",
+            "instructions": (
+                "Build the story to its acceptance criteria. Plan first: submit_plan, and wait "
+                "if a person must approve. Open a pull request, then hand off with submit_work: "
+                "its pr_url, the criteria audit and what you verified."
+            ),
+            "pulls_from": ["Ready"],
+            # Ready's observed checks again: a person who moves a story into Ready is warned,
+            # not stopped (D4), and a predecessor can be reopened after the move.
+            "enter": {"checks": [
+                {"check": "dependencies_done", "enforcement": "block"},
+                {"check": "no_open_blockers", "enforcement": "block"},
+            ]},
+            "checkpoints": {"plan": {"required": True,
+                                     "approval_when": list(DEFAULT_PLAN_APPROVAL_WHEN)}},
+        },
+        "Review": {
+            "worked_by": "reviewer",
+            "artifact": "review",
+            "instructions": (
+                "Review the pull request against the story's criteria, the approved plan and the "
+                "binding decisions. Record findings by severity and cite what you checked; don't "
+                "fix them — a failed review goes back to Build."
+            ),
+            "on_changes": "Build",
+            "enter": {"checks": [
+                {"check": "artifact", "params": {"kind": "handoff"}, "enforcement": "block"},
+                {"check": "pr_linked", "enforcement": "block"},
+                {"check": "plan_approved", "enforcement": "block"},
+                distinct,
+            ]},
+        },
+        "Verify": {
+            "worked_by": "qa",
+            "artifact": "qa_report",
+            "instructions": (
+                "Verify each of the story's acceptance criteria against the running change: one "
+                "case per criterion, naming its criterion_id, with what you did and saw. canopy "
+                "sets each criterion from its case. A failed case is a fail verdict."
+            ),
+            "on_changes": "Build",
+            "enter": {"checks": [
+                {"check": "verdict", "params": {"kind": "review", "in": ["pass", "concerns"]},
+                 "enforcement": "block"},
+                dict(distinct),
+            ]},
+        },
+        "Sign-off": {
+            "worked_by": HUMAN,
+            "enter": {"checks": [
+                {"check": "verdict", "params": {"kind": "qa_report", "in": ["pass"]},
+                 "enforcement": "block"},
+                {"check": "criteria_met", "enforcement": "block"},
+            ]},
+            "decision": {
+                "kind": "signoff",
+                "when": "always",
+                "approvers": "project_planners",
+                "exclude_requester": True,
+                "satisfied_by": ["canopy"],
+                "remind_after_hours": DEFAULT_REMIND_HOURS,
+                "escalate_after_hours": DEFAULT_ESCALATE_HOURS,
+                "on_approve": "Done",
+                "on_changes": "Build",
+                "on_reject": "Cancelled",
+            },
+        },
+        "Done": {
+            "worked_by": None,
+            "enter": {"checks": [
+                {"check": "pr_linked", "params": {"state": "merged"}, "enforcement": "block"},
+            ]},
+        },
+    }
+    return columns, policies
+
+
+@dataclass(frozen=True)
+class Template:
+    """A template a planner applies to a board: its columns and their policies, and where
+    `policy_template.suggest_moves` sends the cards of a column it lacks, by what that column
+    was for (`slots`: backlog, ready, work, review, qa, signoff, done, cancelled)."""
+
+    key: str
+    name: str  # the workflow's name, when the scope had no columns of its own
+    slots: Mapping[str, str]
+
+    def build(self) -> tuple[list[tuple[str, str]], dict[str, dict[str, Any]]]:
+        if self.key == FEATURE_STORIES_KEY:
+            return feature_stories_template()
+        return agentic_delivery_template()
+
+
+TEMPLATES: dict[str, Template] = {
+    TEMPLATE_KEY: Template(
+        key=TEMPLATE_KEY, name="Agentic delivery",
+        slots={"backlog": "Backlog", "ready": "Ready", "work": "In Progress",
+               "review": "In Review", "qa": "QA", "signoff": "Sign-off", "done": "Done",
+               "cancelled": "Cancelled"},
+    ),
+    FEATURE_STORIES_KEY: Template(
+        key=FEATURE_STORIES_KEY, name="A feature's stories",
+        slots={"backlog": "Backlog", "ready": "Ready", "work": "Build", "review": "Review",
+               "qa": "Verify", "signoff": "Sign-off", "done": "Done",
+               "cancelled": "Cancelled"},
+    ),
+}
+
+
+def template(key: str | None) -> Template:
+    """The template a key names (the agentic-delivery one when none is named)."""
+    found = TEMPLATES.get(key or TEMPLATE_KEY)
+    if found is None:
+        raise PolicyError(f"Unknown template {key!r}: {', '.join(TEMPLATES)}")
+    return found

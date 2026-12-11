@@ -7,13 +7,17 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from sqlmodel import select
 
 from app.core.security import hash_password
-from app.models.base import UserRole
-from app.models.project import Project
+from app.models.base import Provider, UserRole
+from app.models.integration import Connection
+from app.models.org import Team
+from app.models.policy import StagePolicy
+from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
-from app.services import stage_policy
+from app.services import flow, policy_template, stage_policy
 from app.services.stage_policy import ActorFact, CheckSpec, EvalContext, PolicyError, StageDef
 
 API = "/api/v1"
@@ -79,7 +83,7 @@ def test_distinctness_says_how_distinct_two_actors_were() -> None:
 def test_by_must_be_token_or_session() -> None:
     doc = {"check": "distinct_actor", "params": {"role": "implementer", "by": "session"}}
     assert stage_policy.parse_check(doc, "In Review").params["by"] == "session"
-    with pytest.raises(PolicyError, match="token|session"):
+    with pytest.raises(PolicyError, match=r"must be token\|session"):
         stage_policy.parse_check({**doc, "params": {"role": "implementer", "by": "mood"}},
                                  "In Review")
     # distinct_issuer compares people: it takes no `by`.
@@ -110,6 +114,7 @@ class World:
     arch: dict[str, str]
     agent: dict[str, str]
     project_id: int
+    connection_id: int
 
 
 async def _world(client: Any, db: Any) -> World:
@@ -119,14 +124,16 @@ async def _world(client: Any, db: Any) -> World:
     db.add(arch)
     await db.flush()
     project = Project(key="PAY", name="Payments")
+    connection = Connection(provider=Provider.github, name="gh",
+                            config={"owner": "acme", "repo": "payments"})
     db.add_all([Engineer(name="Ari Arch", email="arch@e.com", user_id=arch.id,
-                         github_login="ari-gh"), project])
+                         github_login="ari-gh"), project, connection])
     await db.commit()
     w = World()
     w.arch = await _login(client, "arch@e.com")
     w.agent = await _mint(client, w.arch, label="ari")
-    assert project.id is not None
-    w.project_id = project.id
+    assert project.id is not None and connection.id is not None
+    w.project_id, w.connection_id = project.id, connection.id
     return w
 
 
@@ -283,3 +290,187 @@ async def test_a_token_at_its_limit_never_hands_one_role_anothers_claim(
     detail = review.json()["detail"]
     assert detail["code"] == "claim_limit" and detail["held_roles"] == ["implementer"]
     assert detail["claim_ids"] == [building.json()["claim"]["id"]]
+
+
+# --------------------------------------------------------------------------- #
+# The story template (§6.1)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_story_template_is_valid_and_asks_for_another_session() -> None:
+    chosen = stage_policy.template("feature-stories")
+    columns, policies = chosen.build()
+    assert [name for name, _ in columns] == [
+        "Backlog", "Ready", "Build", "Review", "Verify", "Sign-off", "Done", "Cancelled"]
+    defs = [flow.ColumnDef(name=n, category=c, position=i) for i, (n, c) in enumerate(columns)]
+    pipeline = stage_policy.pipeline_from_policies(defs, policies)  # strict: every check exists
+    assert pipeline.roles() == ["implementer", "reviewer", "qa"]
+    build, review, verify = (pipeline.stage(n) for n in ("Build", "Review", "Verify"))
+    assert build is not None and review is not None and verify is not None
+    assert build.pulls_from == ["Ready"] and build.hands_off == "handoff"
+    for stage in (review, verify):
+        claim_checks = [c for c in stage.enter_checks
+                        if c.check in stage_policy.CLAIM_TIME_CHECKS]
+        assert [(c.check, dict(c.params)) for c in claim_checks] == [
+            ("distinct_actor", {"role": "implementer", "by": "session"})]
+        assert pipeline.rework_target(stage) is build  # a failed review or QA goes back to Build
+    signoff = pipeline.stage("Sign-off")
+    assert signoff is not None and signoff.worked_by == stage_policy.HUMAN
+    assert signoff.decision is not None and signoff.decision.on_changes == "Build"
+    assert {c.check for c in signoff.enter_checks} == {"verdict", "criteria_met"}
+    # The default stays Appendix A's, and an unknown template is refused.
+    assert stage_policy.template(None).key == "agentic-delivery"
+    with pytest.raises(PolicyError, match="Unknown template"):
+        stage_policy.template("waterfall")
+
+
+def test_cards_move_to_the_story_columns_by_what_their_column_was_for() -> None:
+    chosen = stage_policy.template("feature-stories")
+    columns, _ = chosen.build()
+    appendix_a, _ = stage_policy.template("agentic-delivery").build()
+    current = [flow.ColumnDef(name=n, category=c, position=i)
+               for i, (n, c) in enumerate(appendix_a)]
+    moves = policy_template.suggest_moves(current, columns, {}, chosen.slots)
+    assert moves == {"In Progress": "Build", "In Review": "Review", "QA": "Verify"}
+    # Without slots, Appendix A's names, as before.
+    builtin = [flow.ColumnDef(name=n, category=c, position=i) for i, (n, c) in enumerate(
+        [("To Do", flow.TODO), ("In Progress", flow.IN_PROGRESS), ("Done", flow.DONE)])]
+    assert policy_template.suggest_moves(builtin, appendix_a, {}) == {"To Do": "Ready"}
+    assert policy_template.suggest_moves(builtin, columns, {}, chosen.slots) == {
+        "To Do": "Ready", "In Progress": "Build"}
+
+
+async def _pr(client: Any, w: World, **fields: Any) -> None:
+    pr = {"number": 7, "title": "PAY-1 Refund export", "state": "open", "head_sha": "abc",
+          **fields}
+    resp = await client.post(f"{API}/connectors/connections/{w.connection_id}/ingest/"
+                             "pull-requests", json={"pull_requests": [pr]}, headers=w.arch)
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_one_person_takes_a_story_through_the_story_template(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    tpl = f"{API}/projects/{w.project_id}/workflow/apply-template"
+    await client.post(f"{API}/tasks", json={"project_id": w.project_id, "name": "Earlier",
+                                            "status": "In Progress"}, headers=w.arch)
+    preview = await client.post(tpl, json={"template": "feature-stories"}, headers=w.arch)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["template"] == "feature-stories" and body["applied"] is False
+    assert [c["name"] for c in body["columns"]] == [
+        "Backlog", "Ready", "Build", "Review", "Verify", "Sign-off", "Done", "Cancelled"]
+    assert {(m["from_status"], m["to_status"]) for m in body["moves"]} >= {
+        ("To Do", "Ready"), ("In Progress", "Build")}
+    # Saving is a person's, and an unknown template is refused before anything is read.
+    refused = await client.post(tpl, json={"template": "feature-stories", "dry_run": False},
+                                headers=w.agent)
+    assert refused.status_code == 403
+    assert (await client.post(tpl, json={"template": "waterfall"},
+                              headers=w.arch)).status_code == 422
+    applied = (await client.post(tpl, json={"template": "feature-stories", "dry_run": False},
+                                 headers=w.arch)).json()
+    assert applied["applied"] is True
+    assert applied["pipeline"]["roles"] == ["implementer", "reviewer", "qa"]
+    wf = (await client.get(f"{API}/projects/{w.project_id}/workflow", headers=w.arch)).json()
+    assert wf["name"] == "A feature's stories" and wf["wip_enforcement"] == "block"
+
+    # One person, one token: the story is built in one session...
+    task = (await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": "Refund export", "status": "Ready"},
+        headers=w.arch)).json()
+    tid = int(task["id"])
+    assert task["key"] == "PAY-2"
+    await client.post(f"{API}/tasks/{tid}/delegation", json={"delegation": "agent"},
+                      headers=w.arch)
+    await client.post(f"{API}/projects/{w.project_id}/agent-intake", json={"state": "on"},
+                      headers=w.arch)
+    build = {"role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}}
+    claim = (await client.post(f"{API}/work/claims", json=build, headers=w.agent)).json()
+    cid = claim["claim"]["id"]
+    plan = (await client.post(f"{API}/work/claims/{cid}/artifacts", headers=w.agent, json={
+        "kind": "plan", "body": "Export refunds as CSV",
+        "data": {"approach": "Export refunds as CSV"}})).json()
+    # No spec, and no agent-worked task done yet: a person approves the plan — here the one
+    # person there is, since no one else may decide.
+    assert plan["approval"]["required"] is True
+    approved = await client.post(f"{API}/gates/{plan['approval']['gate_id']}/decide",
+                                 json={"decision": "approve", "subject_revision": 1},
+                                 headers=w.arch)
+    assert approved.status_code == 200, approved.text
+    cid = (await client.post(f"{API}/work/claims", json=build,
+                             headers=w.agent)).json()["claim"]["id"]
+    handoff = {"handoff": {"summary": "Refunds export as CSV"}}
+    refused = await client.post(f"{API}/work/claims/{cid}/submit", json=handoff,
+                                headers=w.agent)
+    assert refused.status_code == 409, refused.text
+    failed = {f["check"] for f in refused.json()["detail"]["evaluation"]["failures"]}
+    assert failed == {"pr_linked"}
+    await _pr(client, w, title="PAY-2 Refund export")
+    moved = await client.post(f"{API}/work/claims/{cid}/submit", json=handoff,
+                              headers=w.agent)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["moved_to"] == "Review"
+
+    # ...reviewed and verified in others, never in the build's.
+    def claim_as(role: str, ref: str) -> dict[str, Any]:
+        return {"role": role, "task_id": tid, "agent": {"session_ref": ref}}
+
+    same = await client.post(f"{API}/work/claims", json=claim_as("reviewer", "sess-build"),
+                             headers=w.agent)
+    assert same.status_code == 409
+    rid = (await client.post(f"{API}/work/claims", json=claim_as("reviewer", "sess-review"),
+                             headers=w.agent)).json()["claim"]["id"]
+    reviewed = (await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass", "head_sha": "abc"}})).json()
+    assert reviewed["moved_to"] == "Verify"
+    qid = (await client.post(f"{API}/work/claims", json=claim_as("qa", "sess-verify"),
+                             headers=w.agent)).json()["claim"]["id"]
+    verified = (await client.post(f"{API}/work/claims/{qid}/submit", headers=w.agent, json={
+        "review": {"kind": "qa_report", "verdict": "pass", "head_sha": "abc"}})).json()
+    assert verified["moved_to"] == "Sign-off"
+    gate = verified["gate"]
+    assert gate["kind"] == "signoff" and gate["satisfied_by"] == ["canopy"]
+    # The gate says how distinct the review and the QA were from the build.
+    assert [(d["kind"], d["level"]) for d in gate["distinct"]] == [
+        ("review", "session"), ("qa_report", "session")]
+
+    # The person signs off; Done waits for the merge, which the sync sees.
+    signed = await client.post(f"{API}/gates/{gate['id']}/decide",
+                               json={"decision": "approve"}, headers=w.arch)
+    assert signed.status_code == 200, signed.text
+    await _pr(client, w, title="PAY-2 Refund export", state="closed", merged=True,
+              merged_by="ari-gh")
+    final = (await db_session.execute(select(Task).where(Task.id == tid))).scalar_one()
+    await db_session.refresh(final)
+    assert final.status == "Done"
+
+
+@pytest.mark.asyncio
+async def test_a_team_takes_the_story_template_for_its_shared_columns(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    admin = User(email="admin@e.com", role=UserRole.admin,
+                 hashed_password=hash_password("secret123"))
+    team = Team(key="PLAT", name="Platform")
+    db_session.add_all([admin, team])
+    await db_session.commit()
+    adm = await _login(client, "admin@e.com")
+    url = f"{API}/teams/{team.id}/workflow/apply-template"
+    # A team's columns are its directors' and managers' (and an admin's) to change.
+    assert (await client.post(url, json={"template": "feature-stories", "dry_run": False},
+                              headers=w.arch)).status_code == 403
+    preview = (await client.post(url, json={"template": "feature-stories"},
+                                 headers=adm)).json()
+    assert preview["template"] == "feature-stories" and preview["applied"] is False
+    applied = (await client.post(url, json={"template": "feature-stories", "dry_run": False},
+                                 headers=adm)).json()
+    assert applied["applied"] is True
+    wf = (await client.get(f"{API}/teams/{team.id}/workflow", headers=adm)).json()
+    assert [c["name"] for c in wf["columns"]][2:5] == ["Build", "Review", "Verify"]
+    rows = (await db_session.execute(select(StagePolicy))).scalars().all()  # the team's alone
+    assert {r.status_name for r in rows} == {"Ready", "Build", "Review", "Verify", "Sign-off",
+                                            "Done"}

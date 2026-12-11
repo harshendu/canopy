@@ -240,7 +240,7 @@ async def put_template_policy(
 
 
 # --------------------------------------------------------------------------- #
-# The agentic-delivery template (Appendix A)
+# Templates: the agentic-delivery one (Appendix A) and the story template (C4)
 # --------------------------------------------------------------------------- #
 
 
@@ -269,17 +269,19 @@ async def _apply_template(
     session: AsyncSession, user: User, scope: TokenScope, payload: TemplateApplyRequest, *,
     team_id: int | None, project_id: int | None,
 ) -> TemplatePreview:
-    columns, policies = stage_policy.agentic_delivery_template()
+    chosen = stage_policy.template(payload.template)
+    columns, policies = chosen.build()
     current = await workflow_service.current_view(session, team_id=team_id, project_id=project_id)
     try:
-        moves = policy_template.suggest_moves(current.columns, columns, payload.move_tasks_to)
+        moves = policy_template.suggest_moves(current.columns, columns, payload.move_tasks_to,
+                                              chosen.slots)
     except policy_template.UnknownStatusError as exc:
         raise _unknown_status(exc) from exc
     project_ids = [p.id for p in await workflow_service.projects_using_scope(
         session, team_id=team_id, project_id=project_id) if p.id is not None]
     counts = await _cards_by_status(session, project_ids)
     preview = TemplatePreview(
-        template=stage_policy.TEMPLATE_KEY,
+        template=chosen.key,
         columns=[TemplateColumnRead(name=name, category=category,
                                     worked_by=(policies.get(name) or {}).get("worked_by"),
                                     policy=policies.get(name))
@@ -296,7 +298,7 @@ async def _apply_template(
     try:
         view, pipeline = await policy_template.apply_template(
             session, user, actor=actor_name(user), team_id=team_id, project_id=project_id,
-            move_tasks_to=payload.move_tasks_to)
+            move_tasks_to=payload.move_tasks_to, template=chosen.key)
     except TrackingError as exc:
         await session.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
@@ -316,8 +318,9 @@ async def apply_project_template(
     session: SessionDep, user: PlannerWriter, scope: TokenScopeDep, project_id: int,
     payload: TemplateApplyRequest,
 ) -> TemplatePreview:
-    """Preview (`dry_run`, the default), then save, the Appendix A columns and policies as this
-    project's own: where each current column's cards go, and WIP enforcement `block`. Saving is
+    """Preview (`dry_run`, the default), then save, a template's columns and policies as this
+    project's own — the Appendix A one, or `template: "feature-stories"` (docs/LEARNING_SUITE.md
+    §6.1): where each current column's cards go, and WIP enforcement `block`. Saving is
     human-only."""
     project = await _project(session, project_id)
     await ensure_project_editable(session, user, project_id)
