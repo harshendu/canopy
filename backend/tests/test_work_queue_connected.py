@@ -10,14 +10,22 @@ import pytest
 from sqlmodel import select
 
 from app.core.security import hash_password
-from app.models.base import Provider, UserRole
+from app.models.architecture import ArchitectureDecision
+from app.models.base import ADRStatus, Provider, UserRole
 from app.models.integration import Connection
 from app.models.org import Team
 from app.models.policy import StagePolicy
 from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
-from app.services import flow, policy_template, stage_policy
+from app.models.work import TaskArtifact
+from app.services import (
+    flow,
+    policy_template,
+    stage_policy,
+    suite_vocabulary,
+    traceability_service,
+)
 from app.services.stage_policy import ActorFact, CheckSpec, EvalContext, PolicyError, StageDef
 
 API = "/api/v1"
@@ -474,3 +482,177 @@ async def test_a_team_takes_the_story_template_for_its_shared_columns(
     rows = (await db_session.execute(select(StagePolicy))).scalars().all()  # the team's alone
     assert {r.status_name for r in rows} == {"Ready", "Build", "Review", "Verify", "Sign-off",
                                             "Done"}
+
+
+# --------------------------------------------------------------------------- #
+# Provenance and citations (§6.3)
+# --------------------------------------------------------------------------- #
+
+# The umbrella plan's Appendix A.4, with a key canopy does not know.
+_PROVENANCE = {
+    "suite": "0.23.0", "contract": "2.1",
+    "profile": {"effort": "heavy", "kits": ["pythonic", "frontend"], "skipped": ["source:slack"],
+                "waived": []},
+    "reasoning": {"change-reviewer": "default", "finding-verifier": "high"},
+    "cross_validation": {"blind_second_review": True, "verified": 6, "refuted": 2},
+    "distinct": "session",
+    "mood": "upbeat",
+}
+
+
+def test_provenance_keeps_the_suites_shape_and_drops_the_rest() -> None:
+    kept = suite_vocabulary.check_provenance(_PROVENANCE)
+    assert kept.problems == [] and kept.dropped == ["mood"]
+    assert kept.provenance == {k: v for k, v in _PROVENANCE.items() if k != "mood"}
+    # Tokens and numbers only: prose, a bad version or a negative count is a problem.
+    bad = suite_vocabulary.check_provenance({
+        "suite": "the latest", "profile": {"effort": "very heavy", "kits": ["a kit name"]},
+        "reasoning": {"change-reviewer": "as much as it takes"},
+        "cross_validation": {"blind_second_review": "yes", "verified": -1, "refuted": True},
+    })
+    assert len(bad.problems) == 7, bad.problems
+    assert suite_vocabulary.check_provenance("heavy").problems == ["provenance: an object"]
+    assert suite_vocabulary.check_provenance({"distinct": "x" * 5000}).problems == [
+        "provenance: over 4 KB"]
+    assert suite_vocabulary.check_provenance(None).provenance == {}
+
+
+def test_citations_are_references_of_bounded_length() -> None:
+    cited = suite_vocabulary.check_citations(
+        ["[ORG:a1b2]", "ADR-0012", " ADR-0012 ", "PAY-F3:AC-1.2", "CTX:services/refunds/x.py"])
+    assert cited.problems == []
+    assert cited.citations == ["[ORG:a1b2]", "ADR-0012", "PAY-F3:AC-1.2",
+                               "CTX:services/refunds/x.py"]
+    assert len(suite_vocabulary.check_citations(["", "x" * 301, "a\nb", 7]).problems) == 4
+    assert suite_vocabulary.check_citations(["ADR-1"] * 101).problems == ["citations: at most 100"]
+    assert suite_vocabulary.check_citations("ADR-1").problems == [
+        "citations: a list of references"]
+
+
+def test_a_review_names_a_decision_padded_or_not() -> None:
+    adr12 = ArchitectureDecision(id=3, project_id=1, number=12, title="Vault")
+    adr120 = ArchitectureDecision(id=4, project_id=1, number=120, title="Queue")
+    mentions = traceability_service._mentions
+    for named in (["ADR-0012"], ["ADR-12"], ["adr-0012: card data stays out"], ["adr 12"],
+                  ["3"], ["#3"]):
+        assert mentions(named, adr12), named
+    for named in (["ADR-120"], ["ADR-1200"], ["ADR-1"], ["see ADR-12"], ["12"]):
+        assert not mentions(named, adr12), named
+    assert mentions(["ADR-120"], adr120) and not mentions(["ADR-0012"], adr120)
+
+
+async def _connect(client: Any, db: Any) -> dict[str, str]:
+    """An admin turns the learning-suite link on (the gate is on by default)."""
+    db.add(User(email="admin@e.com", role=UserRole.admin,
+                hashed_password=hash_password("secret123")))
+    await db.commit()
+    admin = await _login(client, "admin@e.com")
+    await _mode(client, admin, "connected")
+    return admin
+
+
+async def _mode(client: Any, admin: dict[str, str], mode: str) -> None:
+    resp = await client.put(f"{API}/admin/learning-suite", json={"mode": mode}, headers=admin)
+    assert resp.status_code == 200, resp.text
+
+
+async def _hand_off(client: Any, w: World, tid: int, handoff: dict[str, Any]) -> None:
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}})
+    assert claim.status_code == 200, claim.text
+    done = await client.post(f"{API}/work/claims/{claim.json()['claim']['id']}/submit",
+                             headers=w.agent, json={"handoff": handoff})
+    assert done.status_code == 200, done.text
+
+
+async def _delegated(client: Any, w: World, name: str = "Refund export") -> int:
+    task = (await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": name, "status": "To Do"}, headers=w.arch)).json()
+    await client.post(f"{API}/tasks/{task['id']}/delegation", json={"delegation": "agent"},
+                      headers=w.arch)
+    await client.post(f"{API}/projects/{w.project_id}/agent-intake", json={"state": "on"},
+                      headers=w.arch)
+    return int(task["id"])
+
+
+async def _artifacts(client: Any, w: World, tid: int) -> dict[str, dict[str, Any]]:
+    execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
+    return {a["kind"]: a for a in execution["artifacts"]}
+
+
+@pytest.mark.asyncio
+async def test_a_connected_session_records_provenance_and_citations(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _connect(client, db_session)
+    await _review_by(client, w, "session")
+    adr = ArchitectureDecision(project_id=w.project_id, number=12, title="Card data stays out",
+                               status=ADRStatus.accepted)
+    db_session.add(adr)
+    await db_session.commit()
+    tid = await _delegated(client, w)
+    await client.patch(f"{API}/tasks/{tid}", json={"implements_adr_id": adr.id}, headers=w.arch)
+    await _hand_off(client, w, tid, {"summary": "Built the export", "provenance": _PROVENANCE,
+                                     "citations": ["ADR-0012", "CTX:services/refunds/x.py"]})
+
+    # A bad shape is refused before anything is saved, and the claim stays the session's.
+    rclaim = await _claim_review(client, w, tid, "sess-review")
+    rid = rclaim.json()["claim"]["id"]
+    refused = await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass",
+                   "provenance": {"suite": "the latest"}}})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "invalid_provenance"
+    assert refused.json()["detail"]["problems"] == ["provenance.suite: a version such as 2.1"]
+    reviewed = await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass", "checked": ["services/refunds/x.py"],
+                   "provenance": {"suite": "0.23.0", "distinct": "session"},
+                   "citations": ["ADR-12", "DR:migrations-reversible"]}})
+    assert reviewed.status_code == 200, reviewed.text
+
+    arts = await _artifacts(client, w, tid)
+    handoff, review = arts["handoff"], arts["review"]
+    assert handoff["data"]["provenance"] == {k: v for k, v in _PROVENANCE.items() if k != "mood"}
+    assert handoff["data"]["citations"] == ["ADR-0012", "CTX:services/refunds/x.py"]
+    assert review["data"]["provenance"] == {"suite": "0.23.0", "distinct": "session"}
+    # A review's citations join what it checked, so the ledger counts the decision it cites.
+    assert review["data"]["checked"] == ["services/refunds/x.py", "ADR-12",
+                                         "DR:migrations-reversible"]
+    trace = (await client.get(f"{API}/architecture/adrs/{adr.id}/traceability",
+                              headers=w.arch)).json()
+    assert [(r["artifact_id"], r["checked"]) for r in trace["reviews"]] == [(review["id"], True)]
+
+
+@pytest.mark.asyncio
+async def test_standalone_canopy_neither_keeps_nor_shows_provenance(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    tid = await _delegated(client, w)
+    await _hand_off(client, w, tid, {"summary": "Built", "provenance": _PROVENANCE,
+                                     "citations": ["ADR-0012"]})
+    row = (await db_session.execute(
+        select(TaskArtifact).where(TaskArtifact.task_id == tid))).scalar_one()
+    assert "provenance" not in row.data and "citations" not in row.data
+    assert row.data["summary"] == "Built"
+
+    # Kept while connected, hidden while the link is off, shown again when it is back on.
+    admin = await _connect(client, db_session)
+    other = await _delegated(client, w, "Refund import")
+    await _hand_off(client, w, other, {"summary": "Built", "provenance": {"suite": "0.23.0"}})
+    assert (await _artifacts(client, w, other))["handoff"]["data"]["provenance"] == {
+        "suite": "0.23.0"}
+    await _mode(client, admin, "standalone")
+    hidden = (await _artifacts(client, w, other))["handoff"]
+    assert "provenance" not in hidden["data"] and hidden["data"]["summary"] == "Built"
+    one = (await client.get(f"{API}/artifacts/{hidden['id']}", headers=w.arch)).json()
+    assert "provenance" not in one["data"]
+    await _mode(client, admin, "connected")
+    assert (await _artifacts(client, w, other))["handoff"]["data"]["provenance"] == {
+        "suite": "0.23.0"}
+    # A person's own note in canopy keeps neither, connected or not.
+    note = await client.post(f"{API}/tasks/{other}/artifacts", headers=w.arch, json={
+        "kind": "note", "body": "Mind the currency", "data": {"provenance": {"suite": "1.0"}}})
+    assert note.status_code == 200, note.text
+    assert "provenance" not in note.json()["data"]

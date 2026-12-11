@@ -75,7 +75,14 @@ from app.schemas.work import (
     UsageReport,
     WorkEventRead,
 )
-from app.services import policy_service, stage_policy, work_brief, work_queue, work_service
+from app.services import (
+    learning_suite,
+    policy_service,
+    stage_policy,
+    work_brief,
+    work_queue,
+    work_service,
+)
 from app.services.access import ensure_project_editable, project_can_edit
 from app.services.work_service import Caller, GoverningDecision, WorkError
 
@@ -153,11 +160,15 @@ async def artifact_reads(
     session: SessionDep, artifacts: Sequence[TaskArtifact]
 ) -> list[ArtifactRead]:
     """Artifacts as the API shows them: a review's or a QA report's `distinct` (how its session
-    compares with the hand-off's, docs/LEARNING_SUITE.md §6.2)."""
+    compares with the hand-off's, docs/LEARNING_SUITE.md §6.2); the suite's `provenance` and
+    `citations` (§6.3) only while it is connected."""
     distinct = await work_service.artifact_distinctness(session, artifacts)
+    connected = await learning_suite.is_connected(session) if artifacts else False
     out: list[ArtifactRead] = []
     for artifact in artifacts:
         read = ArtifactRead.model_validate(artifact)
+        if not connected:
+            read.data = learning_suite.hide_artifact_fields(dict(read.data))
         found = distinct.get(int(artifact.id or 0))
         if found is not None:
             read.distinct = DistinctnessRead.model_validate(found)
@@ -653,10 +664,14 @@ async def add_task_artifact(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"code": "bad_plan",
                                                          "message": str(exc)}) from exc
-    artifact = await work_service.add_artifact(
-        session, task, ArtifactKind(payload.kind), body=payload.body, data=data,
-        title=payload.title, caller=caller,
-    )
+    try:
+        artifact = await work_service.add_artifact(
+            session, task, ArtifactKind(payload.kind), body=payload.body, data=data,
+            title=payload.title, caller=caller,
+        )
+    except WorkError as exc:
+        await session.rollback()
+        raise http(exc) from exc
     await session.commit()
     await work_service.notify(task.project_id, task.id)
     return await artifact_read(session, artifact)

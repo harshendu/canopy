@@ -100,6 +100,9 @@ class PlanData(BaseModel):
     open_questions: list[str] = []
     confidence: Literal["high", "medium", "low"] = "medium"
     criteria_map: dict[str, str] = {}
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3): kept only while it is connected.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class ArtifactCreate(BaseModel):
@@ -209,6 +212,11 @@ class HandoffIn(BaseModel):
     criteria_audit: list[CriterionAudit] = []
     known_gaps: list[str] = []
     follow_ups: list[str] = []
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3): the suite's version, the profile used,
+    # what was skipped and waived, the reasoning effort, the cross-validation counts and the
+    # distinctness; and the references the work cites. Kept only while it is connected.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class Finding(BaseModel):
@@ -234,6 +242,10 @@ class ReviewIn(BaseModel):
     cases: list[QACase] = []
     checked: list[str] = []
     head_sha: str | None = Field(default=None, max_length=64)
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected; the
+    # citations also join `checked`, which the traceability ledger reads.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class SubmitRequest(BaseModel):

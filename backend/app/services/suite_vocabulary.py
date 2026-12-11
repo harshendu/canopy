@@ -17,6 +17,9 @@ Pure (no database, no I/O):
   without one keeps the stored vocabulary.
 * `ROLE_COMMANDS` — the suite's command for each work role, which the brief's learning block
   names (`run`). Verify arrives with the suite's verify release, so QA has none yet.
+* `check_provenance(raw)` / `check_citations(raw)` — what an artifact's `provenance` and
+  `citations` may hold (§6.3, the umbrella's Appendix A.4): tokens and numbers, at most 4 KB;
+  at most 100 references. Keys canopy does not know are dropped, as a vocabulary's are.
 """
 
 from __future__ import annotations
@@ -145,3 +148,157 @@ def carries_names(vocabulary: dict[str, Any] | None) -> bool:
     """Whether a checked vocabulary holds any name. A handshake whose vocabulary holds none
     (absent, empty, or only keys canopy does not know) leaves the stored one as it is."""
     return bool(vocabulary_names(vocabulary))
+
+
+# --------------------------------------------------------------------------- #
+# An artifact's provenance and citations (docs/LEARNING_SUITE.md §6.3)
+# --------------------------------------------------------------------------- #
+
+PROVENANCE_LIMIT = 4 * 1024
+CITATIONS_LIMIT = 100
+CITATION_LENGTH = 300
+PROVENANCE_LIST_LIMIT = 64
+# A version: "0.23.0", "2.1", "1.0.0-rc.1".
+VERSION = re.compile(r"^[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}(?:[-+][0-9A-Za-z.-]{1,32})?$")
+# A value in a provenance's lists: a token, never prose — a name, `source:slack`,
+# `stage:review`, a kit's lens (`pythonic.security`), a path after `path:`.
+TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+*-]{0,199}$")
+_PROFILE_LISTS = ("stages", "kits", "skipped", "waived")
+
+
+@dataclass
+class ProvenanceCheck:
+    provenance: dict[str, Any] = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
+
+
+def _token_list(value: Any, where: str, problems: list[str]) -> list[str]:
+    if not isinstance(value, list) or len(value) > PROVENANCE_LIST_LIMIT:
+        problems.append(f"{where}: a list of at most {PROVENANCE_LIST_LIMIT} tokens")
+        return []
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not TOKEN.match(item):
+            problems.append(f"{where}: {str(item)[:40]!r} is not a token")
+        elif item not in out:
+            out.append(item)
+    return out
+
+
+def _count(value: Any, where: str, problems: list[str]) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100_000:
+        problems.append(f"{where}: a whole number from 0")
+        return None
+    return value
+
+
+def check_provenance(raw: Any) -> ProvenanceCheck:
+    """Keep what an artifact's provenance may hold (§6.3, the umbrella's Appendix A.4): the
+    suite's and the contract's versions, the profile used (`effort`, and lists of tokens:
+    `stages`, `kits`, `skipped`, `waived`), the subagents' reasoning effort (`reasoning`: a name
+    to a name), the cross-validation counts (`blind_second_review`, `verified`, `refuted`) and the
+    distinctness the suite saw (`distinct`). Tokens and numbers only — no prose. Keys canopy
+    does not know are dropped and named in `dropped`; a malformed value is a problem, and a
+    provenance over 4 KB is refused whole."""
+    result = ProvenanceCheck()
+    if raw is None:
+        return result
+    if not isinstance(raw, dict):
+        result.problems.append("provenance: an object")
+        return result
+    if len(json.dumps(raw, separators=(",", ":"), default=str).encode()) > PROVENANCE_LIMIT:
+        result.problems.append(f"provenance: over {PROVENANCE_LIMIT // 1024} KB")
+        return result
+    problems = result.problems
+    for key, value in raw.items():
+        if key in ("suite", "contract"):
+            if isinstance(value, str) and VERSION.match(value):
+                result.provenance[key] = value
+            else:
+                problems.append(f"provenance.{key}: a version such as 2.1")
+        elif key == "distinct":
+            if isinstance(value, str) and NAME.match(value):
+                result.provenance[key] = value
+            else:
+                problems.append("provenance.distinct: a name such as session")
+        elif key == "profile":
+            if not isinstance(value, dict):
+                problems.append("provenance.profile: an object")
+                continue
+            profile: dict[str, Any] = {}
+            for name, entry in value.items():
+                if name == "effort":
+                    if isinstance(entry, str) and NAME.match(entry):
+                        profile[name] = entry
+                    else:
+                        problems.append("provenance.profile.effort: a level such as heavy")
+                elif name in _PROFILE_LISTS:
+                    profile[name] = _token_list(entry, f"provenance.profile.{name}", problems)
+                else:
+                    result.dropped.append(f"profile.{str(name)[:40]}")
+            result.provenance[key] = profile
+        elif key == "reasoning":
+            if not isinstance(value, dict) or len(value) > PROVENANCE_LIST_LIMIT:
+                problems.append("provenance.reasoning: an object of names to levels")
+                continue
+            reasoning: dict[str, str] = {}
+            for name, level in value.items():
+                if not (isinstance(name, str) and NAME.match(name) and isinstance(level, str)
+                        and NAME.match(level)):
+                    problems.append(f"provenance.reasoning: {str(name)[:40]!r} is not a name "
+                                    "with a level")
+                else:
+                    reasoning[name] = level
+            result.provenance[key] = reasoning
+        elif key == "cross_validation":
+            if not isinstance(value, dict):
+                problems.append("provenance.cross_validation: an object")
+                continue
+            cross: dict[str, Any] = {}
+            for name, entry in value.items():
+                where = f"provenance.cross_validation.{name}"
+                if name == "blind_second_review":
+                    if isinstance(entry, bool):
+                        cross[name] = entry
+                    else:
+                        problems.append(f"{where}: true or false")
+                elif name in ("verified", "refuted"):
+                    number = _count(entry, where, problems)
+                    if number is not None:
+                        cross[name] = number
+                else:
+                    result.dropped.append(f"cross_validation.{str(name)[:40]}")
+            result.provenance[key] = cross
+        else:
+            result.dropped.append(str(key)[:40])
+    return result
+
+
+@dataclass
+class CitationsCheck:
+    citations: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+def check_citations(raw: Any) -> CitationsCheck:
+    """Keep an artifact's citations (§6.3): at most 100, each of 1 to 300 printable characters — an
+    entry's reference as the suite prints it (`ADR-0012`, `DR:migrations-reversible`,
+    `PAY-F3:AC-1.2`, `CTX:services/refunds/export.py`, `[ORG:a1b2]`). Repeats are kept once."""
+    result = CitationsCheck()
+    if raw is None:
+        return result
+    if not isinstance(raw, list):
+        result.problems.append("citations: a list of references")
+        return result
+    if len(raw) > CITATIONS_LIMIT:
+        result.problems.append(f"citations: at most {CITATIONS_LIMIT}")
+        return result
+    for index, item in enumerate(raw):
+        text = item.strip() if isinstance(item, str) else ""
+        if not text or len(text) > CITATION_LENGTH or not text.isprintable():
+            result.problems.append(
+                f"citations[{index}]: 1 to {CITATION_LENGTH} printable characters")
+        elif text not in result.citations:
+            result.citations.append(text)
+    return result

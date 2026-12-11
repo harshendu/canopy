@@ -4,6 +4,7 @@ fitness functions and the open drift that concerns it."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,12 +31,20 @@ def _value(raw: Any) -> str:
     return str(raw.value if hasattr(raw, "value") else raw) if raw is not None else ""
 
 
+# A decision as a review names it: ADR-0012 as canopy prints it, or the number unpadded (ADR-12),
+# as a citation typed by hand has it (docs/LEARNING_SUITE.md §6.3); the whole number is read, so
+# ADR-120 is never ADR-12.
+_ADR_REF = re.compile(r"^adr-?\s*(\d+)")
+
+
 def _mentions(checked: Any, adr: ArchitectureDecision) -> bool:
-    """Does a review's `checked` list name this decision (by id or as ADR-0001)?"""
-    label = f"adr-{adr.number:04d}"
+    """Does a review's `checked` list name this decision (by id, or as ADR-0012 or ADR-12)?"""
     for item in checked if isinstance(checked, list) else []:
         text = str(item).strip().lower()
-        if text in (str(adr.id), label) or text.startswith(label) or f"#{adr.id}" == text:
+        if text == str(adr.id) or f"#{adr.id}" == text:
+            return True
+        found = _ADR_REF.match(text)
+        if found is not None and int(found.group(1)) == adr.number:
             return True
     return False
 

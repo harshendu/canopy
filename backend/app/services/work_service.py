@@ -928,7 +928,17 @@ async def add_artifact(
     verdict: str | None = None,
     head_sha: str | None = None,
 ) -> TaskArtifact:
+    """Append an artifact revision. Its `provenance` and `citations` are the learning suite's
+    (docs/LEARNING_SUITE.md §6.3): kept, shape-checked, on a session's artifact (one made under
+    a claim) while the suite is connected — 422 `invalid_provenance` before anything is saved —
+    and never otherwise."""
     assert task.id is not None
+    data = dict(data or {})
+    from app.services import learning_suite
+
+    suite_raw = {name: data.pop(name) for name in learning_suite.ARTIFACT_FIELDS if name in data}
+    if claim is not None and suite_raw:
+        data.update(await _suite_fields(session, kind, data, suite_raw))
     previous = await latest_artifact(session, task.id, kind)
     artifact = TaskArtifact(
         task_id=task.id,
@@ -936,7 +946,7 @@ async def add_artifact(
         revision=(previous.revision + 1) if previous is not None else 1,
         title=(title or "").strip()[:200] or None,
         body=body[:20000],
-        data=data or {},
+        data=data,
         verdict=verdict,
         head_sha=head_sha,
         author_kind=caller.actor_kind if caller else ActorKind.system.value,
@@ -959,6 +969,25 @@ async def add_artifact(
 
 # The artifacts whose session is compared with the hand-off's (docs/LEARNING_SUITE.md §6.2).
 _JUDGED = (ArtifactKind.review.value, ArtifactKind.qa_report.value)
+
+
+async def _suite_fields(
+    session: AsyncSession, kind: ArtifactKind, data: dict[str, Any], raw: dict[str, Any]
+) -> dict[str, Any]:
+    """What a session's artifact keeps of the suite's `provenance` and `citations`: nothing
+    standalone; connected, their checked shape — and a review's or a QA report's citations
+    join its `checked` list, which the traceability ledger reads (§6.3)."""
+    from app.services import learning_suite
+
+    try:
+        kept = await learning_suite.artifact_fields(session, raw)
+    except learning_suite.SuiteError as exc:
+        raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
+    citations = [str(c) for c in kept.get("citations") or []]
+    if citations and kind.value in _JUDGED:
+        checked = [str(c) for c in data.get("checked") or []]
+        kept["checked"] = checked + [c for c in citations if c not in checked]
+    return kept
 
 
 def distinctness_of(
