@@ -44,12 +44,14 @@ from app.core.events import publish
 from app.models.architecture import ArchitectureDecision
 from app.models.base import (
     CANOPY_OWNER,
+    ActorKind,
     ADRStatus,
     DocLinkEntity,
     DocRelation,
     DocScope,
     DocSource,
     DocVisibility,
+    MoveSource,
     OutcomeScope,
     ProposalAction,
     ProposalEntity,
@@ -63,6 +65,7 @@ from app.models.base import (
     utcnow,
 )
 from app.models.doc import DocLink, DocReference
+from app.models.lifecycle import ProductFeature
 from app.models.outcome import Outcome
 from app.models.policy import DeliveryRule
 from app.models.project import Blocker, Dependency, Initiative, Milestone, Project, Task
@@ -202,13 +205,35 @@ class _RulePayload(BaseModel):
     paths: list[str] = []
 
 
+class _FeaturePayload(BaseModel):
+    """A new idea, or a change to one (docs/LEARNING_SUITE.md §10.3): the idea's fields, its
+    owner, its outcome and where it came from — never its stage or state, which only the
+    feature's own moves change. `lifecycle_service.check_fields` checks the values against the
+    project (the owner exists, the outcome is a bet of the project or its initiative)."""
+
+    model_config = ConfigDict(extra="forbid")
+    project_id: int | None = None  # create only: the scope's project by default
+    title: str | None = Field(default=None, max_length=200)
+    idea: str | None = Field(default=None, max_length=8000)
+    for_whom: str | None = Field(default=None, max_length=8000)
+    why_now: str | None = Field(default=None, max_length=8000)
+    size: Literal["xs", "s", "m", "l", "xl"] | None = None
+    owner_engineer_id: int | None = None
+    outcome_id: int | None = None
+    no_outcome: bool | None = None
+    source_kind: str | None = Field(default=None, max_length=32)
+    source_label: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=2048)
+
+
 class _DevProfilePayload(ProfileFields):
-    """A change to a project's or a task's development profile (docs/LEARNING_SUITE.md §10.3):
+    """A change to a project's, a feature's or a task's development profile
+    (docs/LEARNING_SUITE.md §10.3):
     how a session asks for a project profile or a floor, which only a person sets. The values
     are tokens, as a direct write's are, and are checked by `dev_profile.validate` and the
     floor's checks, against the profiles the items before it leave (`check_items`)."""
 
-    scope_level: Literal["project", "task"]
+    scope_level: Literal["project", "feature", "task"]
     scope_id: int
 
 
@@ -294,9 +319,19 @@ _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
         {"scope_level", "scope_id", "key", "title", "body", "kind", "enforcement", "roles",
          "tags", "paths"}
     ),
-    # entity_id is the project's or the task's id; scope_level says which (scope_id repeats it).
+    # entity_id is the project's, the feature's or the task's id; scope_level says which
+    # (scope_id repeats it).
     (ProposalEntity.dev_profile, ProposalAction.update): frozenset(
         {"scope_level", "scope_id"} | _PROFILE_FIELDS
+    ),
+    # A new idea, in its idea stage, or a change to one (docs/LEARNING_SUITE.md §10.3).
+    (ProposalEntity.feature, ProposalAction.create): frozenset(
+        {"project_id", "title", "idea", "for_whom", "why_now", "size", "owner_engineer_id",
+         "outcome_id", "no_outcome", "source_kind", "source_label", "source_url"}
+    ),
+    (ProposalEntity.feature, ProposalAction.update): frozenset(
+        {"title", "idea", "for_whom", "why_now", "size", "owner_engineer_id", "outcome_id",
+         "no_outcome", "source_kind", "source_label", "source_url"}
     ),
 }
 
@@ -325,6 +360,7 @@ _LINKABLE_REF_ENTITIES: dict[str, ProposalEntity] = {
     DocLinkEntity.decision.value: ProposalEntity.decision,
     DocLinkEntity.risk.value: ProposalEntity.risk,
     DocLinkEntity.outcome.value: ProposalEntity.outcome,
+    DocLinkEntity.feature.value: ProposalEntity.feature,
 }
 
 # The display label field per entity (folded into before/current snapshots).
@@ -338,6 +374,7 @@ _LABEL_FIELDS: dict[ProposalEntity, str] = {
     ProposalEntity.doc_reference: "url",
     ProposalEntity.rule: "title",
     ProposalEntity.doc_link: "relation",
+    ProposalEntity.feature: "title",
 }
 
 _RISK_TERMINAL = {RiskStatus.resolved, RiskStatus.accepted, RiskStatus.occurred}
@@ -373,6 +410,7 @@ _ID_FIELD_KINDS: dict[str, str] = {
     "project_id": "project",
     "spec_id": "spec",
     "doc_id": "doc",
+    "outcome_id": "outcome",
 }
 
 _M = TypeVar("_M")
@@ -401,6 +439,7 @@ def _entity_model(entity: ProposalEntity) -> type[Any]:
         ProposalEntity.doc_reference: DocReference,
         ProposalEntity.rule: DeliveryRule,
         ProposalEntity.doc_link: DocLink,
+        ProposalEntity.feature: ProductFeature,
     }[entity]
 
 
@@ -586,6 +625,8 @@ def _shape_validate(
         return _DocLinkPayload.model_validate(concrete).model_dump()
     if entity == ProposalEntity.dev_profile:
         return _DevProfilePayload.model_validate(concrete).model_dump(exclude_unset=True)
+    if entity == ProposalEntity.feature:
+        return _FeaturePayload.model_validate(concrete).model_dump(exclude_unset=True)
     return DocReferenceCreate.model_validate(concrete).model_dump()
 
 
@@ -595,7 +636,8 @@ def _inject_scope_defaults(
     """Fill scope-derived defaults so a project-scoped proposal's items may omit them."""
     payload = dict(item.payload or {})
     entity, action = item.entity_type, item.action
-    project_bound = (ProposalEntity.task, ProposalEntity.milestone, ProposalEntity.decision)
+    project_bound = (ProposalEntity.task, ProposalEntity.milestone, ProposalEntity.decision,
+                     ProposalEntity.feature)
     if action == ProposalAction.create:
         if entity in project_bound and scope_level == ProposalScope.project:
             payload.setdefault("project_id", scope_id)
@@ -742,6 +784,39 @@ async def _check_create(
         await _check_doc_link(
             session, payload, fields, projects, scope_level, scope_id, ref_types or {}
         )
+    elif entity == ProposalEntity.feature:
+        await _check_feature(session, fields, projects, None)
+
+
+async def _check_feature(
+    session: AsyncSession, fields: dict[str, Any], projects: set[int], feature_id: int | None
+) -> None:
+    """A staged idea (or a change to one): the gate is on, its project is in scope, and its
+    values pass the feature's own checks (`lifecycle_service.check_fields`)."""
+    from app.services import lifecycle_service
+
+    if not await lifecycle_service.gate_on(session):
+        raise ValueError("features are switched off (feature planning.lifecycle)")
+    feature: ProductFeature | None = None
+    if feature_id is not None:
+        feature = await session.get(ProductFeature, feature_id)
+        if feature is None or feature.project_id not in projects:
+            raise ValueError(f"feature {feature_id} not found in scope")
+        project_id = feature.project_id
+    else:
+        if fields.get("project_id") not in projects:
+            raise ValueError("feature project is outside this proposal's scope")
+        if not str(fields.get("title") or "").strip():
+            raise ValueError("a feature needs a title")
+        project_id = int(fields["project_id"])
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise ValueError(f"project {project_id} not found")
+    changes = {k: v for k, v in fields.items() if k != "project_id"}
+    try:
+        await lifecycle_service.check_fields(session, project, changes, feature)
+    except lifecycle_service.LifecycleError as exc:
+        raise ValueError(exc.message) from exc
 
 
 async def _check_rule_key(session: AsyncSession, project_id: int, key: str) -> None:
@@ -944,6 +1019,8 @@ async def _check_target(
         await _check_dev_profile(
             session, item, fields, projects, overlay if overlay is not None else {}
         )
+    elif entity == ProposalEntity.feature and item.action == ProposalAction.update:
+        await _check_feature(session, fields, projects, entity_id)
     else:
         raise ValueError(f"{entity.value} does not support {item.action.value}")
 
@@ -1264,6 +1341,9 @@ async def _apply_item(
     if entity == ProposalEntity.dev_profile:
         return await _apply_dev_profile(session, item, fields, reviewer_id)
 
+    if entity == ProposalEntity.feature:
+        return await _apply_feature(session, item, fields, reviewer_id)
+
     if entity == ProposalEntity.doc_link:
         doc = await _require(session, DocReference, int(fields["doc_id"]))
         try:
@@ -1316,6 +1396,31 @@ async def _apply_dev_profile(
     except SuiteError as exc:
         raise ValueError(f"{exc.code}: {exc.message}") from exc
     return item.entity_id
+
+
+async def _apply_feature(
+    session: AsyncSession, item: ProposalItem, fields: dict[str, Any], reviewer_id: int | None
+) -> int:
+    """A new idea in its idea stage, made by the person who applied it; or a change to one's
+    fields (never its stage or state). Through the same checks as a direct write."""
+    from app.services import lifecycle_service
+
+    try:
+        if item.action == ProposalAction.create:
+            project = await _require(session, Project, int(fields["project_id"]))
+            feature = await lifecycle_service.create(
+                session, project, {k: v for k, v in fields.items() if k != "project_id"},
+                actor=lifecycle_service.Actor(ActorKind.human.value, reviewer_id),
+                created_by_user_id=reviewer_id, source=MoveSource.ui,
+            )
+        else:
+            feature = await _require(session, ProductFeature, item.entity_id)
+            project = await _require(session, Project, feature.project_id)
+            await lifecycle_service.apply_changes(session, feature, project, dict(fields))
+    except lifecycle_service.LifecycleError as exc:
+        raise ValueError(exc.message) from exc
+    assert feature.id is not None
+    return feature.id
 
 
 _UNSET = object()
@@ -1401,6 +1506,10 @@ async def apply_proposal(
     for project_id in sorted(replan):
         # Fold each replan into this transaction; a cycle aborts the whole apply.
         await reschedule_project(session, project_id, persist=True, commit=False)
+    # Applied status moves may move their feature (docs/LEARNING_SUITE.md §4.4).
+    from app.services import lifecycle_service
+
+    await lifecycle_service.follow_stories(session)
 
     proposal.status = ProposalStatus.applied
     proposal.reviewed_by_user_id = reviewer_user_id
@@ -1498,6 +1607,7 @@ async def collect_lookups(
     await names("task", Task, "name")
     await names("engineer", Engineer, "name")
     await names("spec", Spec, "title")
+    await names("outcome", Outcome, "statement")
     if wanted.get("doc"):
         docs = await session.execute(
             select(DocReference).where(

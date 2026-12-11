@@ -133,6 +133,7 @@ from app.models.user import User
 from app.models.work import WorkClaim
 from app.services import (
     doc_kinds,
+    lifecycle,
     sprint_service,
     tracker_links,
     tracker_sync,
@@ -600,6 +601,9 @@ async def _apply_lifecycle(session: AsyncSession, refs: _Refs, spec: ProjectSpec
                 )
             task.percent_complete = _PERCENT.get(ts.status, 0.0)
             await session.flush()
+    # The seed places its features at their stages itself; nothing follows these back-dated
+    # moves.
+    lifecycle.take_story_events(session.info)
 
 
 async def _build_project_arch(

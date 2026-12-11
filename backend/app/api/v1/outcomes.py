@@ -6,10 +6,12 @@ register. See `docs/AI_NATIVE_EXECUTION.md` §1/§5.
 """
 
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import update as sa_update
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, PlannerWriter, SessionDep
 from app.models.base import DocLinkEntity, OutcomeScope, OutcomeStatus
+from app.models.lifecycle import ProductFeature
 from app.models.outcome import Outcome
 from app.models.project import Initiative, Project
 from app.schemas.entities import OutcomeCreate, OutcomeRead, OutcomeUpdate
@@ -87,5 +89,11 @@ async def delete_outcome(session: SessionDep, _: PlannerWriter, outcome_id: int)
     outcome = await session.get(Outcome, outcome_id)
     if outcome is not None:
         await design_docs.drop_links_to(session, DocLinkEntity.outcome, [outcome_id])
+        # A feature that served this bet forgets it (its idea's check asks again).
+        await session.execute(
+            sa_update(ProductFeature)
+            .where(col(ProductFeature.outcome_id) == outcome_id)
+            .values(outcome_id=None)
+        )
         await session.delete(outcome)
         await session.commit()

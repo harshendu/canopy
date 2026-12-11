@@ -7,7 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Event = Literal["work.ready", "gate.opened", "gate.reminder", "gate.escalated", "gate.decided"]
+Event = Literal["work.ready", "gate.opened", "gate.reminder", "gate.escalated", "gate.decided",
+                "feature.waiting"]
 
 
 class WebhookCreate(BaseModel):

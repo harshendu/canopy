@@ -54,6 +54,7 @@ from app.models.base import (
 from app.models.doc import DocLink, DocReference, DocRevision
 from app.models.draft import DraftPlan
 from app.models.integration import ExternalRef
+from app.models.lifecycle import ProductFeature
 from app.models.outcome import Outcome
 from app.models.project import Initiative, Milestone, Project, Task
 from app.models.proposal import Proposal
@@ -249,6 +250,7 @@ class EntityRef:
     project_id: int | None = None
     initiative_id: int | None = None
     task: Task | None = None
+    feature: ProductFeature | None = None
 
 
 async def resolve_entity(
@@ -310,6 +312,12 @@ async def resolve_entity(
         if str(outcome.scope_level) == "initiative":
             return EntityRef(entity_type, entity_id, statement, initiative_id=outcome.scope_id)
         return EntityRef(entity_type, entity_id, statement, project_id=outcome.scope_id)
+    if entity_type == DocLinkEntity.feature:
+        feature = await session.get(ProductFeature, entity_id)
+        if feature is None:
+            raise missing
+        return EntityRef(entity_type, entity_id, f"{feature.key} {feature.title}",
+                         project_id=feature.project_id, feature=feature)
     risk = await session.get(RiskItem, entity_id)
     if risk is None:
         raise missing
@@ -327,7 +335,8 @@ async def ensure_target_writable(
     session: AsyncSession, user: User, target: EntityRef, *, personal_doc: bool
 ) -> None:
     """May this user hang a doc on this entity? A personal doc links only to the owner's own
-    tasks; otherwise planners per ownership, contributors on their own tasks."""
+    tasks; otherwise planners per ownership, contributors on their own tasks and on the
+    features they own (a feature's owner edits it, docs/LEARNING_SUITE.md §4.5)."""
     if personal_doc:
         if (
             target.entity_type == DocLinkEntity.task
@@ -357,6 +366,13 @@ async def ensure_target_writable(
         and target.entity_type == DocLinkEntity.task
         and target.task is not None
         and await _own_task(session, user, target.task)
+    ):
+        return
+    if (
+        role == UserRole.engineer
+        and target.feature is not None
+        and target.feature.owner_engineer_id is not None
+        and target.feature.owner_engineer_id in await access.engineer_ids_for_user(session, user)
     ):
         return
     raise DocError(
@@ -983,6 +999,11 @@ async def entity_labels(
                 select(ArchitectureComponent).where(col(ArchitectureComponent.id).in_(id_list))
             )).scalars():
                 out[(entity_type, int(c.id or 0))] = c.name
+        elif entity_type == DocLinkEntity.feature:
+            for f in (await session.execute(
+                select(ProductFeature).where(col(ProductFeature.id).in_(id_list))
+            )).scalars():
+                out[(entity_type, int(f.id or 0))] = f"{f.key} {f.title}"
     return out
 
 
@@ -1379,7 +1400,7 @@ async def work_clause(
     session: AsyncSession, project_ids: Sequence[int], initiative_ids: Sequence[int] = ()
 ) -> ColumnElement[bool]:
     """Docs that bear on some projects (and initiatives): filed under them or their tasks, or
-    linked to them, their tasks, decisions, specs or milestones."""
+    linked to them, their tasks, decisions, specs, milestones or features."""
     projects, initiatives = list(project_ids), list(initiative_ids)
     if not projects and not initiatives:
         return false()
@@ -1391,6 +1412,9 @@ async def work_clause(
     milestone_ids = await _ids(
         session, col(Milestone.id), col(Milestone.project_id).in_(projects)
     )
+    feature_ids = await _ids(
+        session, col(ProductFeature.id), col(ProductFeature.project_id).in_(projects)
+    )
     linked: set[int] = set()
     for entity_type, ids in (
         (DocLinkEntity.project, projects),
@@ -1399,6 +1423,7 @@ async def work_clause(
         (DocLinkEntity.decision, adr_ids),
         (DocLinkEntity.spec, spec_ids),
         (DocLinkEntity.milestone, milestone_ids),
+        (DocLinkEntity.feature, feature_ids),
     ):
         linked.update(await doc_ids_linked_to(session, entity_type.value, ids))
     clauses: list[ColumnElement[bool]] = []

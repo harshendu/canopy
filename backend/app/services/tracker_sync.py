@@ -648,6 +648,10 @@ async def apply_webhook(tracker: WorkTracker, payload: dict[str, Any]) -> SyncRe
                 [(event.item.external_id, event.item.parent_external_id)],
                 connection_id=binding.connection_id,
             )
+    # A feature follows its stories (docs/LEARNING_SUITE.md §4.4).
+    from app.services import lifecycle_service
+
+    await lifecycle_service.follow_stories(session)
     await session.commit()
     return result
 

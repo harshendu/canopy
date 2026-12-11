@@ -257,6 +257,16 @@ async def materialize_native(
             )
         )
     await session.flush()
+    # A feature's plan (docs/LEARNING_SUITE.md §4.2): its epic, or its spec's tasks, become the
+    # feature's tasks.
+    if plan.feature_id is not None:
+        from app.services import lifecycle_service
+
+        await lifecycle_service.link_finalised_plan(
+            session, plan, task_for,
+            top_level=[d.id for d in tasks if d.id is not None and d.parent_id is None],
+            summaries={d.id for d in tasks if d.id is not None and d.type == TaskType.summary},
+        )
     # The doc the plan came from becomes context on every task it produced (§V9).
     source_doc = await plan_source_doc(session, plan)
     if source_doc is not None:

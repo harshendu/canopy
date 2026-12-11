@@ -270,6 +270,8 @@ class PreviewCounts(BaseModel):
     rules_added: int = 0
     docs_linked: int = 0
     profiles_changed: int = 0  # development profiles (the learning-suite link)
+    features_added: int = 0  # ideas on the lifecycle board (docs/LEARNING_SUITE.md §4)
+    features_edited: int = 0
 
 
 class ProposalPreview(BaseModel):

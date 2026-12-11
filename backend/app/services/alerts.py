@@ -132,6 +132,24 @@ class AlertDocFlag:
 
 
 @dataclass
+class AlertFeature:
+    """A live feature of the lifecycle (docs/LEARNING_SUITE.md §4.7): how long it has waited
+    on a person, how long it has been in its stage against the team's usual, and the criteria
+    still unmet once it is released."""
+
+    id: int
+    key: str
+    title: str
+    stage: str
+    waiting_hours: float | None = None  # its oldest wait on a person
+    waiting_check: str | None = None  # what it waits for, in canopy's words
+    days_in_stage: float = 0.0
+    stall_days: float | None = None  # the team's 85th percentile for the stage, if known
+    unmet_criteria: int = 0  # criteria neither met nor waived while in release or learn
+    sla_hours: float = 72.0  # the project's decision_sla_hours
+
+
+@dataclass
 class Alert:
     kind: str
     severity: str  # info | warning | error
@@ -157,9 +175,11 @@ def compute_alerts(
     claim_overrun_hours: float = 8,
     agent_work: AgentWorkFacts | None = None,
     doc_flags: list[AlertDocFlag] | None = None,
+    features: list[AlertFeature] | None = None,
 ) -> list[Alert]:
     alerts: list[Alert] = []
     alerts.extend(agent_work_alerts(gates or [], claims or [], claim_overrun_hours))
+    alerts.extend(feature_alerts(features or []))
     if agent_work is not None:
         alerts.extend(agent_flow_alerts(agent_work))
 
@@ -400,5 +420,48 @@ def agent_flow_alerts(facts: AgentWorkFacts) -> list[Alert]:
                 message=(f"canopy cleared {ticket} to move to {to_status} {hours:.0f} h ago, but "
                          f"{tracker} still doesn't show it — move it there"),
                 entity_type="task", entity_id=task_id,
+            ))
+    return alerts
+
+
+def feature_alerts(features: list[AlertFeature]) -> list[Alert]:
+    """The lifecycle's three alerts (§4.7): a feature waiting on a person past the project's
+    decision SLA, one in a stage beyond the team's 85th percentile for it (once five features
+    have left that stage), and criteria still unmet at release."""
+    alerts: list[Alert] = []
+    for f in features:
+        if f.waiting_hours is not None and f.waiting_hours >= f.sla_hours:
+            alerts.append(Alert(
+                kind="feature_waiting",
+                severity="warning",
+                message=(
+                    f"{f.key} '{f.title}' has waited {f.waiting_hours:.0f} h on a person "
+                    f"({f.waiting_check or 'a decision'}), past the project's "
+                    f"{f.sla_hours:.0f} h"
+                ),
+                entity_type="feature",
+                entity_id=f.id,
+            ))
+        if f.stall_days is not None and f.days_in_stage > f.stall_days:
+            alerts.append(Alert(
+                kind="feature_stalled",
+                severity="warning",
+                message=(
+                    f"{f.key} '{f.title}' has been in {f.stage} for {f.days_in_stage:.0f} days; "
+                    f"the team's features usually leave it within {f.stall_days:.0f}"
+                ),
+                entity_type="feature",
+                entity_id=f.id,
+            ))
+        if f.unmet_criteria > 0:
+            alerts.append(Alert(
+                kind="criteria_unmet_at_release",
+                severity="error",
+                message=(
+                    f"{f.key} '{f.title}' is in {f.stage} with {f.unmet_criteria} acceptance "
+                    f"criteri{'on' if f.unmet_criteria == 1 else 'a'} neither met nor waived"
+                ),
+                entity_type="feature",
+                entity_id=f.id,
             ))
     return alerts
