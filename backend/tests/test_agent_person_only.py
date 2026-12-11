@@ -1,22 +1,28 @@
 """Acts that stay a person's when a session (an agent token) calls canopy, the C3 follow-ups
 (docs/LEARNING_SUITE.md §14.2 and §16.5): a decision's formal review, an outcome's verdict, a
-criterion's waiver and removing a draft task that carries a person's floor. Every refusal is
-403 `human_only`, as a draft task's floor already was. Also: the same fitness rule sent twice
-is one rule."""
+criterion's waiver (and removing a waived criterion, or a story or a spec that holds one) and
+removing a draft task that carries a person's floor. Every refusal is 403 `human_only`, as a
+draft task's floor already was, and leaves nothing behind. Also: the same fitness rule sent
+twice is one rule."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
+from sqlalchemy import func
 from sqlmodel import col, select
 
+from app.core import events
 from app.core.security import hash_password
 from app.models.architecture import ADRFitnessFunction
 from app.models.base import SuiteMode, UserRole
+from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
-from app.services import learning_suite
+from app.services import learning_suite, lifecycle, lifecycle_service
+from app.services import specs as spec_service
 
 pytestmark = pytest.mark.asyncio
 
@@ -293,6 +299,150 @@ async def test_a_criterions_waiver_is_a_persons(client: Any, db_session: Any) ->
     assert [(h["from_status"], h["to_status"], h["actor_kind"]) for h in history["events"]] == [
         ("open", "met", "agent"), ("met", "waived", "human"), ("waived", "unmet", "human"),
         ("unmet", "met", "agent")]
+
+
+# --------------------------------------------------------------------------- #
+# Removing a waived criterion; a refused edit
+# --------------------------------------------------------------------------- #
+
+
+async def _spec(client: Any, s: dict[str, Any], title: str) -> int:
+    return int((await client.post(f"{API}/specs", json={
+        "project_id": s["project"], "title": title, "problem": "Refunds take a week"},
+        headers=s["arch"])).json()["id"])
+
+
+async def _criterion(client: Any, s: dict[str, Any], spec: int, text: str,
+                     story: int | None = None) -> int:
+    return int((await client.post(f"{API}/specs/{spec}/criteria", json={
+        "text": text, "story_id": story}, headers=s["arch"])).json()["id"])
+
+
+async def _waive(client: Any, s: dict[str, Any], criterion: int) -> None:
+    waived = await client.post(f"{API}/criteria/{criterion}/evidence", json={
+        "verdict": "waived", "note": "Deferred with its ADR"}, headers=s["arch"])
+    assert waived.status_code == 200, waived.text
+
+
+async def test_a_waived_criterion_is_removed_by_a_person(client: Any, db_session: Any) -> None:
+    """Deleting a criterion a person waived takes their decision away with it, so a session may
+    not, nor delete a story or a spec that holds one; the refusal names the waived criteria and
+    deletes nothing. Criteria that are not waived (in that spec too), and stories and specs that
+    hold none, stay a session's to remove, as the suite does while it drafts requirements."""
+    s = await _setup(client, db_session)
+    sid = await _spec(client, s, "Refund export")
+    export, audit = [
+        (await client.post(f"{API}/specs/{sid}/stories", json={"title": title},
+                           headers=s["arch"])).json()["id"]
+        for title in ("Export refunds", "Audit refunds")
+    ]
+    waived = await _criterion(client, s, sid, "Works in every storefront language", export)
+    beside = await _criterion(client, s, sid, "Exports a CSV", export)
+    audited = await _criterion(client, s, sid, "Logs who exported", audit)
+    wide = await _criterion(client, s, sid, "Answers within a second")
+    await _waive(client, s, waived)
+    drafted = await _spec(client, s, "Refund reasons")
+    draft_story = (await client.post(f"{API}/specs/{drafted}/stories", json={
+        "title": "Pick a reason"}, headers=s["arch"])).json()["id"]
+    await _criterion(client, s, drafted, "Lists the reasons", draft_story)
+
+    criterion, story, spec = (f"{API}/criteria/{waived}", f"{API}/spec-stories/{export}",
+                              f"{API}/specs/{sid}")
+    for path in (criterion, story, spec):
+        detail = _refused(await client.delete(path, headers=s["agent"]), "status")
+        assert (detail["waived"], detail["waived_count"]) == (
+            [{"id": waived, "ref": "AC-1.1"}], 1)
+        assert "remove it in canopy" in detail["what_to_do"]
+    bundle = (await client.get(spec, headers=s["arch"])).json()
+    assert len(bundle["stories"]) == 2
+    assert sorted(c["id"] for c in bundle["criteria"]) == sorted([waived, beside, audited, wide])
+    history = (await client.get(f"{criterion}/history", headers=s["arch"])).json()
+    assert [h["to_status"] for h in history["events"]] == ["waived"]
+
+    # What holds no waiver stays the session's: a criterion beside the waived one, a story
+    # and a spec without one.
+    for path in (f"{API}/criteria/{beside}", f"{API}/spec-stories/{audit}",
+                 f"{API}/specs/{drafted}"):
+        assert (await client.delete(path, headers=s["agent"])).status_code == 204, path
+    bundle = (await client.get(spec, headers=s["arch"])).json()
+    assert [st["id"] for st in bundle["stories"]] == [export]
+    assert sorted(c["id"] for c in bundle["criteria"]) == sorted([waived, wide])
+    assert (await client.get(f"{API}/specs/{drafted}", headers=s["arch"])).status_code == 404
+
+    # A person removes the waived criterion; the story is then the session's to remove. A spec
+    # holding a waiver goes by a person's hand.
+    assert (await client.delete(criterion, headers=s["arch"])).status_code == 204
+    assert (await client.delete(story, headers=s["agent"])).status_code == 204
+    await _waive(client, s, wide)
+    _refused(await client.delete(spec, headers=s["agent"]), "status")
+    assert (await client.delete(spec, headers=s["arch"])).status_code == 204
+    assert (await client.get(spec, headers=s["arch"])).status_code == 404
+
+
+async def test_a_refused_edit_leaves_nothing_behind(
+    client: Any, db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`check_waived_edit` runs after the edit has flushed, so the refusal must take the flush
+    back: the request publishes nothing, appends no history, queues and follows no story, and
+    the criterion reads as the person left it."""
+    s = await _setup(client, db_session)
+    sid = await _spec(client, s, "Refund export")
+    cid = await _criterion(client, s, sid, "Works in every storefront language")
+    await _waive(client, s, cid)
+
+    async def kept() -> tuple[Any, ...]:
+        db_session.expire_all()
+        row = await db_session.get(SpecCriterion, cid)
+        events_count = (await db_session.execute(select(func.count()).select_from(
+            CriterionEvent).where(col(CriterionEvent.criterion_id) == cid))).scalar_one()
+        return (row.text, row.verification, row.status, row.updated_at, events_count)
+
+    before = await kept()
+    # Inside the request: what the edit flushed, and the session it used.
+    seen: dict[str, Any] = {}
+    original = spec_service.update_criterion
+
+    async def update_and_look(session: Any, criterion: Any, changes: dict[str, Any]) -> Any:
+        out = await original(session, criterion, changes)
+        seen["session"] = session
+        seen["flushed"] = (await session.execute(select(col(SpecCriterion.text)).where(
+            col(SpecCriterion.id) == cid))).scalar_one()
+        return out
+
+    queued: list[Any] = []
+    followed: list[Any] = []
+    queue_story_event, follow_stories = (lifecycle.queue_story_event,
+                                         lifecycle_service.follow_stories)
+
+    def note_queued(info: dict[str, object], task_id: int | None) -> None:
+        queued.append(task_id)
+        queue_story_event(info, task_id)
+
+    async def note_followed(session: Any) -> Any:
+        followed.append(session)
+        return await follow_stories(session)
+
+    monkeypatch.setattr(spec_service, "update_criterion", update_and_look)
+    monkeypatch.setattr(lifecycle, "queue_story_event", note_queued)
+    monkeypatch.setattr(lifecycle_service, "follow_stories", note_followed)
+    published: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
+    events._subscribers.add(published)
+    try:
+        detail = _refused(await client.patch(f"{API}/criteria/{cid}", json={
+            "text": "English only", "verification": "By hand", "status": "met"},
+            headers=s["agent"]), "text")
+        assert "met or unmet" in detail["what_to_do"]
+        assert seen["flushed"] == "English only"  # the edit did reach the database...
+        assert await kept() == before  # ...and nothing of it survives
+        assert published.empty()
+        assert (queued, followed) == ([], [])
+        assert not seen["session"].info.get(lifecycle.STORY_EVENTS)
+        assert not seen["session"].in_transaction()
+        # The subscription would have seen a publish.
+        await events.publish({"type": "probe"})
+        assert published.get_nowait() == {"type": "probe"}
+    finally:
+        events._subscribers.discard(published)
 
 
 # --------------------------------------------------------------------------- #

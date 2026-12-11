@@ -89,8 +89,9 @@ history keeps them whole):
 - `unmet` — not satisfied yet (mint follow-up work). If you think it should be dropped
   instead, record `unmet` with a note saying why it might be waived, and tell the user.
 - `waived` — consciously dropped, and excluded from readiness: a **person's** call, made in
-  canopy. A session (an agent token) that waives a criterion, or changes one a person waived
-  (its verdict, its evidence, its text or fields), gets `human_only`.
+  canopy. A session (an agent token) that waives a criterion, changes one a person waived
+  (its verdict, its evidence, its text or fields) or deletes it, or a story or a spec that
+  holds one, gets `human_only`.
 When every effective criterion is `met`, `set_spec_status(spec_id, "verified")`.
 
 ## Notes

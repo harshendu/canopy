@@ -19,13 +19,15 @@ the project of a task they link or unlink (`_plan_spec`; 403 `not_initiative_lea
 task's sign-off reads its story's criteria, so these writes decide what a hand-off must show.
 Verdicts, evidence and a criterion's text stay any contributor's, but `waived` is a person's
 verdict: an agent token that waives a criterion, or changes one a person waived, gets 403
-`human_only` (`specs.check_waiver`, in the one writer). A project with no owners and no team
-keeps the plain role rules.
+`human_only` (`specs.check_waiver`, in the one writer; `specs.check_waived_edit`), and so does
+one that deletes it, or a story or a spec that holds it (`specs.check_delete`, before anything
+is deleted). A project with no owners and no team keeps the plain role rules.
 """
 
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import ColumnElement
 from sqlmodel import col, select
 
 from app.api import refs
@@ -111,6 +113,19 @@ def _verdictor(caller: Caller) -> spec_service.Verdictor:
     return spec_service.Verdictor(
         kind=caller.actor_kind, user_id=caller.user_id, agent_token_id=caller.token_id
     )
+
+
+async def _check_delete(session: SessionDep, caller: Caller, held: ColumnElement[bool]) -> None:
+    """Before a story or a spec is deleted: the criteria it holds (`held`, a condition on
+    `SpecCriterion`) may not include one a person waived when the caller is an agent token
+    (`specs.check_delete`; 403 `human_only`). Reads only, so a refusal leaves nothing."""
+    if not caller.is_agent:
+        return
+    criteria = (await session.execute(select(SpecCriterion).where(held))).scalars().all()
+    try:
+        spec_service.check_delete(_verdictor(caller), criteria)
+    except spec_service.SpecError as exc:
+        raise _http(exc) from exc
 
 
 async def _criterion_read(
@@ -274,9 +289,13 @@ async def update_spec(
 
 
 @router.delete("/specs/{spec_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_spec(session: SessionDep, user: PlannerWriter, spec_id: int) -> None:
+async def delete_spec(
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int
+) -> None:
     """The spec with its stories, criteria and their history; its tasks stay, implementing
-    nothing. Child rows go first: PostgreSQL and MySQL enforce the foreign keys."""
+    nothing. Child rows go first: PostgreSQL and MySQL enforce the foreign keys. A spec that
+    holds a criterion a person waived is a person's to delete (403 `human_only` for an agent
+    token, `specs.check_delete`)."""
     spec = await session.get(Spec, spec_id)
     if spec is None:
         return
@@ -284,6 +303,7 @@ async def delete_spec(session: SessionDep, user: PlannerWriter, spec_id: int) ->
     stories = await spec_service.stories_of(session, [spec_id])
     await _plan_spec(session, user, spec.project_id,
                      [t.id for t in linked] + [s.task_id for s in stories])
+    await _check_delete(session, caller, col(SpecCriterion.spec_id) == spec_id)
     for task in linked:
         task.spec_id = None
     await spec_service.delete_records(session, [spec_id])
@@ -360,13 +380,18 @@ async def update_story(
 
 
 @router.delete("/spec-stories/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_story(session: SessionDep, user: PlannerWriter, story_id: int) -> None:
-    """The story with its criteria and their history; its task stays."""
+async def delete_story(
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, story_id: int
+) -> None:
+    """The story with its criteria and their history; its task stays. A story that holds a
+    criterion a person waived is a person's to delete (403 `human_only` for an agent token,
+    `specs.check_delete`)."""
     story = await session.get(SpecStory, story_id)
     if story is None:
         return
     spec = await _get_spec(session, story.spec_id)
     await _plan_spec(session, user, spec.project_id, [story.task_id])
+    await _check_delete(session, caller, col(SpecCriterion.story_id) == story_id)
     await spec_service.delete_story(session, story)
     await session.commit()
 
@@ -448,6 +473,9 @@ async def update_criterion(
                 session, criterion, verdict, by=by, source=CriterionSource.update
             )
     except spec_service.SpecError as exc:
+        # What the edit flushed before a refusal goes with it, here and not at the session's
+        # close; nothing on this path publishes or queues (tests/test_agent_person_only.py).
+        await session.rollback()
         raise _http(exc) from exc
     await session.commit()
     await session.refresh(criterion)
@@ -455,11 +483,20 @@ async def update_criterion(
 
 
 @router.delete("/criteria/{criterion_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_criterion(session: SessionDep, user: PlannerWriter, criterion_id: int) -> None:
+async def delete_criterion(
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, criterion_id: int
+) -> None:
+    """The criterion with its history. One a person waived is a person's to delete (403
+    `human_only` for an agent token, `specs.check_delete`); any other stays a session's to
+    remove, as the suite does while it drafts requirements."""
     criterion = await session.get(SpecCriterion, criterion_id)
     if criterion is not None:
         spec = await _get_spec(session, criterion.spec_id)
         await _plan_spec(session, user, spec.project_id)
+        try:
+            spec_service.check_delete(_verdictor(caller), [criterion])
+        except spec_service.SpecError as exc:
+            raise _http(exc) from exc
         await spec_service.delete_criterion(session, criterion)
         await session.commit()
 

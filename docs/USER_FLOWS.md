@@ -218,8 +218,9 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   (§AA — the agent stages, the human commits); **a person's judgment** (`403 human_only`, with the
   `field` and `what_to_do`): a decision's formal review — an approve, request_changes or reject,
   or a comment as another engineer or author (§G3) — an outcome's verdict (§Y1), waiving an
-  acceptance criterion or changing one a person waived (§W2), and removing a draft task whose
-  profile carries a floor, or a plan holding one (§C10.1); and **credential / role /
+  acceptance criterion, changing one a person waived or deleting it, or a story or a spec that
+  holds one (§W2), and removing a draft task whose profile carries a floor, or a plan holding
+  one (§C10.1); and **credential / role /
   admin-config mutations** — registering or updating a user (`POST /auth/register`,
   `PATCH /auth/users/{id}`, which set an initial credential or grant a role) and toggling feature
   gates / integration strategy (`PATCH /admin/features/{key}`, `/admin/integrations/{provider}`).
@@ -229,7 +230,8 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   doors, specs, blockers, risks, draft authoring, **staging + withdrawing proposals**) stays open.
   Enforced in `app/api/deps.py` (`require_human` / `HumanOnly`; a person's judgment where its route
   or its writer knows the change: `_agent_author`, `_check_verdict`, `specs.check_waiver`,
-  `drafts.check_delete`); the scope rides in the JWT (`app/core/security.py`), and
+  `specs.check_waived_edit`, `specs.check_delete`, `drafts.check_delete`); the scope rides in
+  the JWT (`app/core/security.py`), and
   `GET /auth/session` reports it so a session can see its own limits.
 - **Not built:** auto-running the coherence guardrails (drift + PR-to-ADR + fitness) on an
   agent-authored PR via webhook — the server can't crawl code itself (§N4), so that scan stays
@@ -2443,7 +2445,9 @@ owners and no team keeps the plain role rules.
 - **API:** `GET /api/v1/specs?project_id=&status=` (open read), `POST /api/v1/specs` (a planner
   of the project; validates the project exists), `PATCH/DELETE /api/v1/specs/{id}` (a planner of
   the project — of each implementing task's too, for a delete; delete unlinks its tasks and
-  drops its stories, its criteria and their history first — PG/MySQL enforce the FK) ·
+  drops its stories, its criteria and their history first — PG/MySQL enforce the FK; a spec
+  that holds a criterion a person waived is a person's to delete, `403 human_only` for an agent
+  token, §W2) ·
   **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
 - **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
   draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
@@ -2462,7 +2466,8 @@ owners and no team keeps the plain role rules.
   the task implement the spec). A spec without stories works as before.
 - **API:** `POST /api/v1/specs/{id}/stories`, `PATCH /api/v1/spec-stories/{id}` (the parts
   reword the narrative unless it is given; `task_id: null` takes the task away), `DELETE
-  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — a planner of
+  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays; one that holds
+  a criterion a person waived is a person's to delete, §W2) — a planner of
   the spec's project, as every structural write (above): setting or clearing a story's task
   checks the project of the task it had and of the task it gets (`403 not_initiative_lead`
   otherwise); `409 ref_taken`, `422 invalid_task` (a task of another project, a summary, or one
@@ -2475,8 +2480,8 @@ owners and no team keeps the plain role rules.
   /api/v1/criteria/{id}` (**contributor** — the implementing engineer or the agent records the
   verdict, the text and the verification, a waiver excepted, below; the structural fields below
   are a planner's who plans the project, `403 planner_only` / `not_initiative_lead`), `DELETE
-  /api/v1/criteria/{id}` (a
-  planner of the project). A criterion carries `text`, `status`
+  /api/v1/criteria/{id}` (a planner of the project; one a person waived is a person's to delete,
+  below). A criterion carries `text`, `status`
   (open|met|unmet|waived), an optional `verification` note (how it was checked), `sort_order`,
   and: its **story** (unset: feature-wide — performance, security, accessibility, checked at the
   feature's verify, not at a story's sign-off), a **reference** unique per spec (`AC-2.1` for a
@@ -2514,8 +2519,16 @@ owners and no team keeps the plain role rules.
   `what_to_do`) on the PATCH and the evidence route alike: the check (`specs.check_waiver`) runs
   in the one writer, where the actor is known, before anything changes. Nor may it edit what a
   waiver covers: its text, verification or structure (`403 human_only` naming the field,
-  `specs.check_waived_edit`, before the commit). A resend that changes nothing passes. A session records `unmet` with a note on why the criterion might be waived,
-  and tells the person, who waives it in canopy. A hand-off's `criteria_audit` sets no verdict.
+  `specs.check_waived_edit`). That check runs once the edit has flushed, so the route rolls the
+  request back; nothing on that path publishes, appends history or queues a story, and a
+  refused edit leaves nothing behind. Nor may it delete a waived criterion, or a story or a spec
+  that holds one (`403 human_only`, `field: status`, the waived criteria in `waived` — up to 20,
+  with `waived_count` — `specs.check_delete`, before anything is deleted): the delete would take
+  the person's decision with it. A criterion that is not waived (beside a waived one too), and a
+  story or a spec that holds none, stay a session's to delete, as the suite does while it drafts
+  requirements. A resend that changes nothing passes. A session records `unmet` with a note on
+  why the criterion might be waived, and tells the person, who waives it in canopy. A hand-off's
+  `criteria_audit` sets no verdict.
 - **The tools' own refusals:** an `update_spec_criterion` or `update_spec_story` with nothing to
   change, or a `clear` of a field it cannot empty, answers without calling canopy, in canopy's
   refusal form: `ok: false`, `status_code` 422, an `error` with its code (`nothing_to_change`,

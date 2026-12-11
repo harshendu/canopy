@@ -906,7 +906,7 @@ Everything else rides on existing gates: `governance.specs`, `planning.draft_pla
 | setting a feature's or a task's profile above the floor, when its issuer may | yes | yes |
 | pushing to the knowledge index | yes | yes |
 | setting a project's profile; changing a floor; waiving a blocking check; abandoning a feature | no: `HumanOnly` (a session stages a `dev_profile` proposal for a profile) | yes |
-| a decision's formal review (approve, request_changes, reject), or a comment as someone else; an outcome's verdict; waiving a criterion, or changing one a person waived; removing a draft task with a floor, or a plan holding one | no: 403 `human_only`, with the field and what to do (the C3 follow-ups, §16.5) | yes |
+| a decision's formal review (approve, request_changes, reject), or a comment as someone else; an outcome's verdict; waiving a criterion, changing one a person waived or deleting it, or a story or a spec that holds one; removing a draft task with a floor, or a plan holding one | no: 403 `human_only`, with the field and what to do (the C3 follow-ups, §16.5) | yes |
 | turning the link on or off | no | an admin |
 | finalising a draft plan; approving a document; accepting a one-way ADR; applying a proposal; deciding a gate; applying a policy template | no, as today | yes |
 
@@ -1581,6 +1581,21 @@ rough edges in the tools. Each is held or fixed, with a test that fails without 
   the edit and before the commit). A resend that changes nothing passes. A session records met or unmet and says in
   a note why a criterion might be waived; the skills and `CLAUDE.md` say so. A hand-off's `criteria_audit` still sets
   no verdict.
+- **A waived criterion, deleted.** Deleting a criterion a person waived takes their decision with it, so an agent token
+  may not delete one, nor a story or a spec that holds one: `DELETE /criteria/{id}`, `/spec-stories/{id}` and
+  `/specs/{id}` answer `403 human_only`, `field: status`, with the waived criteria (`waived`, up to 20, and
+  `waived_count`) and `what_to_do` (`specs.check_delete`, after the planning check and before anything is deleted).
+  A criterion that is not waived, beside a waived one too, and a story or a spec that holds none stay a session's to
+  delete, since the suite removes criteria while it drafts requirements. No tool deletes these records; the guard
+  holds for a session that calls the API. Deleting a whole project (`DELETE /projects/{id}`, an architect's) still
+  takes its specs with it, waived criteria included, whoever calls it.
+- **A refused edit leaves nothing.** `check_waived_edit` compares the criterion after `update_criterion` has flushed,
+  so the route now rolls the request back on a refusal, as the gate and work routes do, rather than leaving it to the
+  session's close. Nothing on that path publishes an event, appends a `CriterionEvent` or queues a story for
+  `follow_stories`. `test_a_refused_edit_leaves_nothing_behind` watches the in-process event subscribers and both
+  story hooks, sees the edit reach the database inside the request, and finds the criterion, its history and its
+  `updated_at` as the person left them; it fails if the refusal commits the edit or if anything publishes before the
+  check. It passes without the explicit rollback too, since the session's close rolls back.
 - **A draft task's floor, removed.** Deleting a draft task takes its floor away as clearing it would, so an agent token
   that deletes a draft task whose profile carries a floor, or a plan holding one, answers `403 human_only`
   (`drafts.check_delete`, which reads the stored profile as `check_floor` does).

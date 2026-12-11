@@ -74,8 +74,9 @@ Work out which rung every intended change sits on **before** calling any write t
    pushing drafts to Jira (unless the human runs it), applying a scenario, **approving a
    design doc**, waiving a feature's check that blocks, abandoning or deleting a feature,
    approving, requesting changes on or rejecting a decision (`comment_adr` posts plain
-   comments), setting an outcome's verdict, waiving an acceptance criterion or changing one a
-   person waived, removing a draft task with a person's floor (or a plan holding one),
+   comments), setting an outcome's verdict, waiving an acceptance criterion, changing one a
+   person waived or deleting it (or a story or a spec that holds one), removing a draft task
+   with a person's floor (or a plan holding one),
    minting tokens, anything admin. Your job is to *prepare* these perfectly and hand over the link.
 
 When in doubt between rungs 2 and 3, stage. A proposal that gets applied unchanged

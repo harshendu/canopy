@@ -417,9 +417,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   *intent as the source of truth* — a problem statement + explicit, checkable **acceptance
   criteria** — before work begins. Tasks implement a spec via `Task.spec_id`; an agent self-audits
   each criterion (met|unmet) against the implementation and leaves the waiver to a person (a note
-  on why it might be waived): an agent token that sets `waived`, or changes a criterion a person
-  waived, gets 403 `human_only` (`specs.check_waiver`, inside the one writer, so every path
-  holds). `GET /specs/{id}` returns the audit bundle (stories + criteria + linked tasks +
+  on why it might be waived): an agent token that sets `waived`, changes a criterion a person
+  waived or deletes it (or a story or a spec that holds one) gets 403 `human_only`
+  (`specs.check_waiver`, inside the one writer, so every path holds; `check_waived_edit`, the
+  edit rolled back; `check_delete`, before anything is deleted), and the refusal leaves nothing
+  behind. `GET /specs/{id}` returns the audit bundle (stories + criteria + linked tasks +
   readiness from pure `app/services/specs.py`). Criterion verdicts, evidence and text are
   contributor-writable (the engineer/agent records them, a waiver excepted); every
   **structural** spec write — a spec's or a story's create/update/delete (a story's task set or
@@ -476,9 +478,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   external-write** actions: accepting a `one_way` ADR, finalising a draft plan, `apply_scenario`;
   and from **a person's judgment** (403 `human_only`, with `what_to_do`): a decision's formal
   review (approve / request_changes / reject — it posts plain comments, as its issuer), an
-  outcome's verdict, waiving a criterion or changing a waived one, and deleting a draft task
-  with a floor (or a plan holding one). Two-way-door actions stay open — the reversibility
-  distinction is the human-in-the-loop policy.
+  outcome's verdict, waiving a criterion, changing a waived one or deleting it (or a story or a
+  spec holding one), and deleting a draft task with a floor (or a plan holding one).
+  Two-way-door actions stay open — the reversibility distinction is the human-in-the-loop
+  policy.
   Enforced via `require_human`/`HumanOnly` in `app/api/deps.py` (scope in `app/core/security.py`),
   a person's judgment at its route or its writer.
   Minted tokens are **persisted as metadata** (`AgentTokenRecord`, `app/services/agent_tokens.py` —

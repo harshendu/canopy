@@ -536,8 +536,9 @@ def check_waived_edit(by: Verdictor, criterion: SpecCriterion, before: tuple[Any
     """A criterion a person waived stays as they waived it: a session (an agent token) that
     edits its text, verification or structure would change what the waiver covers, so it is
     refused (403 `human_only`), as a change of its verdict or evidence is (`check_waiver`). An
-    edit that changes nothing passes. Called after `update_criterion` and before the commit,
-    so a refusal leaves nothing behind. Pure."""
+    edit that changes nothing passes. Called after `update_criterion` and before the commit;
+    the route rolls the request back on a refusal, so nothing the edit flushed survives, and
+    nothing on the path publishes an event or queues a story. Pure."""
     if by.kind != ActorKind.agent.value:
         return
     if _status_value(criterion.status) != CriterionStatus.waived.value:
@@ -550,6 +551,35 @@ def check_waived_edit(by: Verdictor, criterion: SpecCriterion, before: tuple[Any
             "human_only",
             "A criterion a person waived stays as they waived it: a session does not edit it.",
             403, field=changed[0], what_to_do=WAIVER_WHAT_TO_DO,
+        )
+
+
+DELETE_WHAT_TO_DO = (
+    "Leave it, and ask the user to remove it in canopy (or to take the waiver back there "
+    "first): a criterion a person waived records their decision. Criteria that are not "
+    "waived, and stories and specs that hold none, are yours to remove."
+)
+# The waived criteria a refused delete names; the rest are counted.
+_DELETE_NAMES = 20
+
+
+def check_delete(by: Verdictor, criteria: Iterable[SpecCriterion]) -> None:
+    """A criterion a person waived is removed by a person, and so is a story or a spec that
+    holds one: the delete takes their decision away with it, as changing it would
+    (`check_waiver`). A session (an agent token) is refused (403 `human_only`, the waived
+    criteria named); a criterion that is not waived, and a story or a spec that holds none, stay
+    its to remove, as the suite does while it drafts requirements. Called before the delete
+    changes anything. Pure."""
+    if by.kind != ActorKind.agent.value:
+        return
+    waived = [c for c in criteria if _status_value(c.status) == CriterionStatus.waived.value]
+    if waived:
+        raise SpecError(
+            "human_only",
+            "A criterion a person waived is removed by a person in canopy, and so is a story "
+            "or a spec that holds one.", 403, field="status",
+            waived=[{"id": c.id, "ref": c.ref} for c in waived[:_DELETE_NAMES]],
+            waived_count=len(waived), what_to_do=DELETE_WHAT_TO_DO,
         )
 
 
