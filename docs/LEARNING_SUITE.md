@@ -1247,7 +1247,8 @@ canopy as it was; people decide the approvals and the one-way doors; a refusal s
   feature has exactly one live spec (which the tasks then implement). Otherwise, with several top-level drafts and no
   spec or several, or with one summary for a feature that already has an epic, the tasks belong to no feature: they do
   not count in its checks (`stories_have_tasks`, `stories_built`, `stories_reviewed`) or in canopy's following. C3's
-  finalise, which links stories, replaces this; until then a person links them (`USER_FLOWS.md` §FL8).
+  finalise, which links stories, replaces this; until then a person links them (`USER_FLOWS.md` §FL8). C3 closed it:
+  the tasks a feature's plan made are the feature's, whatever the plan's shape (§16.5).
 
 **The plugin (0.4.0).** Seven tools (`create_feature`, `list_features`, `get_feature`, `update_feature`,
 `advance_feature`, `reopen_feature`, `set_feature_state`), each refusal with what to do next; `feature` on
@@ -1319,6 +1320,126 @@ Not run here:
 - canopy's own moves, since the feature has no stories.
 - The UI.
 
+### 16.5 C3, as built
+
+C3 is built as §5 says (`USER_FLOWS.md` §W, §C10, §FL), with these decisions where the design left room. They follow
+§16.1's principles: a spec without stories works as before; people decide what is irreversible; a refusal says what
+to do next; a finalise never fails for a link it could not make.
+
+**The records.**
+- One migration (`90456e0a1134`, after C2's `a084cb2a2301`) adds `specstory`, `criterionevent`, `draftdependency` and
+  `clientref`, and the new columns of §5. It runs forward, back and forward again on SQLite, PostgreSQL 16 and MariaDB
+  10.11, with `alembic check` clean on the two servers.
+- `SpecStory.draft_task_id` is a plain id, not a foreign key: a draft task names its story, so a key back would close
+  a cycle the table sort of a full delete cannot order (as C2's `epic_task_id`). The people and sessions in
+  `CriterionEvent`, `SpecCriterion.verified_by_user_id`, `ClientRef` and `DraftPlan.finalized_by_user_id` are plain
+  ids too: audit metadata, never a reason to keep a record.
+- **Beyond §9.2:** `DraftPlan.delegate_on_link` and `finalized_by_user_id`. A mirrored plan's tasks exist only once
+  the sync brings its items back, so the plan remembers the person's "delegate" and who asked until the
+  reconciliation links them.
+- A story's reference is `S-<n>`, one past the highest in use; a criterion's is `AC-<story>.<n>` for a story's,
+  `AC-0.<n>` for a feature-wide one on a spec with stories (the suite's story 0), and `AC-<n>` on a spec without
+  stories. Both are unique per spec (`409 ref_taken`) and may be given (letters, digits, `.`, `_`, `:`, `/`, `-`).
+- A story's narrative is composed from `as_a`, `i_want` and `so_that` on a create and on an update ("an" before a
+  role starting with a vowel; a role with its own article keeps it: "As the owner"), unless the narrative is given.
+- A story's task is a leaf task of the spec's project that implements this spec or none; giving it makes the task
+  implement the spec. Deleting a story deletes its criteria and their history; its task stays.
+- A criterion's priority, unset, is its story's (`effective_priority`).
+- No delete removes rows through a subquery on its own table: MySQL refuses it (error 1093), so a spec's criteria go
+  by their spec, not by a subquery on the criteria.
+
+**Verdicts and evidence.**
+- `specs.set_criterion_status` is the only writer of `SpecCriterion.status` (a static test, as C2's). The PATCH
+  route, the evidence route and the demo seed go through it; the seed's verdicts are `source: seed`, by canopy.
+- A resend that changes neither the verdict nor the evidence records no event (`event: null`). Evidence a call leaves
+  out stays as it was: the route passes only the fields the call sets, so a verdict sent alone keeps the link and the
+  note. A verdict back to `open` clears who verified it.
+- `PATCH /criteria/{id}` keeps the verdict, the text and the verification a contributor's, as before C3; a criterion's
+  story, reference, kind, priority and design reference are a planner's (`403 planner_only`), as the create is.
+- A hand-off's `criteria_audit` stays the agent's attestation in its artifact; it sets no verdict. QA's cases set them
+  in C4.
+
+**What a task's sign-off reads.** `specs.criteria_for_task` answers, for a task whose spec has stories, the criteria
+of the story it delivers (none for a task that delivers no story), and every criterion for a spec without stories.
+The stage policy's `criteria_met`, a gate's criteria count and the readiness hints all read it. The brief's intent
+(§10.4) names the task's feature and its story, and orders the criteria: the story's own, the feature-wide ones,
+then the other stories' as context. A task whose spec has stories but that delivers none gets a note saying no
+criterion is its own.
+
+**Plans.**
+- One draft task per story in a plan (`409 story_in_plan`), and a plan of a feature delivers only that feature's
+  spec's stories (`422 invalid_story`). Finalising gives a story its task only when no live task delivers it (a
+  cancelled one is replaced); otherwise a note says which task does, and nothing is overwritten.
+- What finalising could not link is a note in the result (`links.notes`): a story another task delivers, a dependency
+  that would close a cycle in the project's schedule, a profile below its floor, a profile with the suite not
+  connected, a task that cannot be delegated. The finalise itself never fails for one.
+- A draft task's profile is refused while the suite is standalone (`409 learning_suite_off`, nothing stored), as
+  every profile is (C1's isolation). Its form is checked through `dev_profile_service.form_problems`, so only the
+  modules C1 allowed import the pure resolver. A profile kept before the link went off is noted, not applied.
+- Draft dependencies become canopy's own `Dependency` rows, never tracker links. A re-finalise updates a dependency's
+  type and lag rather than making a second one, and a dependency that would close a cycle with the project's other
+  dependencies (a cross-project hand-off included) is skipped with a note.
+- **The reconciliation runs in a session of its own**, after the sync committed (`tracker_sync.reconcile_plans`, after
+  a sync, an ingest, a webhook and a subtree mapping). A failure is logged and the next sync tries again, so it never
+  undoes the sync. It links only what that pass matched (`only=`): a link a person changed since an earlier pass stays
+  changed. It replans when it made dependencies and refreshes open pages when it delegated.
+- A plan whose items a session recorded (`record-push`, `write_strategy=mcp`) has no `finalized_by_user_id`: no person
+  finalised it in canopy, so its draft profiles are not applied and its tasks are not delegated, and a note says so.
+- `delegate` and `open_intake` need the `ai.work_queue` gate (`403 feature_disabled`), and act as the person who
+  finalised; delegation marks leaf tasks of type `task` that no one delegated yet.
+
+**The feature.**
+- **The finalised plan's links (C2's finding 9, closed).** A feature's tasks are its specs' tasks, its stories' tasks,
+  the tasks its finalised plans made (through the draft tasks, whatever the plan's shape) and its epic's descendants.
+  `features_for_task` and canopy's following take the story and plan paths too.
+- Where the feature's specs have stories, the story checks count them through their tasks: a story with no task
+  stands in, having started nothing (`stories_have_tasks` names it); a story whose task was cancelled drops out, as a
+  cancelled task did in C2. The feature's other tasks still count for components, QA, deploys and sign-offs.
+- `stories_have_criteria` asks each story for a criterion of its own; feature-wide criteria are the feature's.
+  `criteria_mapped` reads each criterion's `design_ref` and is `n/a` only without criteria, so a feature whose specs
+  have criteria but no design references now shows it at design (a record: it blocks only at heavy).
+
+**Client references.**
+- The REST namespace is the caller's `client_namespace`, `default` when unset; the plugin's tools send
+  `learning-suite` and take no namespace argument.
+- Another person's reference is refused (`409 client_ref_taken`), naming nothing of the record. So is a reference
+  given for a record under another parent (the reference of one spec's criterion sent for another spec): answering
+  the record somewhere else would be wrong.
+- Two creates racing with one reference: the unique key decides, and the loser answers the winner's record. A
+  reference whose record is gone (deleted before C3 deleted references) is dropped and the create goes on.
+
+**Not changed.** No new proposal item: the review queue's preview and `proposals.ts` are as they were.
+
+**The plugin (0.5.0).** 196 tools, four new: `add_spec_story`, `update_spec_story`, `record_criterion_evidence` and
+`add_draft_dependency`. `create_spec`, `create_draft_plan` and `propose_adr` take `feature_id` (the contract's name)
+beside C2's `feature`; the criterion and draft task tools take the new fields; `finalize_draft_plan` takes `delegate`
+and `open_intake`. Every create sends a client reference. The spec, draft and ADR tools answer a refusal in the
+plugin's form (`ok`, `error`, `what_to_do`), as the lifecycle tools do. No tool removes a draft dependency: §5.3
+names four new tools, and the UI and the route remove one. Skills: `spec-driven-development`, `drafting-tickets`,
+`working-a-feature`, `implementing-tasks`, `verifying-changes` and `persona-playbooks`.
+
+**The frontend.** The Specs tab shows a spec's stories (add from the narrative's parts, delete) and its criteria
+grouped under them, feature-wide last, each with its reference, kind, priority, design reference, evidence and
+history. The draft plan view gives each task a story, adds and removes dependencies, shows the stories the plan
+delivers with their tasks, and, with the work queue on, finalises with delegation and the intake, listing what it
+linked. The feature cockpit groups criteria under their stories. The grouping and wording are pure (`lib/specs.ts`,
+`lib/drafts.ts`). The evidence form leaves an empty note out, so a verdict sent without one keeps the note.
+
+**The demo seed.** One-Page Checkout's spec has four stories, each with its task, and five criteria: four of the
+stories' and one feature-wide, each with a design reference; two met with evidence (a link, a note, cases), one
+unmet, two open, each verdict set through the single writer with its history. The "Checkout fast-follows" feature,
+planned past a skipped design stage, gains a spec of three stories with no task yet and four criteria, and its draft
+plan's tasks deliver the stories, with one dependency and a client reference in the learning suite's namespace (made
+by Rahul). Its plan checks fail as they should: the plan is a draft, and "S-1, S-2, S-3 have no task yet."
+Payments' tokenization spec stays without stories; its criteria have design references, and one is met with evidence.
+`tests/test_demo_seed.py` pins all of it and checks every new cross-reference in the dataset.
+
+**Checks.** The backend's 801 tests (800 passed, one skipped as before), `ruff` and `mypy app` (222 files) clean;
+the plugin's 29 tests, and its server's import with 196 tools (CI's smoke test now asks for the four new ones); the
+frontend's lint, 372 tests and build. The migration as above on the three databases.
+
+The local run with a nested session is recorded in §16.6.
+
 ---
 
 ## 17. Test plan
@@ -1339,13 +1460,16 @@ Not run here:
 | `test_criterion_single_writer.py` | only `set_criterion_status` writes a criterion's status | C3 |
 | `test_draft_finalize_links.py` | a native finalise links stories, the spec, the epic, dependencies, profiles and delegation; a mirrored plan's reconciliation after a sync | C3 |
 | `test_client_refs.py` | a resend answers the record; another caller's reference is refused | C3 |
+| `test_spec_records_api.py`, `test_draft_records_api.py` | the routes: stories, criteria's fields, evidence and history; draft stories, dependencies, the plan's detail, finalise and delegate behind its gate | C3 |
+| `test_lifecycle_stories.py` | the checks with stories (criteria of their own, design references, stories as the units, a story without a task) and canopy's following by them; without stories, the tasks; a feature's tasks through its stories and plans | C3 |
+| `plugin/mcp_server/tests/test_requirements_tools.py` | what the new and changed spec and draft tools send canopy; client references; the refusals' hints | C3 |
 | `test_work_queue_connected.py` | the template; distinctness by session, with and without references; the hand-off's pull request, with its state left to the sync; QA cases setting criteria; the claim's profile | C4 |
 | `test_knowledge_index.py` | push; a complete push retiring; stale entries; visibility (personal, shared, an admin, impersonation); no entry per fact | C5 |
 | `test_rule_suggestions.py`, extended | findings citing a house rule left out; code and process themes | C5 |
 | `test_lifecycle_metrics.py`, `test_lifecycle_trace.py` | the pure measures and the trace; team-level only | C6 |
 | `test_learning_suite_contract.py` | the contract's copy against the server; the profile's cases | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |
-| Vitest | `lifecycle.ts`, `devProfile.ts`, the new wording in `proposals.ts` | C1 to C3 |
+| Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts` | C1 to C3 |
 
 ---
 

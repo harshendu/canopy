@@ -21,6 +21,7 @@ from app.services.seed.catalog import (
     CriterionSpec,
     DocLinkSpec,
     DocSpec,
+    DraftDependencySpec,
     DraftSpec,
     DraftTaskSpec,
     DriftSpec,
@@ -37,6 +38,7 @@ from app.services.seed.catalog import (
     RetroSpec,
     RiskSpec,
     SpecSpec,
+    StorySpec,
     TaskSpec,
 )
 
@@ -51,6 +53,7 @@ _CLAUDE_IDS = (
     "Dm0LatencyNotesLeo0001",
 )
 _LEO = "leo@shop.example.com"  # a demo user (see ecommerce.py) — owns the personal doc
+_RAHUL = "rahul@shop.example.com"  # a demo user: drafted the fast-follows plan
 _WIKI = "https://wiki.example.com"
 _DRIVE = "https://drive.google.com/file/d"
 
@@ -178,20 +181,99 @@ _ONEPAGE = ProjectSpec(
                  out_of_scope="Saved cards (a deferred decision) and loyalty points.",
                  adr_title="Server-side checkout session as the source of truth",
                  source_url=f"{_WIKI}/checkout/one-page-spec",
+                 # Requirements as records (C3): a story per slice a shopper can use, each
+                 # with its task and its criteria; the speed criterion is feature-wide.
+                 stories=(
+                     StorySpec("Place the order on one page", "shopper",
+                               "to review, pay and place my order on one page",
+                               "I don't give up halfway through",
+                               task="Order review & place order"),
+                     StorySpec("Keep my cart and address", "shopper",
+                               "a refresh or the back button to keep my cart and address",
+                               "I never start over", task="Checkout session service"),
+                     StorySpec("Check out as a guest", "first-time shopper",
+                               "to check out without an account",
+                               "I can buy before I decide to sign up", priority="should",
+                               task="Guest checkout"),
+                     StorySpec("Pay by card safely", "shopper",
+                               "to pay by card without the number reaching the shop",
+                               "my card stays safe", task="Integrate tokenized payments"),
+                 ),
                  criteria=(
                      CriterionSpec("Checkout completes on one page without a full reload.",
-                                   "met", "Verified in the beta behind the flag."),
+                                   "met", "Verified in the beta behind the flag.",
+                                   story="Place the order on one page",
+                                   design_ref="One-page design §2 Page flow",
+                                   evidence_url=f"{_WIKI}/checkout/beta-results",
+                                   evidence_note="Two weeks of the beta behind the flag.",
+                                   case_refs=("V-1",)),
                      CriterionSpec("A refresh or back-navigation never loses the cart or "
-                                   "address.", "met", "Covered by the checkout e2e suite."),
+                                   "address.", "met", "Covered by the checkout e2e suite.",
+                                   story="Keep my cart and address",
+                                   design_ref="One-page design §3 Session state",
+                                   evidence_url="https://github.com/example-shop/checkout/"
+                                                "actions/runs/1182",
+                                   evidence_note="The e2e suite's refresh and back cases.",
+                                   case_refs=("V-2", "V-3")),
                      CriterionSpec("Cards are tokenized; raw card numbers never touch our "
-                                   "servers.", "open"),
+                                   "servers.", "open", "The PCI scope scan of the checkout "
+                                   "services.",
+                                   story="Pay by card safely", kind="non_functional",
+                                   design_ref="One-page design §5 Card tokens"),
                      CriterionSpec("Guests can check out without creating an account.",
-                                   "unmet", "Waiting on the guest-checkout decision."),
+                                   "unmet", "Waiting on the guest-checkout decision.",
+                                   story="Check out as a guest",
+                                   design_ref="One-page design §4 Guest identity"),
                      CriterionSpec("Median time to place an order is under 90 seconds.",
-                                   "open"),
+                                   "open", "The checkout funnel's timing, at launch.",
+                                   kind="non_functional",
+                                   design_ref="One-page design §6 Performance budget"),
                  ),
                  task_names=("Checkout session service", "Guest checkout",
                              "Integrate tokenized payments", "Order review & place order")),
+        # The fast-follows feature's requirements, as stories its draft plan delivers: their
+        # tasks come when a person finalises the plan.
+        SpecSpec("Checkout fast-follows",
+                 "Beta shoppers asked for three things the one-page checkout does not do yet: "
+                 "keep their addresses, send an order as a gift, and fix an order just after "
+                 "placing it.",
+                 "approved", "Rahul Verma",
+                 context="Small changes inside the one-page checkout design: no design stage "
+                         "of their own.",
+                 out_of_scope="Gift cards, and orders split across several addresses.",
+                 stories=(
+                     StorySpec("Saved addresses", "returning shopper",
+                               "my delivery addresses kept",
+                               "I pick one instead of typing it again"),
+                     StorySpec("Gift messages and wrap", "gift buyer",
+                               "to add a message and gift wrap",
+                               "the parcel arrives ready to give", priority="should"),
+                     StorySpec("Edit an order", "shopper",
+                               "to change my order within 30 minutes of placing it",
+                               "a slip does not need a support ticket"),
+                 ),
+                 criteria=(
+                     CriterionSpec("A signed-in shopper picks a saved address in one tap, and "
+                                   "is offered to keep a new one.",
+                                   verification="The checkout e2e suite's saved-address cases.",
+                                   story="Saved addresses",
+                                   design_ref="One-page design §3 Session state"),
+                     CriterionSpec("The message prints on the packing slip, and the slip shows "
+                                   "no prices.",
+                                   verification="The packing-slip render test.",
+                                   story="Gift messages and wrap",
+                                   design_ref="One-page design §2 Page flow"),
+                     CriterionSpec("Address, delivery slot and quantities can change until the "
+                                   "order is picked or 30 minutes pass.",
+                                   verification="The order service's contract tests.",
+                                   story="Edit an order",
+                                   design_ref="One-page design §3 Session state"),
+                     CriterionSpec("None of the three adds more than 100 ms to the checkout "
+                                   "page's p75 load.",
+                                   verification="The performance budget check in CI.",
+                                   kind="non_functional",
+                                   design_ref="One-page design §6 Performance budget"),
+                 )),
     ),
     risks=(
         RiskSpec("Tokenization API lands late from the payments team", "schedule", "high",
@@ -307,9 +389,18 @@ _ONEPAGE = ProjectSpec(
     draft=DraftSpec("Checkout fast-follows",
                     "Post-GA improvements to review before creating Jira tickets.",
                     "Checkout fast-follows",
-                    (DraftTaskSpec("Saved addresses for signed-in shoppers", "task", 3, 5.0),
-                     DraftTaskSpec("Gift messages and gift wrap", "task", 2, 3.0),
-                     DraftTaskSpec("Edit an order within 30 minutes", "task", 5, 8.0))),
+                    (DraftTaskSpec("Saved addresses for signed-in shoppers", "task", 3, 5.0,
+                                   story="Saved addresses"),
+                     DraftTaskSpec("Gift messages and gift wrap", "task", 2, 3.0,
+                                   story="Gift messages and wrap"),
+                     DraftTaskSpec("Edit an order within 30 minutes", "task", 5, 8.0,
+                                   story="Edit an order")),
+                    # Changing an order's address reuses the saved-address book.
+                    dependencies=(DraftDependencySpec("Saved addresses for signed-in shoppers",
+                                                      "Edit an order within 30 minutes"),),
+                    # Drafted in a session of the learning suite, which names its records.
+                    client_ref="example-shop/checkout:ONEPAGE-F3:plan",
+                    made_by=_RAHUL),
     incidents=(
         IncidentSpec("Checkout errors spiked after the address-step deploy", 15, 3,
                      "web-checkout"),
@@ -472,12 +563,22 @@ _PAYMENTS = ProjectSpec(
                  context="Prerequisite for the one-page checkout and for saved cards later.",
                  out_of_scope="Wallets and buy-now-pay-later (separate projects).",
                  adr_title="Tokenize cards through the provider vault",
+                 # A spec without stories: its criteria are AC-1 to AC-4, each mapped to the
+                 # vault decision's design.
                  criteria=(
                      CriterionSpec("Card data is tokenized in the browser.", "met",
-                                   "Verified in the sandbox."),
-                     CriterionSpec("3-D Secure challenges complete inside checkout.", "open"),
-                     CriterionSpec("Refunds and partial captures work on tokens.", "open"),
-                     CriterionSpec("Dual-run shows matching totals for 7 days.", "open"),
+                                   "Verified in the sandbox.", kind="non_functional",
+                                   design_ref="Vault decision: browser tokenization",
+                                   evidence_url=f"{_WIKI}/payments/sandbox-tokenization",
+                                   evidence_note="No card number in the sandbox's server "
+                                                 "logs over 500 test payments.",
+                                   case_refs=("V-1",)),
+                     CriterionSpec("3-D Secure challenges complete inside checkout.", "open",
+                                   design_ref="Vault decision: challenge flow"),
+                     CriterionSpec("Refunds and partial captures work on tokens.", "open",
+                                   design_ref="Vault decision: captures and refunds"),
+                     CriterionSpec("Dual-run shows matching totals for 7 days.", "open",
+                                   design_ref="Cut-over plan: dual-run"),
                  ),
                  task_names=("Card tokenization API", "3-D Secure challenge flow",
                              "Refunds & partial captures", "Dual-run reconciliation")),

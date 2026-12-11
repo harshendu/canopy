@@ -131,7 +131,17 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `external_provider/_id/_key` so a re-push updates not duplicates — it writes **content only**
   (story points via the binding's estimate field, item types from its mapping); an integration
   policy that routes writes via MCP answers 403 and Claude records what it created
-  (`record-push`). MCP: `create_draft_plan`/`add_draft_task`/`finalize_draft_plan`/
+  (`record-push`). A draft task names the spec **story** it delivers (one per story in a plan) and
+  a **profile** (kept only while the learning suite is connected); `DraftDependency` joins draft
+  tasks (FS/SS/FF/SF + lag, no cycle). Once a draft task has its task — at once natively, at the
+  sync that brings its item back when mirrored (`draft_sync.reconcile_synced_plans`, run by
+  `tracker_sync.reconcile_plans` in its own session after a sync commits) —
+  `app/services/plan_links.py` links it: the story's `task_id` (never overwriting a live one),
+  the spec, the dependencies as canopy `Dependency` rows (never tracker links), the profile, and
+  — `delegate`/`open_intake`, gate `ai.work_queue` — the delegation and the intake as the person
+  who finalised (a mirrored plan keeps `delegate_on_link`/`finalized_by_user_id` until then);
+  what it cannot link is a note in `links`, never a failed finalise. MCP:
+  `create_draft_plan`/`add_draft_task`/`add_draft_dependency`/`finalize_draft_plan`/
   `record_draft_push` (skill: `drafting-tickets`). USER_FLOWS §C10.
 - **Change proposals (agent → human review queue):** `Proposal`/`ProposalItem`
   (`app/models/proposal.py`) stage **inbound canopy writes** an agent inferred (from
@@ -253,9 +263,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   ingest and the tracker sync note a story in `session.info` (`lifecycle.queue_story_event`) and
   `follow_stories` runs at the end of the operation, so `Task.status` keeps its one writer; after
   a reopen only evidence newer than it counts, and time paused is not time in a stage. A
-  feature's tasks are its specs' tasks and its epic's descendants (`epic_task_id` is a plain id,
-  not a foreign key, so the table sort of a full delete has no cycle). Specs, draft plans and
-  ADRs carry a `feature_id`; `DocLink` takes `feature`; a `feature` proposal item stages an idea.
+  feature's tasks are its specs' tasks, its stories' tasks, the tasks its finalised plans made
+  and its epic's descendants (`epic_task_id` is a plain id, not a foreign key, so the table sort
+  of a full delete has no cycle); where its specs have stories, the story checks count the
+  stories through their tasks (a story with no task stands in) — as built §16.5. Specs, draft
+  plans and ADRs carry a `feature_id`; `DocLink` takes `feature`; a `feature` proposal item
+  stages an idea.
   Alerts `feature_waiting` (an approval's wait counts from `DocReference.review_requested_at`,
   written only by `design_docs.request_review` — `tests/test_doc_review_single_writer.py`),
   `feature_stalled` (the team's P85 per stage) and `criteria_unmet_at_release`; the
@@ -389,10 +402,23 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   *intent as the source of truth* — a problem statement + explicit, checkable **acceptance
   criteria** — before work begins. Tasks implement a spec via `Task.spec_id`; an agent self-audits
   each criterion (met|unmet|waived) against the implementation. `GET /specs/{id}` returns the
-  audit bundle (criteria + linked tasks + readiness from pure `app/services/specs.py`). Criterion
-  verdicts are contributor-writable (the engineer/agent records them); spec CRUD is planner-gated.
-  MCP: `create_spec`/`add_spec_criterion`/`get_spec`/`update_spec_criterion`/`link_task_to_spec`
-  (skill: `spec-driven-development`). Vision + roadmap in `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
+  audit bundle (stories + criteria + linked tasks + readiness from pure `app/services/specs.py`).
+  Criterion verdicts are contributor-writable (the engineer/agent records them); spec CRUD is
+  planner-gated. **Requirements as records** (`docs/LEARNING_SUITE.md` §5, as built §16.5): a
+  spec holds `SpecStory` rows (`S-<n>`, a narrative, a priority, its task once it exists); a
+  criterion is a story's or feature-wide, with a reference (`AC-2.1`/`AC-0.1`/`AC-4`, unique per
+  spec), a kind, a priority, a `design_ref` (`criteria_mapped` reads it) and its evidence.
+  **`specs.set_criterion_status` is the only writer of `SpecCriterion.status`** and appends a
+  `CriterionEvent` whenever the verdict or its evidence changes
+  (`tests/test_criterion_single_writer.py`; `POST /criteria/{id}/evidence`,
+  `GET /criteria/{id}/history`). A task's sign-off reads `specs.criteria_for_task` (its story's
+  criteria where the spec has stories). **Client references** (`ClientRef`,
+  `app/services/client_refs.py`): the spec/story/criterion/evidence/draft/feature/ADR creates take
+  `client_ref` — a resend answers the first record (`existing: true`), another person's is `409
+  client_ref_taken`. MCP: `create_spec`/`add_spec_story`/`update_spec_story`/
+  `add_spec_criterion`/`get_spec`/`update_spec_criterion`/`record_criterion_evidence`/
+  `link_task_to_spec` (skill: `spec-driven-development`). Vision + roadmap in
+  `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
 - **Delivery metrics (DORA + flow):** `GET /projects|initiatives/{id}/delivery` computes DORA
   (deploy freq, change-fail rate, recovery time from the §J8 activity feed) + flow (throughput,
   cycle time started→done, lead time, WIP = in-progress category, aging from
@@ -546,7 +572,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
-  REST routes (~192 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
+  REST routes (~196 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
   scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
   `link_tracker_item`, `ingest_work_items`, `finalize_draft_plan`, `*_project_tracking`). Skills
   are runbooks (`updating-canopy` — the

@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from sqlalchemy import and_, delete, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,6 +46,7 @@ from app.models.base import (
     ArtifactKind,
     BlockerCategory,
     BlockerSeverity,
+    ClientRefEntity,
     CriterionSource,
     CriterionStatus,
     Delegation,
@@ -129,13 +130,15 @@ from app.models.scenario import (
     ScenarioProject,
     ScenarioTask,
 )
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import Spec
 from app.models.sprint import Sprint
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.models.user import User
 from app.models.work import WorkClaim
 from app.services import (
+    client_refs,
     doc_kinds,
+    drafts,
     lifecycle,
     sprint_service,
     tracker_links,
@@ -580,7 +583,7 @@ async def _build_one_project(session: AsyncSession, refs: _Refs, spec: ProjectSp
     await _build_project_docs(session, refs, spec, pid, adrs, specs)
     await _build_project_blockers(session, refs, spec)
     await _build_project_retro(session, refs, spec, pid, comps)
-    await _build_project_draft(session, spec, pid)
+    await _build_project_draft(session, refs, spec, pid, specs)
     await _build_project_activity(session, spec, pid, comps)
 
 
@@ -711,19 +714,39 @@ async def _build_project_specs(
             owner_engineer_id=refs.eng(s.owner), adr_id=adr.id if adr else None,
             source_url=s.source_url))
         built[s.title] = spec_row
-        for i, c in enumerate(s.criteria):
-            criterion = await _add(session, SpecCriterion(
-                spec_id=_req(spec_row.id), text=c.text, verification=c.verification,
-                sort_order=i))
-            # A verdict goes through its one writer, which keeps its history (C3).
-            await spec_service.set_criterion_status(
-                session, criterion, CriterionStatus(c.status),
-                by=spec_service.Verdictor(kind=ActorKind.system.value),
-                source=CriterionSource.seed)
         for tname in s.task_names:
             task = refs.tasks[spec.key].get(tname)
             if task is not None:
                 task.spec_id = spec_row.id
+        # Stories then criteria, through the services the API calls (C3): each takes its
+        # reference there (S-1; AC-1.1 under a story, AC-0.1 feature-wide, AC-1 without stories).
+        stories: dict[str, int] = {}
+        for st in s.stories:
+            task = refs.tasks[spec.key].get(st.task) if st.task else None
+            story = await spec_service.add_story(
+                session, spec_row, title=st.title, priority=st.priority,
+                narrative_text=spec_service.narrative(st.as_a, st.i_want, st.so_that),
+                task_id=task.id if task is not None else None)
+            stories[st.title] = _req(story.id)
+        for i, c in enumerate(s.criteria):
+            if c.story is not None and c.story not in stories:
+                continue  # tests/test_demo_seed.py pins that every criterion's story exists
+            criterion = await spec_service.add_criterion(
+                session, spec_row, text=c.text, verification=c.verification, sort_order=i,
+                story_id=stories[c.story] if c.story is not None else None, kind=c.kind,
+                priority=c.priority, design_ref=c.design_ref)
+            # A verdict and its evidence go through their one writer, which keeps the history.
+            evidence: dict[str, Any] = {}
+            if c.evidence_url is not None:
+                evidence["evidence_url"] = c.evidence_url
+            if c.evidence_note is not None:
+                evidence["evidence_note"] = c.evidence_note
+            if c.case_refs:
+                evidence["case_refs"] = list(c.case_refs)
+            await spec_service.set_criterion_status(
+                session, criterion, CriterionStatus(c.status),
+                by=spec_service.Verdictor(kind=ActorKind.system.value),
+                source=CriterionSource.seed, **evidence)
         await session.flush()
     return built
 
@@ -889,7 +912,12 @@ async def _build_project_retro(
             body=c.body))
 
 
-async def _build_project_draft(session: AsyncSession, spec: ProjectSpec, pid: int) -> None:
+async def _build_project_draft(
+    session: AsyncSession, refs: _Refs, spec: ProjectSpec, pid: int, specs: dict[str, Spec],
+) -> None:
+    """The project's draft plan: an epic over its draft tasks, each with the spec story it
+    delivers, the dependencies between them, and the client reference the session that
+    drafted it gave (C3) — stories and dependencies checked by the services the API calls."""
     if spec.draft is None:
         return
     d = spec.draft
@@ -898,10 +926,32 @@ async def _build_project_draft(session: AsyncSession, spec: ProjectSpec, pid: in
         source="Planning doc / PRD"))
     epic = await _add(session, DraftTask(
         plan_id=_req(plan.id), name=d.epic, type=TaskType.summary, estimate_days=0, sort_order=0))
+    stories = {
+        story.title: story for story in await spec_service.stories_of(
+            session, [_req(s.id) for s in specs.values()])
+    }
+    made: dict[str, int] = {}
     for i, t in enumerate(d.tasks, start=1):
-        await _add(session, DraftTask(
+        story = stories.get(t.story) if t.story else None
+        if story is not None:
+            await drafts.check_story(session, plan, story.id)  # one draft task per story
+        task = await _add(session, DraftTask(
             plan_id=_req(plan.id), parent_id=epic.id, name=t.name, type=TaskType(t.type),
-            estimate_days=t.estimate_days, story_points=t.story_points, sort_order=i))
+            estimate_days=t.estimate_days, story_points=t.story_points, sort_order=i,
+            story_id=story.id if story is not None else None))
+        made[t.name] = _req(task.id)
+    for dep in d.dependencies:
+        if dep.predecessor in made and dep.successor in made:
+            await drafts.add_dependency(
+                session, plan, predecessor_id=made[dep.predecessor],
+                successor_id=made[dep.successor], type_=dep.type, lag=dep.lag)
+    maker = refs.users.get(d.made_by) if d.made_by else None
+    if d.client_ref and maker is not None:
+        client_refs.remember(
+            session, client_refs.key(ClientRefEntity.draft_plan, d.client_ref,
+                                     d.client_namespace),
+            plan.id, _req(maker.id), None)
+        await session.flush()
 
 
 async def _build_project_activity(

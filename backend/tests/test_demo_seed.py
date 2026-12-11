@@ -257,6 +257,133 @@ async def test_seed_features_fill_the_lifecycle(db_session):
 
 
 @pytest.mark.asyncio
+async def test_seed_requirements_are_records(db_session):
+    """Requirements as records (C3) in the demo: the flagship's spec holds a story per task with
+    its criteria under it (references, kinds, design references), a seeded verdict starts each
+    criterion's history with its evidence, a spec without stories numbers its criteria AC-1…,
+    and the fast-follows plan delivers its feature's stories, with a dependency and the client
+    reference its session gave — the stories wait for the tasks finalising will make."""
+    from sqlmodel import col
+
+    from app.models.client_ref import ClientRef
+    from app.models.draft import DraftDependency, DraftPlan, DraftTask
+    from app.models.lifecycle import ProductFeature
+    from app.models.project import Project
+    from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
+    from app.services import lifecycle, lifecycle_service, work_service
+
+    ds = seed.get_dataset()
+    await seed.load_seed_data(db_session, set())
+    projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}
+    onepage = projects["ONEPAGE"]
+    tasks = {t.id: t for t in (await db_session.execute(select(Task).where(
+        Task.project_id == onepage.id))).scalars().all()}
+
+    async def spec(key: str, title: str) -> Spec:
+        return (await db_session.execute(select(Spec).where(
+            Spec.project_id == projects[key].id, Spec.title == title))).scalars().one()
+
+    async def stories_of(row: Spec) -> list[SpecStory]:
+        return list((await db_session.execute(select(SpecStory).where(
+            SpecStory.spec_id == row.id).order_by(col(SpecStory.sort_order)))).scalars().all())
+
+    async def criteria_of(row: Spec) -> list[SpecCriterion]:
+        return list((await db_session.execute(select(SpecCriterion).where(
+            SpecCriterion.spec_id == row.id).order_by(col(SpecCriterion.sort_order)))
+        ).scalars().all())
+
+    # Nothing the dataset declares was skipped, and every criterion has its reference.
+    every_story = (await db_session.execute(select(SpecStory))).scalars().all()
+    every_criterion = (await db_session.execute(select(SpecCriterion))).scalars().all()
+    assert len(every_story) == sum(len(s.stories) for p in ds.projects for s in p.specs)
+    assert len(every_criterion) == sum(len(s.criteria) for p in ds.projects for s in p.specs)
+    assert all(c.ref for c in every_criterion)
+
+    # The flagship: a story per task, each criterion under its story, speed feature-wide.
+    flagship = await spec("ONEPAGE", "One-page checkout")
+    stories = await stories_of(flagship)
+    assert [(s.ref, tasks[s.task_id].name) for s in stories] == [
+        ("S-1", "Order review & place order"), ("S-2", "Checkout session service"),
+        ("S-3", "Guest checkout"), ("S-4", "Integrate tokenized payments")]
+    assert stories[2].narrative == ("As a first-time shopper, I want to check out without an "
+                                    "account, so that I can buy before I decide to sign up.")
+    assert stories[2].priority == "should"
+    criteria = await criteria_of(flagship)
+    by_story = {s.id: s.ref for s in stories}
+    assert [(c.ref, by_story.get(c.story_id), c.kind, c.status) for c in criteria] == [
+        ("AC-1.1", "S-1", "functional", "met"), ("AC-2.1", "S-2", "functional", "met"),
+        ("AC-4.1", "S-4", "non_functional", "open"), ("AC-3.1", "S-3", "functional", "unmet"),
+        ("AC-0.1", None, "non_functional", "open")]
+    assert all(c.design_ref for c in criteria)
+
+    # A seeded verdict starts the criterion's history: one event, canopy's, with its evidence.
+    events = (await db_session.execute(select(CriterionEvent).where(
+        col(CriterionEvent.criterion_id).in_([c.id for c in criteria])))).scalars().all()
+    by_criterion = {e.criterion_id: e for e in events}
+    assert len(events) == len(by_criterion) == 3  # met, met, unmet; open makes no event
+    met = by_criterion[criteria[1].id]
+    assert (met.from_status, met.to_status, met.actor_kind, met.source) == (
+        "open", "met", "system", "seed")
+    assert met.case_refs == ["V-2", "V-3"] and met.evidence_url == criteria[1].evidence_url
+    assert criteria[1].verified_by_kind == "system" and criteria[1].verified_at is not None
+
+    # A spec without stories numbers its criteria AC-1 to AC-4.
+    tokens = await spec("PAYMENTS", "Tokenized card payments")
+    assert await stories_of(tokens) == []
+    assert [c.ref for c in await criteria_of(tokens)] == ["AC-1", "AC-2", "AC-3", "AC-4"]
+
+    # The fast-follows feature: its spec's stories have no task yet; its draft plan delivers
+    # each, the address book first; and the plan carries its session's client reference.
+    follows = await spec("ONEPAGE", "Checkout fast-follows")
+    waiting = await stories_of(follows)
+    assert [(s.ref, s.task_id) for s in waiting] == [("S-1", None), ("S-2", None), ("S-3", None)]
+    plan = (await db_session.execute(select(DraftPlan).where(
+        DraftPlan.project_id == onepage.id, DraftPlan.title == "Checkout fast-follows"
+    ))).scalars().one()
+    feature = (await db_session.execute(select(ProductFeature).where(
+        ProductFeature.project_id == onepage.id,
+        ProductFeature.title == "Checkout fast-follows"))).scalars().one()
+    assert plan.feature_id == follows.feature_id == feature.id
+    drafts_ = {d.id: d for d in (await db_session.execute(select(DraftTask).where(
+        DraftTask.plan_id == plan.id))).scalars().all()}
+    refs_of = {s.id: s.ref for s in waiting}
+    assert sorted((d.name, refs_of[d.story_id]) for d in drafts_.values() if d.story_id) == [
+        ("Edit an order within 30 minutes", "S-3"), ("Gift messages and gift wrap", "S-2"),
+        ("Saved addresses for signed-in shoppers", "S-1")]
+    deps = (await db_session.execute(select(DraftDependency).where(
+        DraftDependency.plan_id == plan.id))).scalars().all()
+    assert [(drafts_[d.predecessor_id].name, drafts_[d.successor_id].name, d.type, d.lag)
+            for d in deps] == [("Saved addresses for signed-in shoppers",
+                                "Edit an order within 30 minutes", "FS", 0)]
+    ref = (await db_session.execute(select(ClientRef).where(
+        ClientRef.entity_type == "draft_plan"))).scalars().one()
+    rahul = (await db_session.execute(select(User).where(
+        User.email == "rahul@shop.example.com"))).scalars().one()
+    assert (ref.namespace, ref.entity_id, ref.created_by_user_id) == (
+        "learning-suite", plan.id, rahul.id)
+    assert ref.ref == f"example-shop/checkout:{feature.key}:plan"
+
+    # The plan stage says what the stories wait for; the flagship's cockpit shows each story
+    # with its task's key.
+    loaded = await lifecycle_service.load(db_session, feature)
+    checks = {r.key: r for r in lifecycle.evaluate(loaded.inputs, "plan")}
+    failed = lifecycle.CheckStatus.failed.value
+    assert checks["stories_have_tasks"].status == failed
+    assert checks["stories_have_tasks"].detail == "S-1, S-2, S-3 have no task yet."
+    assert checks["plan_finalised"].status == failed
+    admin = (await db_session.execute(select(User).where(User.role == "admin"))).scalars().first()
+    caller = await work_service.caller_for(db_session, admin, None, is_agent=False)
+    top = (await db_session.execute(select(ProductFeature).where(
+        ProductFeature.project_id == onepage.id,
+        ProductFeature.title == "One-page checkout"))).scalars().one()
+    view = await lifecycle_service.cockpit(
+        db_session, await lifecycle_service.load(db_session, top), caller)
+    shown = next(s for s in view["specs"] if s["title"] == "One-page checkout")
+    assert [(s["ref"], s["task_key"]) for s in shown["stories"]] == [
+        (s.ref, tasks[s.task_id].key or tasks[s.task_id].name) for s in stories]
+
+
+@pytest.mark.asyncio
 async def test_seed_rules_resolve_per_project(db_session):
     """Workspace, team and project rules resolve the way §10 says: nearest wins, locks hold,
     a switched-off rule disappears, and a rule names the decision it comes from."""
@@ -605,10 +732,36 @@ def _check_references(ds: Dataset) -> None:
         for d in p.drift:
             assert set(d.components) <= comps
             assert d.adr is None or d.adr in adr_titles, (p.key, d.summary)
+        story_titles: Counter[str] = Counter()
         for sp in p.specs:
             eng(sp.owner)
             assert set(sp.task_names) <= names, (p.key, sp.title)
             assert sp.adr_title is None or sp.adr_title in {a.title for a in p.adrs}
+            # C3: a story's task is a leaf of the project, one story's at most; a criterion's
+            # story is one of its spec's; kinds and priorities are the API's.
+            own = [st.title for st in sp.stories]
+            assert len(own) == len(set(own)), (p.key, sp.title)
+            story_titles.update(own)
+            story_tasks = [st.task for st in sp.stories if st.task is not None]
+            assert set(story_tasks) <= names and len(story_tasks) == len(set(story_tasks))
+            assert all(st.priority in ("must", "should", "could") for st in sp.stories)
+            for c in sp.criteria:
+                assert c.story is None or c.story in own, (p.key, sp.title, c.text)
+                assert c.kind in ("functional", "non_functional"), c.text
+                assert c.priority in (None, "must", "should", "could"), c.text
+                assert c.status in ("open", "met", "unmet", "waived"), c.text
+        # A draft task's story is found by its title among the project's stories (so titles
+        # are unique there), one draft task per story; dependencies join the draft's own tasks.
+        assert all(n == 1 for n in story_titles.values()), (p.key, story_titles)
+        if p.draft is not None:
+            drafted = {t.name for t in p.draft.tasks}
+            delivered = [t.story for t in p.draft.tasks if t.story is not None]
+            assert set(delivered) <= set(story_titles), (p.key, delivered)
+            assert len(delivered) == len(set(delivered)), p.key
+            for dep in p.draft.dependencies:
+                assert {dep.predecessor, dep.successor} <= drafted, (p.key, dep)
+                assert dep.predecessor != dep.successor and dep.type in ("FS", "SS", "FF", "SF")
+            assert p.draft.client_ref is None or p.draft.made_by in users, p.key
         for owned in (*p.risks, *p.mitigations, *p.outcomes):
             eng(owned.owner)
         adr_titles = {a.title for a in p.adrs}
@@ -720,6 +873,10 @@ def _check_references(ds: Dataset) -> None:
         assert when == sorted(when, reverse=True), f.title
         linked.update((f.project_key, kind, title) for kind, titles in (
             ("spec", f.specs), ("decision", f.decisions), ("plan", f.plans)) for title in titles)
+        # A feature's plan delivers that feature's stories (the draft routes refuse others).
+        if f.plans and p.draft is not None:
+            mine = {st.title for s in p.specs if s.title in f.specs for st in s.stories}
+            assert {t.story for t in p.draft.tasks if t.story} <= mine, f.title
     assert all(n == 1 for n in linked.values()), linked
 
     # Webhooks live at real scopes and hear real events.

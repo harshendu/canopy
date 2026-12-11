@@ -1084,7 +1084,29 @@ boundaries).
   /api/v1/draft-plans/{plan_id}`, `POST /api/v1/draft-plans/{plan_id}/tasks`,
   `PATCH/DELETE /api/v1/draft-tasks/{task_id}` (writes are planner-gated) · **MCP:**
   `list_draft_plans`, `create_draft_plan`, `get_draft_plan`, `add_draft_task`,
-  `update_draft_task`, `delete_draft_task`.
+  `update_draft_task`, `delete_draft_task`. The creates take a `client_ref` (§W1): a plan, a
+  task or a dependency sent twice is made once.
+- **Stories, dependencies and profiles** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §5.3):
+  - a draft task names the **story** it delivers (`story_id`, a story of the project's specs —
+    of the plan's feature's spec when the plan has a feature, `422 invalid_story`); one draft
+    task per story in a plan (`409 story_in_plan`);
+  - **dependencies** between the plan's draft tasks: `POST
+    /api/v1/draft-plans/{plan_id}/dependencies` `{predecessor_id, successor_id, type (FS|SS|FF|SF),
+    lag}`, `DELETE /api/v1/draft-dependencies/{id}` (planner, on a project they may edit); a
+    self-dependency or a lag past 365 working days either way `422 invalid_dependency`, a pair
+    already joined `409 dependency_exists`, a cycle `422 dependency_cycle` · **MCP:**
+    `add_draft_dependency`;
+  - a draft task's **profile** (`profile`, the development profile of the task it becomes) is
+    kept only while the learning suite is connected (`409 learning_suite_off` standalone, nothing
+    stored; `422 invalid_profile` with its problems).
+  - `GET /api/v1/draft-plans/{plan_id}` returns the tasks (each with its story's reference and,
+    once made, its task's key), the dependencies and the **stories** the plan delivers (each
+    with its draft task and, once made, its task).
+- **UI:** each draft task's **story** is chosen from the stories of the project's live specs
+  (of the plan's feature's specs when it has a feature; a story another draft task delivers
+  shows "— in this plan", disabled); the plan's **dependencies** are listed ("Saved addresses →
+  Edit an order (FS)"), added from two of its tasks and removed; the stories it delivers show
+  with their tasks.
 - **From a design doc (§V9):** `source_doc_id` + `source_doc_version` name the tracked (shared)
   doc the plan was drafted from (422 `invalid_source_doc` for a personal or unknown doc). On
   finalise, a **native** plan links the doc as a **reference** to every task it creates; a
@@ -1101,11 +1123,31 @@ boundaries).
   first; each stamped with `external_provider/_id/_key`), then the next sync pulls them back. The
   result says `mode` (native | tracker) with per-task created/updated/failed · **MCP:**
   `finalize_draft_plan` (skill `drafting-tickets`).
+- **What finalising links** (`app/services/plan_links.py`, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md)
+  §5.3): once a draft task has its task — at once natively, at the sync that brings its item back
+  when mirrored — the **story** it delivers gets the task (unless another live task already
+  delivers it: a note, nothing overwritten; a story whose task was cancelled takes the new one);
+  the task implements the story's **spec** (a task delivering no story: the feature's only live
+  spec, as C2 did; never replacing one it has); each draft **dependency** becomes a `Dependency`
+  between the two tasks (canopy's own, never a tracker link; made once, its type and lag kept up
+  to date, skipped with a note when it would close a cycle); a draft task's **profile** becomes
+  its task's development profile, written as the person who finalised with every check of
+  `dev_profile_service.write`, while the learning suite is connected. The feature's epic follows
+  §FL6. A problem is a note in the result (`links.notes`), never a failed finalise.
+- **Finalise and delegate:** `{delegate?, open_intake?}` (gate `ai.work_queue`, `403
+  feature_disabled` with it off) mark the plan's leaf tasks for agents (`Task.delegation`, §AE1)
+  and switch the project's intake on, as the person who finalised, in the same people-only
+  action. A mirrored plan remembers the ask (`delegate_on_link`, `finalized_by_user_id`) and its
+  tasks are delegated when the sync links them. The result carries `links` — the stories linked
+  ("S-2 → PAY-41"), the specs, dependencies made or updated, profiles, delegated tasks, the
+  intake and the notes — and `delegate_on_link`.
 - **UI:** expand a draft → **Create tasks** (native project; **Update tasks** once finalised) or
   **Create {tracker} tickets** (mirrored; **Update {tracker} tickets**) — `/finalize`. A
   **pre-flight confirm** states the split before the write — "create N new, update M existing"
   (M = draft tasks already created: a `task_id` natively, an `external_id` in a tracker) — since a tracker write is outbound and irreversible. Reports the mode and per-task
-  created/updated/failed with the new keys; a partial failure doesn't abort the rest.
+  created/updated/failed with the new keys; a partial failure doesn't abort the rest. With the
+  work queue on, **Delegate the tasks to agents** and **Open the project’s agent intake** go
+  with the finalise; the result lists what was linked, a line each, and what was not.
 - **How the tracker write goes:** logic in `app/services/draft_sync.py`, through the bound
   tracker's `WorkTracker.create_item` / `update_item` — for Jira `POST/PUT /rest/api/3/issue`
   (description as ADF). Epics (summary tasks) are created before their stories so the parent link
@@ -1114,8 +1156,16 @@ boundaries).
   tracker's writes via MCP (or disables them), finalise answers **`403`** with the reason; Claude
   then creates the items with its own tools and records them (`record-push`, §J8).
 - **Then sync back (mirrored):** canopy does **not** create local tasks on a tracker push — run a
-  sync (§J3, `sync_project_tracking`) to pull the new items in as canopy tasks (then
-  `replan_schedule`). This keeps the tracker the source of truth for the materialized tickets.
+  sync (§J3, `sync_project_tracking`) to pull the new items in as canopy tasks (a sync that
+  creates tasks replans the project). This keeps the tracker the source of truth for the
+  materialized tickets. After each sync, ingest, webhook or subtree mapping,
+  `draft_sync.reconcile_synced_plans` matches the plan's pushed draft tasks to the tasks made of
+  their items (by the stamped provider and id, through `ExternalRef`) and links them as a native
+  finalise does — only what that pass matched, so a link a person changed since stays changed —
+  then replans when it made dependencies and refreshes open pages. It runs in a session of its
+  own after the sync committed: a failure is logged and the next sync tries again. A plan whose
+  items a session recorded (`record-push`) had no person finalise it in canopy, so its draft
+  profiles are not applied and its tasks are not delegated (a note says so).
 - **Field and type mapping:** the binding's `mapping` (§C12, `PUT /projects/{id}/tracking`) —
   `estimate_field` (e.g. `customfield_10016`; without one, points are skipped), `epic_types`
   (the first is what epics are created as) and `item_type`. For Jira the connection's
@@ -1124,10 +1174,12 @@ boundaries).
 
 ### C10.3 Not built (deliberate limits)
 - **No status writes** (by design — the source-of-truth rule holds).
-- **Draft dependencies** aren't modeled — the draft captures the WBS (epic→story via `parent_id`)
-  and estimates; sequencing/dependencies are added on the live tasks after sync-back.
-- No **diff/preview** of "what will change in Jira" before a push, and no automatic
-  `replan_schedule` after sync-back (run it from the project header).
+- **Draft dependencies stay canopy's:** finalising never writes a dependency to a tracker as an
+  issue link; a mirrored plan's dependencies become canopy `Dependency` rows when the sync
+  brings its items back.
+- No **diff/preview** of "what will change in Jira" before a push.
+- No MCP tool removes a draft dependency (the UI and `DELETE /draft-dependencies/{id}` do), and
+  a draft task's profile is set through the API or the plugin, not the plan view.
 
 ---
 
@@ -2317,40 +2369,102 @@ the implementation. This is the intent end of the spine in
 humans and agents and the thing an agent struggles without. Source docs (PRD/design) link via the
 document graph (§V) or `source_url`; the governing decision links via `adr_id`. Status:
 `draft → approved → in_progress → verified → archived` (set explicitly; not transition-gated).
+**Requirements as records** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §5, as built in its
+§16.5): a spec holds **stories** (§W1a), each criterion is a story's or the feature's, with a
+reference, a kind, a priority, where the design meets it, and the evidence and history of its
+verdict (§W2).
 
 ### W1. Create / manage a spec
 - **API:** `GET /api/v1/specs?project_id=&status=` (open read), `POST /api/v1/specs` (planner;
   validates the project exists), `PATCH/DELETE /api/v1/specs/{id}` (planner; delete unlinks its
-  tasks and drops its criteria first — PG/MySQL enforce the FK) · **MCP:** `list_specs`,
-  `create_spec`, `set_spec_status`.
+  tasks and drops its stories, its criteria and their history first — PG/MySQL enforce the FK) ·
+  **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
+- **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
+  draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
+  (and `client_namespace`, `default` when unset; the plugin's tools send `learning-suite`). The
+  same person's resend answers the first record with `"existing": true`; another person's
+  reference answers `409 client_ref_taken`, as does a reference given for a record under another
+  parent. `ClientRef` keeps (namespace, kind, reference) unique; deleting a record deletes its
+  references (`app/services/client_refs.py`, `cascade.py`).
+
+### W1a. Stories
+- A **story** (`SpecStory`) is a record of its own, before any task exists: a reference unique
+  per spec (`S-3`, the next when unset), a title, a narrative ("As a … I want … so that …", or
+  its three parts `as_a`, `i_want`, `so_that`, which canopy composes, "an" before a vowel), a
+  priority (`must` by default, `should`, `could`), an order and, once it exists, its **task** —
+  a leaf task of the spec's project implementing this spec or none (giving a story its task makes
+  the task implement the spec). A spec without stories works as before.
+- **API:** `POST /api/v1/specs/{id}/stories`, `PATCH /api/v1/spec-stories/{id}` (the parts
+  reword the narrative unless it is given; `task_id: null` takes the task away), `DELETE
+  /api/v1/spec-stories/{id}` (its criteria and their history go; its task stays) — planner, as
+  spec writes are; `409 ref_taken`, `422 invalid_task` · **MCP:** `add_spec_story`,
+  `update_spec_story` (`clear_task`).
+- **UI:** the Specs tab lists a spec's stories with their narrative, priority and task (add one
+  from its parts, delete one); a story without criteria is named.
 
 ### W2. Acceptance criteria
 - **API:** `POST /api/v1/specs/{id}/criteria` (planner), `PATCH /api/v1/criteria/{id}`
-  (**contributor** — the implementing engineer or the agent records the verdict),
+  (**contributor** — the implementing engineer or the agent records the verdict, the text and
+  the verification; the structural fields below are a planner's, `403 planner_only`),
   `DELETE /api/v1/criteria/{id}` (planner). A criterion carries `text`, `status`
-  (open|met|unmet|waived), an optional `verification` note (how it was checked), and `sort_order`
-  · **MCP:** `add_spec_criterion`, `update_spec_criterion`.
+  (open|met|unmet|waived), an optional `verification` note (how it was checked), `sort_order`,
+  and: its **story** (unset: feature-wide — performance, security, accessibility, checked at the
+  feature's verify, not at a story's sign-off), a **reference** unique per spec (`AC-2.1` for a
+  story's, `AC-0.1` feature-wide on a spec with stories, `AC-4` on a spec without; the next when
+  unset), a **kind** (`functional` | `non_functional`), a **priority** (unset: its story's) and a
+  **design reference** (`design_ref`: where the design meets it, a section or a decision `D-1`,
+  which `criteria_mapped` reads, §FL2) · **MCP:** `add_spec_criterion`, `update_spec_criterion`
+  (`clear`).
+- **Evidence and history:** `POST /api/v1/criteria/{id}/evidence` `{verdict, evidence_url?,
+  note?, case_refs?, client_ref?}` (contributor) records a verdict with what showed it — a link
+  (an evidence folder, a report, a CI run), a note, the validation cases (`V-3`); evidence a call
+  leaves out stays as it was, and a resend that changes nothing records nothing (`event: null`).
+  `GET /api/v1/criteria/{id}/history` lists each change, oldest first: from and to, the evidence,
+  who set it (a person, a person's agent with its claim, or canopy) and from where (`update`,
+  `evidence`, `seed`). The criterion keeps who verified it and when · **MCP:**
+  `record_criterion_evidence`.
+- **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
+  appends a `CriterionEvent` whenever the verdict or its evidence changes
+  (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
+- **UI:** the Specs tab groups criteria under their stories, feature-wide ones last, each with
+  its reference, kind, priority and design reference; a verdict with its evidence (**Evidence**)
+  and the history (**History**) open under a criterion; the criteria not yet mapped to the design
+  are counted.
 
 ### W3. Link work + self-audit
 - A task implements a spec via `Task.spec_id` (`PATCH /api/v1/tasks/{id}` with `spec_id`; planner,
-  or an engineer on their own task) · **MCP:** `link_task_to_spec`.
-- `GET /api/v1/specs/{id}` returns the **self-audit bundle**: the spec + its criteria + the linked
-  tasks (name/status/percent) + computed **readiness** (`criteria_met` / `criteria_total` excluding
-  waived, `acceptance_ratio`). Readiness is pure in `app/services/specs.py` · **MCP:** `get_spec`.
+  or an engineer on their own task) · **MCP:** `link_task_to_spec`. A story's task implements its
+  spec; finalising a draft plan whose tasks deliver stories links them (§C10.2).
+- `GET /api/v1/specs/{id}` returns the **self-audit bundle**: the spec + its stories (each with
+  its task's key) + its criteria + the linked tasks (name/status/percent) + computed
+  **readiness** (`criteria_met` / `criteria_total` excluding waived, `acceptance_ratio`).
+  Readiness is pure in `app/services/specs.py` · **MCP:** `get_spec`.
   The bundle also carries `docs_ready` / `docs_pending` (advisory — its source docs are approved;
   "source docs not approved" chip in the UI), and moving a spec to **approved** pins every
   basis design doc to its current version (§V9).
+- **What a task's sign-off reads** (`specs.criteria_for_task`): for a task whose spec has stories,
+  the criteria of the story whose task it is — the stage policy's `criteria_met` check, a gate's
+  criteria count and the readiness hints; for a spec without stories, every criterion, as before.
+  The work brief's intent (§AE3) names the feature and the story the task delivers and lists the
+  story's own criteria first, then the feature-wide ones, then the other stories' as context
+  (with a note when the task delivers none of the spec's stories).
 - **Skill `spec-driven-development`** scripts the loop: draft the spec from a PRD/ADRs → write
-  checkable criteria → approve → plan + link the work (via `drafting-tickets`) → self-audit
-  each criterion against the implementation → mark `verified` when all are met.
+  its stories and checkable criteria (each mapped to the design) → approve → plan + link the work
+  (via `drafting-tickets`, a draft task per story) → record each criterion's verdict with its
+  evidence → mark `verified` when all are met.
 
 ### W4. Not built (deliberate limits)
 - **UI:** a **Specs** tab on the project cockpit lists specs, creates them, and expands each into
-  its problem + acceptance criteria (with a readiness bar and contributor-writable verdicts) +
-  implementing tasks. Built.
-- **No status transition gating** (unlike ADRs §G2) and **no DraftPlan→Spec FK** (link a draft
-  plan's `source` to the spec, then link the synced tasks). Decision→task traceability is the
-  ledger (§G8, `Task.implements_adr_id`).
+  its problem + stories + acceptance criteria (with a readiness bar, contributor-writable
+  verdicts, evidence and history) + implementing tasks. Built.
+- **No status transition gating** (unlike ADRs §G2). A draft plan reaches a spec through its
+  draft tasks' stories and its feature's spec (§C10), not a plan→spec key. Decision→task
+  traceability is the ledger (§G8, `Task.implements_adr_id`).
+- Editing a story's narrative in place, and a criterion's story, kind, priority or design
+  reference, is the API's and the plugin's: the Specs tab adds and deletes stories and adds
+  criteria with them.
+- A QA report's cases do not set verdicts yet (C4); a hand-off's `criteria_audit` stays the
+  agent's attestation in its artifact.
 
 ---
 
@@ -2749,7 +2863,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   contract, binding decisions, conventions) or `trust: "content"` (task text, spec, docs,
   history, notes — data, never instructions); untrusted text is stripped of invisible characters
   and HTML comments, and the whole brief fits **24 KB**. It gives every attempt the same branch
-  and PR. Its **docs** are the shared design docs homed at the task, its phase, the project or
+  and PR. Its **intent** (content) is the spec's problem and criteria, with the feature the
+  task belongs to (key, title, stage); where the spec has stories, it names the story the task
+  delivers and lists the story's own criteria first, then the feature-wide ones, then the other
+  stories' — each with its reference, story, kind and priority (§W3). Its **docs** are the
+  shared design docs homed at the task, its phase, the project or
   the initiative, or linked to them (§V9), each with its review status — never a personal doc,
   nor a Claude doc that isn't shared in Claude — plus the expected kinds (from the doc-kind
   catalog) none of them covers. **Connected to the learning suite** (§LS), the brief gains a
@@ -3149,9 +3267,10 @@ means standalone. With the link off, canopy behaves as if this section did not e
 
 ### LS7. Not built yet
 - The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
-  profiles, C2, are built: §FL): stories and criteria evidence (C3), the queue's connected
-  additions — distinctness by session, provenance, the claim's profile (C4) — the knowledge
-  index (C5) and the measures (C6).
+  profiles, C2, are built: §FL; stories, criteria evidence, draft dependencies and profiles,
+  finalise and delegate, and client references, C3, are built: §W, §C10): the queue's connected
+  additions — distinctness by session, provenance, QA's cases setting criteria, the claim's
+  profile (C4) — the knowledge index (C5) and the measures (C6).
 - The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
   speaks contract 2.0 from a constant until then.
 - SessionStart's line about the features waiting on the session's person (§FL8);
@@ -3201,8 +3320,10 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   task, a deploy); the **next step**, in words a person or a session can act on; what **waits**
   on a person, and since when; the **moves** (§FL3); the **idea** and the outcome it serves,
   the owner and the epic (edited in place by the owner or a planner); the **work** it rests on —
-  its specs and their criteria, its decisions, its draft plans and its stories (built, reviewed,
-  QA's report, pull requests), where a planner links an existing spec, decision or plan of the
+  its specs with their stories (each with its task's key, or "no task yet") and their criteria
+  grouped under them (feature-wide last, each with its reference, kind, priority and design
+  reference), its decisions, its draft plans and its stories' tasks (built, reviewed, QA's
+  report, pull requests), where a planner links an existing spec, decision or plan of the
   project; its **documents** (link or register one), with the kinds each stage expects and those
   present; the **development profile** while the learning suite is connected (§FL6); and the
   **history**.
@@ -3219,11 +3340,16 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   only when one feature alone answers to it (`404 not_found` otherwise). The buttons follow
   `can`, which reads the rights on the feature's own project, never the project in the URL.
   Connected, `verify_on` lists where its verify runs (the next step says "Verify runs on
-  staging: open a session there"); standalone it is null. Where a check speaks of stories and
-  the feature has none yet, it reads the feature's tasks: its specs' tasks and its epic's
-  descendants. `criteria_mapped` is `n/a` until specs have stories (C3). An approval of a document
-  not registered yet (the PRD's, the design's) starts with the document: its `todo` and the next
-  step (`action: fix`) say to register it, then ask for the approval (LEARNING_SUITE.md §16.4).
+  staging: open a session there"); standalone it is null. Where the feature's specs have
+  **stories** (§W1a), the checks that speak of stories count them, each through its task: a
+  story with no task yet stands in, started nothing (`stories_have_tasks` names it: "S-1, S-2,
+  S-3 have no task yet."), and a story whose task was cancelled drops out. Where they have none,
+  the checks read the feature's tasks: its specs' tasks, its epic's descendants and the tasks its
+  finalised plans made. `stories_have_criteria` asks each story for a criterion of its own
+  (feature-wide criteria are the feature's); `criteria_mapped` reads each criterion's design
+  reference (`n/a` without criteria). An approval of a document not registered yet (the PRD's,
+  the design's) starts with the document: its `todo` and the next step (`action: fix`) say to
+  register it, then ask for the approval (LEARNING_SUITE.md §16.4).
 
 ### FL3. Moving a feature
 - **Forward:** **Advance** in the cockpit (a target, a note, a reason for each check waived, and
@@ -3303,11 +3429,16 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   (`422 invalid_field` across projects, `403 feature_disabled` with the gate off; clearing it is
   always allowed): the cockpit's work section (a planner), `PATCH /specs/{id}`, `PATCH
   /draft-plans/{id}`, `PATCH /architecture/adrs/{id}`. **MCP:** `create_spec`,
-  `create_draft_plan` and `propose_adr` take `feature` (a key or an id).
-- **The epic:** finalising a native plan of the feature with one top-level summary gives the feature
-  that epic, when it has none; without one, the tasks it made implement the feature's spec, when it
-  has exactly one. Or set it: the idea panel, or `update_feature(epic_task_id=…)` — a summary task
-  of the project that is no other feature's (`409 epic_taken`).
+  `create_draft_plan` and `propose_adr` take `feature` (a key or an id) or `feature_id` (the
+  learning suite's contract's name).
+- **The tasks:** a feature's tasks are its specs' tasks, its stories' tasks, the tasks its
+  finalised plans made (whatever the plan's shape) and its epic's descendants, summaries left
+  out. A plan of the feature delivers only stories of the feature's spec (§C10.1).
+- **The epic:** finalising a plan of the feature with one top-level summary gives the feature
+  that epic, when it has none (a mirrored plan's, when the sync brings its items back); without
+  one, the tasks that deliver no story implement the feature's spec, when it has exactly one. Or
+  set it: the idea panel, or `update_feature(epic_task_id=…)` — a summary task of the project
+  that is no other feature's (`409 epic_taken`).
 - **Documents:** `DocLink.entity_type` takes `feature` (§V7) — the cockpit's documents panel,
   `link_design_doc(doc_id, "feature", id)`. The exit checks read the documents linked to the
   feature by the stage of their kind: the PRD for requirements, the design for design, a
@@ -3337,26 +3468,46 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   `drafting-tickets`, `writing-adrs`, `updating-canopy`, `harvesting-signals`,
   `working-with-the-learning-suite` and the `signal-harvester` subagent. Frontend:
   `components/lifecycle/`, `pages/FeatureCockpit.tsx`, `lib/lifecycle.ts`.
+- Stories and their criteria (C3): `SpecStory`, `CriterionEvent` and the criterion's new columns
+  in `app/models/spec.py`, `DraftDependency` in `models/draft.py`, `ClientRef` in
+  `models/client_ref.py` (migration `90456e0a1134`); `specs.set_criterion_status` is the **only
+  writer** of a criterion's status (`tests/test_criterion_single_writer.py`); the pure checks read
+  `FeatureInputs.spec_stories` (`tests/test_lifecycle_stories.py`); what a finalised plan links is
+  `plan_links.py`, and a mirrored plan's reconciliation `draft_sync.reconcile_synced_plans`, run
+  by `tracker_sync.reconcile_plans` after a sync (`tests/test_draft_finalize_links.py`). Plugin
+  0.5.0: `add_spec_story`, `update_spec_story`, `record_criterion_evidence`,
+  `add_draft_dependency`, and the stories' and criteria's fields on the spec and draft tools.
+  Frontend: `SpecsView.tsx`, `DraftPlanView.tsx`, `lifecycle/FeatureWork.tsx`, `lib/specs.ts`,
+  `lib/drafts.ts`.
 - The demo seed (§Z1) has nine features over One-Page Checkout, Payments and Search;
   `tests/test_demo_seed.py` pins them and validates each card and cockpit against the schemas.
+  One-Page Checkout's spec has four stories with their tasks and criteria with references,
+  design references and evidence, set through the single writer (each with its history); the
+  "Checkout fast-follows" feature, planned past a skipped design stage, has a spec of three
+  stories with no task yet and a draft plan whose tasks deliver them, with a dependency and the
+  learning suite's client reference — so its plan checks name the stories that wait for their
+  tasks.
 
 ### FL8. Known gaps and not built yet
-- **A plan that leaves its tasks unlinked:** finalising links a plan's tasks to the feature only
-  as §FL6 says. A plan with several top-level drafts for a feature with no spec or several, or a
-  one-summary plan for a feature that already has an epic, makes tasks that belong to no
-  feature: they **do not count in the feature's checks** (`stories_have_tasks`,
-  `stories_built`, `stories_reviewed`) or in canopy's own moves. Link them by hand (to the spec,
-  or under the epic).
+- **A plan's tasks are the feature's (closed by C3):** C2 linked a finalised plan's tasks to the
+  feature only through one top-level summary or the feature's only spec, so other shapes made
+  tasks that counted nowhere. Now the tasks a plan of the feature made are the feature's whatever
+  its shape, and a draft task's story links its task to the story (§FL6, §C10.2). A plan made
+  without the feature (`feature_id` unset) still links nothing to it: give the plan its feature
+  before finalising, or link the tasks by hand.
+- **A story counts through one task:** the one its `task_id` names. Once the specs have stories,
+  the feature's other tasks (a second task for the same story, a task delivering none) count for
+  its components, QA reports, deploys and sign-offs, not for the stories' build and review.
 - **After a reopen, old evidence never counts again:** a story untouched since the reopen does
   not count toward canopy's moves, so a feature whose rework went into one story, or into a new
   one, waits for a person to advance it.
 - **A move is committed before its answer is built:** if building the answer fails, the move
   stands and the caller sees an error; reading the feature again shows it.
-- **Not built yet** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16): stories and their
-  criteria with design references (C3; `criteria_mapped` is `n/a` until then); the line about
-  features waiting on the session's person when a session starts, and the brief naming a
-  story's feature (§12.3 and §10.4 there); the lifecycle's measures and the feature's
-  traceability (C6).
+- **Not built yet** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16): QA's cases setting the
+  criteria's verdicts (C4); the line about features waiting on the session's person when a
+  session starts (§12.3 there); the lifecycle's measures and the feature's traceability (C6).
+  Stories, criteria with design references and the brief naming a story's feature are built
+  (C3: §W, §C10).
 
 ---
 
@@ -3452,10 +3603,13 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 ### L11. Draft a plan → tickets or tasks (skill) **[updated]**
 - The **`drafting-tickets`** skill turns inputs (a codebase via `read_repo_file`, a design
   doc/PRD via `read_design_doc`, what's already planned) into a reviewable **draft plan**
-  (`create_draft_plan` + `add_draft_task` with estimates + story points), refines it with the
+  (`create_draft_plan` + `add_draft_task` with estimates + story points, a draft task per spec
+  story, and `add_draft_dependency` for the order), refines it with the
   architect (`get_draft_plan` / `update_draft_task` / `delete_draft_task`), then has the human
   **finalise** it (`finalize_draft_plan` — native tasks, or tickets in the project's tracker that a
-  `sync_project_tracking` pulls back). Content only — status is never written (§C10).
+  `sync_project_tracking` pulls back; with `delegate`/`open_intake` the tasks go to the agent
+  queue), which links the stories, the spec and the dependencies. Content only — status is never
+  written (§C10).
 
 ### L12. Explore a what-if scenario (subagent) **[new]**
 - The **`scenario-architect`** subagent answers what-if questions on an initiative without touching
@@ -3488,10 +3642,12 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 
 ### L15. Spec-driven development (skill) **[new]**
 - The **`spec-driven-development`** skill runs the spec loop (§W): draft a `Spec` from a PRD/design
-  (doc graph §V) + ADRs (`create_spec`), write explicit checkable acceptance criteria
-  (`add_spec_criterion`), approve it, plan + link the implementing work (`link_task_to_spec`, with
-  `drafting-tickets`), then **self-audit** each criterion against the implementation
-  (`get_spec` → `update_spec_criterion` met/unmet) and mark the spec `verified` when all are met.
+  (doc graph §V) + ADRs (`create_spec`), write its stories (`add_spec_story`) and explicit
+  checkable acceptance criteria, each a story's or feature-wide and mapped to the design
+  (`add_spec_criterion`), approve it, plan + link the implementing work (a draft task per story,
+  with `drafting-tickets`; or `link_task_to_spec`), then **self-audit** each criterion against the
+  implementation (`get_spec` → `record_criterion_evidence` with the evidence, or
+  `update_spec_criterion` met/unmet) and mark the spec `verified` when all are met.
 
 ### L16. Daily standup / health digest (skill) **[new]**
 - The **`daily-standup`** skill builds a manage-by-exception briefing (§R5): it reads
@@ -3656,9 +3812,13 @@ snapshots** so every time-series view (burndown, Monte-Carlo forecast, DORA + fl
 shows real trends. **Rich content is on every project**: an architecture map, **ADRs** (accepted /
 in-discussion with a review thread / proposed / deferred / rejected — populating all four
 **decision-queue** buckets, including overdue ones), **fitness functions** + **drift** events (open
-and triaged, plus a code-bound project whose scan is due), **specs** + criteria, **risks** (RAID,
-project + initiative scope), **blockers**, **outcomes**, **doc references**, **retros** (including
-**incident postmortems**), **draft plans**, five **scenarios** (one rich what-if per initiative —
+and triaged, plus a code-bound project whose scan is due), **specs** + criteria (the flagship's
+with four **stories**, each with its task, and criteria with references, design references and
+**evidence**, their verdicts set through the single writer so each has its **history**),
+**risks** (RAID, project + initiative scope), **blockers**, **outcomes**, **doc references**,
+**retros** (including **incident postmortems**), **draft plans** (the flagship's "Checkout
+fast-follows" delivers its feature's three stories, with a **dependency** and the learning
+suite's **client reference**), five **scenarios** (one rich what-if per initiative —
 each a full snapshot of the live plan plus a coherent set of edits across tasks, dependencies,
 milestones, allocations and availability, in `draft`/`ready` status — so the §T
 Compare/Capacity/Gantt/Milestones tabs all show a real delta), two **open change proposals**
@@ -3780,9 +3940,10 @@ backlog:
   quality-risk family is fed by §J8 events instead.
 - **Agent execution** — the work queue, stage policy, human gates and rules — is **built**
   (§AE); what it still leaves out is in §AE13.
-- **The learning suite's later steps** (§LS7): stories, the queue's connected additions, the
-  knowledge index and the lifecycle's measures ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16,
-  C3 to C6). The feature lifecycle (C2) is built (§FL); what it leaves out is in §FL8.
+- **The learning suite's later steps** (§LS7): the queue's connected additions, the knowledge
+  index and the lifecycle's measures ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C4 to
+  C6). The feature lifecycle (C2) is built (§FL); what it leaves out is in §FL8. Requirements
+  as records (C3) are built (§W, §C10).
 - Smaller follow-ups: Slack/email **alert delivery** (I) + **decision SLA notifications** (G3);
   hard-enforced decision **approval gates** (G3, `can_accept` is advisory); connector **RBAC**;
   resource **leveling**; drift **suppression-management UI** + non-Python analysis. *(Nightly
