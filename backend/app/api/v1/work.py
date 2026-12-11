@@ -11,9 +11,10 @@ import asyncio
 import contextlib
 import dataclasses
 import time
+from collections.abc import Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import col, select
 
@@ -54,6 +55,7 @@ from app.schemas.work import (
     DecisionRead,
     DelegationRequest,
     DelegationResponse,
+    DistinctnessRead,
     ExecutionResponse,
     GateRead,
     HeartbeatRequest,
@@ -141,7 +143,30 @@ async def gate_read(session: SessionDep, gate: Gate, caller: Caller | None = Non
     read.may_decide = may
     read.waiting_for_evidence = gate.status == GateStatus.approved.value and gate.routed_at is None
     read.tracker_transition = work_service.tracker_transition(task) if task is not None else None
+    if task is not None and task.id is not None:
+        read.distinct = [DistinctnessRead.model_validate(d)
+                         for d in await work_service.gate_distinctness(session, task.id)]
     return read
+
+
+async def artifact_reads(
+    session: SessionDep, artifacts: Sequence[TaskArtifact]
+) -> list[ArtifactRead]:
+    """Artifacts as the API shows them: a review's or a QA report's `distinct` (how its session
+    compares with the hand-off's, docs/LEARNING_SUITE.md §6.2)."""
+    distinct = await work_service.artifact_distinctness(session, artifacts)
+    out: list[ArtifactRead] = []
+    for artifact in artifacts:
+        read = ArtifactRead.model_validate(artifact)
+        found = distinct.get(int(artifact.id or 0))
+        if found is not None:
+            read.distinct = DistinctnessRead.model_validate(found)
+        out.append(read)
+    return out
+
+
+async def artifact_read(session: SessionDep, artifact: TaskArtifact) -> ArtifactRead:
+    return (await artifact_reads(session, [artifact]))[0]
 
 
 async def _may_plan(session: SessionDep, caller: Caller, task: Task) -> bool:
@@ -183,10 +208,14 @@ async def get_queue(
     project_id: int | None = None,
     team_id: int | None = None,
     repo: str | None = None,
+    session_ref: Annotated[str | None, Query(max_length=2000)] = None,
 ) -> QueueResponse:
-    """The tasks ready for `role`, best first, and why the rest of the delegated work isn't."""
+    """The tasks ready for `role`, best first, and why the rest of the delegated work isn't.
+    `session_ref` names the session asking, as a claim's `agent.session_ref` does, so that a
+    column whose `distinct_actor` reads sessions can tell this one from the one before."""
     result = await work_service.find_work(
-        session, caller, role.strip().lower(), project_id=project_id, team_id=team_id, repo=repo
+        session, caller, role.strip().lower(), project_id=project_id, team_id=team_id, repo=repo,
+        session_ref=(session_ref or "").strip() or None,
     )
     return QueueResponse(role=role, roles=result.roles,
                          ready=[_queue_item(i) for i in result.ready], reasons=result.reasons)
@@ -334,7 +363,7 @@ async def add_claim_artifact(
             await work_service.notify(plan_task.project_id, claim.task_id,
                                       gate_id=result.gate.id if result.gate else None)
             return PlanResponse(
-                artifact=ArtifactRead.model_validate(result.artifact),
+                artifact=await artifact_read(session, result.artifact),
                 governing_decisions=[decision_read(d) for d in result.binding],
                 fitness_rules=[
                     {**rule, "adr": f"ADR-{d.number:04d}"}
@@ -362,7 +391,7 @@ async def add_claim_artifact(
             status_code=422, detail={"code": "bad_plan", "message": str(exc)}
         ) from exc
     await session.commit()
-    return PlanResponse(artifact=ArtifactRead.model_validate(artifact), governing_decisions=[],
+    return PlanResponse(artifact=await artifact_read(session, artifact), governing_decisions=[],
                         unsettled=[], approval=PlanApproval(required=False))
 
 
@@ -584,7 +613,7 @@ async def execution(
         worked_by=stage.worked_by if stage else None,
         active_claim=ClaimRead.model_validate(active) if active is not None else None,
         claims=[ClaimRead.model_validate(c) for c in claims],
-        artifacts=[ArtifactRead.model_validate(a) for a in artifacts],
+        artifacts=await artifact_reads(session, artifacts),
         gates=[await gate_read(session, g, caller) for g in gates],
         events=[WorkEventRead.model_validate(e) for e in events],
         exit_contract=work_brief.exit_contract(pipeline, stage) if stage is not None else None,
@@ -596,18 +625,19 @@ async def execution(
 @router.get("/tasks/{task_id}/artifacts", response_model=list[ArtifactRead])
 async def list_artifacts(
     session: SessionDep, _: CurrentUser, task_id: int, kind: str | None = None
-) -> list[TaskArtifact]:
+) -> list[ArtifactRead]:
     stmt = select(TaskArtifact).where(TaskArtifact.task_id == task_id)
     if kind:
         stmt = stmt.where(TaskArtifact.kind == kind)
-    return list((await session.execute(stmt.order_by(col(TaskArtifact.id)))).scalars().all())
+    rows = list((await session.execute(stmt.order_by(col(TaskArtifact.id)))).scalars().all())
+    return await artifact_reads(session, rows)
 
 
 @router.post("/tasks/{task_id}/artifacts", response_model=ArtifactRead)
 async def add_task_artifact(
     session: SessionDep, caller: CallerDep, _writer: ContributorWriter, task_id: int,
     payload: ArtifactCreate,
-) -> TaskArtifact:
+) -> ArtifactRead:
     """A person adds a `note` (guidance for the next attempt) or a new `plan` revision. Outside a
     claim a plan revision is human-only: an agent writes plans through its claim, where the
     checkpoint is evaluated."""
@@ -629,15 +659,15 @@ async def add_task_artifact(
     )
     await session.commit()
     await work_service.notify(task.project_id, task.id)
-    return artifact
+    return await artifact_read(session, artifact)
 
 
 @router.get("/artifacts/{artifact_id}", response_model=ArtifactRead)
-async def get_artifact(session: SessionDep, _: CurrentUser, artifact_id: int) -> TaskArtifact:
+async def get_artifact(session: SessionDep, _: CurrentUser, artifact_id: int) -> ArtifactRead:
     artifact = await session.get(TaskArtifact, artifact_id)
     if artifact is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
-    return artifact
+    return await artifact_read(session, artifact)
 
 
 @router.post("/tasks/{task_id}/delegation", response_model=DelegationResponse)

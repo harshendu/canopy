@@ -44,9 +44,14 @@ CHECKS: dict[str, tuple[str, frozenset[str]]] = {
     "verdict": (ATTESTED, frozenset({"kind", "in"})),
     "criteria_met": (ATTESTED, frozenset()),
     "attestations_complete": (ATTESTED, frozenset()),
-    "distinct_actor": (OBSERVED, frozenset({"role"})),
+    "distinct_actor": (OBSERVED, frozenset({"role", "by"})),
     "distinct_issuer": (OBSERVED, frozenset({"role"})),
 }
+
+# How `distinct_actor` tells two sessions apart (docs/LEARNING_SUITE.md §6.2): by their agent
+# tokens (the default), or by their session references, so that one person whose plugin
+# carries one token may review their own build in a separate session.
+DISTINCT_BY = ("token", "session")
 
 # Checks about *who works* a column, evaluated when a session claims work in it (and when it
 # submits its verdict) — never when an earlier role's hand-off moves the task in.
@@ -423,6 +428,9 @@ def parse_check(doc: Mapping[str, Any], column: str) -> CheckSpec:
         )
     if name in ("distinct_actor", "distinct_issuer") and not params.get("role"):
         raise PolicyError(f"Check {name!r} needs params.role", column=column)
+    if name == "distinct_actor" and "by" in params and params["by"] not in DISTINCT_BY:
+        raise PolicyError("Check 'distinct_actor': params.by must be token|session",
+                          column=column)
     return CheckSpec(check=name, params=params, enforcement=enforcement, applies_to=applies_to)
 
 
@@ -580,10 +588,53 @@ class PullRequestFact:
 
 @dataclass
 class ActorFact:
-    """Who completed a stage (or holds the current claim): their token and issuer."""
+    """Who completed a stage (or holds the current claim): their token, its issuer, and the
+    session's reference (`WorkClaim.session_ref`; None when the session sent none)."""
 
     agent_token_id: int | None
     user_id: int | None
+    session_ref: str | None = None
+
+
+# How distinct two actors were (docs/LEARNING_SUITE.md §6.2), from the most to the least.
+DISTINCT_PERSON = "person"
+DISTINCT_TOKEN = "token"
+DISTINCT_SESSION = "session"
+DISTINCT_SAME = "same"
+DISTINCT_LABELS = {
+    DISTINCT_PERSON: "a different person",
+    DISTINCT_TOKEN: "a different token",
+    DISTINCT_SESSION: "the same person, a separate session",
+}
+
+
+def same_token(a: ActorFact, b: ActorFact) -> bool:
+    """The same agent token — or, for two of a person's own sessions (no token), the same
+    person: today's `distinct_actor` rule."""
+    if a.agent_token_id is not None or b.agent_token_id is not None:
+        return a.agent_token_id == b.agent_token_id
+    return a.user_id == b.user_id
+
+
+def _ref(actor: ActorFact) -> str:
+    return (actor.session_ref or "").strip()
+
+
+def distinctness(before: ActorFact, now: ActorFact) -> tuple[str, str]:
+    """How distinct `now` was from `before`, and the words for it: a different person, a
+    different token, the same person in a separate session (both sessions named a reference,
+    and they differ), or the same — one session, or one token with no reference to tell its
+    sessions apart. Pure."""
+    if before.user_id != now.user_id:
+        return DISTINCT_PERSON, DISTINCT_LABELS[DISTINCT_PERSON]
+    if not same_token(before, now):
+        return DISTINCT_TOKEN, DISTINCT_LABELS[DISTINCT_TOKEN]
+    first, second = _ref(before), _ref(now)
+    if first and second and first != second:
+        return DISTINCT_SESSION, DISTINCT_LABELS[DISTINCT_SESSION]
+    if first and second:
+        return DISTINCT_SAME, "the same session"
+    return DISTINCT_SAME, "the same token, with no session reference to tell its sessions apart"
 
 
 @dataclass
@@ -745,16 +796,32 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         if before is None or now is None:
             return True, f"No {role} work to compare against"
         if name == "distinct_actor":
-            same = (before.agent_token_id is not None
-                    and before.agent_token_id == now.agent_token_id)
-            if before.agent_token_id is None and now.agent_token_id is None:
-                same = before.user_id == now.user_id
-            return not same, (f"A different session than the {role}" if not same
-                              else f"The same session that did the {role} work")
+            return _distinct_actor(before, now, role, by=str(params.get("by") or "token"))
         same_user = before.user_id is not None and before.user_id == now.user_id
         return not same_user, (f"A different person than the {role}'s issuer" if not same_user
                                else f"The same person who issued the {role} session")
     return True, "Unknown check"  # pragma: no cover - validated on save
+
+
+def _distinct_actor(
+    before: ActorFact, now: ActorFact, role: str, *, by: str
+) -> tuple[bool, str]:
+    """`distinct_actor`: by token, the session must hold another token (or be another person's);
+    by session, a separate session of the same person and token passes too — when both claims
+    carry a session reference. Without one on either, the token rule decides, and says so."""
+    level, _label = distinctness(before, now)
+    if level == DISTINCT_PERSON:
+        return True, f"A different person than the {role}"
+    if level == DISTINCT_TOKEN:
+        return True, f"A different token than the {role}"
+    if by != "session":
+        return False, f"The same token that did the {role} work"
+    if level == DISTINCT_SESSION:
+        return True, f"The same person as the {role}, in a separate session"
+    if _ref(before) and _ref(now):
+        return False, f"The same session that did the {role} work"
+    return False, (f"The same token that did the {role} work, and no session reference to tell "
+                   "the sessions apart: the token rule decides")
 
 
 def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Evaluation:

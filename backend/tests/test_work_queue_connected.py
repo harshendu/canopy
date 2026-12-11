@@ -1,0 +1,285 @@
+"""The queue, connected (C4) — docs/LEARNING_SUITE.md §6: distinctness by session, the story
+template, an artifact's provenance and citations, a hand-off's pull request, QA cases that set
+their criteria, and the profile on a claim."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.core.security import hash_password
+from app.models.base import UserRole
+from app.models.project import Project
+from app.models.team import Engineer
+from app.models.user import User
+from app.services import stage_policy
+from app.services.stage_policy import ActorFact, CheckSpec, EvalContext, PolicyError, StageDef
+
+API = "/api/v1"
+
+
+# --------------------------------------------------------------------------- #
+# Distinctness by session (§6.2), pure
+# --------------------------------------------------------------------------- #
+
+
+def _stage(**params: Any) -> StageDef:
+    return StageDef(
+        status_name="In Review", category="in_progress", position=2, worked_by="reviewer",
+        enter_checks=[CheckSpec("distinct_actor", {"role": "implementer", **params}, "block")],
+    )
+
+
+def _claim_check(stage: StageDef, before: ActorFact, now: ActorFact) -> tuple[bool, str]:
+    ctx = EvalContext(current=now, stage_actors={"implementer": before})
+    result = stage_policy.evaluate(stage, ctx, phase="claim")
+    return result.allowed, result.results[0].message
+
+
+def test_distinct_actor_by_session_tells_one_persons_sessions_apart() -> None:
+    by_session = _stage(by="session")
+    built = ActorFact(agent_token_id=7, user_id=1, session_ref="sess-build")
+    # The same person and token, another session: distinct by session, not by token.
+    other = ActorFact(agent_token_id=7, user_id=1, session_ref="sess-review")
+    assert _claim_check(by_session, built, other) == (
+        True, "The same person as the implementer, in a separate session")
+    assert _claim_check(_stage(), built, other) == (
+        False, "The same token that did the implementer work")
+    assert _claim_check(_stage(by="token"), built, other)[0] is False
+    # The same session is never distinct.
+    same = ActorFact(agent_token_id=7, user_id=1, session_ref="sess-build")
+    assert _claim_check(by_session, built, same) == (
+        False, "The same session that did the implementer work")
+    # A reference missing on either side: the token rule decides, and says so.
+    for before, now in ((built, ActorFact(7, 1)), (ActorFact(7, 1), other),
+                        (ActorFact(7, 1), ActorFact(7, 1, "  "))):
+        allowed, message = _claim_check(by_session, before, now)
+        assert allowed is False
+        assert "no session reference" in message and "token rule" in message
+    # Another token, or another person, passes by either rule.
+    assert _claim_check(by_session, built, ActorFact(8, 1, "sess-build")) == (
+        True, "A different token than the implementer")
+    assert _claim_check(_stage(), built, ActorFact(None, 2)) == (
+        True, "A different person than the implementer")
+
+
+def test_distinctness_says_how_distinct_two_actors_were() -> None:
+    label = stage_policy.distinctness
+    assert label(ActorFact(1, 1, "a"), ActorFact(2, 2, "a")) == ("person", "a different person")
+    assert label(ActorFact(1, 1, "a"), ActorFact(2, 1, "a")) == ("token", "a different token")
+    # A person's own session (no token) against their token is a different token too.
+    assert label(ActorFact(None, 1), ActorFact(2, 1))[0] == "token"
+    assert label(ActorFact(1, 1, "a"), ActorFact(1, 1, "b")) == (
+        "session", "the same person, a separate session")
+    assert label(ActorFact(1, 1, "a"), ActorFact(1, 1, "a")) == ("same", "the same session")
+    assert label(ActorFact(1, 1), ActorFact(1, 1, "b"))[0] == "same"
+
+
+def test_by_must_be_token_or_session() -> None:
+    doc = {"check": "distinct_actor", "params": {"role": "implementer", "by": "session"}}
+    assert stage_policy.parse_check(doc, "In Review").params["by"] == "session"
+    with pytest.raises(PolicyError, match="token|session"):
+        stage_policy.parse_check({**doc, "params": {"role": "implementer", "by": "mood"}},
+                                 "In Review")
+    # distinct_issuer compares people: it takes no `by`.
+    with pytest.raises(PolicyError, match="no parameter"):
+        stage_policy.parse_check({"check": "distinct_issuer",
+                                  "params": {"role": "implementer", "by": "session"}}, "QA")
+
+
+# --------------------------------------------------------------------------- #
+# The API: one person, one token, two sessions
+# --------------------------------------------------------------------------- #
+
+
+async def _login(client: Any, email: str) -> dict[str, str]:
+    resp = await client.post(f"{API}/auth/login", data={"username": email,
+                                                        "password": "secret123"})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+async def _mint(client: Any, headers: dict[str, str], **body: Any) -> dict[str, str]:
+    resp = await client.post(f"{API}/auth/agent-token", json=body, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+class World:
+    arch: dict[str, str]
+    agent: dict[str, str]
+    project_id: int
+
+
+async def _world(client: Any, db: Any) -> World:
+    """One person — an architect with an engineer record — and their one token."""
+    arch = User(email="arch@e.com", full_name="Ari Arch", role=UserRole.architect,
+                hashed_password=hash_password("secret123"))
+    db.add(arch)
+    await db.flush()
+    project = Project(key="PAY", name="Payments")
+    db.add_all([Engineer(name="Ari Arch", email="arch@e.com", user_id=arch.id,
+                         github_login="ari-gh"), project])
+    await db.commit()
+    w = World()
+    w.arch = await _login(client, "arch@e.com")
+    w.agent = await _mint(client, w.arch, label="ari")
+    assert project.id is not None
+    w.project_id = project.id
+    return w
+
+
+async def _review_by(client: Any, w: World, by: str | None) -> None:
+    """The built-in columns as the project's own, with In Review worked by a reviewer who must
+    be distinct from the implementer (`by`, when given)."""
+    wf = (await client.get(f"{API}/projects/{w.project_id}/workflow", headers=w.arch)).json()
+    cols = [{"name": c["name"], "category": c["category"]} for c in wf["columns"]]
+    saved = await client.put(f"{API}/projects/{w.project_id}/workflow", json={"columns": cols},
+                             headers=w.arch)
+    assert saved.status_code == 200, saved.text
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    read = (await client.get(url, headers=w.arch)).json()
+    policies = {c["status"]: c["policy"] for c in read["columns"] if c["policy"]}
+    params: dict[str, Any] = {"role": "implementer", **({"by": by} if by else {})}
+    policies["In Review"] = {
+        "worked_by": "reviewer", "artifact": "review",
+        "enter": {"checks": [
+            {"check": "artifact", "params": {"kind": "handoff"}, "enforcement": "block"},
+            {"check": "distinct_actor", "params": params, "enforcement": "block"},
+        ]},
+    }
+    put = await client.put(url, json={"policies": policies}, headers=w.arch)
+    assert put.status_code == 200, put.text
+
+
+async def _built(client: Any, w: World, name: str = "Refund export") -> int:
+    """A delegated task, claimed and handed off in the session `sess-build`."""
+    task = (await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": name, "status": "To Do"}, headers=w.arch)).json()
+    tid = int(task["id"])
+    assert (await client.post(f"{API}/tasks/{tid}/delegation", json={"delegation": "agent"},
+                              headers=w.arch)).status_code == 200
+    await client.post(f"{API}/projects/{w.project_id}/agent-intake", json={"state": "on"},
+                      headers=w.arch)
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}})
+    assert claim.status_code == 200, claim.text
+    cid = claim.json()["claim"]["id"]
+    done = await client.post(f"{API}/work/claims/{cid}/submit", headers=w.agent,
+                             json={"handoff": {"summary": "Built the export"}})
+    assert done.status_code == 200, done.text
+    assert done.json()["moved_to"] == "In Review"
+    return tid
+
+
+async def _claim_review(client: Any, w: World, tid: int, ref: str | None) -> Any:
+    body: dict[str, Any] = {"role": "reviewer", "task_id": tid}
+    if ref is not None:
+        body["agent"] = {"session_ref": ref}
+    return await client.post(f"{API}/work/claims", json=body, headers=w.agent)
+
+
+@pytest.mark.asyncio
+async def test_one_person_reviews_their_build_in_a_separate_session(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _review_by(client, w, "session")
+    tid = await _built(client, w)
+
+    # The queue tells the build's session from another, when the session names itself.
+    queue = f"{API}/work/queue"
+    same = (await client.get(queue, params={"role": "reviewer", "session_ref": "sess-build"},
+                             headers=w.agent)).json()
+    assert same["ready"] == [] and same["reasons"] == {"same_actor": 1}
+    other = (await client.get(queue, params={"role": "reviewer", "session_ref": "sess-review"},
+                              headers=w.agent)).json()
+    assert [t["task_id"] for t in other["ready"]] == [tid]
+
+    # A claim from the build's session is refused, and so is one that names no session: the
+    # token rule decides, and the refusal says so.
+    refused = await _claim_review(client, w, tid, "sess-build")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["reasons"] == ["same_actor"]
+    assert "same session" in refused.json()["detail"]["detail_text"]
+    unnamed = await _claim_review(client, w, tid, None)
+    assert unnamed.status_code == 409
+    assert "token rule" in unnamed.json()["detail"]["detail_text"]
+
+    # Another session of the same person and token reviews it.
+    claim = await _claim_review(client, w, tid, "sess-review")
+    assert claim.status_code == 200, claim.text
+    cid = claim.json()["claim"]["id"]
+    assert claim.json()["claim"]["session_ref"] == "sess-review"
+    reviewed = await client.post(f"{API}/work/claims/{cid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass", "body": "Looks right"}})
+    assert reviewed.status_code == 200, reviewed.text
+
+    # The review shows how distinct its session was from the build's.
+    execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
+    review = next(a for a in execution["artifacts"] if a["kind"] == "review")
+    assert review["distinct"]["level"] == "session"
+    assert review["distinct"]["label"] == "the same person, a separate session"
+    assert review["distinct"]["role"] == "implementer"
+    handoff = next(a for a in execution["artifacts"] if a["kind"] == "handoff")
+    assert handoff["distinct"] is None and review["distinct"]["handoff_id"] == handoff["id"]
+    listed = (await client.get(f"{API}/tasks/{tid}/artifacts", params={"kind": "review"},
+                               headers=w.arch)).json()
+    assert listed[0]["distinct"]["level"] == "session"
+    one = (await client.get(f"{API}/artifacts/{review['id']}", headers=w.arch)).json()
+    assert one["distinct"]["label"] == "the same person, a separate session"
+
+
+@pytest.mark.asyncio
+async def test_by_token_one_token_never_reviews_its_own_build(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _review_by(client, w, None)  # today's rule, the default
+    tid = await _built(client, w)
+    refused = await _claim_review(client, w, tid, "sess-review")
+    assert refused.status_code == 409
+    assert "same token" in refused.json()["detail"]["detail_text"]
+    # A second token from Agent Setup is a different token.
+    second = await _mint(client, w.arch, label="ari-review")
+    claim = await client.post(f"{API}/work/claims", headers=second, json={
+        "role": "reviewer", "task_id": tid})
+    assert claim.status_code == 200, claim.text
+    cid = claim.json()["claim"]["id"]
+    await client.post(f"{API}/work/claims/{cid}/submit", headers=second, json={
+        "review": {"kind": "review", "verdict": "pass"}})
+    execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
+    review = next(a for a in execution["artifacts"] if a["kind"] == "review")
+    assert review["distinct"] == {
+        "level": "token", "label": "a different token", "compared_with": "handoff",
+        "handoff_id": review["distinct"]["handoff_id"], "role": "implementer", "kind": None,
+        "artifact_id": None}
+
+
+@pytest.mark.asyncio
+async def test_a_token_at_its_limit_never_hands_one_role_anothers_claim(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _review_by(client, w, "session")
+    tid = await _built(client, w)
+    # The build's session takes the next story while another session wants the review.
+    nxt = (await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": "Refund import", "status": "To Do"},
+        headers=w.arch)).json()["id"]
+    await client.post(f"{API}/tasks/{nxt}/delegation", json={"delegation": "agent"},
+                      headers=w.arch)
+    building = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "agent": {"session_ref": "sess-build"}})
+    assert building.json()["claim"]["task_id"] == nxt
+    # A retried implementer claim still gets its own claim back...
+    again = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "agent": {"session_ref": "sess-build"}})
+    assert again.json()["claim"]["id"] == building.json()["claim"]["id"]
+    # ...but a reviewer's is refused rather than handed the implementer's claim.
+    review = await _claim_review(client, w, tid, "sess-review")
+    assert review.status_code == 409, review.text
+    detail = review.json()["detail"]
+    assert detail["code"] == "claim_limit" and detail["held_roles"] == ["implementer"]
+    assert detail["claim_ids"] == [building.json()["claim"]["id"]]

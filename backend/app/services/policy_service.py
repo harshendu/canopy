@@ -126,8 +126,14 @@ async def stage_actors(
     ).scalars().all()
     out: dict[str, ActorFact] = {}
     for claim in claims:
-        out[claim.role] = ActorFact(agent_token_id=claim.agent_token_id, user_id=claim.user_id)
+        out[claim.role] = claim_actor(claim)
     return out
+
+
+def claim_actor(claim: WorkClaim) -> ActorFact:
+    """Who worked under a claim: its token, the token's issuer and the session's reference."""
+    return ActorFact(agent_token_id=claim.agent_token_id, user_id=claim.user_id,
+                     session_ref=claim.session_ref)
 
 
 async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:

@@ -109,6 +109,20 @@ class ArtifactCreate(BaseModel):
     data: dict[str, Any] = {}
 
 
+class DistinctnessRead(BaseModel):
+    """How distinct a review's or a QA report's session was from the hand-off's before it
+    (docs/LEARNING_SUITE.md §6.2): a different person, a different token, the same person in a
+    separate session, or the same."""
+
+    level: Literal["person", "token", "session", "same"]
+    label: str
+    compared_with: str = "handoff"
+    handoff_id: int | None = None
+    role: str | None = None  # the role that built it (the hand-off's claim)
+    kind: str | None = None  # on a gate: the artifact's kind (review | qa_report)
+    artifact_id: int | None = None  # on a gate: the artifact compared
+
+
 class ArtifactRead(BaseModel):
     model_config = _read
     id: int
@@ -124,6 +138,8 @@ class ArtifactRead(BaseModel):
     author_user_id: int | None = None
     work_claim_id: int | None = None
     created_at: datetime
+    # A review or a QA report: how distinct its session was from the hand-off's (§6.2).
+    distinct: DistinctnessRead | None = None
 
 
 class DecisionRead(BaseModel):
@@ -295,6 +311,9 @@ class GateRead(BaseModel):
     waiting_for_evidence: bool = False
     # A mirrored task this gate cleared to move: make the move in its tracker (§17).
     tracker_transition: dict[str, Any] | None = None
+    # The task's latest review and QA report, each with how distinct its session was from the
+    # hand-off's (docs/LEARNING_SUITE.md §6.2).
+    distinct: list[DistinctnessRead] = []
 
 
 class WorkEventRead(BaseModel):

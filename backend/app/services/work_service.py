@@ -120,8 +120,11 @@ class Caller:
             return f"{base} (agent: {self.token.label})"
         return f"{base} (agent)" if self.is_agent else base
 
-    def actor_fact(self) -> ActorFact:
-        return ActorFact(agent_token_id=self.token_id, user_id=self.user_id)
+    def actor_fact(self, session_ref: str | None = None) -> ActorFact:
+        """This caller as an actor; `session_ref` names the session asking (a claim's
+        `agent.session_ref`, the queue's `session_ref`), for `distinct_actor` by session."""
+        return ActorFact(agent_token_id=self.token_id, user_id=self.user_id,
+                         session_ref=session_ref)
 
 
 async def caller_for(
@@ -357,8 +360,10 @@ async def readiness_of(
         )
         if pull:
             entry_failures = [r.check for r in stage_policy.evaluate(stage, ctx).failures]
+        # Who may work it (a different session must review, …): the check's own words, so a
+        # refusal says why — by session or, with no reference to compare, by token.
         claim_failures = [
-            r.check for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
+            r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
         ]
     return work_queue.readiness(
         facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
@@ -430,8 +435,11 @@ async def find_work(
     team_id: int | None = None,
     repo: str | None = None,
     now: datetime | None = None,
+    session_ref: str | None = None,
 ) -> QueueResult:
-    """The ready tasks for `role`, best first, and why the rest of the delegated work isn't."""
+    """The ready tasks for `role`, best first, and why the rest of the delegated work isn't.
+    `session_ref` names the session asking, for the claim-time checks (`distinct_actor` by
+    session); without one, those checks read the caller's token alone."""
     now = now or utcnow()
     result = QueueResult()
     for project in await scoped_projects(
@@ -448,7 +456,7 @@ async def find_work(
         facts = await caller_facts(session, caller, project)
         for task in work.tasks:
             verdict = await readiness_of(
-                session, work, task, role, facts, caller.actor_fact(), now
+                session, work, task, role, facts, caller.actor_fact(session_ref), now
             )
             if verdict.ready and verdict.stage is not None:
                 assert task.id is not None
@@ -669,15 +677,20 @@ async def claim_work(
             return existing
     held = await active_claims_of(session, caller)
     if len(held) >= claim_limit(caller):
-        mine = next((c for c in held if task_id is None or c.task_id == task_id), None)
+        # A retried claim gets back the claim it already holds — the same role's (and the task
+        # it names). Another role's claim is another session's work under the same token (one
+        # person's build and review sessions, docs/LEARNING_SUITE.md §6.2), never this one's.
+        mine = next((c for c in held if (task_id is None or c.task_id == task_id)
+                     and c.role == role), None)
         if mine is not None:
             return mine
         raise WorkError(
             "claim_limit",
-            "This session already holds as many claims as its token allows — hand off, ask or "
-            "release first",
+            "This token already holds as many claims as it allows — hand off, ask or release "
+            "first, or let the session that holds it finish",
             409,
             claim_ids=[c.id for c in held],
+            held_roles=sorted({c.role for c in held}),
         )
     key = (idempotency_key or uuid.uuid4().hex)[:64]
     if task_id is not None:
@@ -692,7 +705,7 @@ async def claim_work(
         work = await load_project_work(session, project, task_ids=[task_id])
         verdict = await readiness_of(
             session, work, task, role, await caller_facts(session, caller, project),
-            caller.actor_fact(), now,
+            caller.actor_fact(agent.session_ref), now,
         )
         if not verdict.ready:
             code = ("already_claimed" if verdict.reason == work_queue.REASON_CLAIMED
@@ -708,7 +721,7 @@ async def claim_work(
             raise WorkError("already_claimed", "Another session claimed this task first", 409)
         return claim
     queue = await find_work(session, caller, role, project_id=project_id, team_id=team_id,
-                            repo=repo, now=now)
+                            repo=repo, now=now, session_ref=agent.session_ref)
     for item in queue.ready:
         pipeline = await policy_service.resolve_pipeline(session, item.project)
         stage = pipeline.stage(item.stage)
@@ -942,6 +955,83 @@ async def add_artifact(
 
     await lifecycle_service.on_story_event(session, task)
     return artifact
+
+
+# The artifacts whose session is compared with the hand-off's (docs/LEARNING_SUITE.md §6.2).
+_JUDGED = (ArtifactKind.review.value, ArtifactKind.qa_report.value)
+
+
+def distinctness_of(
+    artifacts: Sequence[TaskArtifact], claims: dict[int, WorkClaim]
+) -> dict[int, dict[str, Any]]:
+    """For each review and QA report made under a claim: how distinct its session was from the
+    session of the latest hand-off before it (a different person, a different token, the same
+    person in a separate session, or the same), keyed by the artifact's id. `artifacts` must
+    hold the task's hand-offs; `claims` the claims they name. Pure."""
+    handoffs = sorted(
+        (a for a in artifacts
+         if a.kind == ArtifactKind.handoff.value and a.work_claim_id is not None
+         and a.id is not None),
+        key=lambda a: int(a.id or 0),
+    )
+    out: dict[int, dict[str, Any]] = {}
+    for artifact in artifacts:
+        if (artifact.kind not in _JUDGED or artifact.work_claim_id is None
+                or artifact.id is None):
+            continue
+        before = [h for h in handoffs if int(h.id or 0) < artifact.id]
+        if not before:
+            continue
+        handoff = before[-1]
+        built = claims.get(int(handoff.work_claim_id or 0))
+        judged = claims.get(artifact.work_claim_id)
+        if built is None or judged is None:
+            continue
+        level, label = stage_policy.distinctness(
+            policy_service.claim_actor(built), policy_service.claim_actor(judged)
+        )
+        out[artifact.id] = {"level": level, "label": label, "compared_with": "handoff",
+                            "handoff_id": handoff.id, "role": built.role}
+    return out
+
+
+async def artifact_distinctness(
+    session: AsyncSession, artifacts: Sequence[TaskArtifact]
+) -> dict[int, dict[str, Any]]:
+    """`distinctness_of` for any artifacts: loads their tasks' hand-offs and the claims."""
+    task_ids = sorted({a.task_id for a in artifacts if a.kind in _JUDGED})
+    if not task_ids:
+        return {}
+    handoffs = (
+        await session.execute(
+            select(TaskArtifact).where(
+                col(TaskArtifact.task_id).in_(task_ids),
+                TaskArtifact.kind == ArtifactKind.handoff.value,
+                col(TaskArtifact.work_claim_id).is_not(None),
+            )
+        )
+    ).scalars().all()
+    rows = {a.id: a for a in [*handoffs, *artifacts] if a.id is not None}
+    claim_ids = sorted({int(a.work_claim_id) for a in rows.values() if a.work_claim_id})
+    claims = {
+        int(c.id or 0): c for c in (
+            await session.execute(select(WorkClaim).where(col(WorkClaim.id).in_(claim_ids)))
+        ).scalars().all()
+    } if claim_ids else {}
+    return distinctness_of(list(rows.values()), claims)
+
+
+async def gate_distinctness(session: AsyncSession, task_id: int) -> list[dict[str, Any]]:
+    """What a gate shows of its task's work (§6.2): the latest review and QA report, each with
+    how distinct its session was from the hand-off's."""
+    latest = [
+        a for a in (await latest_artifact(session, task_id, ArtifactKind.review),
+                    await latest_artifact(session, task_id, ArtifactKind.qa_report))
+        if a is not None
+    ]
+    found = await artifact_distinctness(session, latest)
+    return [{"kind": a.kind, "artifact_id": a.id, **found[a.id]}
+            for a in latest if a.id is not None and a.id in found]
 
 
 @dataclass
