@@ -9,6 +9,7 @@ review the plan here first.
 """
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, Column, Text, UniqueConstraint
 from sqlmodel import Field
@@ -43,6 +44,9 @@ class DraftPlan(TimestampMixin, table=True):
     # reconciliation links them, and who asked (a plain id, audit metadata).
     delegate_on_link: bool = False
     finalized_by_user_id: int | None = None
+    # What linking its tasks could not do, latest last (`[{"at", "source", "text"}]`, capped):
+    # the finalise's notes, then each reconciliation's, which has no one to answer.
+    link_notes: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON))
 
 
 class DraftTask(TimestampMixin, table=True):
@@ -69,6 +73,12 @@ class DraftTask(TimestampMixin, table=True):
     # for the task it becomes (applied only while the learning suite is connected).
     story_id: int | None = Field(default=None, foreign_key="specstory.id", index=True)
     profile: dict | None = Field(default=None, sa_column=Column(JSON))
+    # What a person approved when they finalised a mirrored plan (§5.3): when, and a digest of
+    # this draft task's id, item, story and profile. The reconciliation acts for that person
+    # (delegation, the profile) only on a draft task still so, and only on a task a sync made
+    # of its item after this. Any later edit, dependency change or recorded push clears it.
+    finalise_approved_at: datetime | None = None
+    finalise_digest: str | None = Field(default=None, max_length=64)
 
 
 class DraftDependency(TimestampMixin, table=True):

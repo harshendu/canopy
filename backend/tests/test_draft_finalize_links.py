@@ -1,7 +1,11 @@
 """What finalising a plan links (docs/LEARNING_SUITE.md §5.3): each draft task's story, its spec,
 the dependencies between draft tasks, the profiles and the delegation — at once for a native
 project, and for a mirrored one when a sync brings the pushed items back as tasks. Problems
-are notes in the result, never a failed finalise."""
+are notes in the result, never a failed finalise; a mirrored plan keeps them.
+
+The profile and the delegation are acts of the person who finalised. The reconciliation does
+them later, so it does them only on what that person approved, as they approved it, on a task
+a sync made of the item after they did, and only as the person may now (the C3 review)."""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Any
 from sqlmodel import col, select
 
 from app.connectors.jira import JiraConnector
+from app.core.security import hash_password
 from app.models.base import (
     DependencyType,
     StatusCategory,
@@ -19,15 +24,18 @@ from app.models.base import (
     UserRole,
 )
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
+from app.models.feature import FeatureFlag
 from app.models.integration import Connection
 from app.models.learning import DevProfile
 from app.models.project import Dependency, Project, Task
 from app.models.spec import Spec, SpecStory
+from app.models.team import Engineer
 from app.models.user import User
 from app.services import (
     draft_sync,
     learning_suite,
     lifecycle_service,
+    plan_links,
     specs,
     tracker_sync,
     work_service,
@@ -36,6 +44,8 @@ from app.services import (
 from app.services.tracker_types import KIND_EPIC, WorkItem
 from app.services.work_service import Caller
 from tests.helpers import bind_project, jira_connection
+
+API = "/api/v1"
 
 
 async def _person(session: Any, email: str = "arch@example.com",
@@ -336,3 +346,255 @@ async def test_a_mirrored_plan_links_when_its_items_come_back(
     await tracker_sync.ingest_items(db_session, connection, items, project_id=ids[4])
     db_session.expire_all()
     assert len(await _deps(db_session, ids[4])) == 1
+
+
+# --------------------------------------------------------------------------- #
+# The person's acts, deferred to the reconciliation (the C3 review, findings 1, 2 and 6)
+# --------------------------------------------------------------------------- #
+
+LOGIN = WorkItem(external_id="1001", key="PLAT-1", title="Login", status_name="To Do",
+                 status_category="todo")
+# A task a person already works on, mirrored before any of the below.
+OUTAGE_FIX = WorkItem(external_id="9999", key="PLAT-99", title="Payment outage fix",
+                      status_name="In Progress", status_category="in_progress")
+FLOOR = {"minimum": "heavy", "required": ["security"]}
+
+
+async def _signed_in(client: Any, session: Any, email: str,
+                     role: UserRole) -> tuple[User, dict[str, str]]:
+    user = User(email=email, hashed_password=hash_password("secret123"), role=role,
+                full_name=email.split("@")[0].title())
+    session.add(user)
+    await session.flush()
+    session.add(Engineer(name=user.full_name or email, user_id=user.id))
+    await session.commit()
+    resp = await client.post(f"{API}/auth/login",
+                             data={"username": email, "password": "secret123"})
+    return user, {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+async def _finalised_mirrored_plan(client: Any, session: Any, monkeypatch: Any, *,
+                                   delegate: bool, connected: bool = False) -> dict[str, Any]:
+    """A person (an architect) finalised a mirrored plan: its draft task "Login" went to the
+    tracker as item 1001. Item 9999 was synced already, and the person has an agent token."""
+    admin, _ = await _signed_in(client, session, "admin@example.com", UserRole.admin)
+    arch, arch_headers = await _signed_in(client, session, "arch@example.com",
+                                          UserRole.architect)
+    if connected:
+        await learning_suite.set_mode(session, SuiteMode.connected, admin)
+    project = Project(key="PLAT", name="Platform")
+    session.add(project)
+    await session.flush()
+    connection = await jira_connection(session)
+    await bind_project(session, connection, project.id or 0, {"project_key": "PLAT"})
+    plan = await _plan(session, project)
+    login = await _draft(session, plan, "Login")
+    await session.commit()
+    _fake_jira(monkeypatch)
+    ids: dict[str, Any] = {"arch_id": arch.id, "project": project.id,
+                           "connection": connection.id, "plan": plan.id, "login": login.id}
+    person = await work_service.caller_for(session, arch, None, is_agent=False)
+    result = await _finalise(session, plan, person, delegate=delegate)
+    assert result.mode == "tracker" and result.created == 1
+    await _sync(session, ids, OUTAGE_FIX)
+    ids["fix"] = (await session.execute(
+        select(Task.id).where(Task.key == "PLAT-99"))).scalars().one()
+    token = (await client.post(f"{API}/auth/agent-token", json={}, headers=arch_headers)).json()
+    return {**ids, "arch": arch_headers,
+            "agent": {"Authorization": f"Bearer {token['access_token']}"}}
+
+
+async def _sync(session: Any, ids: dict[str, Any], *items: WorkItem) -> None:
+    connection = await session.get(Connection, ids["connection"])
+    assert connection is not None
+    await tracker_sync.ingest_items(session, connection, list(items), project_id=ids["project"])
+    session.expire_all()
+
+
+async def _agent_records(client: Any, s: dict[str, Any], item: WorkItem,
+                         **fields: Any) -> int:
+    """The agent token adds a draft task to the finalised plan and records `item` as its push."""
+    added = await client.post(f"{API}/draft-plans/{s['plan']}/tasks",
+                              json={"name": "Anything", **fields}, headers=s["agent"])
+    assert added.status_code == 201, added.text
+    recorded = await client.post(
+        f"{API}/draft-plans/{s['plan']}/record-push",
+        json={"results": [{"draft_task_id": added.json()["id"], "provider": "jira",
+                           "external_id": item.external_id, "external_key": item.key}]},
+        headers=s["agent"])
+    assert recorded.status_code == 200, recorded.text
+    return int(added.json()["id"])
+
+
+async def _task_profile(session: Any, task_id: int) -> DevProfile | None:
+    return (await session.execute(select(DevProfile).where(
+        DevProfile.scope_level == "task", DevProfile.scope_id == task_id))).scalars().first()
+
+
+async def _sync_notes(client: Any, s: dict[str, Any]) -> list[str]:
+    plan = (await client.get(f"{API}/draft-plans/{s['plan']}", headers=s["arch"])).json()
+    return [note["text"] for note in plan["link_notes"] if note["source"] == "sync"]
+
+
+async def test_an_agent_cannot_delegate_a_task_by_recording_its_item(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True)
+    # Delegating is a person's act: the agent token may not do it itself...
+    direct = await client.post(f"{API}/tasks/{s['fix']}/delegation",
+                               json={"delegation": "agent"}, headers=s["agent"])
+    assert direct.status_code == 403
+    # ...nor through the plan, by recording an existing task's item as a draft task's push.
+    recorded = await _agent_records(client, s, OUTAGE_FIX)
+    await _sync(db_session, s, OUTAGE_FIX)
+    fix = await db_session.get(Task, s["fix"])
+    assert fix is not None and fix.delegation is None
+    # A task that was in canopy before the draft task is never its task.
+    draft = await db_session.get(DraftTask, recorded)
+    assert draft is not None and draft.task_id is None
+
+
+async def test_an_agent_cannot_set_a_floor_by_recording_an_item(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=False,
+                                       connected=True)
+    direct = await client.put(f"{API}/tasks/{s['fix']}/dev-profile", json=FLOOR,
+                              headers=s["agent"])
+    assert direct.status_code == 403  # a floor is people-only
+    await _agent_records(client, s, OUTAGE_FIX, profile=FLOOR)
+    await _sync(db_session, s, OUTAGE_FIX)
+    assert await _task_profile(db_session, s["fix"]) is None
+
+
+async def test_an_agent_ingest_cannot_complete_a_delegation(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    """As above, with the agent token running the sync itself through the ingest route."""
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True)
+    await _agent_records(client, s, OUTAGE_FIX)
+    ingested = await client.post(
+        f"{API}/connectors/connections/{s['connection']}/ingest/issues",
+        json={"issues": [{"external_id": "9999", "external_key": "PLAT-99",
+                          "summary": "Payment outage fix", "status": "In Progress",
+                          "status_category": "in_progress"}],
+              "project_id": s["project"]},
+        headers=s["agent"])
+    assert ingested.status_code == 200, ingested.text
+    db_session.expire_all()
+    fix = await db_session.get(Task, s["fix"])
+    assert fix is not None and fix.delegation is None
+
+
+async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True,
+                                       connected=True)
+    # Before the sync brings item 1001 back, the agent token changes the pushed draft task.
+    patched = await client.patch(f"{API}/draft-tasks/{s['login']}", json={"profile": FLOOR},
+                                 headers=s["agent"])
+    assert patched.status_code == 200, patched.text
+    await _sync(db_session, s, LOGIN)
+    login = (await db_session.execute(select(Task).where(Task.key == "PLAT-1"))).scalars().one()
+    login_id = login.id or 0
+    draft = await db_session.get(DraftTask, s["login"])
+    assert draft is not None and draft.task_id == login_id  # linked, as any task is
+    assert login.delegation is None  # but neither delegated...
+    assert await _task_profile(db_session, login_id) is None  # ...nor given the floor
+    assert await _sync_notes(client, s) == [
+        "PLAT-1: it was not delegated and its profile was not applied: its draft task changed "
+        "after the plan was finalised (an edit, a dependency or a recorded item); finalising "
+        "the plan again does so."]
+
+    # The person finalises again, as the plan is now: they are there, so it is done at once.
+    again = await client.post(f"{API}/draft-plans/{s['plan']}/finalize",
+                              json={"delegate": True}, headers=s["arch"])
+    assert again.status_code == 200, again.text
+    assert again.json()["links"]["delegated"] == 1 and again.json()["links"]["profiles"] == 1
+    db_session.expire_all()
+    login = await db_session.get(Task, login_id)
+    assert login is not None and login.delegation == "agent"
+    profile = await _task_profile(db_session, login_id)
+    assert profile is not None and profile.as_profile().get("minimum") == "heavy"
+
+
+async def test_a_task_synced_before_the_finalise_is_not_acted_on(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    """The item came back as a task before the person finalised again (linking it had failed):
+    the next reconciliation links it, but does not act for the person on a task that was in
+    canopy before their approval. Finalising again, with the task linked, does."""
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=False)
+
+    async def fails(*_: Any, **__: Any) -> None:
+        raise RuntimeError("the database went away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(draft_sync, "reconcile_synced_plans", fails)
+        await _sync(db_session, s, LOGIN)  # the task is made; linking it fails (logged)
+    draft = await db_session.get(DraftTask, s["login"])
+    assert draft is not None and draft.task_id is None
+    first = await client.post(f"{API}/draft-plans/{s['plan']}/finalize",
+                              json={"delegate": True}, headers=s["arch"])
+    assert first.status_code == 200, first.text
+    await _sync(db_session, s, LOGIN)
+    task = (await db_session.execute(select(Task).where(Task.key == "PLAT-1"))).scalars().one()
+    draft = await db_session.get(DraftTask, s["login"])
+    assert draft is not None and draft.task_id == task.id
+    assert task.delegation is None
+    assert await _sync_notes(client, s) == [
+        "PLAT-1: it was not delegated: it was in canopy before the plan was finalised; "
+        "finalising the plan again does so."]
+    again = await client.post(f"{API}/draft-plans/{s['plan']}/finalize",
+                              json={"delegate": True}, headers=s["arch"])
+    assert again.status_code == 200, again.text
+    assert again.json()["links"]["delegated"] == 1
+
+
+async def test_deferred_delegation_waits_for_the_work_queue_gate(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True)
+    db_session.add(FeatureFlag(key="ai.work_queue", enabled=False))  # an admin switched it off
+    await db_session.commit()
+    await _sync(db_session, s, LOGIN)
+    login = (await db_session.execute(select(Task).where(Task.key == "PLAT-1"))).scalars().one()
+    assert login.delegation is None
+    # The note stays on the plan, with when and where it was made.
+    plan = (await client.get(f"{API}/draft-plans/{s['plan']}", headers=s["arch"])).json()
+    assert [(n["source"], n["text"]) for n in plan["link_notes"]] == [
+        ("sync", "1 task(s) not delegated: the agent work queue (ai.work_queue) is switched "
+                 "off.")]
+    assert plan["link_notes"][0]["at"]
+
+
+async def test_deferred_delegation_needs_the_persons_current_rights(
+    client: Any, db_session: Any, monkeypatch: Any
+) -> None:
+    s = await _finalised_mirrored_plan(client, db_session, monkeypatch, delegate=True)
+    arch = await db_session.get(User, s["arch_id"])
+    assert arch is not None
+    arch.role = UserRole.viewer  # since the finalise, the person may no longer delegate
+    await db_session.commit()
+    await _sync(db_session, s, LOGIN)
+    login = (await db_session.execute(select(Task).where(Task.key == "PLAT-1"))).scalars().one()
+    assert login.delegation is None
+    assert await _sync_notes(client, s) == [
+        "1 task(s) not delegated (PLAT-1): the person who finalised the plan may no longer "
+        "delegate them — a planner who may edit the project, or a task's assignee, can."]
+
+
+def test_a_plan_keeps_its_latest_link_notes() -> None:
+    plan = DraftPlan(project_id=1, title="Plan")
+    draft_sync.keep_notes(plan, ["a"], source="finalise", replace=True)
+    for n in range(30):
+        draft_sync.keep_notes(plan, [f"sync {n}"], source="sync", replace=False)
+    notes = plan.link_notes or []
+    assert len(notes) == plan_links.NOTES_LIMIT
+    assert [n["text"] for n in notes[-2:]] == ["sync 28", "sync 29"]
+    assert {n["source"] for n in notes} == {"sync"}
+    draft_sync.keep_notes(plan, [], source="sync", replace=False)  # nothing new: kept
+    assert len(plan.link_notes or []) == plan_links.NOTES_LIMIT
+    draft_sync.keep_notes(plan, [], source="finalise", replace=True)  # a finalise starts over
+    assert plan.link_notes is None

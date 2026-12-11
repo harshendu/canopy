@@ -31,6 +31,11 @@ from app.models.base import (
 REF_LIMIT = 128
 STORY_TITLE_LIMIT = 300
 DESIGN_REF_LIMIT = 300
+# A verdict's evidence is bounded, so a criterion's history stays readable: a link, a note, and
+# up to 100 validation cases of up to REF_LIMIT characters each.
+EVIDENCE_URL_LIMIT = 2048
+EVIDENCE_NOTE_LIMIT = 4000
+CASE_REFS_LIMIT = 100
 
 
 class Spec(TimestampMixin, table=True):

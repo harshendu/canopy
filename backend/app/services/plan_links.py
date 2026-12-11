@@ -12,12 +12,18 @@ Finalising a plan makes tasks (native) or tracker items that a sync brings back 
   (canopy's own, never a tracker's links): made once, their type and lag kept up to date, and
   skipped with a note when one would close a cycle in the project's schedule;
 - **the profile** of a draft task becomes its task's `DevProfile`, written as the person who
-  finalised (with every check of `dev_profile_service.write`), only while the learning suite is
-  connected; a refusal is a note, never a failed finalise;
+  finalised (with every check of `dev_profile_service.write`, so their rights as they are
+  now), only while the learning suite is connected; a refusal is a note, never a failed
+  finalise;
 - **delegate**: the leaf tasks are marked for agents (`work_service.set_delegation`), as that
-  person.
+  person — only while the `ai.work_queue` gate is on, and only where the person may still
+  delegate the task as the delegation route lets them (an active contributor who is a planner
+  who may edit the project, or the task's assignee).
 
-The feature's epic stays `lifecycle_service.link_finalised_plan`'s. Nothing here commits.
+The profile and the delegation are a person's acts. At a finalise the person is there; the
+reconciliation acts for them later, so it names in `acting` the draft tasks still as they
+approved them (`draft_sync.reconcile_synced_plans`). The feature's epic stays
+`lifecycle_service.link_finalised_plan`'s. Nothing here commits.
 """
 
 from __future__ import annotations
@@ -30,12 +36,22 @@ from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.models.base import DependencyType, SpecStatus, StatusCategory, TaskType, utcnow
+from app.models.base import (
+    DependencyType,
+    DevProfileScope,
+    SpecStatus,
+    StatusCategory,
+    TaskType,
+    UserRole,
+    utcnow,
+)
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
-from app.models.project import Dependency, Task
+from app.models.project import Dependency, Project, Task
 from app.models.spec import Spec, SpecStory
 from app.models.user import User
-from app.services import drafts, learning_suite, work_service
+from app.services import dev_profile_service, drafts, learning_suite, work_service
+from app.services.access import project_can_edit
+from app.services.features import feature_enabled
 from app.services.work_service import Caller, WorkError
 
 logger = logging.getLogger(__name__)
@@ -130,15 +146,19 @@ async def link_plan(
     person: Caller | None,
     delegate: bool,
     only: Iterable[int] | None = None,
+    acting: Iterable[int] | None = None,
 ) -> LinkReport:
     """Link the tasks `task_for` maps draft task ids to (see the module docstring). `only`
     limits the stories, specs, profiles and delegation to those draft tasks, and the
     dependencies to those touching one (the reconciliation links what a sync just brought;
-    what it linked before, and a person may have changed since, stays as it is)."""
+    what it linked before, and a person may have changed since, stays as it is). `acting`
+    limits the person's acts (the profiles, the delegation) further: None when the person is
+    finalising now."""
     report = LinkReport(project_ids={plan.project_id})
     if not task_for:
         return report
     fresh = set(task_for) if only is None else set(only) & set(task_for)
+    theirs = fresh if acting is None else fresh & set(acting)
     drafts_by_id = {
         d.id: d for d in (await session.execute(
             select(DraftTask).where(DraftTask.plan_id == plan.id)
@@ -151,9 +171,9 @@ async def link_plan(
     }
     await _link_stories(session, plan, task_for, fresh, drafts_by_id, tasks, report)
     await _link_dependencies(session, plan, task_for, fresh, report)
-    await _write_profiles(session, task_for, fresh, drafts_by_id, tasks, person, report)
+    await _write_profiles(session, task_for, theirs, drafts_by_id, tasks, person, report)
     if delegate:
-        await _delegate(session, task_for, fresh, tasks, person, report)
+        await _delegate(session, plan, task_for, theirs, tasks, person, report)
     return report
 
 
@@ -249,9 +269,6 @@ async def _write_profiles(
     drafts_by_id: dict[int | None, DraftTask], tasks: dict[int | None, Task],
     person: Caller | None, report: LinkReport,
 ) -> None:
-    from app.models.base import DevProfileScope
-    from app.services import dev_profile_service
-
     with_profile = [i for i in sorted(fresh)
                     if (d := drafts_by_id.get(i)) is not None and d.profile]
     if not with_profile:
@@ -261,8 +278,8 @@ async def _write_profiles(
                     "is not connected.")
         return
     if person is None:
-        report.note("Draft task profiles not applied: no person finalised this plan in canopy "
-                    "(its items were recorded by a session), or that person is no longer active.")
+        report.note(f"{len(with_profile)} draft task profile(s) not applied: the person who "
+                    "finalised the plan is no longer active.")
         return
     for draft_id in with_profile:
         draft = drafts_by_id[draft_id]
@@ -280,17 +297,37 @@ async def _write_profiles(
 
 
 async def _delegate(
-    session: AsyncSession, task_for: dict[int, int], fresh: set[int],
+    session: AsyncSession, plan: DraftPlan, task_for: dict[int, int], fresh: set[int],
     tasks: dict[int | None, Task], person: Caller | None, report: LinkReport,
 ) -> None:
-    if person is None:
-        report.note("Not delegated: the person who finalised the plan is no longer active.")
+    """Mark the leaf tasks for agents as `person`, with the delegation route's own rules as
+    they are now: the `ai.work_queue` gate, and a contributor who is a planner who may edit the
+    project or the task's assignee."""
+    leaves = [
+        task for draft_id in sorted(fresh)
+        if (task := tasks.get(task_for[draft_id])) is not None and task.type == TaskType.task
+        and task.delegation is None and not _cancelled(task)
+    ]
+    if not leaves:
         return
-    for draft_id in sorted(fresh):
-        task = tasks.get(task_for[draft_id])
-        if task is None or task.type != TaskType.task or task.delegation is not None:
-            continue
-        if _cancelled(task):
+    if not await feature_enabled(session, "ai.work_queue"):
+        report.note(f"{len(leaves)} task(s) not delegated: the agent work queue "
+                    "(ai.work_queue) is switched off.")
+        return
+    if person is None:
+        report.note(f"{len(leaves)} task(s) not delegated: the person who finalised the plan "
+                    "is no longer active.")
+        return
+    contributor = UserRole(person.user.role) in dev_profile_service.CONTRIBUTOR_ROLES
+    project = await session.get(Project, plan.project_id)
+    planner = contributor and project is not None and await project_can_edit(
+        session, person.user, project)
+    refused: list[Task] = []
+    for task in leaves:
+        assignee = (contributor and person.engineer_id is not None
+                    and task.assignee_engineer_id == person.engineer_id)
+        if not (planner or assignee):
+            refused.append(task)
             continue
         try:
             await work_service.set_delegation(session, task, person, "agent")
@@ -298,3 +335,8 @@ async def _delegate(
             report.note(f"{_name(task)} was not delegated: {exc.message}")
             continue
         report.delegated += 1
+    if refused:
+        report.note(f"{len(refused)} task(s) not delegated ({', '.join(map(_name, refused[:5]))}"
+                    f"{', …' if len(refused) > 5 else ''}): the person who finalised the plan "
+                    "may no longer delegate them — a planner who may edit the project, or a "
+                    "task's assignee, can.")

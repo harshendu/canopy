@@ -408,10 +408,12 @@ async def replan(session: AsyncSession, project_ids: set[int]) -> None:
 
 async def reconcile_plans(session: AsyncSession, project_ids: set[int]) -> None:
     """After a sync: link the tasks it brought back to the draft plans that pushed their items
-    (docs/LEARNING_SUITE.md §5.3 — stories, specs, the epic, dependencies, profiles, and the
-    delegation a person asked for), then replan when dependencies were made. In a session of its
-    own on the same database, after the sync committed, so a failure never undoes or poisons the
-    sync: it is logged, and the next sync tries again (what is unmatched stays unmatched)."""
+    (docs/LEARNING_SUITE.md §5.3 — stories, specs, the epic, dependencies, and the profiles and
+    delegation of what the person who finalised approved), keep its notes on the plan, move the
+    features that follow those stories, then replan when dependencies were made. In a session
+    of its own on the same database, after the sync committed, so a failure never undoes or
+    poisons the sync: it is logged, and the next sync tries again (what is unmatched stays
+    unmatched)."""
     if not project_ids or session.bind is None:
         return
     from app.services import draft_sync

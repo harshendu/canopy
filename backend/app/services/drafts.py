@@ -10,13 +10,22 @@ foreign keys whole on every dialect. Finalising lives in `draft_sync`.
   `invalid_profile`); its floor is checked when finalising makes the task.
 - **A dependency** joins two draft tasks of the same plan, typed FS/SS/FF/SF with a lag; a
   self-dependency, a pair already joined or a cycle is refused (422 / 409).
+- **A person's approval** (`approve`): finalising a mirrored plan stamps each pushed draft task
+  with when, and a digest of its id, item, story and profile. The reconciliation acts for that
+  person (delegation, the profile) only on a draft task still approved (`is_approved`). Any
+  later change to a draft task withdraws it — an edit (the route), a dependency added or
+  removed at either end, a parent deleted, a push a session records — until a person
+  finalises again.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -94,6 +103,34 @@ async def check_profile(session: AsyncSession, profile: dict[str, Any] | None) -
                          problems=problems)
 
 
+def approval_digest(task: DraftTask) -> str:
+    """What a person approves of a pushed draft task when they finalise: its id, its item, its
+    story and its profile, as a digest. Pure."""
+    facts = {"draft": task.id, "provider": task.external_provider, "item": task.external_id,
+             "story": task.story_id, "profile": task.profile or None}
+    text = json.dumps(facts, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def approve(task: DraftTask, at: datetime) -> None:
+    """Stamp a draft task with what a person approved by finalising, and when."""
+    task.finalise_approved_at = at
+    task.finalise_digest = approval_digest(task)
+
+
+def withdraw_approval(task: DraftTask) -> None:
+    task.finalise_approved_at = None
+    task.finalise_digest = None
+
+
+def is_approved(task: DraftTask) -> bool:
+    """Approved, and still as it was approved."""
+    return task.finalise_approved_at is not None and task.finalise_digest == approval_digest(task)
+
+
+_WITHDRAWN: dict[str, Any] = {"finalise_approved_at": None, "finalise_digest": None}
+
+
 def would_cycle(edges: list[tuple[int, int]], predecessor: int, successor: int) -> bool:
     """Whether adding predecessor → successor closes a cycle among `edges`. Pure."""
     after: dict[int, list[int]] = {}
@@ -158,11 +195,19 @@ async def add_dependency(
     dependency = DraftDependency(plan_id=plan.id, predecessor_id=predecessor_id,
                                  successor_id=successor_id, type=kind, lag=lag)
     session.add(dependency)
+    for task in ends.values():  # the plan a person approved had no such dependency
+        withdraw_approval(task)
     await session.flush()
     return dependency
 
 
 async def delete_dependency(session: AsyncSession, dependency: DraftDependency) -> None:
+    """A dependency, and the approval of both its ends (the caller commits)."""
+    await session.execute(
+        update(DraftTask)
+        .where(col(DraftTask.id).in_([dependency.predecessor_id, dependency.successor_id]))
+        .values(**_WITHDRAWN)
+    )
     await client_refs.forget(session, ClientRefEntity.draft_dependency, [dependency.id])
     await session.delete(dependency)
 
@@ -171,21 +216,25 @@ async def delete_task(session: AsyncSession, task: DraftTask) -> None:
     """A draft task, its dependencies and references; its children move up to its parent, and a
     story it became forgets it. The caller commits."""
     assert task.id is not None
+    # Its children move up, and the draft tasks it depended on or that depended on it lose a
+    # dependency: none of them is as a person approved it any more.
     await session.execute(
         update(DraftTask).where(col(DraftTask.parent_id) == task.id)
-        .values(parent_id=task.parent_id)
+        .values(parent_id=task.parent_id, **_WITHDRAWN)
     )
-    gone = select(col(DraftDependency.id)).where(
-        (col(DraftDependency.predecessor_id) == task.id)
-        | (col(DraftDependency.successor_id) == task.id)
-    )
-    await client_refs.forget(session, ClientRefEntity.draft_dependency, gone)
-    await session.execute(
-        delete(DraftDependency).where(
-            (col(DraftDependency.predecessor_id) == task.id)
-            | (col(DraftDependency.successor_id) == task.id)
+    touching = or_(col(DraftDependency.predecessor_id) == task.id,
+                   col(DraftDependency.successor_id) == task.id)
+    ends = (await session.execute(
+        select(DraftDependency.predecessor_id, DraftDependency.successor_id).where(touching)
+    )).all()
+    others = sorted({end for pair in ends for end in pair} - {task.id})
+    if others:
+        await session.execute(
+            update(DraftTask).where(col(DraftTask.id).in_(others)).values(**_WITHDRAWN)
         )
-    )
+    gone = select(col(DraftDependency.id)).where(touching)
+    await client_refs.forget(session, ClientRefEntity.draft_dependency, gone)
+    await session.execute(delete(DraftDependency).where(touching))
     await session.execute(
         update(SpecStory).where(col(SpecStory.draft_task_id) == task.id)
         .values(draft_task_id=None)

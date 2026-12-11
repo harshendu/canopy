@@ -8,9 +8,11 @@ C3 of docs/LEARNING_SUITE.md (§5, §9): requirements as records of their own.
   spec over a nullable column: criteria made before C3 keep none), kind, priority, where the
   design meets it, the evidence behind its verdict and who set the verdict when.
 - `criterionevent` — each change of a criterion's verdict or evidence (who, when, from where).
-- `drafttask` gains the story it delivers and a profile for the task it becomes;
-  `draftdependency` holds the typed dependencies between a plan's draft tasks; `draftplan`
-  remembers a person's "delegate" until a mirrored plan's tasks are linked, and who asked.
+- `drafttask` gains the story it delivers, a profile for the task it becomes, and what a person
+  approved when they finalised a mirrored plan (when, and a digest of the draft task as it
+  was); `draftdependency` holds the typed dependencies between a plan's draft tasks;
+  `draftplan` remembers a person's "delegate" until a mirrored plan's tasks are linked, who
+  asked, and the latest notes on what linking could not do.
 - `clientref` — a client's references (`namespace`, `entity_type`, `ref`, unique), so a
   session can send a record twice without making two.
 
@@ -125,6 +127,8 @@ def upgrade() -> None:
     with op.batch_alter_table("drafttask") as batch:
         batch.add_column(sa.Column("story_id", sa.Integer(), nullable=True))
         batch.add_column(sa.Column("profile", sa.JSON(), nullable=True))
+        batch.add_column(sa.Column("finalise_approved_at", sa.DateTime(), nullable=True))
+        batch.add_column(sa.Column("finalise_digest", _STR(length=64), nullable=True))
         batch.create_index("ix_drafttask_story_id", ["story_id"], unique=False)
         batch.create_foreign_key(
             "fk_drafttask_story_id_specstory", "specstory", ["story_id"], ["id"]
@@ -135,6 +139,7 @@ def upgrade() -> None:
                       server_default=sa.false())
         )
         batch.add_column(sa.Column("finalized_by_user_id", sa.Integer(), nullable=True))
+        batch.add_column(sa.Column("link_notes", sa.JSON(), nullable=True))
     op.create_table(
         "draftdependency",
         sa.Column("created_at", sa.DateTime(), nullable=False),
@@ -172,11 +177,14 @@ def downgrade() -> None:
     # when it backs a foreign key. The columns that name a story go before the stories.
     op.drop_table("draftdependency")
     with op.batch_alter_table("draftplan") as batch:
+        batch.drop_column("link_notes")
         batch.drop_column("finalized_by_user_id")
         batch.drop_column("delegate_on_link")
     with op.batch_alter_table("drafttask") as batch:
         batch.drop_constraint("fk_drafttask_story_id_specstory", type_="foreignkey")
         batch.drop_index("ix_drafttask_story_id")
+        batch.drop_column("finalise_digest")
+        batch.drop_column("finalise_approved_at")
         batch.drop_column("profile")
         batch.drop_column("story_id")
     op.drop_table("criterionevent")

@@ -15,7 +15,10 @@ Stored:
 * **Verdicts** — `set_criterion_status` is the ONLY writer of `SpecCriterion.status`
   (`tests/test_criterion_single_writer.py`). It records the verdict with its evidence, who set
   it and when, and appends a `CriterionEvent` whenever the verdict or its evidence changes, so
-  the history says what showed each verdict.
+  the history says what showed each verdict. Evidence is bounded: an http(s) link of up to
+  2048 characters, a note of up to 4000, up to 100 case references of up to 128 each.
+* **History** is read in pages (`history_page`, oldest first by a cursor), and a spec's bundle
+  carries each criterion's latest few events (`recent_history`) with a count of the rest.
 * **What a task's sign-off reads** (`criteria_for_task`): for a task whose spec has stories, the
   criteria of the story whose task it is (feature-wide criteria are the feature's verify stage's,
   not each story's sign-off); for a spec without stories, every criterion, as before.
@@ -29,7 +32,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -45,10 +48,23 @@ from app.models.base import (
 )
 from app.models.draft import DraftTask
 from app.models.project import Task
-from app.models.spec import REF_LIMIT, CriterionEvent, Spec, SpecCriterion, SpecStory
+from app.models.spec import (
+    CASE_REFS_LIMIT,
+    EVIDENCE_NOTE_LIMIT,
+    EVIDENCE_URL_LIMIT,
+    REF_LIMIT,
+    CriterionEvent,
+    Spec,
+    SpecCriterion,
+    SpecStory,
+)
 from app.services import client_refs
 
 _REF = re.compile(rf"^[A-Za-z0-9][A-Za-z0-9._:/-]{{0,{REF_LIMIT - 1}}}$")
+_URL = re.compile(r"^https?://[^\s]+$")  # an evidence link, as C2's source_url
+HISTORY_SHOWN = 5  # each criterion's latest events in a spec's bundle
+HISTORY_PAGE = 200  # a history read's page, by default
+HISTORY_PAGE_MAX = 1000
 _STORY_NUMBER = re.compile(r"^S-(\d+)$", re.IGNORECASE)
 _CRITERION_NUMBER = re.compile(r"^AC-(?:(\d+)\.)?(\d+)$", re.IGNORECASE)
 _VERDICTS = (CriterionStatus.met.value, CriterionStatus.unmet.value,
@@ -438,22 +454,24 @@ async def set_criterion_status(
 ) -> CriterionEvent | None:
     """THE writer of `SpecCriterion.status`: set the verdict (None keeps it) and the evidence
     named, and append a `CriterionEvent` when either changed. Returns the event, or None when
-    nothing changed (a resend). The caller commits."""
+    nothing changed (a resend). Evidence out of bounds is refused (422 `invalid_field`) before
+    anything changes. The caller commits."""
     before = _status_value(criterion.status)
     after = before if status is None else _choice(_status_value(status), CriterionStatus,
                                                   "status") or before
+    url = None if evidence_url is _UNSET else _evidence_url(evidence_url)
+    note = None if evidence_note is _UNSET else _evidence_note(evidence_note)
+    refs = None if case_refs is _UNSET else _case_refs(case_refs)
     changed_evidence = False
-    if evidence_url is not _UNSET and (evidence_url or None) != criterion.evidence_url:
-        criterion.evidence_url = evidence_url or None
+    if evidence_url is not _UNSET and url != criterion.evidence_url:
+        criterion.evidence_url = url
         changed_evidence = True
-    if evidence_note is not _UNSET and (evidence_note or None) != criterion.evidence_note:
-        criterion.evidence_note = evidence_note or None
+    if evidence_note is not _UNSET and note != criterion.evidence_note:
+        criterion.evidence_note = note
         changed_evidence = True
-    if case_refs is not _UNSET:
-        refs = [str(r) for r in (case_refs or [])][:100]
-        if refs != list(criterion.case_refs or []):
-            criterion.case_refs = refs
-            changed_evidence = True
+    if refs is not None and refs != list(criterion.case_refs or []):
+        criterion.case_refs = refs
+        changed_evidence = True
     if after == before and not changed_evidence:
         return None
     now = utcnow()
@@ -479,7 +497,35 @@ async def set_criterion_status(
     return event
 
 
+def _invalid(field: str, message: str) -> SpecError:
+    return SpecError("invalid_field", message, 422, field=field)
+
+
+def _evidence_url(value: str | None) -> str | None:
+    url = (value or "").strip() or None
+    if url is not None and (len(url) > EVIDENCE_URL_LIMIT or not _URL.match(url)):
+        raise _invalid("evidence_url", f"evidence_url must be an http(s) link of up to "
+                       f"{EVIDENCE_URL_LIMIT} characters")
+    return url
+
+
+def _evidence_note(value: str | None) -> str | None:
+    note = value or None
+    if note is not None and len(note) > EVIDENCE_NOTE_LIMIT:
+        raise _invalid("note", f"A note is up to {EVIDENCE_NOTE_LIMIT} characters")
+    return note
+
+
+def _case_refs(value: list[str] | None) -> list[str]:
+    refs = [str(r).strip() for r in (value or [])]
+    if len(refs) > CASE_REFS_LIMIT or any(not r or len(r) > REF_LIMIT for r in refs):
+        raise _invalid("case_refs", f"Up to {CASE_REFS_LIMIT} case references, each of 1 to "
+                       f"{REF_LIMIT} characters")
+    return refs
+
+
 async def history(session: AsyncSession, criterion_id: int) -> list[CriterionEvent]:
+    """A criterion's whole history, oldest first (canopy's own reads; a route pages it)."""
     rows = await session.execute(
         select(CriterionEvent).where(CriterionEvent.criterion_id == criterion_id)
         .order_by(col(CriterionEvent.at), col(CriterionEvent.id))
@@ -487,15 +533,64 @@ async def history(session: AsyncSession, criterion_id: int) -> list[CriterionEve
     return list(rows.scalars().all())
 
 
-async def spec_history(session: AsyncSession, spec_id: int) -> list[CriterionEvent]:
-    """Every criterion's events on a spec, oldest first; each names its criterion."""
-    rows = await session.execute(
-        select(CriterionEvent)
-        .join(SpecCriterion, col(SpecCriterion.id) == col(CriterionEvent.criterion_id))
-        .where(SpecCriterion.spec_id == spec_id)
-        .order_by(col(CriterionEvent.at), col(CriterionEvent.id))
+async def history_page(
+    session: AsyncSession, *, criterion_id: int | None = None, spec_id: int | None = None,
+    limit: int = HISTORY_PAGE, cursor: int | None = None,
+) -> tuple[list[CriterionEvent], int | None]:
+    """A page of a criterion's (or every criterion's on a spec) events, oldest first: those
+    after the event `cursor` names, at most `limit`, and the cursor of the next page (None:
+    this is the last)."""
+    query = select(CriterionEvent)
+    if criterion_id is not None:
+        query = query.where(CriterionEvent.criterion_id == criterion_id)
+    if spec_id is not None:
+        query = query.join(
+            SpecCriterion, col(SpecCriterion.id) == col(CriterionEvent.criterion_id)
+        ).where(SpecCriterion.spec_id == spec_id)
+    if cursor is not None:
+        query = query.where(col(CriterionEvent.id) > cursor)
+    size = max(1, min(limit, HISTORY_PAGE_MAX))
+    rows = list((await session.execute(
+        query.order_by(col(CriterionEvent.id)).limit(size + 1)
+    )).scalars().all())
+    more = len(rows) > size
+    page = rows[:size]
+    return page, (page[-1].id if more and page else None)
+
+
+async def recent_history(
+    session: AsyncSession, criterion_ids: list[int], shown: int = HISTORY_SHOWN
+) -> tuple[dict[int, list[CriterionEvent]], dict[int, int]]:
+    """Each criterion's latest `shown` events, oldest first, and how many events it has."""
+    if not criterion_ids:
+        return {}, {}
+    counts = {
+        int(row[0]): int(row[1]) for row in (await session.execute(
+            select(CriterionEvent.criterion_id, func.count())
+            .where(col(CriterionEvent.criterion_id).in_(criterion_ids))
+            .group_by(col(CriterionEvent.criterion_id))
+        )).all()
+    }
+    rank = func.row_number().over(
+        partition_by=col(CriterionEvent.criterion_id),
+        order_by=(col(CriterionEvent.at).desc(), col(CriterionEvent.id).desc()),
+    ).label("rank")
+    ranked = (
+        select(col(CriterionEvent.id).label("event_id"), rank)
+        .where(col(CriterionEvent.criterion_id).in_(criterion_ids))
+        .subquery()
     )
-    return list(rows.scalars().all())
+    rows = (await session.execute(
+        select(CriterionEvent)
+        .join(ranked, ranked.c.event_id == col(CriterionEvent.id))
+        .where(ranked.c.rank <= shown)
+        .order_by(col(CriterionEvent.criterion_id), col(CriterionEvent.at),
+                  col(CriterionEvent.id))
+    )).scalars().all()
+    latest: dict[int, list[CriterionEvent]] = {}
+    for event in rows:
+        latest.setdefault(event.criterion_id, []).append(event)
+    return latest, counts
 
 
 # --------------------------------------------------------------------------- #

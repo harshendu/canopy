@@ -1676,6 +1676,14 @@ class DraftPlanUpdate(BaseModel):
     feature_id: int | None = None
 
 
+class DraftLinkNote(BaseModel):
+    """One thing linking a plan's tasks could not do (docs/LEARNING_SUITE.md §5.3)."""
+
+    at: datetime
+    source: str  # finalise | sync (a reconciliation after a sync)
+    text: str
+
+
 class DraftPlanRead(BaseModel):
     model_config = _read
     id: int
@@ -1692,7 +1700,14 @@ class DraftPlanRead(BaseModel):
     # A mirrored plan's delegation waits for the sync (docs/LEARNING_SUITE.md §5.3).
     delegate_on_link: bool = False
     finalized_by_user_id: int | None = None
+    # The latest notes on what linking could not do: the finalise's, then each sync's.
+    link_notes: list[DraftLinkNote] = []
     existing: bool = False  # a create answered by its client reference
+
+    @field_validator("link_notes", mode="before")
+    @classmethod
+    def _no_notes(cls, value: Any) -> Any:
+        return value or []
 
 
 class DraftTaskCreate(ClientRefFields):
@@ -2172,6 +2187,30 @@ class SpecCriterionUpdate(BaseModel):
     design_ref: str | None = Field(default=None, max_length=300)
 
 
+class CriterionEventRead(BaseModel):
+    model_config = _read
+    id: int
+    criterion_id: int
+    at: datetime
+    from_status: str | None = None
+    to_status: str
+    evidence_url: str | None = None
+    evidence_note: str | None = None
+    case_refs: list[str] | None = None
+    actor_kind: str
+    user_id: int | None = None
+    agent_token_id: int | None = None
+    claim_id: int | None = None
+    source: str
+
+
+class CriterionEventPage(BaseModel):
+    """A page of a history, oldest first; `next_cursor` reads the next (none: the last)."""
+
+    events: list[CriterionEventRead] = []
+    next_cursor: int | None = None
+
+
 class SpecCriterionRead(BaseModel):
     model_config = _read
     id: int
@@ -2193,6 +2232,10 @@ class SpecCriterionRead(BaseModel):
     verified_at: datetime | None = None
     verified_by_kind: str | None = None
     verified_by_user_id: int | None = None
+    # In a spec's bundle: the latest verdict and evidence changes, oldest first, and how many
+    # earlier ones are left out (the whole history: GET /criteria/{id}/history).
+    history: list[CriterionEventRead] | None = None
+    history_omitted: int | None = None
     existing: bool = False  # a create answered by its client reference
 
 
@@ -2248,23 +2291,6 @@ class CriterionEvidenceCreate(ClientRefFields):
     evidence_url: str | None = Field(default=None, max_length=2048)
     note: str | None = Field(default=None, max_length=4000)
     case_refs: list[str] | None = Field(default=None, max_length=100)
-
-
-class CriterionEventRead(BaseModel):
-    model_config = _read
-    id: int
-    criterion_id: int
-    at: datetime
-    from_status: str | None = None
-    to_status: str
-    evidence_url: str | None = None
-    evidence_note: str | None = None
-    case_refs: list[str] | None = None
-    actor_kind: str
-    user_id: int | None = None
-    agent_token_id: int | None = None
-    claim_id: int | None = None
-    source: str
 
 
 class CriterionEvidenceResult(BaseModel):

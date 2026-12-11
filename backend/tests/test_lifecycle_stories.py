@@ -1,7 +1,9 @@
 """The feature lifecycle reads stories where a feature's specs have them (C3,
 docs/LEARNING_SUITE.md §5): each story needs criteria of its own, criteria map to the design,
 each story is one unit of the plan, build and review checks (through its task, or standing in
-until it has one), and a feature's tasks include what its stories and its finalised plans made.
+until it has one), and a feature's tasks include what its stories and its finalised plans made
+— a mirrored plan's once the reconciliation after a sync links them, and the feature follows
+them then.
 """
 
 from __future__ import annotations
@@ -9,12 +11,22 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.models.base import TaskType, UserRole
+from app.connectors.jira import JiraConnector
+from app.models.base import FeatureMove, TaskType, UserRole
 from app.models.draft import DraftPlan, DraftTask
+from app.models.lifecycle import ProductFeature
 from app.models.project import Project, Task
-from app.models.spec import Spec
+from app.models.spec import Spec, SpecStory
 from app.models.user import User
-from app.services import lifecycle, lifecycle_service, specs, work_service, workflow
+from app.services import (
+    draft_sync,
+    lifecycle,
+    lifecycle_service,
+    specs,
+    tracker_sync,
+    work_service,
+    workflow,
+)
 from app.services.lifecycle import (
     CriterionInput,
     FeatureInputs,
@@ -22,6 +34,8 @@ from app.services.lifecycle import (
     SpecStoryInput,
     StoryInput,
 )
+from app.services.tracker_types import WorkItem
+from tests.helpers import bind_project, jira_connection
 
 NOW = datetime(2026, 6, 1, 12, 0)
 
@@ -154,3 +168,53 @@ async def test_a_features_tasks_come_from_its_stories_and_its_plans(db_session: 
     loaded = await lifecycle_service.load(db_session, feature)
     assert [s.ref for s in loaded.inputs.spec_stories] == ["S-1"]
     assert [u.label for u in loaded.inputs.live_stories] == ["S-1 (PAY-1)"]
+
+
+async def test_a_feature_follows_the_stories_a_reconciliation_links(
+    db_session: Any, monkeypatch: Any
+) -> None:
+    """A mirrored plan's task is the feature's once the reconciliation after the sync links it
+    to its story: the feature follows it in that same pass, not at some later sync."""
+    user = User(email="arch@example.com", hashed_password="x", role=UserRole.architect)
+    db_session.add(user)
+    project = Project(key="PLAT", name="Platform")
+    db_session.add(project)
+    await db_session.flush()
+    arch = await work_service.caller_for(db_session, user, None, is_agent=False)
+    connection = await jira_connection(db_session)
+    await bind_project(db_session, connection, project.id or 0, {"project_key": "PLAT"})
+    feature = await lifecycle_service.create_feature(
+        db_session, project, arch, {"title": "Sign-in", "idea": "People forget passwords"})
+    await db_session.flush()
+    lifecycle_service.record_stage(db_session, feature, move=FeatureMove.advanced,
+                                   actor=lifecycle_service.SYSTEM, to_stage="plan")
+    spec = Spec(project_id=project.id or 0, title="Sign-in", problem="p",
+                feature_id=feature.id)
+    db_session.add(spec)
+    await db_session.flush()
+    story = await specs.add_story(db_session, spec, title="Log in")
+    plan = DraftPlan(project_id=project.id or 0, title="Sign-in plan", feature_id=feature.id)
+    db_session.add(plan)
+    await db_session.flush()
+    db_session.add(DraftTask(plan_id=plan.id or 0, name="Login", story_id=story.id,
+                             estimate_days=2))
+    await db_session.commit()
+
+    async def create_issue(self: Any, **_: Any) -> dict[str, str]:
+        return {"id": "1001", "key": "PLAT-1"}
+
+    monkeypatch.setattr(JiraConnector, "_create_issue", create_issue)
+    result = await draft_sync.finalize_plan(db_session, plan.id or 0, connection_id=None,
+                                            user_id=user.id, author="arch", person=arch)
+    assert result.mode == "tracker" and result.created == 1
+    ids = (feature.id, story.id, project.id)
+
+    # The sync brings the item back, already started.
+    await tracker_sync.ingest_items(db_session, connection, [WorkItem(
+        external_id="1001", key="PLAT-1", title="Login", status_name="In Progress",
+        status_category="in_progress")], project_id=ids[2])
+    db_session.expire_all()
+    linked = await db_session.get(SpecStory, ids[1])
+    assert linked is not None and linked.task_id is not None
+    followed = await db_session.get(ProductFeature, ids[0])
+    assert followed is not None and followed.stage == "build"

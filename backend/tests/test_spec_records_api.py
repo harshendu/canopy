@@ -1,15 +1,18 @@
 """The spec routes as records (docs/LEARNING_SUITE.md §5 and §11): stories, criteria with their
 story, reference, kind, priority and design reference, a verdict's evidence and history, who
-may set what, and client references on every create."""
+may set what, and client references on every create. Evidence and its history stay bounded,
+and a story's task takes the right a task's spec does (the C3 review)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import pytest
+from sqlmodel import select
 
 from app.core.security import hash_password
 from app.models.base import UserRole
+from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
 
@@ -167,8 +170,9 @@ async def test_verdicts_evidence_and_history(client: Any, db_session: Any) -> No
     assert viewer.status_code == 403
 
     history = (await client.get(f"{API}/criteria/{cid}/history", headers=s["viewer"])).json()
-    assert [(h["from_status"], h["to_status"], h["source"]) for h in history] == [
+    assert [(h["from_status"], h["to_status"], h["source"]) for h in history["events"]] == [
         ("open", "met", "update"), ("met", "unmet", "evidence"), ("unmet", "waived", "evidence")]
+    assert history["next_cursor"] is None
     missing = await client.post(f"{API}/criteria/99999/evidence", json={"verdict": "met"},
                                 headers=s["arch"])
     assert missing.status_code == 404
@@ -185,9 +189,13 @@ async def test_verdicts_evidence_and_history(client: Any, db_session: Any) -> No
     await client.post(f"{API}/criteria/{elsewhere['id']}/evidence", json={"verdict": "met"},
                       headers=s["arch"])
     whole = (await client.get(f"{API}/specs/{sid}/history", headers=s["viewer"])).json()
-    assert [(h["criterion_id"], h["to_status"], h["actor_kind"]) for h in whole] == [
+    assert [(h["criterion_id"], h["to_status"], h["actor_kind"]) for h in whole["events"]] == [
         (cid, "met", "human"), (cid, "unmet", "agent"), (cid, "waived", "human"),
         (wide["id"], "met", "agent")]
+    # The spec's bundle carries each criterion's latest changes.
+    bundle = (await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).json()
+    assert [(c["id"], len(c["history"]), c["history_omitted"]) for c in bundle["criteria"]] == [
+        (cid, 3, 0), (wide["id"], 1, 0)]
     assert (await client.get(f"{API}/specs/99999/history", headers=s["viewer"])).status_code == 404
 
 
@@ -233,3 +241,127 @@ async def test_client_references_on_creates(client: Any, db_session: Any) -> Non
     assert fresh.status_code == 201 and fresh.json()["id"] != sid
     bad = await _spec(client, s, client_ref="x", client_namespace="Not Valid")
     assert (bad.status_code, bad.json()["detail"]["code"]) == (422, "invalid_client_ref")
+
+
+async def test_a_storys_task_takes_the_right_a_tasks_spec_does(
+    client: Any, db_session: Any
+) -> None:
+    """Giving a story its task makes the task implement the spec: the same right as `PATCH
+    /tasks/{id} {spec_id}`, a planner who may edit the task's project. A task of another project
+    than the spec's is refused, whoever asks."""
+    s = await _setup(client, db_session)
+    owner = (await db_session.execute(
+        select(Engineer).where(Engineer.name == "Arch"))).scalars().one()
+    project = await db_session.get(Project, s["project"])
+    assert project is not None
+    project.owner_engineer_id = owner.id  # the project has an owner: they plan it, Ann does not
+    await db_session.commit()
+    task = (await client.post(f"{API}/tasks", json={
+        "project_id": s["project"], "name": "Refunds", "duration": 2}, headers=s["arch"])).json()
+    sid = (await _spec(client, s)).json()["id"]
+    story = (await client.post(f"{API}/specs/{sid}/stories", json={"title": "Export"},
+                               headers=s["arch"])).json()
+
+    direct = await client.patch(f"{API}/tasks/{task['id']}", json={"spec_id": sid},
+                                headers=s["ann"])
+    assert direct.status_code == 403
+    through_story = await client.patch(f"{API}/spec-stories/{story['id']}",
+                                       json={"task_id": task["id"]}, headers=s["ann"])
+    assert through_story.status_code == 403
+    assert through_story.json()["detail"]["code"] == "not_initiative_lead"
+    new_story = await client.post(f"{API}/specs/{sid}/stories", json={
+        "title": "Email", "task_id": task["id"]}, headers=s["ann"])
+    assert new_story.status_code == 403
+    db_session.expire_all()
+    stored = await db_session.get(Task, task["id"])
+    assert stored is not None and stored.spec_id is None
+
+    other = (await client.post(f"{API}/projects", json={"key": "OPS", "name": "Operations"},
+                               headers=s["arch"])).json()["id"]
+    elsewhere = (await client.post(f"{API}/tasks", json={
+        "project_id": other, "name": "Pager rota", "duration": 1}, headers=s["arch"])).json()
+    refused = await client.patch(f"{API}/spec-stories/{story['id']}",
+                                 json={"task_id": elsewhere["id"]}, headers=s["arch"])
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["code"] == "invalid_task"
+    owned = await client.patch(f"{API}/spec-stories/{story['id']}",
+                               json={"task_id": task["id"]}, headers=s["arch"])
+    assert owned.status_code == 200 and owned.json()["task_id"] == task["id"]
+
+
+async def test_evidence_and_its_history_stay_bounded(client: Any, db_session: Any) -> None:
+    """Each piece of evidence has a bound, and a read of the history is bounded however much
+    was recorded: the spec's bundle carries each criterion's last 5 events with a count of the
+    rest, and the history reads in pages."""
+    s = await _setup(client, db_session)
+    sid = (await _spec(client, s)).json()["id"]
+    cid = (await client.post(f"{API}/specs/{sid}/criteria", json={"text": "Lists every refund"},
+                             headers=s["arch"])).json()["id"]
+
+    async def evidence(body: dict[str, Any]) -> Any:
+        return await client.post(f"{API}/criteria/{cid}/evidence",
+                                 json={"verdict": "met", **body}, headers=s["agent"])
+
+    huge = await evidence({"case_refs": ["V-" + "x" * 50_000]})
+    assert huge.status_code == 422
+    assert (huge.json()["detail"]["code"], huge.json()["detail"]["field"]) == (
+        "invalid_field", "case_refs")
+    assert (await evidence({"case_refs": [f"V-{n}" for n in range(101)]})).status_code == 422
+    assert (await evidence({"case_refs": ["V-1", " "]})).status_code == 422
+    assert (await evidence({"note": "n" * 4001})).status_code == 422
+    assert (await evidence({"evidence_url": "https://ci.example.com/" + "r" * 2048})
+            ).status_code == 422
+
+    # The largest evidence there is, a dozen times over.
+    widest = {"evidence_url": "https://ci.example.com/" + "r" * 2000,
+              "case_refs": [f"V-{n}-" + "c" * 120 for n in range(100)]}
+    for n in range(12):
+        made = await client.post(f"{API}/criteria/{cid}/evidence", json={
+            "verdict": "unmet" if n % 2 else "met", "note": f"{n}" + "n" * 3990, **widest},
+            headers=s["agent"])
+        assert made.status_code == 200, made.text[:300]
+    bundle = await client.get(f"{API}/specs/{sid}", headers=s["viewer"])
+    criterion = bundle.json()["criteria"][0]
+    assert (len(criterion["history"]), criterion["history_omitted"]) == (5, 7)
+    assert [e["evidence_note"][:2] for e in criterion["history"]] == [
+        "7n", "8n", "9n", "10", "11"]
+    assert len(bundle.content) < 150_000  # the criterion and its last 5 events, ~19 KB each
+    lean = (await client.get(f"{API}/specs/{sid}", params={"history": "false"},
+                             headers=s["viewer"])).json()
+    assert lean["criteria"][0]["history"] is None
+
+    pages, cursor = [], None
+    while True:
+        params: dict[str, Any] = {"limit": 5} | ({"cursor": cursor} if cursor else {})
+        page = (await client.get(f"{API}/specs/{sid}/history", params=params,
+                                 headers=s["viewer"])).json()
+        pages.append([e["evidence_note"][:2] for e in page["events"]])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert [len(p) for p in pages] == [5, 5, 2]
+    assert pages[0][0] == "0n" and pages[-1][-1] == "11"
+    for limit in (0, 1001):
+        assert (await client.get(f"{API}/criteria/{cid}/history", params={"limit": limit},
+                                 headers=s["viewer"])).status_code == 422
+
+
+async def test_evidence_links_are_http_only(client: Any, db_session: Any) -> None:
+    """An evidence link is shown as a link, so it is an http(s) one, as a feature's source is."""
+    s = await _setup(client, db_session)
+    sid = (await _spec(client, s)).json()["id"]
+    cid = (await client.post(f"{API}/specs/{sid}/criteria", json={"text": "Lists every refund"},
+                             headers=s["arch"])).json()["id"]
+    for link in ("javascript:alert(document.cookie)", "data:text/html,<b>hi</b>",
+                 "ftp://files.example.com/run-9", "https://ci.example.com/run 9"):
+        refused = await client.post(f"{API}/criteria/{cid}/evidence", json={
+            "verdict": "met", "evidence_url": link}, headers=s["agent"])
+        assert refused.status_code == 422, link
+        assert (refused.json()["detail"]["code"], refused.json()["detail"]["field"]) == (
+            "invalid_field", "evidence_url")
+    criterion = (await client.get(f"{API}/specs/{sid}", headers=s["viewer"])).json()["criteria"][0]
+    assert (criterion["status"], criterion["evidence_url"]) == ("open", None)
+    taken = await client.post(f"{API}/criteria/{cid}/evidence", json={
+        "verdict": "met", "evidence_url": " https://ci.example.com/run/9 "}, headers=s["agent"])
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["criterion"]["evidence_url"] == "https://ci.example.com/run/9"

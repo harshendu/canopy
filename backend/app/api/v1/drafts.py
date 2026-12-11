@@ -10,7 +10,10 @@ C3 (docs/LEARNING_SUITE.md §5.3): a draft task delivers a story of the project'
 carries the profile of the task it becomes; draft tasks depend on each other; finalising links
 the tasks to their stories and specs, makes the dependencies, applies the profiles and, when
 asked (gate `ai.work_queue`), delegates the leaf tasks and opens the intake. The creates take
-a `client_ref`, so a create sent twice makes one record.
+a `client_ref`, so a create sent twice makes one record. A draft task's profile shows only
+while the learning suite is connected (standalone, canopy shows nothing of the suite's). A
+change to a draft task after a mirrored plan's finalise withdraws the person's approval of it
+(`drafts.approve`), so the reconciliation does not act for them on it.
 """
 
 from fastapi import APIRouter, HTTPException, Response, status
@@ -42,7 +45,7 @@ from app.schemas.entities import (
     DraftTaskRead,
     DraftTaskUpdate,
 )
-from app.services import client_refs, draft_sync, drafts, lifecycle_service
+from app.services import client_refs, draft_sync, drafts, learning_suite, lifecycle_service
 from app.services.access import ensure_project_editable
 
 router = APIRouter()
@@ -62,6 +65,8 @@ async def _get_plan(session: SessionDep, plan_id: int) -> DraftPlan:
 async def _task_read(session: SessionDep, task: DraftTask, *, existing: bool = False
                      ) -> DraftTaskRead:
     read = DraftTaskRead.model_validate(task)
+    if not await learning_suite.is_connected(session):
+        read.profile = None
     if task.story_id is not None:
         story = await session.get(SpecStory, task.story_id)
         read.story_ref = story.ref if story is not None else None
@@ -163,10 +168,13 @@ async def get_draft_plan(session: SessionDep, _: CurrentUser, plan_id: int) -> D
             select(Task).where(col(Task.id).in_(sorted(task_ids)))
         )).scalars().all()
     } if task_ids else {}
+    connected = await learning_suite.is_connected(session)
     tasks: list[DraftTaskRead] = []
     delivered: list[DraftPlanStory] = []
     for row in rows:
         read = DraftTaskRead.model_validate(row)
+        if not connected:
+            read.profile = None
         story = stories.get(row.story_id) if row.story_id is not None else None
         read.story_ref = story.ref if story is not None else None
         read.task_key = keys.get(row.task_id) if row.task_id is not None else None
@@ -267,6 +275,8 @@ async def update_draft_task(
         raise _http(exc) from exc
     for field, value in changes.items():
         setattr(task, field, value)
+    if changes:  # no longer as a person approved it at a finalise
+        drafts.withdraw_approval(task)
     await session.commit()
     await session.refresh(task)
     return await _task_read(session, task)
@@ -346,10 +356,10 @@ async def finalize_draft_plan(
     project gets canopy tasks (keys, first statuses, parents, then a replan); a mirrored project
     pushes the content to its bound tracker (never status — the next sync brings the items
     back). Either way the tasks are linked to their stories and specs, the dependencies are
-    made and the profiles applied (a mirrored plan's when the sync brings its items back);
-    `delegate` and `open_intake` hand the leaf tasks to agents (gate `ai.work_queue`).
-    Human-only in every mode: a draft plan exists so a person reviews work before it becomes
-    real."""
+    made and the profiles applied (a mirrored plan's when the sync brings its items back, and
+    then only for the draft tasks as this person finalised them); `delegate` and `open_intake`
+    hand the leaf tasks to agents (gate `ai.work_queue`). Human-only in every mode: a draft
+    plan exists so a person reviews work before it becomes real."""
     existing = await session.get(DraftPlan, plan_id)  # a missing plan is draft_sync's 400
     if existing is not None:
         await ensure_project_editable(session, user, existing.project_id)

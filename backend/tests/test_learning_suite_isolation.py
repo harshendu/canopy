@@ -7,6 +7,7 @@ its own cases here.
 - the work brief has no `learning` block;
 - switching the link off keeps every profile, hidden;
 - the repository map is core: it works in either mode;
+- a draft task keeps its profile, hidden, in every read of the plan and its tasks (C3);
 - the suite's vocabulary and the profile's validator are imported only by the link's code and
   the brief's block.
 """
@@ -120,6 +121,39 @@ async def test_with_the_gate_off_everything_of_the_link_is_feature_disabled(
     found = await client.get(f"{API}/repositories/projects", params={"repo": "acme/pay"},
                              headers=s["admin"])
     assert [p["key"] for p in found.json()] == ["PAY"]
+
+
+@pytest.mark.asyncio
+async def test_a_draft_tasks_profile_shows_only_while_connected(client, db_session) -> None:
+    s = await _setup(client, db_session)
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                     headers=s["admin"])
+    plan = (await client.post(f"{API}/projects/{s['pid']}/draft-plans",
+                              json={"title": "Refund plan"}, headers=s["admin"])).json()["id"]
+    profile = {"effort": "heavy", "kits": ["ux"]}
+    made = await client.post(f"{API}/draft-plans/{plan}/tasks",
+                             json={"name": "Export", "profile": profile}, headers=s["admin"])
+    assert made.status_code == 201, made.text
+    assert made.json()["profile"] == profile
+    draft = made.json()["id"]
+
+    async def shown() -> list[Any]:
+        detail = (await client.get(f"{API}/draft-plans/{plan}", headers=s["admin"])).json()
+        edited = await client.patch(f"{API}/draft-tasks/{draft}", json={"estimate_days": 3},
+                                    headers=s["admin"])
+        assert edited.status_code == 200, edited.text
+        return [detail["tasks"][0]["profile"], edited.json()["profile"]]
+
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "standalone"},
+                     headers=s["admin"])
+    assert await shown() == [None, None]
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                     headers=s["admin"])
+    assert await shown() == [profile, profile]  # kept, hidden while the link was off
+    off = await client.patch(f"{API}/admin/features/integrations.learning_suite",
+                             json={"enabled": False}, headers=s["admin"])
+    assert off.status_code == 200, off.text
+    assert await shown() == [None, None]
 
 
 @pytest.mark.asyncio

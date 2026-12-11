@@ -14,7 +14,7 @@ twice makes one record.
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlmodel import col, select
 
 from app.api import refs
@@ -23,8 +23,10 @@ from app.api.v1.work import CallerDep
 from app.models.base import ClientRefEntity, CriterionSource, DocLinkEntity, SpecStatus
 from app.models.project import Project, Task
 from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
+from app.models.user import User
 from app.schemas.entities import (
     CLIENT_REF_FIELDS,
+    CriterionEventPage,
     CriterionEventRead,
     CriterionEvidenceCreate,
     CriterionEvidenceResult,
@@ -42,6 +44,7 @@ from app.schemas.entities import (
 )
 from app.services import client_refs, design_docs, lifecycle_service
 from app.services import specs as spec_service
+from app.services.access import ensure_project_editable
 from app.services.work_service import Caller
 
 router = APIRouter()
@@ -73,6 +76,17 @@ async def _get_story(session: SessionDep, story_id: int) -> SpecStory:
     if story is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Story not found")
     return story
+
+
+async def _check_task_owner(session: SessionDep, user: User, task_id: int | None) -> None:
+    """Giving a story its task makes the task implement the spec: the same right as
+    `PATCH /tasks/{id} {spec_id}` — a planner who may edit the task's project (403 otherwise).
+    A task of another project than the spec's is the service's 422."""
+    if task_id is None:
+        return
+    task = await session.get(Task, task_id)
+    if task is not None:
+        await ensure_project_editable(session, user, task.project_id)
 
 
 def _verdictor(caller: Caller) -> spec_service.Verdictor:
@@ -157,11 +171,19 @@ async def create_spec(
 
 
 @router.get("/specs/{spec_id}", response_model=SpecDetail)
-async def get_spec(session: SessionDep, _: CurrentUser, spec_id: int) -> SpecDetail:
+async def get_spec(
+    session: SessionDep, _: CurrentUser, spec_id: int, history: bool = True
+) -> SpecDetail:
     """The self-audit bundle: the spec, its stories (each with its task), its acceptance
-    criteria, the tasks implementing it, and the computed readiness."""
+    criteria, the tasks implementing it, and the computed readiness. Each criterion carries
+    its latest verdict and evidence changes (`history`, the last 5, oldest first) and how many
+    earlier ones are left out (`history_omitted`); `history=false` leaves them out."""
     spec = await _get_spec(session, spec_id)
     criteria = await spec_service.criteria_of(session, spec_id)
+    latest, counts = (
+        await spec_service.recent_history(session, [int(c.id or 0) for c in criteria])
+        if history else ({}, {})
+    )
     stories = await spec_service.stories_of(session, [spec_id])
     tasks = list(
         (
@@ -180,6 +202,10 @@ async def get_spec(session: SessionDep, _: CurrentUser, spec_id: int) -> SpecDet
         read.effective_priority = spec_service.effective_priority(
             c, by_id.get(c.story_id) if c.story_id is not None else None
         )
+        if history:
+            shown = latest.get(int(c.id or 0), [])
+            read.history = [CriterionEventRead.model_validate(e) for e in shown]
+            read.history_omitted = counts.get(int(c.id or 0), 0) - len(shown)
         detail.criteria.append(read)
     detail.stories = []
     for s in stories:
@@ -244,12 +270,14 @@ async def delete_spec(session: SessionDep, _: PlannerWriter, spec_id: int) -> No
     "/specs/{spec_id}/stories", response_model=SpecStoryRead, status_code=status.HTTP_201_CREATED
 )
 async def add_story(
-    session: SessionDep, _: PlannerWriter, caller: CallerDep, spec_id: int,
+    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int,
     payload: SpecStoryCreate, response: Response,
 ) -> SpecStoryRead:
     """A story on the spec: its reference (`S-3`, the next when unset), title, narrative (or
-    its three parts), priority and, when it exists, its task."""
+    its three parts), priority and, when it exists, its task (a leaf task of the spec's
+    project, by a planner who may edit that project)."""
     spec = await _get_spec(session, spec_id)
+    await _check_task_owner(session, user, payload.task_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.spec_story, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("spec_id", spec_id),
@@ -277,13 +305,14 @@ async def add_story(
 
 @router.patch("/spec-stories/{story_id}", response_model=SpecStoryRead)
 async def update_story(
-    session: SessionDep, _: PlannerWriter, story_id: int, payload: SpecStoryUpdate
+    session: SessionDep, user: PlannerWriter, story_id: int, payload: SpecStoryUpdate
 ) -> SpecStoryRead:
     """A story's reference, title, narrative (or its three parts), priority, order or task
-    (null takes it away)."""
+    (null takes it away; a task, by a planner who may edit its project)."""
     story = await _get_story(session, story_id)
     parts = {"as_a", "i_want", "so_that"}
     changes = payload.model_dump(exclude_unset=True, exclude=parts)
+    await _check_task_owner(session, user, changes.get("task_id"))
     if "narrative" not in changes and parts & payload.model_fields_set:
         changes["narrative"] = spec_service.narrative(payload.as_a, payload.i_want,
                                                       payload.so_that)
@@ -439,19 +468,35 @@ async def record_evidence(
     )
 
 
-@router.get("/criteria/{criterion_id}/history", response_model=list[CriterionEventRead])
+_LIMIT = Query(default=spec_service.HISTORY_PAGE, ge=1, le=spec_service.HISTORY_PAGE_MAX)
+
+
+def _page(events: list[CriterionEvent], next_cursor: int | None) -> CriterionEventPage:
+    return CriterionEventPage(events=[CriterionEventRead.model_validate(e) for e in events],
+                              next_cursor=next_cursor)
+
+
+@router.get("/criteria/{criterion_id}/history", response_model=CriterionEventPage)
 async def criterion_history(
-    session: SessionDep, _: CurrentUser, criterion_id: int
-) -> list[CriterionEvent]:
-    """Each verdict and evidence change, oldest first: who set it, when, and what showed it."""
+    session: SessionDep, _: CurrentUser, criterion_id: int, limit: int = _LIMIT,
+    cursor: int | None = None,
+) -> CriterionEventPage:
+    """Each verdict and evidence change, oldest first: who set it, when, and what showed it.
+    A page of `limit` (200 by default, up to 1000); `next_cursor`, passed as `cursor`, reads
+    the next."""
     await _get_criterion(session, criterion_id)
-    return await spec_service.history(session, criterion_id)
+    return _page(*await spec_service.history_page(
+        session, criterion_id=criterion_id, limit=limit, cursor=cursor))
 
 
-@router.get("/specs/{spec_id}/history", response_model=list[CriterionEventRead])
-async def spec_history(session: SessionDep, _: CurrentUser, spec_id: int) -> list[CriterionEvent]:
-    """Every criterion's verdict and evidence changes on the spec, oldest first, each naming its
-    criterion (`criterion_id`): the whole audit trail in one read (the plugin's
-    `get_spec(history=true)`)."""
+@router.get("/specs/{spec_id}/history", response_model=CriterionEventPage)
+async def spec_history(
+    session: SessionDep, _: CurrentUser, spec_id: int, limit: int = _LIMIT,
+    cursor: int | None = None,
+) -> CriterionEventPage:
+    """Every criterion's verdict and evidence changes on the spec, oldest first, each naming
+    its criterion (`criterion_id`): the audit trail, a page of `limit` (200 by default, up to
+    1000) at a time; `next_cursor`, passed as `cursor`, reads the next."""
     await _get_spec(session, spec_id)
-    return await spec_service.spec_history(session, spec_id)
+    return _page(*await spec_service.history_page(
+        session, spec_id=spec_id, limit=limit, cursor=cursor))
