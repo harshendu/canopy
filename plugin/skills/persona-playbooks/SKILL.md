@@ -65,7 +65,8 @@ what differs per persona is *what you read and stage*, not the review rules.
 - **Read first:** `my_workspace` (their tasks, blockers, decisions to review),
   `get_spec` for the spec they're implementing.
 - **Core verbs:** `update_task` on **their own task** (progress), `raise_blocker`,
-  `update_spec_criterion` (self-audit met/unmet), `propose_adr`, `comment_adr`.
+  `record_criterion_evidence` (self-audit met/unmet, with the evidence), `propose_adr`,
+  `comment_adr`.
 - **Stage vs direct:** their own-task progress and blockers → direct (that's their
   lane); anything touching the wider plan → proposal (they usually can't write it
   anyway — staging carries their judgment to the planner).

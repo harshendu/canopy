@@ -14,8 +14,8 @@ are final).
 | Stage | The question | The work (standalone) | Its exit checks |
 |---|---|---|---|
 | idea | worth specifying, and for whom? | `create_feature` / `update_feature` | an owner; the problem stated; an outcome linked, or none said |
-| requirements | what must be true for its users? | `spec-driven-development` (the spec, with `feature`), the PRD registered and linked (`tracking-design-docs`) | the PRD registered; the spec's criteria, each saying how it is verified; the spec approved; the PRD approved (approval) |
-| design | how will we build it? | `writing-adrs` (decisions with `feature`), the technical design registered and linked | the design registered; the components known; every one-way decision settled (door); the design approved (approval) |
+| requirements | what must be true for its users? | `spec-driven-development` (the spec with `feature`, its stories and their criteria), the PRD registered and linked (`tracking-design-docs`) | the PRD registered; each story with criteria of its own (a spec without stories: criteria); each criterion saying how it is verified; the spec approved; the PRD approved (approval) |
+| design | how will we build it? | `writing-adrs` (decisions with `feature`), the technical design registered and linked, each criterion's `design_ref` | the design registered; each criterion mapped to the design; the components known; every one-way decision settled (door); the design approved (approval) |
 | plan | in what order, by whom? | `drafting-tickets` (the plan with `feature`), `planning-sprints` | the plan finalised by a person; the stories have tasks; each task's profile resolves (connected) |
 | build | built as specified? | `working-the-queue`, `implementing-tasks` | every story has a pull request linked and a hand-off |
 | review | right, and meeting its criteria? | `reviewing-changes` | every story's latest review passes or has concerns |
@@ -25,8 +25,10 @@ are final).
 
 A document counts for a feature once it is linked to it (or to its spec or a decision):
 register it (`register_design_doc`, skill `tracking-design-docs`) and
-`link_design_doc(doc_id, "feature", <the feature's id>)`. Until stories arrive (a later canopy),
-a feature's stories are its tasks: the epic's children and the tasks that implement its spec. A
+`link_design_doc(doc_id, "feature", <the feature's id>)`. A feature's stories are its spec's
+stories (`add_spec_story`), each built by the task its plan made for it; a story with no task
+yet counts as not built. A feature whose spec has no stories counts its tasks instead: the
+epic's children, the tasks that implement its spec and the tasks its finalised plans made. A
 task that is done counts as built and reviewed.
 
 ## 1. Connected or standalone — first

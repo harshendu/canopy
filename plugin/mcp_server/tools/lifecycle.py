@@ -68,19 +68,52 @@ HINTS: dict[str, str] = {
     "or above the floor; a person changes the floor itself in canopy.",
     "floor_planners_only": "Only a planner of the project changes a floor (minimum, "
     "required). Stage it with propose_changes (a dev_profile item) for a person to apply.",
+    "client_ref_taken": "That client_ref already names another record (another person's, or "
+    "one somewhere else): choose another reference, or leave it out.",
+    "invalid_client_ref": "A client_ref is at most 128 characters: shorten it.",
 }
 
 
-def _refusal(exc: httpx.HTTPStatusError) -> dict:
+# The namespace of the client references this plugin's creates send (docs/LEARNING_SUITE.md
+# §5.4). The learning suite's sessions reach canopy through these tools, so a reference a
+# session sends twice answers the record it made the first time (`existing: true`).
+CLIENT_NAMESPACE = "learning-suite"
+
+
+def with_client_ref(body: dict, client_ref: str | None) -> dict:
+    """A create's body with its client reference, when one is given."""
+    if client_ref:
+        body["client_ref"] = client_ref
+        body["client_namespace"] = CLIENT_NAMESPACE
+    return body
+
+
+def _refusal(exc: httpx.HTTPStatusError, hints: dict[str, str] | None = None,
+             fallback: str | None = None) -> dict:
     try:
         detail = exc.response.json().get("detail")
     except ValueError:
         detail = exc.response.text
     out: dict = {"ok": False, "status_code": exc.response.status_code, "error": detail}
     code = detail.get("code") if isinstance(detail, dict) else None
-    if code in HINTS:
-        out["what_to_do"] = HINTS[code]
+    table = {**HINTS, **(hints or {})}
+    if code in table:
+        out["what_to_do"] = table[code]
+    elif fallback:
+        out["what_to_do"] = fallback
     return out
+
+
+async def answer(coro, hints: dict[str, str] | None = None,
+                 fallback: str | None = None) -> dict | list:
+    """A call's answer, or canopy's refusal (400, 403, 404, 409, 422) in the plugin's form:
+    `ok` false, the `error`, and `what_to_do` from the hints (or `fallback`)."""
+    try:
+        return await coro
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (400, 403, 404, 409, 422):
+            return _refusal(exc, hints, fallback)
+        raise
 
 
 async def feature_id_for(client, feature: str | int | None) -> int | dict | None:
@@ -108,12 +141,7 @@ def _waivers(waive: dict | None) -> list[dict]:
 
 def register(mcp, client) -> None:
     async def _call(coro) -> dict | list:
-        try:
-            return await coro
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (400, 403, 404, 409, 422):
-                return _refusal(exc)
-            raise
+        return await answer(coro)
 
     @mcp.tool
     async def create_feature(
@@ -129,6 +157,7 @@ def register(mcp, client) -> None:
         source_kind: str | None = None,
         source_label: str | None = None,
         source_url: str | None = None,
+        client_ref: str | None = None,
     ) -> dict:
         """Add an idea to a project's lifecycle board: a feature in its `idea` stage, keyed
         `<PROJECT>-F<n>`. Any contributor may (a session too). State the problem in `idea`
@@ -137,13 +166,16 @@ def register(mcp, client) -> None:
         to say on purpose that it serves none. The owner defaults to the user. When the idea
         came from a thread, a meeting or a document, say so in `source_kind` / `source_label`
         / `source_url`. Ideas you only *inferred* from signals go through propose_changes (a
-        `feature` item) for a person to accept instead. Answers the feature's cockpit."""
+        `feature` item) for a person to accept instead. Answers the feature's cockpit.
+        `client_ref` (yours, e.g. `acme/pay:idea-7`) makes a create sent twice one feature:
+        the second answers the first with `existing: true`."""
         body = {"title": title, "idea": idea, "for_whom": for_whom, "why_now": why_now,
                 "size": size, "owner_engineer_id": owner_engineer_id, "outcome_id": outcome_id,
                 "no_outcome": no_outcome, "source_kind": source_kind,
                 "source_label": source_label, "source_url": source_url}
-        return await _call(client.post(f"/projects/{project_id}/features",
-                                       {k: v for k, v in body.items() if v is not None}))
+        return await _call(client.post(
+            f"/projects/{project_id}/features",
+            with_client_ref({k: v for k, v in body.items() if v is not None}, client_ref)))
 
     @mcp.tool
     async def list_features(

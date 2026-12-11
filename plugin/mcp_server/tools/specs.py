@@ -1,12 +1,46 @@
-"""Spec-driven development tools: capture intent + acceptance criteria, link the work, and
-self-audit each criterion against the implementation."""
+"""Spec-driven development tools: capture intent as stories and acceptance criteria, link the
+work, and record each criterion's verdict with its evidence.
+
+Requirements are records (docs/LEARNING_SUITE.md §5). A spec holds **stories** (`S-1`: a
+title and "As a …, I want …, so that …"); each acceptance criterion belongs to a story, or to
+none (feature-wide: performance, security, accessibility), and carries a reference
+(`AC-2.1`), a kind, a priority and where the design meets it (`design_ref`, which the
+feature's `criteria_mapped` check reads). A verdict is recorded with its evidence and kept in
+the criterion's history. Finalising a draft plan gives each story its task. The creates take
+`client_ref`: a create sent twice makes one record, and the second answer says
+`existing: true`.
+"""
 
 from __future__ import annotations
 
-from tools.lifecycle import feature_id_for
+from tools.lifecycle import answer, feature_id_for, with_client_ref
+
+# What to do about each refusal of the spec tools (beside the lifecycle's hints).
+HINTS: dict[str, str] = {
+    "ref_taken": "That reference is already used on this spec (get_spec lists them): leave "
+    "`ref` out to get the next one, or choose another.",
+    "invalid_ref": "A reference is letters, digits, '.', '_', ':', '/' or '-' (S-2, AC-2.1).",
+    "invalid_story": "Name a story of this spec: get_spec lists its stories with their ids.",
+    "invalid_task": "A story's task is a leaf task of the spec's project that implements no "
+    "other spec.",
+    "invalid_field": "A field is wrong (`field` names it): a priority is must, should or "
+    "could; a kind functional or non_functional.",
+    "planner_only": "Only a planner changes a criterion's story, reference, kind, priority or "
+    "design reference. Record the verdict with record_criterion_evidence, and tell the user "
+    "what should change.",
+}
+
+_CLEARABLE = {"story_id", "priority", "design_ref", "verification", "ref"}
+
+
+def _given(body: dict) -> dict:
+    return {k: v for k, v in body.items() if v is not None}
 
 
 def register(mcp, client) -> None:
+    async def _call(coro) -> dict:
+        return await answer(coro, HINTS)
+
     @mcp.tool
     async def list_specs(project_id: int | None = None, status: str | None = None) -> list[dict]:
         """List specs. Filter by project_id and/or status (draft | approved | in_progress |
@@ -29,54 +63,128 @@ def register(mcp, client) -> None:
         adr_id: int | None = None,
         owner_engineer_id: int | None = None,
         feature: str | None = None,
+        feature_id: int | None = None,
+        client_ref: str | None = None,
     ) -> dict:
         """Create a spec — intent as the source of truth for a slice of work. `problem` states
-        what/why; add explicit, checkable acceptance criteria with add_spec_criterion. Link the
-        governing decision via adr_id and the PRD/design via source_url (the doc graph holds the
-        richer link set). `feature` (its key, e.g. PAY-F3, or id) makes this the feature's
-        requirements: its exit checks read the spec's criteria."""
-        feature_id = await feature_id_for(client, feature)
-        if isinstance(feature_id, dict):
-            return feature_id
-        return await client.post(
-            "/specs",
-            {
-                "project_id": project_id,
-                "title": title,
-                "problem": problem,
-                "context": context,
-                "out_of_scope": out_of_scope,
-                "source_url": source_url,
-                "adr_id": adr_id,
-                "owner_engineer_id": owner_engineer_id,
-                "feature_id": feature_id,
-            },
-        )
+        what/why; add its stories with add_spec_story and explicit, checkable acceptance
+        criteria with add_spec_criterion. Link the governing decision via adr_id and the
+        PRD/design via source_url (the doc graph holds the richer link set). `feature` (its
+        key, e.g. PAY-F3, or id) or `feature_id` makes this the feature's requirements: its
+        exit checks read the spec's stories and criteria. `client_ref`: a create sent twice
+        makes one spec."""
+        found = await feature_id_for(client, feature if feature is not None else feature_id)
+        if isinstance(found, dict):
+            return found
+        body = {
+            "project_id": project_id,
+            "title": title,
+            "problem": problem,
+            "context": context,
+            "out_of_scope": out_of_scope,
+            "source_url": source_url,
+            "adr_id": adr_id,
+            "owner_engineer_id": owner_engineer_id,
+            "feature_id": found,
+        }
+        return await _call(client.post("/specs", with_client_ref(body, client_ref)))
 
     @mcp.tool
     async def get_spec(spec_id: int) -> dict:
-        """The self-audit bundle for a spec: its acceptance criteria, the tasks implementing it
-        (Task.spec_id), and computed readiness (criteria_met / criteria_total, acceptance_ratio).
-        Read this to judge each criterion against the implementation, then record verdicts with
-        update_spec_criterion."""
-        return await client.get(f"/specs/{spec_id}")
+        """The self-audit bundle for a spec: its stories (each with its task's key once the
+        plan made it), its acceptance criteria (each with its story, reference, kind,
+        effective priority, design reference, verdict and evidence), the tasks implementing
+        it (Task.spec_id), and computed readiness (criteria_met / criteria_total,
+        acceptance_ratio). Read this to judge each criterion against the implementation,
+        then record verdicts with record_criterion_evidence."""
+        return await _call(client.get(f"/specs/{spec_id}"))
 
     @mcp.tool
     async def set_spec_status(spec_id: int, status: str) -> dict:
         """Set a spec's status: draft | approved | in_progress | verified | archived. Mark
         `verified` only once every acceptance criterion is met."""
-        return await client.patch(f"/specs/{spec_id}", {"status": status})
+        return await _call(client.patch(f"/specs/{spec_id}", {"status": status}))
+
+    @mcp.tool
+    async def add_spec_story(
+        spec_id: int,
+        title: str,
+        as_a: str | None = None,
+        i_want: str | None = None,
+        so_that: str | None = None,
+        narrative: str | None = None,
+        ref: str | None = None,
+        priority: str | None = None,
+        task_id: int | None = None,
+        client_ref: str | None = None,
+    ) -> dict:
+        """Add a story to a spec: a slice of the feature a person can use, with its title and
+        its narrative from `as_a` (the role), `i_want` (the capability) and `so_that` (the
+        reason) — or the whole `narrative` in your words. Its reference is the next `S-<n>`
+        unless you give `ref`; priority is must (default), should or could. A story gets its
+        task when its draft plan is finalised (add_draft_task with story_id), or name an
+        existing leaf task with `task_id`. Then add its criteria with add_spec_criterion
+        (story_id). Planners only. `client_ref`: a create sent twice makes one story."""
+        body = _given({"title": title, "as_a": as_a, "i_want": i_want, "so_that": so_that,
+                       "narrative": narrative, "ref": ref, "priority": priority,
+                       "task_id": task_id})
+        return await _call(client.post(f"/specs/{spec_id}/stories",
+                                       with_client_ref(body, client_ref)))
+
+    @mcp.tool
+    async def update_spec_story(
+        story_id: int,
+        title: str | None = None,
+        as_a: str | None = None,
+        i_want: str | None = None,
+        so_that: str | None = None,
+        narrative: str | None = None,
+        ref: str | None = None,
+        priority: str | None = None,
+        sort_order: int | None = None,
+        task_id: int | None = None,
+        clear_task: bool = False,
+    ) -> dict:
+        """Change a story: its title, its narrative (from `as_a`/`i_want`/`so_that`, or the
+        whole `narrative`), reference, priority, order, or its task (`task_id`, a leaf task of
+        the spec's project; `clear_task=true` takes the task away — the task stays). Only the
+        arguments you pass change. Planners only."""
+        body = _given({"title": title, "as_a": as_a, "i_want": i_want, "so_that": so_that,
+                       "narrative": narrative, "ref": ref, "priority": priority,
+                       "sort_order": sort_order, "task_id": task_id})
+        if clear_task:
+            body["task_id"] = None
+        if not body:
+            return {"ok": False, "error": "Nothing to change: pass a field to change."}
+        return await _call(client.patch(f"/spec-stories/{story_id}", body))
 
     @mcp.tool
     async def add_spec_criterion(
-        spec_id: int, text: str, verification: str | None = None, sort_order: int = 0
+        spec_id: int,
+        text: str,
+        verification: str | None = None,
+        sort_order: int = 0,
+        story_id: int | None = None,
+        ref: str | None = None,
+        kind: str | None = None,
+        priority: str | None = None,
+        design_ref: str | None = None,
+        client_ref: str | None = None,
     ) -> dict:
         """Add one acceptance criterion to a spec — a single checkable statement of done.
-        `verification` optionally notes how it will be checked (a test, a fitness function, a demo)."""
-        return await client.post(
-            f"/specs/{spec_id}/criteria",
-            {"text": text, "verification": verification, "sort_order": sort_order},
-        )
+        `story_id` makes it that story's (the story's sign-off checks it); without one it is
+        feature-wide (performance, security, accessibility: checked at the feature's verify
+        stage). Its reference is the next `AC-<story>.<n>` (`AC-0.<n>` feature-wide) unless you
+        give `ref`; `kind` is functional (default) or non_functional; `priority` must, should
+        or could (unset: the story's); `design_ref` names where the design meets it (a
+        section, a decision `D-1`). `verification` notes how it will be checked (a test, a
+        fitness function, a demo). Planners only. `client_ref`: a create sent twice makes one
+        criterion."""
+        body = _given({"text": text, "verification": verification, "sort_order": sort_order,
+                       "story_id": story_id, "ref": ref, "kind": kind, "priority": priority,
+                       "design_ref": design_ref})
+        return await _call(client.post(f"/specs/{spec_id}/criteria",
+                                       with_client_ref(body, client_ref)))
 
     @mcp.tool
     async def update_spec_criterion(
@@ -84,21 +192,56 @@ def register(mcp, client) -> None:
         status: str | None = None,
         text: str | None = None,
         verification: str | None = None,
+        story_id: int | None = None,
+        ref: str | None = None,
+        kind: str | None = None,
+        priority: str | None = None,
+        design_ref: str | None = None,
+        clear: list[str] | None = None,
     ) -> dict:
-        """Record the self-audit verdict for one criterion. status: open | met | unmet | waived.
-        Add a short `verification` note saying how you checked it (test name, fitness function,
-        observed behavior)."""
-        payload: dict = {}
-        if status is not None:
-            payload["status"] = status
-        if text is not None:
-            payload["text"] = text
-        if verification is not None:
-            payload["verification"] = verification
-        return await client.patch(f"/criteria/{criterion_id}", payload)
+        """Change a criterion, or record a bare verdict. status: open | met | unmet | waived
+        (with evidence, prefer record_criterion_evidence). Add a short `verification` note
+        saying how you checked it (test name, fitness function, observed behavior). Its story,
+        reference, kind, priority and design reference are a planner's to change; `clear`
+        empties fields (story_id makes it feature-wide; priority falls back to the story's;
+        design_ref, verification, ref). Only the arguments you pass change."""
+        payload = _given({"status": status, "text": text, "verification": verification,
+                          "story_id": story_id, "ref": ref, "kind": kind,
+                          "priority": priority, "design_ref": design_ref})
+        unknown = sorted(set(clear or []) - _CLEARABLE)
+        if unknown:
+            return {"ok": False, "error": f"Cannot clear {', '.join(unknown)}: clear only "
+                    f"{', '.join(sorted(_CLEARABLE))}."}
+        for field in clear or []:
+            payload[field] = None
+        if not payload:
+            return {"ok": False, "error": "Nothing to change: pass a field to change."}
+        return await _call(client.patch(f"/criteria/{criterion_id}", payload))
+
+    @mcp.tool
+    async def record_criterion_evidence(
+        criterion_id: int,
+        verdict: str,
+        evidence_url: str | None = None,
+        note: str | None = None,
+        case_refs: list[str] | None = None,
+        client_ref: str | None = None,
+    ) -> dict:
+        """Record a criterion's verdict with what showed it: verdict met | unmet | waived |
+        open; `evidence_url` a link (an evidence folder, a report, a CI run), `note` a line on
+        how it was checked, `case_refs` the validation cases (V-3). The criterion keeps each
+        change in its history, with who set it; evidence you leave out stays as it was.
+        Contributors and their sessions may. `client_ref`: the same verdict sent twice is
+        recorded once."""
+        body = _given({"verdict": verdict, "evidence_url": evidence_url, "note": note,
+                       "case_refs": case_refs})
+        return await _call(client.post(f"/criteria/{criterion_id}/evidence",
+                                       with_client_ref(body, client_ref)))
 
     @mcp.tool
     async def link_task_to_spec(task_id: int, spec_id: int) -> dict:
         """Link a task to the spec it implements (intent → work traceability). Sets Task.spec_id
-        so the spec's self-audit can see the implementing work."""
-        return await client.patch(f"/tasks/{task_id}", {"spec_id": spec_id})
+        so the spec's self-audit can see the implementing work. For a spec with stories, give
+        the story its task instead (update_spec_story task_id): a task delivers its story's
+        criteria."""
+        return await _call(client.patch(f"/tasks/{task_id}", {"spec_id": spec_id}))

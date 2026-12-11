@@ -15,8 +15,10 @@ step: run the command in the brief's learning block, and follow
 ## 1. Understand before you plan
 
 - The **intent**: `brief.intent.spec` and its acceptance `criteria` (ids matter — you will
-  audit each one). No spec (`intent.missing`)? Infer done-ness from the task text, and say in
-  the plan what you assumed.
+  audit each one). When the spec has stories, `brief.intent.story` is the one this task
+  delivers: the criteria whose `story` is its `ref` are this task's own and come first, then
+  the feature-wide ones (`story` null), then the other stories' as context only. No spec
+  (`intent.missing`)? Infer done-ness from the task text, and say in the plan what you assumed.
 - The **binding decisions**: `brief.decisions.binding` — accepted ADRs that govern this work
   (with `fitness` rules: dependency directions that must hold). `unsettled` ones are still
   open: don't build on either side of them without asking.
