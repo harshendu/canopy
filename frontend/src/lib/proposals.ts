@@ -33,6 +33,9 @@ export type FieldKind =
   | "project"
   | "spec"
   | "doc"
+  | "outcome"
+  /** yes or no (a feature's "serves no outcome"); shown, never edited inline */
+  | "flag"
   | "list"
   /** a level per stage ("review=heavy"), or one plain value; shown, never edited inline */
   | "map";
@@ -171,6 +174,19 @@ const ENTITY_FIELDS: Partial<Record<ProposalEntityType, Record<string, FieldMeta
     required: { label: "Never skipped", kind: "list" },
     note: { label: "Why", kind: "longtext" },
   },
+  feature: {
+    // An idea on the lifecycle board (docs/LEARNING_SUITE.md §4): never its stage or state.
+    title: { label: "Title", kind: "text" },
+    idea: { label: "The idea", kind: "longtext" },
+    for_whom: { label: "For whom", kind: "longtext" },
+    why_now: { label: "Why now", kind: "longtext" },
+    size: { label: "Size", kind: "enum", options: ["xs", "s", "m", "l", "xl"] },
+    outcome_id: { label: "Outcome it serves", kind: "outcome" },
+    no_outcome: { label: "Serves no outcome", kind: "flag" },
+    source_kind: { label: "Came from", kind: "text" },
+    source_label: { label: "Source", kind: "text" },
+    source_url: { label: "Source link", kind: "text" },
+  },
   rule: {
     kind: { label: "Kind", kind: "enum", options: ["guidance", "attestation"] },
     enforcement: { label: "A hand-off without it", kind: "enum", options: ["off", "warn", "block"] },
@@ -193,6 +209,11 @@ const OPTION_LABELS: Record<string, string> = {
   one_way: "One-way door",
   two_way: "Two-way door",
   prd: "PRD",
+  xs: "XS",
+  s: "S",
+  m: "M",
+  l: "L",
+  xl: "XL",
   qa: "QA",
   tech_design: "Tech design",
 };
@@ -284,6 +305,7 @@ const LABEL_KEYS: Partial<Record<ProposalEntityType, string>> = {
   decision: "title",
   doc_reference: "url",
   rule: "title",
+  feature: "title",
   // The stage-time snapshot names the profile's scope ("project PAY", "task PAY-43").
   dev_profile: "label",
 };
@@ -359,7 +381,10 @@ export function displayValue(
     case "project":
     case "spec":
     case "doc":
+    case "outcome":
       return lookupName(ctx, meta.kind, value);
+    case "flag":
+      return value === true ? "Yes" : value === false ? "No" : formatValue(value);
     case "map":
       return formatMap(value);
     default:
@@ -401,6 +426,8 @@ export function itemKindLabel(item: ProposalItem): string {
       return "Link doc to work";
     case "dev_profile":
       return "Change development profile";
+    case "feature":
+      return create ? "New idea" : "Update feature";
   }
 }
 
@@ -508,6 +535,9 @@ const FIELD_ORDER = [
   "name",
   "title",
   "statement",
+  "idea",
+  "for_whom",
+  "why_now",
   "reason",
   "type",
   "parent_id",
@@ -670,6 +700,7 @@ export const CHANGE_GROUPS: readonly ChangeGroup[] = [
   { key: "blockers", label: "Blockers", entities: ["blocker"] },
   { key: "risks", label: "Risks", entities: ["risk"] },
   { key: "outcomes", label: "Outcomes", entities: ["outcome"] },
+  { key: "features", label: "Features", entities: ["feature"] },
   { key: "decisions", label: "Decisions", entities: ["decision"] },
   { key: "docs", label: "Docs", entities: ["doc_reference", "doc_link"] },
   { key: "rules", label: "Rules", entities: ["rule"] },
@@ -926,6 +957,16 @@ export function impactChips(counts: PreviewCounts): ImpactChip[] {
       key: "rules_added",
       label: count(counts.rules_added ?? 0, "proposed rule"),
       tone: "add",
+    },
+    (counts.features_added ?? 0) > 0 && {
+      key: "features_added",
+      label: count(counts.features_added ?? 0, "new idea"),
+      tone: "add",
+    },
+    (counts.features_edited ?? 0) > 0 && {
+      key: "features_edited",
+      label: `${count(counts.features_edited ?? 0, "feature")} updated`,
+      tone: "edit",
     },
     (counts.profiles_changed ?? 0) > 0 && {
       key: "profiles_changed",

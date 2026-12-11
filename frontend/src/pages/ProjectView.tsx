@@ -63,6 +63,7 @@ const AgentsView = lazy(() => import("../components/AgentsView"));
 const RulesView = lazy(() => import("../components/RulesView"));
 const WebhooksPanel = lazy(() => import("../components/WebhooksPanel"));
 const RepositoriesPanel = lazy(() => import("../components/learning/RepositoriesPanel"));
+const FeatureBoardView = lazy(() => import("../components/lifecycle/FeatureBoardView"));
 
 export default function ProjectView() {
   const { projectId } = useParams();
@@ -595,6 +596,12 @@ export default function ProjectView() {
             onTaskCreated={replanAfterEdit}
             teamId={projectTeam.teamId}
           />
+        </Suspense>
+      )}
+
+      {activeTab === "lifecycle" && (
+        <Suspense fallback={<p className="text-sm text-slate-500">Loading features…</p>}>
+          <FeatureBoardView projectId={id} mayAdd={mayContribute} />
         </Suspense>
       )}
 

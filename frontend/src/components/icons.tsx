@@ -49,6 +49,7 @@ export type IconName =
   | "edit"
   | "compare"
   | "scenarios"
+  | "lifecycle"
   // chrome / affordances
   | "chevron-left"
   | "chevron-right"
@@ -235,6 +236,15 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   drift: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
+  lifecycle: (
+    <>
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
+      <path d="M7 12h3" />
+      <path d="M14 12h3" />
+    </>
+  ),
   roadmap: (
     <>
       <circle cx="6" cy="19" r="3" />

@@ -650,3 +650,70 @@ describe("development profile changes", () => {
     );
   });
 });
+
+describe("a feature item (an idea on the lifecycle board)", () => {
+  const idea = item({
+    entity_type: "feature",
+    action: "create",
+    payload: {
+      project_id: 1,
+      title: "Refunds without a ticket",
+      idea: "Shoppers refund an order themselves.",
+      for_whom: "Shoppers who return an order",
+      size: "m",
+      outcome_id: 5,
+      source_kind: "meeting",
+    },
+  });
+  const lookups = buildContext({ items: [idea], lookups: { outcome: { "5": "Fewer refund tickets" } } });
+
+  it("reads as a new idea, titled by its title, in its own group", () => {
+    expect(itemKindLabel(idea)).toBe("New idea");
+    expect(itemKindLabel(item({ entity_type: "feature", action: "update", entity_id: 3 }))).toBe(
+      "Update feature",
+    );
+    expect(itemTitle(idea, lookups)).toBe("Refunds without a ticket");
+    expect(groupItems([idea]).map((g) => g.group.label)).toEqual(["Features"]);
+  });
+
+  it("reads its fields in words: the outcome by name, the size as a size, a flag as yes or no", () => {
+    const facts = visibleFacts(idea, itemFacts(idea, lookups));
+    expect(facts.map((f) => f.label)).toEqual([
+      "The idea",
+      "For whom",
+      "Size",
+      "Outcome it serves",
+      "Came from",
+    ]);
+    expect(facts.find((f) => f.field === "outcome_id")).toMatchObject({
+      after: "Fewer refund tickets",
+      editable: false,
+    });
+    expect(facts.find((f) => f.field === "size")).toMatchObject({ after: "M", editable: true });
+    expect(displayValue("feature", "no_outcome", true)).toBe("Yes");
+    expect(displayValue("feature", "no_outcome", false)).toBe("No");
+  });
+
+  it("counts ideas and feature changes in the impact strip, with no schedule effect", () => {
+    const counts: PreviewCounts = {
+      tasks_added: 0,
+      tasks_edited: 0,
+      tasks_shifted: 0,
+      dependencies_added: 0,
+      milestones_added: 0,
+      milestones_edited: 0,
+      blockers_raised: 0,
+      blockers_resolved: 0,
+      risks_added: 0,
+      risks_edited: 0,
+      outcomes_added: 0,
+      outcomes_edited: 0,
+      decisions_added: 0,
+      docs_added: 0,
+      features_added: 2,
+      features_edited: 1,
+    };
+    expect(impactChips(counts).map((c) => c.label)).toEqual(["2 new ideas", "1 feature updated"]);
+    expect(scheduleUntouched(counts)).toBe(true);
+  });
+});
