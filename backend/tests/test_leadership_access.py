@@ -198,7 +198,8 @@ async def test_leadership_notes_and_business_review(client, world):
     )
     adr = await client.post(
         "/api/v1/architecture/adrs",
-        json={"project_id": projects["A"], "title": "Retention period", "status": "proposed"},
+        json={"project_id": projects["A"], "title": "Retention period", "status": "proposed",
+              "proposed_by_id": None},
         headers=admin,
     )
     assert adr.status_code == 201, adr.text

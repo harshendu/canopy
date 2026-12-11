@@ -1,24 +1,31 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
 import { finalizeDraftPlan, getProjectTracking, trackingKey } from "../api/trackers";
 import type {
   Connection,
+  DependencyKind,
   DraftFinalizeResult,
   DraftPlan,
   DraftPlanDetail,
-  Task,
+  Spec,
+  SpecDetail,
   TaskType,
 } from "../api/types";
 import { trackingFailure } from "../lib/board";
 import {
+  dependencyLabel,
   finalizeBlocker,
   finalizeConfirm,
   finalizeLabel,
   finalizeModeOf,
   finalizeSplit,
+  linkLines,
+  linkNoteLines,
+  profileWords,
+  storyChoices,
   type FinalizeBlocker,
   type FinalizeMode,
 } from "../lib/drafts";
@@ -32,6 +39,8 @@ function typeLabel(type: TaskType): string {
   if (type === "milestone") return "milestone";
   return "story";
 }
+
+const DEPENDENCY_KINDS: DependencyKind[] = ["FS", "SS", "FF", "SF"];
 
 function StatusBadge({ status }: { status: string }) {
   const tone =
@@ -221,21 +230,40 @@ function DraftPlanDetailPanel({
   const [estimate, setEstimate] = useState(1);
   const [points, setPoints] = useState<number | "">("");
   const [parentId, setParentId] = useState<number | "">("");
+  const [storyId, setStoryId] = useState<number | "">("");
+  const [predecessorId, setPredecessorId] = useState<number | "">("");
+  const [successorId, setSuccessorId] = useState<number | "">("");
+  const [depType, setDepType] = useState<DependencyKind>("FS");
+  const [lag, setLag] = useState(0);
+  const [depFailure, setDepFailure] = useState<string | null>(null);
+  const [delegate, setDelegate] = useState(false);
+  const [openIntake, setOpenIntake] = useState(false);
   const [result, setResult] = useState<DraftFinalizeResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const features = useFeatures();
+  const queueOn = featureOn(features, "ai.work_queue");
 
   const detail = useQuery({
     queryKey: ["draft-plan", planId],
     queryFn: () => api.get<DraftPlanDetail>(`/draft-plans/${planId}`),
   });
-  const madeTasks = (detail.data?.tasks ?? []).some((t) => t.task_id != null);
-  // The keys of the tasks a native finalise made (same cache as the project's task list).
-  const projectTasks = useQuery({
-    queryKey: ["tasks", projectId],
-    queryFn: () => api.get<Task[]>(`/tasks?project_id=${projectId}`),
-    enabled: madeTasks,
+  // The stories a draft task may deliver: the project's specs' (the plan's feature's, when it
+  // has one), read from each spec's detail.
+  const specs = useQuery({
+    queryKey: ["specs", projectId],
+    queryFn: () => api.get<Spec[]>(`/specs?project_id=${projectId}`),
+    enabled: mayPlan,
   });
-  const taskKey = new Map((projectTasks.data ?? []).map((t) => [t.id, t.key] as const));
+  const featureId = detail.data?.feature_id ?? null;
+  const planSpecs = (specs.data ?? []).filter(
+    (sp) => sp.status !== "archived" && (featureId == null || sp.feature_id === featureId),
+  );
+  const specDetails = useQueries({
+    queries: planSpecs.map((sp) => ({
+      queryKey: ["spec", sp.id],
+      queryFn: () => api.get<SpecDetail>(`/specs/${sp.id}`),
+    })),
+  });
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["draft-plan", planId] });
@@ -250,15 +278,40 @@ function DraftPlanDetailPanel({
         estimate_days: estimate,
         story_points: points === "" ? null : points,
         parent_id: parentId === "" ? null : parentId,
+        story_id: storyId === "" ? null : storyId,
       }),
     onSuccess: () => {
       setName("");
       setPoints("");
       setParentId("");
+      setStoryId("");
       setType("task");
       setEstimate(1);
       invalidate();
     },
+  });
+
+  const addDependency = useMutation({
+    mutationFn: () =>
+      api.post(`/draft-plans/${planId}/dependencies`, {
+        predecessor_id: predecessorId,
+        successor_id: successorId,
+        type: depType,
+        lag,
+      }),
+    onSuccess: () => {
+      setPredecessorId("");
+      setSuccessorId("");
+      setDepType("FS");
+      setLag(0);
+      setDepFailure(null);
+      invalidate();
+    },
+    onError: (e) => setDepFailure(trackingFailure(e).message),
+  });
+  const delDependency = useMutation({
+    mutationFn: (id: number) => api.del(`/draft-dependencies/${id}`),
+    onSuccess: invalidate,
   });
 
   const delTask = useMutation({
@@ -267,16 +320,23 @@ function DraftPlanDetailPanel({
   });
 
   const finalize = useMutation({
-    mutationFn: () => finalizeDraftPlan(planId),
+    mutationFn: () =>
+      finalizeDraftPlan(planId, null, {
+        delegate: queueOn && delegate,
+        openIntake: queueOn && openIntake,
+      }),
     onSuccess: (res) => {
       setResult(res);
       setFailure(null);
       invalidate();
       if (res.mode === "native") {
-        // The tasks joined the plan and the project replanned.
-        for (const key of ["tasks", "gantt", "board", "burndown", "tracking"]) {
+        // The tasks joined the plan and the project replanned; the stories have their tasks.
+        for (const key of ["tasks", "gantt", "board", "burndown", "tracking", "specs"]) {
           void qc.invalidateQueries({ queryKey: [key, projectId] });
         }
+        void qc.invalidateQueries({ queryKey: ["spec"] });
+        void qc.invalidateQueries({ queryKey: ["feature"] });
+        void qc.invalidateQueries({ queryKey: ["features"] });
       }
     },
     onError: (e) => setFailure(trackingFailure(e).message),
@@ -286,6 +346,14 @@ function DraftPlanDetailPanel({
   const plan = detail.data;
   const tasks = plan.tasks;
   const summaries = tasks.filter((t) => t.type === "summary");
+  const names = new Map(tasks.map((t) => [t.id, t.name] as const));
+  const dependencies = plan.dependencies ?? [];
+  const stories = plan.stories ?? [];
+  const choices = storyChoices(
+    specDetails.flatMap((q) => (q.data ? [q.data] : [])),
+    tasks,
+  );
+  const kept = linkNoteLines(plan.link_notes);
   const split = target ? finalizeSplit(tasks, target.mode) : null;
   const label = target && split ? finalizeLabel(target.mode, target.trackerLabel, split) : "Finalise";
 
@@ -293,7 +361,8 @@ function DraftPlanDetailPanel({
   // (a tracker write is irreversible — §C10.3).
   const confirmFinalize = () => {
     if (!target || !split) return;
-    if (window.confirm(finalizeConfirm(plan.title, target.mode, target.trackerLabel, split))) {
+    const floors = tasks.filter((t) => profileWords(t.profile).floor).length;
+    if (window.confirm(finalizeConfirm(plan.title, target.mode, target.trackerLabel, split, floors))) {
       setFailure(null);
       finalize.mutate();
     }
@@ -307,6 +376,9 @@ function DraftPlanDetailPanel({
         {tasks.length === 0 && <li className="text-xs text-slate-400">No tasks yet.</li>}
         {tasks.map((t) => {
           const ticket = t.external_key;
+          // The profile shows only while the learning suite is connected (canopy hides it
+          // otherwise); its floor is what finalising writes as you.
+          const profile = profileWords(t.profile);
           return (
             <li key={t.id} className="flex flex-wrap items-center gap-2">
               <span
@@ -320,12 +392,20 @@ function DraftPlanDetailPanel({
                 {typeLabel(t.type)} · {t.estimate_days}d
                 {t.story_points != null ? ` · ${t.story_points} pts` : ""}
               </span>
+              {t.story_ref && (
+                <span
+                  className="rounded bg-violet-50 px-1.5 py-0.5 text-xs text-violet-700"
+                  title="The spec story this task delivers"
+                >
+                  {t.story_ref}
+                </span>
+              )}
               {ticket && (
                 <span className="rounded bg-canopy-50 px-1.5 py-0.5 text-xs text-canopy-700">{ticket}</span>
               )}
               {t.task_id != null && (
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
-                  {taskKey.get(t.task_id) ?? `task #${t.task_id}`}
+                  {t.task_key ?? `task #${t.task_id}`}
                 </span>
               )}
               {mayPlan && (
@@ -336,10 +416,34 @@ function DraftPlanDetailPanel({
                   remove
                 </button>
               )}
+              {(profile.floor || profile.rest) && (
+                <span
+                  className={`basis-full text-xs text-slate-500 ${t.parent_id != null ? "pl-8" : "pl-4"}`}
+                  title="The development profile of the task it becomes: finalising writes it, floor included, as you"
+                >
+                  profile: {profile.rest ?? "—"}
+                  {profile.floor && (
+                    <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                      floor: {profile.floor}
+                    </span>
+                  )}
+                </span>
+              )}
             </li>
           );
         })}
       </ul>
+
+      {kept.length > 0 && (
+        <div className="space-y-0.5 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+          <div className="font-medium">What linking the tasks could not do</div>
+          <ul className="space-y-0.5">
+            {kept.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {mayPlan && (
         <form
@@ -398,6 +502,22 @@ function DraftPlanDetailPanel({
                 </option>
               ))}
             </select>
+            {choices.length > 0 && (
+              <select
+                value={storyId}
+                onChange={(e) => setStoryId(e.target.value === "" ? "" : Number(e.target.value))}
+                aria-label="Story it delivers"
+                className="rounded border border-slate-300 px-2 py-1 text-sm"
+              >
+                <option value="">No story</option>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id} disabled={c.taken}>
+                    {c.label}
+                    {c.taken ? " — in this plan" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
             <button className="ml-auto rounded bg-canopy-500 px-3 py-1 text-sm font-medium text-white">
               Add
             </button>
@@ -405,8 +525,135 @@ function DraftPlanDetailPanel({
         </form>
       )}
 
+      <div className="space-y-1">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Dependencies</h4>
+        {dependencies.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            None — finalising makes each one a dependency between the tasks the drafts become.
+          </p>
+        ) : (
+          <ul className="space-y-0.5 text-xs text-slate-600">
+            {dependencies.map((dep) => (
+              <li key={dep.id} className="flex items-center gap-2">
+                <span>{dependencyLabel(dep, names)}</span>
+                {mayPlan && (
+                  <button
+                    onClick={() => delDependency.mutate(dep.id)}
+                    className="ml-auto text-red-600 hover:text-red-800"
+                  >
+                    remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {mayPlan && tasks.length > 1 && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (predecessorId !== "" && successorId !== "") addDependency.mutate();
+            }}
+            className="flex flex-wrap items-center gap-2 text-xs"
+          >
+            <select
+              value={predecessorId}
+              onChange={(e) => setPredecessorId(e.target.value === "" ? "" : Number(e.target.value))}
+              aria-label="Before"
+              className="rounded border border-slate-300 px-1.5 py-1"
+            >
+              <option value="">First…</option>
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-slate-400">→</span>
+            <select
+              value={successorId}
+              onChange={(e) => setSuccessorId(e.target.value === "" ? "" : Number(e.target.value))}
+              aria-label="After"
+              className="rounded border border-slate-300 px-1.5 py-1"
+            >
+              <option value="">then…</option>
+              {tasks
+                .filter((t) => t.id !== predecessorId)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+            </select>
+            <select
+              value={depType}
+              onChange={(e) => setDepType(e.target.value as DependencyKind)}
+              aria-label="Kind"
+              className="rounded border border-slate-300 px-1.5 py-1"
+            >
+              {DEPENDENCY_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1 text-slate-500">
+              lag
+              <input
+                type="number"
+                value={lag}
+                onChange={(e) => setLag(Number(e.target.value))}
+                className="w-14 rounded border border-slate-300 px-1.5 py-1"
+              />
+              d
+            </label>
+            <button
+              disabled={addDependency.isPending}
+              className="rounded bg-canopy-500 px-2 py-1 font-medium text-white disabled:opacity-50"
+            >
+              Add
+            </button>
+            {depFailure && (
+              <span role="alert" className="w-full text-red-700">
+                {depFailure}
+              </span>
+            )}
+          </form>
+        )}
+      </div>
+
+      {stories.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Stories it delivers</h4>
+          <ul className="space-y-0.5 text-xs text-slate-600">
+            {stories.map((st) => (
+              <li key={st.story_id}>
+                <span className="font-medium text-violet-700">{st.ref}</span> {st.title}
+                {st.task_key ? ` → ${st.task_key}` : " — no task yet"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {mayPlan && (
         <div className="space-y-2 rounded border border-slate-200 p-2">
+          {queueOn && (
+            <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={delegate} onChange={(e) => setDelegate(e.target.checked)} />
+                Delegate the tasks to agents
+              </label>
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={openIntake}
+                  onChange={(e) => setOpenIntake(e.target.checked)}
+                />
+                Open the project’s agent intake
+              </label>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={confirmFinalize}
@@ -459,6 +706,13 @@ function DraftPlanDetailPanel({
                   );
                 })}
               </ul>
+              {linkLines(result.links, result.delegate_on_link).length > 0 && (
+                <ul className="space-y-0.5 text-slate-600">
+                  {linkLines(result.links, result.delegate_on_link).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
               {result.failed === 0 &&
                 (result.mode === "native" ? (
                   <p className="text-slate-500">They’re on the board and the Gantt now.</p>

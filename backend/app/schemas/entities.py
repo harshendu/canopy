@@ -45,6 +45,18 @@ from app.services.doc_kinds import normalize_slug
 _read = ConfigDict(from_attributes=True)
 
 
+class ClientRefFields(BaseModel):
+    """A create sent twice makes one record (docs/LEARNING_SUITE.md §5.4): the second answers
+    the first's record with `existing: true`. The namespace is the caller's (`learning-suite`
+    for the learning suite's sessions; `default` when unset)."""
+
+    client_ref: str | None = Field(default=None, max_length=128)
+    client_namespace: str | None = Field(default=None, max_length=64)
+
+
+CLIENT_REF_FIELDS: set[str] = {"client_ref", "client_namespace"}
+
+
 # --- Project ---
 class ProjectCreate(BaseModel):
     key: str
@@ -471,7 +483,7 @@ class ComponentRead(BaseModel):
     observability_url: str | None = None
 
 
-class ADRCreate(BaseModel):
+class ADRCreate(ClientRefFields):
     project_id: int
     title: str
     status: ADRStatus = ADRStatus.proposed
@@ -481,12 +493,14 @@ class ADRCreate(BaseModel):
     alternatives: list[str] = []
     reversibility: Reversibility | None = None
     decision_owner_id: int | None = None
+    # Left out: the caller's engineer (an agent token's issuer's), else 422 `no_engineer`;
+    # null: no one.
     proposed_by_id: int | None = None
     decide_by: date | None = None
     rfc_url: str | None = None
     supersedes_id: int | None = None
     pr_links: list[str] = []
-    component_ids: list[int] = []
+    component_ids: list[int] = []  # the project's own components (422 `invalid_component`)
     stakeholder_ids: list[int] = []
     feature_id: int | None = None  # the feature whose design made it (§4.2)
 
@@ -531,6 +545,7 @@ class ADRRead(BaseModel):
     component_ids: list[int] = []
     stakeholder_ids: list[int] = []
     feature_id: int | None = None
+    existing: bool = False  # a create answered by its client reference
 
 
 class ADRCommentCreate(BaseModel):
@@ -1643,7 +1658,7 @@ class RetroFollowUpResponse(BaseModel):
 
 
 # --- Draft plans (review → create Jira tickets) ---
-class DraftPlanCreate(BaseModel):
+class DraftPlanCreate(ClientRefFields):
     title: str
     description: str | None = None
     source: str | None = None  # where the plan came from (a design doc / PRD / url)
@@ -1663,6 +1678,14 @@ class DraftPlanUpdate(BaseModel):
     feature_id: int | None = None
 
 
+class DraftLinkNote(BaseModel):
+    """One thing linking a plan's tasks could not do (docs/LEARNING_SUITE.md §5.3)."""
+
+    at: datetime
+    source: str  # finalise | sync (a reconciliation after a sync)
+    text: str
+
+
 class DraftPlanRead(BaseModel):
     model_config = _read
     id: int
@@ -1676,9 +1699,20 @@ class DraftPlanRead(BaseModel):
     source_doc_id: int | None = None
     source_doc_version: str | None = None
     feature_id: int | None = None
+    # A mirrored plan's delegation waits for the sync (docs/LEARNING_SUITE.md §5.3).
+    delegate_on_link: bool = False
+    finalized_by_user_id: int | None = None
+    # The latest notes on what linking could not do: the finalise's, then each sync's.
+    link_notes: list[DraftLinkNote] = []
+    existing: bool = False  # a create answered by its client reference
+
+    @field_validator("link_notes", mode="before")
+    @classmethod
+    def _no_notes(cls, value: Any) -> Any:
+        return value or []
 
 
-class DraftTaskCreate(BaseModel):
+class DraftTaskCreate(ClientRefFields):
     name: str
     description: str | None = None
     type: TaskType = TaskType.task
@@ -1686,6 +1720,10 @@ class DraftTaskCreate(BaseModel):
     estimate_days: int = 1
     story_points: float | None = None
     sort_order: int = 0
+    # C3 (docs/LEARNING_SUITE.md §5.3): the story it delivers (one draft task per story in a
+    # plan) and the profile of the task it becomes (kept only while the suite is connected).
+    story_id: int | None = None
+    profile: dict[str, Any] | None = None
 
 
 class DraftTaskUpdate(BaseModel):
@@ -1696,6 +1734,8 @@ class DraftTaskUpdate(BaseModel):
     estimate_days: int | None = None
     story_points: float | None = None
     sort_order: int | None = None
+    story_id: int | None = None
+    profile: dict[str, Any] | None = None
 
 
 class DraftTaskRead(BaseModel):
@@ -1713,10 +1753,51 @@ class DraftTaskRead(BaseModel):
     external_id: str | None = None
     external_key: str | None = None
     task_id: int | None = None
+    story_id: int | None = None
+    story_ref: str | None = None  # its story's reference (S-2), in a plan's detail
+    profile: dict[str, Any] | None = None
+    task_key: str | None = None  # the task it became, in a plan's detail
+    existing: bool = False
+
+
+class DraftDependencyCreate(ClientRefFields):
+    """A dependency between two draft tasks of the plan (docs/LEARNING_SUITE.md §5.3):
+    finalising makes it a dependency between the tasks they became."""
+
+    predecessor_id: int
+    successor_id: int
+    type: str = Field(default="FS", max_length=2)  # FS | SS | FF | SF
+    lag: int = 0  # working days
+
+
+class DraftDependencyRead(BaseModel):
+    model_config = _read
+    id: int
+    plan_id: int
+    predecessor_id: int
+    successor_id: int
+    type: str
+    lag: int
+    existing: bool = False
+
+
+class DraftPlanStory(BaseModel):
+    """A story the plan delivers, with the draft task that delivers it and, once the plan is
+    finalised (a mirrored one: once the sync brought its item back), the story's task."""
+
+    story_id: int
+    ref: str
+    title: str
+    spec_id: int
+    draft_task_id: int
+    task_id: int | None = None
+    task_key: str | None = None
 
 
 class DraftPlanDetail(DraftPlanRead):
     tasks: list[DraftTaskRead] = []
+    dependencies: list[DraftDependencyRead] = []
+    stories: list[DraftPlanStory] = []
 
 
 class DraftPushTaskResult(BaseModel):
@@ -1732,6 +1813,33 @@ class DraftFinalizeRequest(BaseModel):
     # Push into this tracker connection. Omit to follow the project's tracking mode: a native
     # project gets canopy tasks; a mirrored one pushes to its bound tracker.
     connection_id: int | None = None
+    # Finalise and delegate (docs/LEARNING_SUITE.md §5.3, gate `ai.work_queue`): mark the
+    # plan's leaf tasks for agents (a mirrored plan's when the sync brings them back), and
+    # switch the project's intake on.
+    delegate: bool = False
+    open_intake: bool = False
+
+
+class DraftAppliedProfile(BaseModel):
+    """A profile a finalise wrote: the task's key and its profile after the write."""
+
+    task_id: int
+    task_key: str | None = None
+    profile: dict[str, Any] = {}
+
+
+class DraftLinkResult(BaseModel):
+    """What linking the plan's tasks did (docs/LEARNING_SUITE.md §5.3)."""
+
+    stories: list[str] = []  # "S-2 → PAY-41"
+    specs: int = 0  # tasks given a spec
+    dependencies: int = 0  # dependencies made
+    dependencies_updated: int = 0
+    profiles: int = 0  # task profiles written (the learning suite connected)
+    applied_profiles: list[DraftAppliedProfile] = []  # each, with its task and floor
+    delegated: int = 0  # tasks marked for agents
+    intake: str | None = None  # the project's intake, when the finalise opened it
+    notes: list[str] = []  # what was not linked, and why
 
 
 class DraftFinalizeResult(BaseModel):
@@ -1743,6 +1851,9 @@ class DraftFinalizeResult(BaseModel):
     updated: int
     failed: int
     results: list[DraftPushTaskResult]
+    links: DraftLinkResult | None = None
+    # A mirrored plan: the tasks are delegated when the sync brings them back.
+    delegate_on_link: bool = False
 
 
 # --- MCP-orchestrated ingest (Claude pushes external data into canopy idempotently) ---
@@ -2061,10 +2172,18 @@ class HarvestDocsResult(BaseModel):
 
 
 # --- Specs (spec-driven development) ---
-class SpecCriterionCreate(BaseModel):
-    text: str
+class SpecCriterionCreate(ClientRefFields):
+    text: str = Field(min_length=1)
     verification: str | None = None
     sort_order: int = 0
+    # C3 (docs/LEARNING_SUITE.md §5.2): the story it belongs to (unset: feature-wide), its
+    # reference (AC-2.1; assigned when unset), its kind, its priority (unset: its story's), and
+    # where the design meets it (a section, a decision `D-1`).
+    story_id: int | None = None
+    ref: str | None = Field(default=None, max_length=128)
+    kind: str | None = Field(default=None, max_length=16)  # functional | non_functional
+    priority: str | None = Field(default=None, max_length=16)  # must | should | could
+    design_ref: str | None = Field(default=None, max_length=300)
 
 
 class SpecCriterionUpdate(BaseModel):
@@ -2072,6 +2191,58 @@ class SpecCriterionUpdate(BaseModel):
     status: CriterionStatus | None = None
     verification: str | None = None
     sort_order: int | None = None
+    story_id: int | None = None
+    ref: str | None = Field(default=None, max_length=128)
+    kind: str | None = Field(default=None, max_length=16)
+    priority: str | None = Field(default=None, max_length=16)
+    design_ref: str | None = Field(default=None, max_length=300)
+
+
+class CriterionEventRead(BaseModel):
+    model_config = _read
+    id: int
+    criterion_id: int
+    at: datetime
+    from_status: str | None = None
+    to_status: str
+    evidence_url: str | None = None
+    evidence_note: str | None = None
+    case_refs: list[str] | None = None
+    actor_kind: str
+    user_id: int | None = None
+    agent_token_id: int | None = None
+    claim_id: int | None = None
+    source: str
+
+
+class CriterionEventSummary(BaseModel):
+    """One change in a spec's bundle, in short (docs/LEARNING_SUITE.md §16.5): its note cut to
+    280 characters (`evidence_note_cut`), its case references as a count, its link kept — or,
+    when it is the criterion's current link, left to the criterion (`evidence_url_current`).
+    The whole event: the history routes."""
+
+    id: int
+    criterion_id: int
+    at: datetime
+    from_status: str | None = None
+    to_status: str
+    evidence_url: str | None = None
+    evidence_url_current: bool = False
+    evidence_note: str | None = None
+    evidence_note_cut: bool = False
+    case_refs_count: int = 0
+    actor_kind: str
+    user_id: int | None = None
+    agent_token_id: int | None = None
+    claim_id: int | None = None
+    source: str
+
+
+class CriterionEventPage(BaseModel):
+    """A page of a history, oldest first; `next_cursor` reads the next (none: the last)."""
+
+    events: list[CriterionEventRead] = []
+    next_cursor: int | None = None
 
 
 class SpecCriterionRead(BaseModel):
@@ -2083,9 +2254,90 @@ class SpecCriterionRead(BaseModel):
     verification: str | None
     sort_order: int
     created_at: datetime
+    story_id: int | None = None
+    ref: str | None = None
+    kind: str = "functional"
+    priority: str | None = None  # its own (the story's applies when unset)
+    effective_priority: str | None = None
+    design_ref: str | None = None
+    evidence_url: str | None = None
+    evidence_note: str | None = None
+    case_refs: list[str] | None = None
+    # In a spec's bundle the evidence is a summary: the note cut to 280 characters
+    # (`evidence_note_cut`) and the case references as a count (`case_refs` null).
+    evidence_note_cut: bool = False
+    case_refs_count: int | None = None
+    verified_at: datetime | None = None
+    verified_by_kind: str | None = None
+    verified_by_user_id: int | None = None
+    # In a spec's bundle: the latest verdict and evidence changes, oldest first, in short, and
+    # how many earlier ones are left out (the whole history: GET /criteria/{id}/history).
+    history: list[CriterionEventSummary] | None = None
+    history_omitted: int | None = None
+    existing: bool = False  # a create answered by its client reference
 
 
-class SpecCreate(BaseModel):
+class SpecStoryCreate(ClientRefFields):
+    """A story on a spec (docs/LEARNING_SUITE.md §5.1). `narrative` is the "As a … I want …
+    so that …" text; or give its parts and canopy composes it."""
+
+    title: str = Field(min_length=1, max_length=300)
+    narrative: str | None = None
+    as_a: str | None = Field(default=None, max_length=500)
+    i_want: str | None = Field(default=None, max_length=2000)
+    so_that: str | None = Field(default=None, max_length=2000)
+    ref: str | None = Field(default=None, max_length=128)  # S-2; assigned when unset
+    priority: str | None = Field(default=None, max_length=16)  # must (default) | should | could
+    sort_order: int | None = None
+    task_id: int | None = None  # its task, when it already exists
+
+
+class SpecStoryUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    narrative: str | None = None
+    # The narrative's parts, as on a create: they make the narrative unless it is given.
+    as_a: str | None = Field(default=None, max_length=500)
+    i_want: str | None = Field(default=None, max_length=2000)
+    so_that: str | None = Field(default=None, max_length=2000)
+    ref: str | None = Field(default=None, max_length=128)
+    priority: str | None = Field(default=None, max_length=16)
+    sort_order: int | None = None
+    task_id: int | None = None  # null takes its task away
+
+
+class SpecStoryRead(BaseModel):
+    model_config = _read
+    id: int
+    spec_id: int
+    ref: str
+    title: str
+    narrative: str | None = None
+    priority: str
+    sort_order: int
+    task_id: int | None = None
+    draft_task_id: int | None = None
+    created_at: datetime
+    task_key: str | None = None  # its task's key, in a spec's detail
+    existing: bool = False
+
+
+class CriterionEvidenceCreate(ClientRefFields):
+    """A verdict and what showed it (docs/LEARNING_SUITE.md §5.2): a link (an evidence folder, a
+    report), a note, the validation cases (`V-3`)."""
+
+    verdict: CriterionStatus
+    evidence_url: str | None = Field(default=None, max_length=2048)
+    note: str | None = Field(default=None, max_length=4000)
+    case_refs: list[str] | None = Field(default=None, max_length=100)
+
+
+class CriterionEvidenceResult(BaseModel):
+    criterion: SpecCriterionRead
+    event: CriterionEventRead | None = None  # None: the verdict and evidence were already so
+    existing: bool = False  # answered by its client reference
+
+
+class SpecCreate(ClientRefFields):
     project_id: int
     title: str
     problem: str
@@ -2124,6 +2376,7 @@ class SpecRead(BaseModel):
     source_url: str | None
     created_at: datetime
     feature_id: int | None = None
+    existing: bool = False  # a create answered by its client reference
 
 
 class SpecLinkedTask(BaseModel):
@@ -2140,6 +2393,7 @@ class SpecDetail(SpecRead):
     and the computed readiness (met / effective criteria)."""
 
     criteria: list[SpecCriterionRead] = []
+    stories: list[SpecStoryRead] = []  # C3: in their order, each with its task's key
     linked_tasks: list[SpecLinkedTask] = []
     criteria_total: int = 0  # excludes waived
     criteria_met: int = 0

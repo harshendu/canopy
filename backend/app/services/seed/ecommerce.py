@@ -827,6 +827,8 @@ FEATURES: tuple[FeatureSpec, ...] = (
         for_whom="Returning shoppers and gift buyers.",
         why_now="Support tickets from the beta name these three most often.",
         size="s", owner="Rahul Verma", outcome="Halve checkout abandonment",
+        # Its spec's stories wait for the tasks the plan makes once a person finalises it.
+        specs=("Checkout fast-follows",),
         plans=("Checkout fast-follows",),
         moves=(
             FeatureMoveSpec("requirements", 26),

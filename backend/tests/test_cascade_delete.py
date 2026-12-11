@@ -348,3 +348,113 @@ async def test_cascades_clear_the_feature_lifecycle(fk_session: AsyncSession) ->
     assert await fk_session.get(ProductFeature, second) is None
     for model in (FeatureStageEvent, DevProfile, DocLink, Spec, DraftPlan, ArchitectureDecision):
         assert await _count(fk_session, model) == 0, model
+
+
+async def _requirements_world(session: AsyncSession) -> dict[str, int]:
+    """A project carrying every row C3 adds (docs/LEARNING_SUITE.md §9): stories (one with a
+    task), criteria with their verdicts' history, a draft plan whose tasks deliver a story and
+    depend on each other, and a client reference for each kind of record."""
+    from app.models.base import ClientRefEntity, CriterionStatus, UserRole
+    from app.models.draft import DraftDependency, DraftPlan, DraftTask
+    from app.models.spec import Spec
+    from app.models.user import User
+    from app.services import client_refs, specs
+    from app.services.workflow import initialise_native_task
+
+    user = User(email="pm@example.com", hashed_password="x", role=UserRole.architect)
+    project = Project(key="REQ", name="Requirements")
+    session.add_all([user, project])
+    await session.flush()
+    assert project.id is not None and user.id is not None
+    tasks = []
+    for name in ("Export", "Email"):
+        task = Task(project_id=project.id, name=name)
+        session.add(task)
+        await session.flush()
+        await initialise_native_task(session, task, status="To Do", native_enabled=True,
+                                     author="test")
+        tasks.append(task)
+    spec = Spec(project_id=project.id, title="Refund export", problem="Slow.")
+    session.add(spec)
+    await session.flush()
+    s1 = await specs.add_story(session, spec, title="Export", task_id=tasks[0].id)
+    s2 = await specs.add_story(session, spec, title="Email")
+    c1 = await specs.add_criterion(session, spec, text="Lists every refund", story_id=s1.id)
+    c2 = await specs.add_criterion(session, spec, text="Emails it", story_id=s2.id)
+    wide = await specs.add_criterion(session, spec, text="Runs in a minute")
+    by = specs.Verdictor(user_id=user.id)
+    events = [await specs.set_criterion_status(session, c, CriterionStatus.met, by=by)
+              for c in (c1, c2, wide)]
+    plan = DraftPlan(project_id=project.id, title="Plan")
+    session.add(plan)
+    await session.flush()
+    d1 = DraftTask(plan_id=plan.id or 0, name="Export", story_id=s1.id, task_id=tasks[0].id)
+    d2 = DraftTask(plan_id=plan.id or 0, name="Email", story_id=s2.id, task_id=tasks[1].id)
+    session.add_all([d1, d2])
+    await session.flush()
+    s1.draft_task_id = d1.id
+    dep = DraftDependency(plan_id=plan.id or 0, predecessor_id=d1.id or 0,
+                          successor_id=d2.id or 0)
+    session.add(dep)
+    await session.flush()
+    for kind, entity_id in (
+        (ClientRefEntity.spec, spec.id), (ClientRefEntity.spec_story, s1.id),
+        (ClientRefEntity.spec_story, s2.id), (ClientRefEntity.criterion, c1.id),
+        (ClientRefEntity.criterion_evidence, events[0].id if events[0] else None),
+        (ClientRefEntity.draft_plan, plan.id), (ClientRefEntity.draft_task, d1.id),
+        (ClientRefEntity.draft_dependency, dep.id),
+    ):
+        client_refs.remember(session, client_refs.key(kind, f"{kind.value}-{entity_id}", None),
+                             entity_id, user.id, None)
+    await session.commit()
+    return {"project": project.id, "export": tasks[0].id or 0, "s1": s1.id or 0,
+            "s2": s2.id or 0, "d1": d1.id or 0, "d2": d2.id or 0}
+
+
+@pytest.mark.asyncio
+async def test_cascades_clear_requirements_records(fk_session: AsyncSession) -> None:
+    """Deleting a story's task leaves the story without one; deleting a story takes its
+    criteria and their history; deleting a draft task takes its dependencies; deleting the
+    project takes every C3 row and every client reference (docs/LEARNING_SUITE.md §9.4)."""
+    from app.models.client_ref import ClientRef
+    from app.models.draft import DraftDependency, DraftPlan, DraftTask
+    from app.models.spec import CriterionEvent, SpecCriterion, SpecStory
+    from app.services import drafts, specs
+
+    ids = await _requirements_world(fk_session)
+    assert await _count(fk_session, CriterionEvent) == 3
+    assert await _count(fk_session, ClientRef) == 8
+
+    await delete_task_cascade(fk_session, ids["export"])
+    await fk_session.commit()
+    fk_session.expire_all()
+    s1 = await fk_session.get(SpecStory, ids["s1"])
+    d1 = await fk_session.get(DraftTask, ids["d1"])
+    assert s1 is not None and s1.task_id is None and s1.draft_task_id == ids["d1"]
+    assert d1 is not None and d1.task_id is None
+
+    # A story goes with its criteria and their history; its draft task forgets it.
+    s2 = await fk_session.get(SpecStory, ids["s2"])
+    assert s2 is not None
+    await specs.delete_story(fk_session, s2)
+    await fk_session.commit()
+    fk_session.expire_all()
+    assert await _count(fk_session, SpecCriterion) == 2
+    assert await _count(fk_session, CriterionEvent) == 2
+    d2 = await fk_session.get(DraftTask, ids["d2"])
+    assert d2 is not None and d2.story_id is None
+    # A draft task goes with its dependencies; the story it became forgets it.
+    d1 = await fk_session.get(DraftTask, ids["d1"])
+    assert d1 is not None
+    await drafts.delete_task(fk_session, d1)
+    await fk_session.commit()
+    fk_session.expire_all()
+    assert await _count(fk_session, DraftDependency) == 0
+    s1 = await fk_session.get(SpecStory, ids["s1"])
+    assert s1 is not None and s1.draft_task_id is None
+
+    await delete_project_cascade(fk_session, ids["project"])
+    await fk_session.commit()
+    for model in (SpecStory, SpecCriterion, CriterionEvent, DraftDependency, DraftTask,
+                  DraftPlan, ClientRef):
+        assert await _count(fk_session, model) == 0, model

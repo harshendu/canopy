@@ -161,9 +161,33 @@ class DriftSpec:
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class CriterionSpec:
+    """A criterion, made through `specs.add_criterion` (which gives it its reference: `AC-2.1`
+    under a story, `AC-0.1` feature-wide, `AC-1` on a spec without stories); its verdict and
+    evidence go through `specs.set_criterion_status`, so its history starts with the seed."""
+
     text: str
     status: str = "open"  # open | met | unmet | waived
     verification: str | None = None
+    story: str | None = None  # a story's title on the same spec; None: feature-wide
+    kind: str = "functional"  # functional | non_functional
+    priority: str | None = None  # must | should | could; None: its story's
+    design_ref: str | None = None  # where the design meets it (a section, a decision)
+    evidence_url: str | None = None  # what showed the verdict
+    evidence_note: str | None = None
+    case_refs: tuple[str, ...] = ()  # the validation cases (V-3)
+
+
+@dataclass(frozen=True)
+class StorySpec:
+    """A story on a spec (docs/LEARNING_SUITE.md §5.1), made through `specs.add_story` (which
+    gives it the next `S-<n>`), its narrative composed from its parts as the API does."""
+
+    title: str
+    as_a: str
+    i_want: str
+    so_that: str
+    priority: str = "must"  # must | should | could
+    task: str | None = None  # its task, in the same project (it then implements the spec)
 
 
 @dataclass(frozen=True)
@@ -178,6 +202,7 @@ class SpecSpec:
     source_url: str | None = None
     criteria: tuple[CriterionSpec, ...] = ()
     task_names: tuple[str, ...] = ()  # tasks that implement the spec
+    stories: tuple[StorySpec, ...] = ()  # made before the criteria, in order (S-1, S-2, …)
 
 
 @dataclass(frozen=True)
@@ -279,6 +304,17 @@ class DraftTaskSpec:
     type: str = "task"  # task | summary | milestone
     estimate_days: int = 1
     story_points: float | None = None
+    story: str | None = None  # the spec story it delivers (a story's title in the project)
+
+
+@dataclass(frozen=True)
+class DraftDependencySpec:
+    """One draft task waiting on another, by name (`drafts.add_dependency` checks it)."""
+
+    predecessor: str
+    successor: str
+    type: str = "FS"  # FS | SS | FF | SF
+    lag: int = 0
 
 
 @dataclass(frozen=True)
@@ -287,6 +323,12 @@ class DraftSpec:
     description: str
     epic: str
     tasks: tuple[DraftTaskSpec, ...] = ()
+    dependencies: tuple[DraftDependencySpec, ...] = ()
+    # The session that drafted it named the plan with a client reference (§5.4), made by
+    # `made_by` (a demo user's email) in `client_namespace`.
+    client_ref: str | None = None
+    client_namespace: str = "learning-suite"
+    made_by: str | None = None
 
 
 @dataclass(frozen=True)

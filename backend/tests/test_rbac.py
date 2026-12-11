@@ -140,7 +140,7 @@ async def test_adr_engineer_can_propose_and_comment_but_not_accept(client, actor
     # Engineer can propose an ADR.
     proposed = await client.post(
         "/api/v1/architecture/adrs",
-        json={"project_id": project_id, "title": "Use queue"},
+        json={"project_id": project_id, "title": "Use queue", "proposed_by_id": None},
         headers=headers["engineer"],
     )
     assert proposed.status_code == 201, proposed.text

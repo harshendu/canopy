@@ -16,7 +16,10 @@ QA: verify as below.
 ## 1. Build the test plan from the spec
 
 - One case per acceptance criterion in `brief.intent.criteria` (use its `verification` hint when
-  it has one). No spec: derive cases from the task description and say so in the report.
+  it has one). When the spec has stories, the task's own are those whose `story` is
+  `brief.intent.story.ref`: the other stories' are context, and the feature-wide ones (`story`
+  null) are checked at the feature's verify stage, not at a story's sign-off. No spec: derive
+  cases from the task description and say so in the report.
 - Add the obvious edge cases the criteria imply (empty input, a failure path, permissions).
 - `report_progress` with the plan as steps.
 

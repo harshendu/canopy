@@ -18,10 +18,10 @@ from app.models.base import ArtifactKind, ClaimOutcome, GateKind, GateStatus, Wo
 from app.models.gate import Gate
 from app.models.integration import PullRequest
 from app.models.project import Blocker, Dependency, Project, Task
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import Spec
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, stage_policy
+from app.services import flow, specs, stage_policy
 from app.services.stage_policy import (
     ActorFact,
     ArtifactFact,
@@ -165,13 +165,11 @@ async def evaluation_context(
         spec = await session.get(Spec, task.spec_id)
         if spec is not None:
             spec_status = str(spec.status.value if hasattr(spec.status, "value") else spec.status)
+            # A story's task reads its story's criteria; a spec without stories, every one
+            # (docs/LEARNING_SUITE.md §5.2).
             criteria = [
                 str(c.status.value if hasattr(c.status, "value") else c.status)
-                for c in (
-                    await session.execute(
-                        select(SpecCriterion).where(SpecCriterion.spec_id == spec.id)
-                    )
-                ).scalars().all()
+                for c in await specs.criteria_for_task(session, task)
             ]
     artifacts = (
         await session.execute(select(TaskArtifact).where(TaskArtifact.task_id == task.id))

@@ -295,17 +295,15 @@ async def checkpoint_decision(
     criteria = 0
     spec_ok = False
     if task.spec_id is not None:
-        from app.models.spec import Spec, SpecCriterion
+        from app.models.spec import Spec
+        from app.services.specs import criteria_for_task
 
         spec = await session.get(Spec, task.spec_id)
         spec_ok = spec is not None and str(
             spec.status.value if hasattr(spec.status, "value") else spec.status
         ) in ("approved", "in_progress", "verified")
-        criteria = len(
-            (await session.execute(
-                select(SpecCriterion.id).where(SpecCriterion.spec_id == task.spec_id)
-            )).scalars().all()
-        )
+        # The task's own criteria: its story's, on a spec with stories (C3).
+        criteria = len(await criteria_for_task(session, task))
     facts = ConditionFacts(
         governing=[DecisionFact(d.adr_id, d.number, d.title, d.status, d.reversibility)
                    for d in binding],

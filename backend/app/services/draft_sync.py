@@ -13,31 +13,61 @@ Where the work lands follows the project's tracking mode:
   back. Each draft task is stamped with the item's provider, id and key (`external_*`).
 - `write_strategy=mcp` — Claude creates the items with its own connector and records the ids
   through `record_external_push`.
+
+Once a draft task has its task — at once (native), or when a sync brings its item back and
+`reconcile_synced_plans` matches it by the stamped external id (mirrored) — `plan_links.link_plan`
+links it to its story, spec, dependencies and profile, and delegates it when the person asked
+(docs/LEARNING_SUITE.md §5.3). `open_intake` switches the project's intake on at finalise, in
+either mode, with the person there.
+
+The profile and the delegation are the person's acts. A mirrored plan's wait for the sync, so
+the reconciliation acts for the person only on what they approved: finalising stamps each
+pushed draft task (`drafts.approve`), any later change withdraws the stamp, and only a task a
+sync made of the item after the stamp counts. What linking could not do is kept on the plan
+(`link_notes`), the finalise's and then each reconciliation's.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
+from datetime import datetime
+
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.connectors import get_connector
 from app.connectors.tracker import WorkTracker, is_tracker
 from app.core.events import publish
-from app.models.base import DocLinkEntity, TaskType, TrackingMode, utcnow
+from app.models.base import AgentIntake, DocLinkEntity, TaskType, TrackingMode, utcnow
 from app.models.doc import DocReference
 from app.models.draft import DraftPlan, DraftTask
-from app.models.integration import Connection
+from app.models.integration import Connection, ExternalRef
 from app.models.project import Project, Task
 from app.schemas.entities import (
+    DraftAppliedProfile,
     DraftFinalizeResult,
+    DraftLinkResult,
     DraftPushRecord,
     DraftPushTaskResult,
     DraftRecordPushResult,
 )
-from app.services import design_docs, integration_policy, tracker_sync
+from app.services import (
+    design_docs,
+    integration_policy,
+    lifecycle,
+    lifecycle_service,
+    plan_links,
+    tracker_sync,
+    work_service,
+)
+from app.services import drafts as draft_service
 from app.services.features import feature_enabled
 from app.services.tracker_types import KIND_EPIC, KIND_ITEM, ItemDraft, ItemPatch, ItemRef, Scope
+from app.services.work_service import Caller, WorkError
 from app.services.workflow import TrackingError, initialise_native_task
+
+logger = logging.getLogger(__name__)
 
 
 class DraftPushError(Exception):
@@ -202,9 +232,11 @@ async def push_plan_to_tracker(
 
 
 async def materialize_native(
-    session: AsyncSession, plan: DraftPlan, *, author: str | None
-) -> tuple[int, int, list[DraftPushTaskResult]]:
-    """Create (or update) a canopy task per draft task, parents first, then replan."""
+    session: AsyncSession, plan: DraftPlan, *, author: str | None,
+    person: Caller | None = None, delegate: bool = False,
+) -> tuple[int, int, list[DraftPushTaskResult], plan_links.LinkReport]:
+    """Create (or update) a canopy task per draft task, parents first, link them (their
+    stories, specs, dependencies, profiles and, when asked, delegation), then replan."""
     tasks = await _plan_tasks(session, plan.id or 0)
     native = await feature_enabled(session, "tracking.native")
     task_for: dict[int, int] = {}
@@ -257,23 +289,69 @@ async def materialize_native(
             )
         )
     await session.flush()
-    # A feature's plan (docs/LEARNING_SUITE.md §4.2): its epic, or its spec's tasks, become the
-    # feature's tasks.
-    if plan.feature_id is not None:
-        from app.services import lifecycle_service
-
-        await lifecycle_service.link_finalised_plan(
-            session, plan, task_for,
-            top_level=[d.id for d in tasks if d.id is not None and d.parent_id is None],
-            summaries={d.id for d in tasks if d.id is not None and d.type == TaskType.summary},
-        )
+    await _link_feature_epic(session, plan, tasks, task_for)
+    report = await plan_links.link_plan(session, plan, task_for, person=person,
+                                        delegate=delegate)
     # The doc the plan came from becomes context on every task it produced (§V9).
     source_doc = await plan_source_doc(session, plan)
     if source_doc is not None:
         for task_id in task_for.values():
             await design_docs.upsert_link(session, source_doc, DocLinkEntity.task, task_id)
     await tracker_sync.replan(session, {plan.project_id})
-    return created, updated, results
+    return created, updated, results, report
+
+
+async def _link_feature_epic(
+    session: AsyncSession, plan: DraftPlan, drafts: list[DraftTask], task_for: dict[int, int]
+) -> None:
+    """A feature's plan (docs/LEARNING_SUITE.md §4.2): its one top-level summary becomes the
+    feature's epic."""
+    if plan.feature_id is None:
+        return
+    from app.services import lifecycle_service
+
+    await lifecycle_service.link_finalised_plan(
+        session, plan, task_for,
+        top_level=[d.id for d in drafts if d.id is not None and d.parent_id is None],
+        summaries={d.id for d in drafts if d.id is not None and d.type == TaskType.summary},
+    )
+
+
+def keep_notes(plan: DraftPlan, notes: list[str], *, source: str, replace: bool) -> None:
+    """Keep what linking could not do on the plan (`DraftPlan.link_notes`), so a
+    reconciliation's notes reach a person: a finalise's notes replace the earlier ones, a
+    reconciliation's follow them, and the latest `plan_links.NOTES_LIMIT` stay."""
+    if not notes and not replace:
+        return
+    at = utcnow().isoformat(timespec="seconds")
+    kept = [] if replace else list(plan.link_notes or [])
+    kept += [{"at": at, "source": source, "text": text} for text in notes]
+    plan.link_notes = kept[-plan_links.NOTES_LIMIT:] or None
+
+
+def link_result(report: plan_links.LinkReport, intake: str | None = None) -> DraftLinkResult:
+    return DraftLinkResult(
+        stories=report.stories, specs=report.specs, dependencies=report.dependencies,
+        dependencies_updated=report.dependencies_updated, profiles=report.profiles,
+        applied_profiles=[DraftAppliedProfile(**p) for p in report.applied_profiles],
+        delegated=report.delegated, intake=intake, notes=report.notes,
+    )
+
+
+async def _open_intake(
+    session: AsyncSession, project: Project, person: Caller | None, report: plan_links.LinkReport
+) -> str | None:
+    """Switch the project's intake on as the person who finalised (a paused intake too: they
+    asked for it in the same action)."""
+    if person is None:
+        report.note("The intake was not opened: no person to open it as.")
+        return project.agent_intake
+    if project.agent_intake != AgentIntake.on.value:
+        try:
+            await work_service.set_intake(session, project, person, AgentIntake.on.value)
+        except WorkError as exc:
+            report.note(f"The intake was not opened: {exc.message}")
+    return project.agent_intake
 
 
 async def finalize_plan(
@@ -283,8 +361,13 @@ async def finalize_plan(
     connection_id: int | None,
     user_id: int | None,
     author: str | None,
+    person: Caller | None = None,
+    delegate: bool = False,
+    open_intake: bool = False,
 ) -> DraftFinalizeResult:
-    """Finalise a plan into native tasks or the project's tracker (see the module docstring)."""
+    """Finalise a plan into native tasks or the project's tracker (see the module docstring).
+    `delegate` marks the plan's leaf tasks for agents and `open_intake` switches the project's
+    intake on, as `person` (the route checks the `ai.work_queue` gate first)."""
     plan = await session.get(DraftPlan, plan_id)
     if plan is None:
         raise DraftPushError("Draft plan not found")
@@ -311,13 +394,35 @@ async def finalize_plan(
         write = await integration_policy.resolve_write(session, connection.provider)
         if not write.allowed:
             raise DraftWriteBlockedError(write.reason)
+        finalised_at = utcnow()  # before the push: a sync that races it makes tasks after this
         created, updated, failed, results = await push_plan_to_tracker(
             session, plan, connection, user_id
         )
         if failed == 0 and (created or updated):
             _mark_synced(plan)
+        # The items come back as tasks with the next sync: the reconciliation links them then,
+        # and acts for this person (profiles, delegation when asked) on what they approved now
+        # — each draft task pushed, as it is. Tasks a sync already brought back are linked
+        # now, as a native re-finalise relinks.
+        plan.delegate_on_link = delegate
+        plan.finalized_by_user_id = user_id
+        pushed = {r.draft_task_id for r in results if r.action in ("created", "updated")}
+        drafts = await _plan_tasks(session, plan.id or 0)
+        for draft in drafts:
+            if draft.id in pushed and draft.external_id:
+                draft_service.approve(draft, finalised_at)
+            else:
+                draft_service.withdraw_approval(draft)
+        task_for = {d.id: d.task_id for d in drafts if d.id is not None and d.task_id is not None}
+        report = await plan_links.link_plan(session, plan, task_for, person=person,
+                                            delegate=delegate)
+        intake = await _open_intake(session, project, person, report) if open_intake else None
+        keep_notes(plan, report.notes, source="finalise", replace=True)
+        if report.dependencies:
+            await tracker_sync.replan(session, {plan.project_id})
         await session.commit()
         await publish({"type": "draft_push", "project_id": plan.project_id, "plan_id": plan_id})
+        await _announce_work(plan.project_id, report, intake)
         return DraftFinalizeResult(
             plan_id=plan_id,
             mode="tracker",
@@ -327,13 +432,20 @@ async def finalize_plan(
             updated=updated,
             failed=failed,
             results=results,
+            links=link_result(report, intake),
+            delegate_on_link=plan.delegate_on_link,
         )
 
-    created, updated, results = await materialize_native(session, plan, author=author)
+    plan.finalized_by_user_id = user_id
+    created, updated, results, report = await materialize_native(
+        session, plan, author=author, person=person, delegate=delegate)
+    intake = await _open_intake(session, project, person, report) if open_intake else None
+    keep_notes(plan, report.notes, source="finalise", replace=True)
     _mark_synced(plan)
     await session.commit()
     await publish({"type": "draft_push", "project_id": plan.project_id, "plan_id": plan_id})
     await publish({"type": "replan", "project_id": plan.project_id})
+    await _announce_work(plan.project_id, report, intake)
     return DraftFinalizeResult(
         plan_id=plan_id,
         mode="native",
@@ -341,7 +453,15 @@ async def finalize_plan(
         updated=updated,
         failed=0,
         results=results,
+        links=link_result(report, intake),
     )
+
+
+async def _announce_work(project_id: int, report: plan_links.LinkReport,
+                         intake: str | None) -> None:
+    """Open pages refresh the queue when work was delegated or the intake opened."""
+    if report.delegated or intake is not None:
+        await work_service.notify(project_id)
 
 
 # --------------------------------------------------------------------------- #
@@ -355,7 +475,9 @@ async def record_external_push(
     """Write-back for `write_strategy=mcp`: Claude created the tracker items itself, so it
     records each draft task's resulting id/key here and we flip the plan to `synced`.
     Idempotent — re-recording the same ids stamps the same values, so a re-push won't
-    duplicate tickets."""
+    duplicate tickets. No person finalised what a session records: a recorded draft task loses
+    any approval a finalise gave it, so the reconciliation links its task but does not act for
+    a person on it (no profile, no delegation)."""
     plan = await session.get(DraftPlan, plan_id)
     if plan is None:
         raise DraftPushError("Draft plan not found")
@@ -380,6 +502,7 @@ async def record_external_push(
         task.external_provider = provider
         task.external_id = record.external_id
         task.external_key = record.external_key
+        draft_service.withdraw_approval(task)
         recorded += 1
 
     if recorded:
@@ -387,3 +510,170 @@ async def record_external_push(
     await session.commit()
     await publish({"type": "draft_push", "project_id": plan.project_id, "plan_id": plan_id})
     return DraftRecordPushResult(plan_id=plan_id, recorded=recorded, status=plan.status)
+
+
+# --------------------------------------------------------------------------- #
+# Reconciliation (mirrored plans, after a sync)
+# --------------------------------------------------------------------------- #
+
+
+async def _match_tasks(
+    session: AsyncSession, drafts: list[DraftTask], project_id: int
+) -> tuple[dict[int, tuple[int, datetime]], dict[int, int]]:
+    """Draft task id → the task a sync made of its item, and when the later of the task and
+    that link was made: through the item's `ExternalRef` (attached, of the stamped provider and
+    id), in the plan's own project, both made after the draft task itself — never a task that
+    was in canopy before it, whatever id a session records. Second, the draft tasks whose item
+    is such an older task (draft task id → that task), which the caller notes."""
+    wanted: dict[tuple[str, str], list[DraftTask]] = {}
+    for draft in drafts:
+        if draft.id is None or not draft.external_id or not draft.external_provider:
+            continue
+        wanted.setdefault((draft.external_provider, draft.external_id), []).append(draft)
+    if not wanted:
+        return {}, {}
+    refs = (await session.execute(
+        select(ExternalRef).where(
+            col(ExternalRef.external_id).in_(sorted({external for _, external in wanted})),
+            ExternalRef.entity_type == "task", col(ExternalRef.detached_at).is_(None),
+        )
+    )).scalars().all()
+    candidates: dict[tuple[str, str], list[tuple[int, datetime]]] = {}
+    for ref in refs:
+        candidates.setdefault((str(ref.provider), ref.external_id), []).append(
+            (ref.entity_id, ref.created_at))
+    task_ids = sorted({i for found in candidates.values() for i, _ in found})
+    born: dict[int, datetime] = {
+        int(row[0]): row[1] for row in (await session.execute(
+            select(Task.id, Task.created_at).where(col(Task.id).in_(task_ids),
+                                                    Task.project_id == project_id)
+        )).all()
+    } if task_ids else {}
+    out: dict[int, tuple[int, datetime]] = {}
+    older: dict[int, int] = {}
+    for key, for_key in wanted.items():
+        for draft in for_key:
+            found = [(task_id, linked_at) for task_id, linked_at in candidates.get(key, [])
+                     if task_id in born]
+            hits = [
+                (task_id, max(linked_at, born[task_id])) for task_id, linked_at in found
+                if linked_at >= draft.created_at and born[task_id] >= draft.created_at
+            ]
+            if draft.id is None:
+                continue
+            if hits:
+                out[draft.id] = min(hits)
+            elif found:
+                older[draft.id] = min(task_id for task_id, _ in found)
+    return out, older
+
+
+def _older_note(draft: DraftTask, task: Task | None) -> str:
+    """Why a draft task whose item is a task older than it stays unlinked."""
+    item = draft.external_key or draft.external_id
+    name = (task.key or task.name) if task is not None else "its task"
+    return (f"Item {item} (draft task \"{draft.name}\") was not linked: its task, {name}, was "
+            "in canopy before the draft task was made, and a plan links only the tasks its own "
+            "items become. Record the item this draft task's push made, or link that work by "
+            "hand.")
+
+
+def _withheld(plan: DraftPlan, draft: DraftTask, task: Task | None, *, approved: bool) -> str:
+    """Why the reconciliation did not act for the person on a draft task's task."""
+    acts = []
+    if plan.delegate_on_link and draft.type == TaskType.task:
+        acts.append("it was not delegated")
+    if draft.profile:
+        acts.append("its profile was not applied")
+    name = (task.key or task.name) if task is not None else draft.name
+    what = " and ".join(acts)
+    if plan.finalized_by_user_id is None:
+        return (f"{name}: {what}: no person finalised this plan in canopy (a session recorded "
+                "its items).")
+    if not approved:
+        return (f"{name}: {what}: its draft task changed after the plan was finalised (an "
+                "edit, a dependency or a recorded item); finalising the plan again does so.")
+    return (f"{name}: {what}: it was in canopy before the plan was finalised; finalising the "
+            "plan again does so.")
+
+
+async def reconcile_synced_plans(
+    session: AsyncSession, project_ids: Iterable[int]
+) -> plan_links.LinkReport:
+    """Match the draft tasks a finalise pushed to the tasks a sync made of their items, and
+    link them as a native finalise does (docs/LEARNING_SUITE.md §5.3): stories, specs, the
+    feature's epic and dependencies — only for what this pass matched, so a link a person
+    changed since stays changed. The person's acts (profiles, delegation when they asked)
+    apply only to a draft task still as they approved it, whose task a sync made after they
+    did; the others get a note. A recorded item whose task was in canopy before its draft task
+    stays unlinked, with a note (once). The notes are kept on the plan, and a feature follows
+    the stories the pass linked. Idempotent; the caller commits."""
+    total = plan_links.LinkReport()
+    ids = sorted(set(project_ids))
+    if not ids:
+        return total
+    pending = (await session.execute(
+        select(DraftTask.plan_id).join(DraftPlan, col(DraftPlan.id) == col(DraftTask.plan_id))
+        .where(col(DraftPlan.project_id).in_(ids), col(DraftTask.external_id).is_not(None),
+               col(DraftTask.task_id).is_(None))
+        .distinct()
+    )).scalars().all()
+    for plan_id in sorted(set(pending)):
+        plan = await session.get(DraftPlan, plan_id)
+        if plan is None:
+            continue
+        drafts = await _plan_tasks(session, plan_id)
+        matched, older = await _match_tasks(
+            session, [d for d in drafts if d.task_id is None], plan.project_id)
+        if older:  # each once: a later sync finds the same
+            kept = {n.get("text") for n in plan.link_notes or []}
+            by_id = {d.id: d for d in drafts}
+            texts = [_older_note(by_id[i], await session.get(Task, t)) for i, t in older.items()]
+            fresh = [text for text in texts if text not in kept]
+            keep_notes(plan, fresh, source="sync", replace=False)
+            for text in fresh:
+                total.note(text)
+            if fresh:
+                total.project_ids.add(plan.project_id)
+        if not matched:
+            continue
+        for draft in drafts:
+            if draft.id in matched:
+                draft.task_id = matched[draft.id][0]
+        await session.flush()
+        task_for = {d.id: d.task_id for d in drafts if d.id is not None and d.task_id is not None}
+        await _link_feature_epic(session, plan, drafts, task_for)
+        # The person's acts only on what they approved, as they approved it, and only on a
+        # task a sync made of the item after they did.
+        tasks = {t.id: t for t in (await session.execute(
+            select(Task).where(col(Task.id).in_(sorted(t for t, _ in matched.values())))
+        )).scalars().all()}
+        acting: set[int] = set()
+        withheld: list[str] = []
+        for draft in drafts:
+            if draft.id not in matched:
+                continue
+            task_id, made_at = matched[draft.id]
+            approved = draft_service.is_approved(draft)
+            stamped = draft.finalise_approved_at
+            if approved and stamped is not None and made_at >= stamped:
+                acting.add(draft.id)
+            elif (plan.delegate_on_link and draft.type == TaskType.task) or draft.profile:
+                withheld.append(_withheld(plan, draft, tasks.get(task_id), approved=approved))
+        person = await plan_links.caller_of(session, plan.finalized_by_user_id)
+        report = await plan_links.link_plan(session, plan, task_for, person=person,
+                                            delegate=plan.delegate_on_link, only=matched,
+                                            acting=acting)
+        for text in withheld:
+            report.note(text)
+        report.linked = len(matched)
+        keep_notes(plan, report.notes, source="sync", replace=False)
+        total.merge(report)
+        # A feature follows the stories this pass made its own (§4.4).
+        for task_id, _ in matched.values():
+            lifecycle.queue_story_event(session.info, task_id)
+        logger.info("Plan %s: %d draft task(s) linked to their synced tasks", plan_id,
+                    len(matched))
+    if total.linked:
+        await lifecycle_service.follow_stories(session)
+    return total

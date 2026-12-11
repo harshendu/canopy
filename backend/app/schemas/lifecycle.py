@@ -35,9 +35,12 @@ class _Fields(BaseModel):
 
 class FeatureCreate(_Fields):
     """An idea (any contributor who can see the project, a session too). Its owner defaults
-    to the caller's engineer record."""
+    to the caller's engineer record. `client_ref`: a create sent twice makes one feature
+    (docs/LEARNING_SUITE.md §5.4)."""
 
     title: str = Field(min_length=1, max_length=FEATURE_TITLE_LIMIT)
+    client_ref: str | None = Field(default=None, max_length=128)
+    client_namespace: str | None = Field(default=None, max_length=64)
 
 
 class FeatureUpdate(_Fields):
@@ -129,7 +132,7 @@ class StoryProgressRead(BaseModel):
 
 
 class BehindRead(BaseModel):
-    task_id: int
+    task_id: int | None = None  # None: a spec story with no task yet
     label: str
     where: str
 
@@ -221,6 +224,22 @@ class FeatureCriterionRead(BaseModel):
     text: str
     status: str
     verification: str | None = None
+    ref: str | None = None  # AC-2.1 (C3)
+    story_id: int | None = None  # None: feature-wide
+    kind: str = "functional"
+    priority: str | None = None  # its own, or its story's
+    design_ref: str | None = None
+
+
+class FeatureStoryRead(BaseModel):
+    """A story on the feature's spec (C3), with its task once the plan made one."""
+
+    id: int
+    ref: str
+    title: str
+    priority: str
+    task_id: int | None = None
+    task_key: str | None = None
 
 
 class FeatureSpecRead(BaseModel):
@@ -228,6 +247,7 @@ class FeatureSpecRead(BaseModel):
     title: str
     status: str
     criteria: list[FeatureCriterionRead] = []
+    stories: list[FeatureStoryRead] = []
 
 
 class FeatureDecisionRead(BaseModel):
@@ -320,6 +340,7 @@ class FeatureCockpit(FeatureCard):
     verify_on: list[str] | None = None  # connected: where its verify runs, in order
     efforts: dict[str, str]
     can: FeatureAbilities
+    existing: bool = False  # a create answered by its client reference
 
 
 class FeatureEventRead(BaseModel):

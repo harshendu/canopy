@@ -1503,15 +1503,16 @@ async def readiness_hints(session: AsyncSession, task: Task) -> list[str]:
     if task.spec_id is None:
         hints.append("It implements no spec, so it has no acceptance criteria.")
     else:
-        from app.models.spec import SpecCriterion
+        from app.services import specs
 
-        count = (
-            await session.execute(
-                select(SpecCriterion.id).where(SpecCriterion.spec_id == task.spec_id)
-            )
-        ).scalars().all()
-        if not count:
-            hints.append("Its spec has no acceptance criteria.")
+        if not await specs.criteria_for_task(session, task):
+            if not await specs.stories_of(session, [task.spec_id]):
+                hints.append("Its spec has no acceptance criteria.")
+            elif await specs.story_of_task(session, task) is None:
+                hints.append("It delivers none of its spec's stories, so no acceptance "
+                             "criteria are its own.")
+            else:
+                hints.append("Its story has no acceptance criteria.")
     if task.duration > settings.WORK_SMALL_BATCH_DAYS:
         hints.append(
             f"It is sized at {task.duration} days — above the {settings.WORK_SMALL_BATCH_DAYS}-day "

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlmodel import select
 
 from app.core.security import hash_password
 from app.models.base import ADRCommentKind, ADRStatus, DecisionRule, UserRole
@@ -222,7 +223,7 @@ async def test_deferred_requires_decide_by_and_bad_transition_409(client, db_ses
     adr_id = (
         await client.post(
             "/api/v1/architecture/adrs",
-            json={"project_id": project_id, "title": "Pick a queue"},
+            json={"project_id": project_id, "title": "Pick a queue", "proposed_by_id": None},
             headers=headers,
         )
     ).json()["id"]
@@ -244,3 +245,86 @@ async def test_deferred_requires_decide_by_and_bad_transition_409(client, db_ses
     assert ok.status_code == 200, ok.text
     queue = (await client.get("/api/v1/decisions/queue", headers=headers)).json()["items"]
     assert any(q["id"] == adr_id and q["bucket"] == "deferred_soon" for q in queue)
+
+
+# --- API: who proposed a decision, and the components it names (contract 2.1) ---------
+
+
+async def _agent_headers(client, headers) -> dict[str, str]:
+    resp = await client.post("/api/v1/auth/agent-token", json={}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_takes_the_callers_engineer(client, db_session):
+    """Left out, `proposed_by_id` is the caller's engineer (an agent token's issuer's); a
+    caller with none is 422 no_engineer; null records no one; an id is kept as sent."""
+    await _seed_admin(db_session)
+    headers = {"Authorization": f"Bearer {await _token(client)}"}
+    project_id = (await client.post("/api/v1/projects", json={"key": "PLAT", "name": "Platform"},
+                                    headers=headers)).json()["id"]
+    adrs = "/api/v1/architecture/adrs"
+
+    refused = await client.post(adrs, json={"project_id": project_id, "title": "Pick a queue"},
+                                headers=headers)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "no_engineer"
+    assert refused.json()["detail"]["field"] == "proposed_by_id"
+    nobody = await client.post(adrs, json={"project_id": project_id, "title": "Pick a queue",
+                                           "proposed_by_id": None}, headers=headers)
+    assert nobody.status_code == 201 and nobody.json()["proposed_by_id"] is None
+
+    me = (await db_session.execute(
+        select(User).where(User.email == "architect@example.com"))).scalars().one()
+    mine = (await client.post("/api/v1/team/engineers", json={"name": "Ada", "user_id": me.id},
+                              headers=headers)).json()["id"]
+    other = (await client.post("/api/v1/team/engineers", json={"name": "Lin"},
+                               headers=headers)).json()["id"]
+    by_me = await client.post(adrs, json={"project_id": project_id, "title": "Pick a cache"},
+                              headers=headers)
+    assert by_me.status_code == 201 and by_me.json()["proposed_by_id"] == mine
+    agent = await _agent_headers(client, headers)
+    by_agent = await client.post(adrs, json={"project_id": project_id, "title": "Pick a CDN"},
+                                 headers=agent)
+    assert by_agent.status_code == 201 and by_agent.json()["proposed_by_id"] == mine
+    named = await client.post(adrs, json={"project_id": project_id, "title": "Pick a log store",
+                                          "proposed_by_id": other}, headers=agent)
+    assert named.status_code == 201 and named.json()["proposed_by_id"] == other
+
+
+@pytest.mark.asyncio
+async def test_a_decision_names_its_own_projects_components(client, db_session):
+    """A decision's components are its project's: another project's, or an unknown id, is 422
+    invalid_component on create and on update, and the links stay as they were."""
+    await _seed_admin(db_session)
+    headers = {"Authorization": f"Bearer {await _token(client)}"}
+
+    async def project(key: str) -> int:
+        return (await client.post("/api/v1/projects", json={"key": key, "name": key},
+                                  headers=headers)).json()["id"]
+
+    async def component(project_id: int, name: str) -> int:
+        resp = await client.post("/api/v1/architecture/components",
+                                 json={"project_id": project_id, "name": name}, headers=headers)
+        assert resp.status_code in (200, 201), resp.text
+        return resp.json()["id"]
+
+    plat, shop = await project("PLAT"), await project("SHOP")
+    api, web = await component(plat, "api"), await component(shop, "web")
+    adrs = "/api/v1/architecture/adrs"
+    body = {"project_id": plat, "title": "Layering", "proposed_by_id": None}
+
+    for ids, bad in (([api, web], [web]), ([999999], [999999])):
+        refused = await client.post(adrs, json={**body, "component_ids": ids}, headers=headers)
+        assert refused.status_code == 422, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "invalid_component" and detail["component_ids"] == bad
+    made = await client.post(adrs, json={**body, "component_ids": [api]}, headers=headers)
+    assert made.status_code == 201 and made.json()["component_ids"] == [api]
+    adr_id = made.json()["id"]
+    moved = await client.patch(f"{adrs}/{adr_id}", json={"component_ids": [web]},
+                               headers=headers)
+    assert moved.status_code == 422 and moved.json()["detail"]["code"] == "invalid_component"
+    kept = (await client.get(f"{adrs}/{adr_id}", headers=headers)).json()
+    assert kept["component_ids"] == [api]

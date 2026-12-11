@@ -10,6 +10,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import col, select
 
+from app.api import refs
 from app.api.deps import (
     AgentTokenDep,
     CurrentUser,
@@ -18,7 +19,7 @@ from app.api.deps import (
     TokenScopeDep,
 )
 from app.core.events import publish
-from app.models.base import TokenScope
+from app.models.base import ClientRefEntity, TokenScope
 from app.models.lifecycle import ProductFeature
 from app.models.project import Initiative, Project
 from app.schemas.lifecycle import (
@@ -35,7 +36,7 @@ from app.schemas.lifecycle import (
     InitiativeFeatures,
     LifecycleSummary,
 )
-from app.services import lifecycle, lifecycle_service, work_service
+from app.services import client_refs, lifecycle, lifecycle_service, work_service
 from app.services.lifecycle_service import LifecycleError, MoveResult
 from app.services.work_service import Caller
 
@@ -126,19 +127,33 @@ async def list_features(
 @router.post("/projects/{project_id}/features", response_model=FeatureCockpit,
              status_code=status.HTTP_201_CREATED)
 async def create_feature(
-    session: SessionDep, caller: CallerDep, project_id: int, payload: FeatureCreate
+    session: SessionDep, caller: CallerDep, project_id: int, payload: FeatureCreate,
+    response: Response,
 ) -> dict[str, Any]:
     """Add an idea (any contributor, a session too): the feature starts in its idea stage with
-    a key `<PROJECT>-F<n>`; its owner defaults to the caller."""
+    a key `<PROJECT>-F<n>`; its owner defaults to the caller. With a `client_ref`, a create
+    sent twice answers the first feature (200, `existing: true`)."""
     project = await _project(session, project_id)
+    ref_key, found = await refs.lookup(
+        session, ClientRefEntity.feature, payload.client_ref, payload.client_namespace,
+        caller.user_id, parent=("project_id", project_id),
+    )
+    if found is not None:
+        refs.answered(response)
+        return {**await _cockpit(session, found, caller), "existing": True}
     try:
         feature = await lifecycle_service.create_feature(
-            session, project, caller, payload.model_dump(exclude_unset=True)
+            session, project, caller,
+            payload.model_dump(exclude_unset=True, exclude={"client_ref", "client_namespace"}),
         )
     except LifecycleError as exc:
         await session.rollback()
         raise http(exc) from exc
-    await session.commit()
+    client_refs.remember(session, ref_key, feature.id, caller.user_id, caller.token_id)
+    winner = await refs.commit(session, ref_key, caller.user_id)
+    if winner is not None:
+        refs.answered(response)
+        return {**await _cockpit(session, winner, caller), "existing": True}
     await session.refresh(feature)
     await _changed(feature, "created")
     return await _cockpit(session, feature, caller)

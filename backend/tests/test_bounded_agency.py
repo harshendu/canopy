@@ -73,6 +73,7 @@ async def test_one_way_door_acceptance_gated_for_agents(client, db_session) -> N
                     "consequences": "x",
                     "reversibility": reversibility,
                     "status": "under_discussion",
+                    "proposed_by_id": None,
                 },
                 headers=full,
             )

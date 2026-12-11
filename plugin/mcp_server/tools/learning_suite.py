@@ -108,10 +108,10 @@ def register(mcp, client) -> None:
     ) -> dict:
         """The handshake: is canopy connected to the learning suite, and for which projects?
         The suite's hub calls this first (any session may). Send the suite's name, version
-        and contract version ("2.0"), its vocabulary (names only: `levels`, `stages`,
-        `concerns`, `dimensions`, `sources`, and `kits` as {kit: {"lenses": [...],
-        "modes": [...]}}), the rulebook's https link, and the checkout's repository
-        (`owner/name`) with the paths the work touches.
+        and contract version ("2.1"; a suite at 2.0 still connects), its vocabulary (names
+        only: `levels`, `stages`, `concerns`, `dimensions`, `sources`, and `kits` as
+        {kit: {"lenses": [...], "modes": [...]}}), the rulebook's https link, and the
+        checkout's repository (`owner/name`) with the paths the work touches.
 
         Answers `{"mode": "standalone", "reason": ...}` — `link_off` (an admin has not
         connected the suite), `contract_major` (the two speak different major versions;

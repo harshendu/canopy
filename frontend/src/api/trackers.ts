@@ -89,12 +89,17 @@ export function publishProjectTracking(projectId: number): Promise<TrackingPubli
 }
 
 /** Turn a reviewed draft plan into real work: canopy tasks in a native project, the bound
- *  tracker's items in a mirrored one (or the given tracker connection). */
+ *  tracker's items in a mirrored one (or the given tracker connection). `delegate` marks the
+ *  plan's tasks for agents and `openIntake` switches the project's intake on (gate
+ *  `ai.work_queue`; docs/LEARNING_SUITE.md §5.3). */
 export function finalizeDraftPlan(
   planId: number,
   connectionId: number | null = null,
+  options: { delegate?: boolean; openIntake?: boolean } = {},
 ): Promise<DraftFinalizeResult> {
   return api.post<DraftFinalizeResult>(`/draft-plans/${planId}/finalize`, {
     connection_id: connectionId,
+    delegate: options.delegate ?? false,
+    open_intake: options.openIntake ?? false,
   });
 }

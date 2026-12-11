@@ -293,6 +293,20 @@ def _new(after: list[dict[str, Any]], before: list[dict[str, Any]]) -> list[dict
     return [item for item in after if item not in before]
 
 
+async def form_problems(session: AsyncSession, profile: dict[str, Any]) -> list[dict[str, Any]]:
+    """A profile's own problems against the last handshake's vocabulary, before any scope has
+    it (a draft task's, docs/LEARNING_SUITE.md §5.3; its floor is checked when the task is
+    made)."""
+    return dev_profile.validate(profile, await learning_suite.vocabulary(session))
+
+
+def changes_floor(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether a change touches a profile's floor (`minimum`, `required`), which only people
+    set: the resolver's own comparison, for a draft task's profile (`drafts.check_floor`),
+    whose module does not import the resolver."""
+    return dev_profile.changes_floor(before, after)
+
+
 async def check_profile(
     session: AsyncSession,
     target: Target,

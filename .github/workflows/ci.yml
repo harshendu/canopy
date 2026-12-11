@@ -296,6 +296,11 @@ jobs:
           lifecycle = {"create_feature", "list_features", "get_feature", "update_feature",
                        "advance_feature", "reopen_feature", "set_feature_state"}
           assert lifecycle <= names, f"lifecycle tools missing: {sorted(lifecycle - names)}"
+          # Requirements as records (docs/LEARNING_SUITE.md §12.1, C3).
+          requirements = {"add_spec_story", "update_spec_story", "record_criterion_evidence",
+                          "add_draft_dependency"}
+          assert requirements <= names, \
+              f"requirements tools missing: {sorted(requirements - names)}"
           hooks = json.loads(pathlib.Path("../hooks/hooks.json").read_text())["hooks"]
           called = {h["tool"] for groups in hooks.values() for g in groups for h in g["hooks"]
                     if h.get("type") == "mcp_tool"}

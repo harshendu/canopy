@@ -182,7 +182,7 @@ async def test_risk_dashboard_and_mitigation_log(client, db_session):
     adr_id = (
         await client.post(
             "/api/v1/architecture/adrs",
-            json={"project_id": project_id, "title": "Punt on caching"},
+            json={"project_id": project_id, "title": "Punt on caching", "proposed_by_id": None},
             headers=headers,
         )
     ).json()["id"]

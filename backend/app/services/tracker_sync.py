@@ -406,6 +406,39 @@ async def replan(session: AsyncSession, project_ids: set[int]) -> None:
             await reschedule_project(session, pid)
 
 
+async def reconcile_plans(session: AsyncSession, project_ids: set[int]) -> None:
+    """After a sync: link the tasks it brought back to the draft plans that pushed their items
+    (docs/LEARNING_SUITE.md §5.3 — stories, specs, the epic, dependencies, and the profiles and
+    delegation of what the person who finalised approved), keep its notes on the plan, move the
+    features that follow those stories, then replan when dependencies were made. In a session
+    of its own on the same database, after the sync committed, so a failure never undoes or
+    poisons the sync: it is logged, and the next sync tries again (what is unmatched stays
+    unmatched)."""
+    if not project_ids or session.bind is None:
+        return
+    from app.services import draft_sync
+
+    try:
+        async with AsyncSession(bind=session.bind, expire_on_commit=False) as own:
+            report = await draft_sync.reconcile_synced_plans(own, project_ids)
+            if not report.linked and not report.notes:
+                return
+            await own.commit()
+            if report.dependencies:
+                await replan(own, report.project_ids)
+    except Exception:
+        logger.warning("Plan reconciliation skipped for projects %s", sorted(project_ids),
+                       exc_info=True)
+        return
+    if report.delegated:
+        from app.services import work_service
+
+        for pid in sorted(report.project_ids):
+            await work_service.notify(pid)
+    for pid in sorted(report.project_ids):
+        await publish({"type": "draft_push", "project_id": pid})
+
+
 # --------------------------------------------------------------------------- #
 # Sync
 # --------------------------------------------------------------------------- #
@@ -503,6 +536,7 @@ async def sync_binding(
             "target_id": binding.target_id,
         }
     )
+    await reconcile_plans(session, set(touched))
     return result
 
 
@@ -604,6 +638,7 @@ async def ingest_items(
             "target_id": binding.target_id,
         }
     )
+    await reconcile_plans(session, set(touched))
     return result
 
 
@@ -629,9 +664,11 @@ async def apply_webhook(tracker: WorkTracker, payload: dict[str, Any]) -> SyncRe
     connection = await _connection_of(tracker)
     if event is None or event.item is None or connection is None:
         return result
+    touched: set[int] = set()
     for binding in await bindings_for_connection(session, connection):
         if binding.target_type != "project" or not scope_matches(binding, event.scope_hint):
             continue
+        touched.add(binding.target_id)
         action, _task_id = await upsert_item(
             session,
             provider=binding.provider,
@@ -653,6 +690,7 @@ async def apply_webhook(tracker: WorkTracker, payload: dict[str, Any]) -> SyncRe
 
     await lifecycle_service.follow_stories(session)
     await session.commit()
+    await reconcile_plans(session, touched)
     return result
 
 
@@ -862,4 +900,5 @@ async def map_subtree(
         touched = result.project_ids if result.tasks_created else set()
     await session.commit()
     await replan(session, touched)
+    await reconcile_plans(session, touched)
     return result

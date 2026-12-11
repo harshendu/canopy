@@ -311,7 +311,8 @@ async def test_adr_component_links(client, db_session):
     ).json()["id"]
     await client.post(
         "/api/v1/architecture/adrs",
-        json={"project_id": project_id, "title": "Use Postgres", "component_ids": [comp_id]},
+        json={"project_id": project_id, "title": "Use Postgres", "component_ids": [comp_id],
+              "proposed_by_id": None},
         headers=headers,
     )
 
@@ -417,7 +418,8 @@ async def test_adr_impact(client, db_session):
     adr_id = (
         await client.post(
             "/api/v1/architecture/adrs",
-            json={"project_id": project_id, "title": "Change B", "component_ids": [b]},
+            json={"project_id": project_id, "title": "Change B", "component_ids": [b],
+                  "proposed_by_id": None},
             headers=headers,
         )
     ).json()["id"]

@@ -16,9 +16,11 @@ approval   not asked                   asked: waits for the        blocks until 
 door       blocks                      blocks                     blocks (never waived)
 =========  ==========================  =========================  =======================
 
-Where a check speaks of stories and the feature has none yet (stories come with C3), it reads
-the feature's tasks: its spec's tasks and its epic's children. A task that is done counts as
-built and reviewed, so a team that does not use the agent work queue still flows.
+Where a check speaks of stories, it reads the stories of the feature's specs (C3): each story
+through its task, a story without a task counting as not started. A feature whose specs have no
+stories reads its tasks instead, as before C3: its specs' tasks, its epic's descendants and the
+tasks its finalised plans made. A task that is done counts as built and reviewed, so a team that
+does not use the agent work queue still flows.
 
 Nothing here touches the database: `lifecycle_service` loads, this module decides.
 """
@@ -26,7 +28,7 @@ Nothing here touches the database: `lifecycle_service` loads, this module decide
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
 
@@ -247,6 +249,24 @@ class CriterionInput:
     text: str
     status: str
     verification: str | None = None
+    ref: str | None = None  # AC-2.1
+    story_id: int | None = None  # None: feature-wide
+    design_ref: str | None = None  # where the design meets it (`criteria_mapped`)
+
+    @property
+    def label(self) -> str:
+        return self.ref or f"criterion {self.id}"
+
+
+@dataclass
+class SpecStoryInput:
+    """A story on one of the feature's specs (C3), with its task once the plan made one."""
+
+    id: int
+    ref: str
+    title: str
+    priority: str = "must"
+    task_id: int | None = None
 
 
 @dataclass
@@ -255,6 +275,7 @@ class SpecInput:
     title: str
     status: str
     criteria: list[CriterionInput] = field(default_factory=list)
+    stories: list[SpecStoryInput] = field(default_factory=list)
 
 
 @dataclass
@@ -277,7 +298,8 @@ class PlanInput:
 
 @dataclass
 class StoryInput:
-    """A story's task (before C3: one of the feature's tasks)."""
+    """A story's task, or one of the feature's tasks where its specs have no stories. `id` 0
+    with a `story_ref`: a story with no task yet, which has started nothing."""
 
     id: int
     key: str | None
@@ -298,10 +320,23 @@ class StoryInput:
     pr_at: datetime | None = None
     handoff_at: datetime | None = None
     review_at: datetime | None = None
+    story_ref: str | None = None  # S-2, when it stands for a spec story
+    story_id: int | None = None
 
     @property
     def label(self) -> str:
-        return self.key or self.name
+        if self.story_ref is None:
+            return self.key or self.name
+        return f"{self.story_ref} ({self.key or self.name})" if self.id else self.story_ref
+
+    @property
+    def has_task(self) -> bool:
+        return self.id != 0
+
+    def evidence(self) -> Evidence:
+        if self.has_task:
+            return Evidence(self.label, "task", self.id)
+        return Evidence(self.label, "story", self.story_id)
 
     @property
     def cancelled(self) -> bool:
@@ -393,8 +428,40 @@ class FeatureInputs:
     verify_on: list[str] | None = None  # connected: where its verify runs
 
     @property
-    def live_stories(self) -> list[StoryInput]:
+    def live_tasks(self) -> list[StoryInput]:
+        """The feature's tasks that are not cancelled."""
         return [s for s in self.stories if not s.cancelled]
+
+    @property
+    def spec_stories(self) -> list[SpecStoryInput]:
+        return [story for spec in self.live_specs for story in spec.stories]
+
+    @property
+    def has_stories(self) -> bool:
+        return bool(self.spec_stories)
+
+    @property
+    def live_stories(self) -> list[StoryInput]:
+        """What the checks and canopy's following count as the stories: each spec story through
+        its task (a story with no task yet stands in, started nothing; a story whose task was
+        cancelled drops out, as a cancelled task does), or the live tasks where the feature's
+        specs have no stories."""
+        if not self.has_stories:
+            return self.live_tasks
+        by_id = {s.id: s for s in self.stories}
+        units: list[StoryInput] = []
+        for story in self.spec_stories:
+            task = by_id.get(story.task_id) if story.task_id is not None else None
+            if task is None:
+                units.append(StoryInput(id=0, key=None, name=story.title, story_ref=story.ref,
+                                        story_id=story.id))
+            elif not task.cancelled:
+                units.append(replace(task, story_ref=story.ref, story_id=story.id))
+        return units
+
+    @property
+    def story_noun(self) -> str:
+        return "story" if self.has_stories else "task"
 
     @property
     def criteria(self) -> list[CriterionInput]:
@@ -472,7 +539,8 @@ def _names(stories: Sequence[StoryInput], limit: int = 5) -> str:
 def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
     """(status, detail, evidence) of one check."""
     ok, no, na = CheckStatus.passed.value, CheckStatus.failed.value, CheckStatus.na.value
-    stories = inputs.live_stories
+    stories = inputs.live_stories  # the spec stories, or the tasks where there are none
+    tasks = inputs.live_tasks
     if key == "owner_set":
         if inputs.owner_engineer_id is None:
             return no, "No owner yet.", []
@@ -509,11 +577,24 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
         specs = inputs.live_specs
         if not specs:
             return no, "No spec is linked to the feature.", []
-        bare = [s for s in specs if not s.criteria]
         evidence = [Evidence(s.title, "spec", s.id) for s in specs]
+        bare = [s for s in specs if not s.stories and not s.criteria]
         if bare:
             return no, f"{bare[0].title} has no acceptance criteria.", evidence
-        return ok, f"{_count(len(inputs.criteria), 'criterion', 'criteria')}.", evidence
+        # A spec with stories: each story has a criterion of its own (feature-wide ones are
+        # the feature's, not a story's).
+        bare_stories = [
+            story for spec in specs for story in spec.stories
+            if not any(c.story_id == story.id for c in spec.criteria)
+        ]
+        if bare_stories:
+            names = ", ".join(st.ref for st in bare_stories[:5])
+            verb = "has" if len(bare_stories) == 1 else "have"
+            return no, f"{names} {verb} no acceptance criteria.", evidence + [
+                Evidence(st.ref, "story", st.id) for st in bare_stories]
+        over = f" over {_count(len(inputs.spec_stories), 'story', 'stories')}" if (
+            inputs.has_stories) else ""
+        return ok, f"{_count(len(inputs.criteria), 'criterion', 'criteria')}{over}.", evidence
     if key == "criteria_verifiable":
         criteria = inputs.criteria
         if not criteria:
@@ -533,10 +614,20 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
             return no, f"{draft[0].title} is {draft[0].status}.", evidence
         return ok, "The spec is approved.", evidence
     if key == "criteria_mapped":
-        return na, "Criteria map to the design once specs have stories (C3).", []
+        criteria = inputs.criteria
+        if not criteria:
+            return na, "No criteria yet.", []
+        unmapped = [c for c in criteria if not (c.design_ref or "").strip()]
+        if unmapped:
+            names = ", ".join(c.label for c in unmapped[:5])
+            more = f" and {len(unmapped) - 5} more" if len(unmapped) > 5 else ""
+            return no, f"{len(criteria) - len(unmapped)} of {len(criteria)} criteria map to the " \
+                       f"design; not yet {names}{more}.", []
+        return ok, f"Each of the {_count(len(criteria), 'criterion', 'criteria')} maps to the " \
+                   "design.", []
     if key == "components_known":
         components = {c for d in inputs.decisions for c in d.component_ids} | {
-            c for s in stories for c in s.component_ids}
+            c for s in tasks for c in s.component_ids}
         if not components:
             return no, "No component is named on its decisions or its tasks.", []
         return ok, f"{_count(len(components), 'component')} named.", []
@@ -555,7 +646,7 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
         if synced:
             return ok, f"Finalised: {synced[0].title}.", [
                 Evidence(p.title, "plan", p.id) for p in synced]
-        if inputs.epic_key and stories:
+        if inputs.epic_key and tasks:
             return ok, f"The epic {inputs.epic_key} holds its tasks.", []
         drafts = [p for p in inputs.plans if p.status == "draft"]
         if drafts:
@@ -563,30 +654,39 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
                 Evidence(p.title, "plan", p.id) for p in drafts]
         return no, "No plan yet.", []
     if key == "stories_have_tasks":
+        if inputs.has_stories:
+            if not stories:
+                return na, "Every story's task was cancelled.", []
+            missing = [s for s in stories if not s.has_task]
+            if missing:
+                verb = "has" if len(missing) == 1 else "have"
+                return no, f"{_names(missing)} {verb} no task yet.", [
+                    s.evidence() for s in missing]
+            return ok, f"Each of the {_count(len(stories), 'story', 'stories')} has its task.", []
         if not stories:
             return no, "No tasks yet.", []
         return ok, f"{_count(len(stories), 'task')}.", []
     if key == "profiles_resolve":
         if not inputs.connected or inputs.profile_violations is None:
             return na, "Profiles apply when the learning suite is connected.", []
-        if not stories:
+        if not tasks:
             return na, "No tasks yet.", []
         if inputs.profile_violations:
             return no, "Below the floor: " + ", ".join(inputs.profile_violations[:5]) + ".", []
         return ok, "Every task's profile resolves.", []
     if key in ("stories_built", "stories_reviewed"):
         if not stories:
-            return no, "No tasks yet.", []
+            return no, f"No {'stories' if inputs.has_stories else 'tasks'} yet.", []
         built = key == "stories_built"
         left = [s for s in stories if not (s.built if built else s.reviewed)]
         verb = "built" if built else "reviewed"
         if left:
             return no, f"{len(stories) - len(left)} of {len(stories)} {verb}; waiting on " \
-                       f"{_names(left)}.", [Evidence(s.label, "task", s.id) for s in left]
+                       f"{_names(left)}.", [s.evidence() for s in left]
         return ok, f"All {len(stories)} {verb}.", []
     if key == "qa_reported":
         docs = _docs(inputs, DocStage.verify.value)
-        reported = [s for s in stories if s.has_qa_report]
+        reported = [s for s in tasks if s.has_qa_report]
         if docs or reported:
             return ok, "QA has reported.", _doc_evidence(docs) + [
                 Evidence(s.label, "task", s.id) for s in reported]
@@ -603,16 +703,16 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
     if key == "qa_signed_off":
         docs = _docs(inputs, DocStage.verify.value)
         approved = [d for d in docs if d.review_status == DocReviewStatus.approved.value]
-        signed = [s for s in stories if s.signoff_approved]
+        signed = [s for s in tasks if s.signoff_approved]
         if approved or signed:
             return ok, "Signed off.", _doc_evidence(approved) + [
                 Evidence(s.label, "task", s.id) for s in signed]
         asked = [d for d in docs if d.review_status == DocReviewStatus.in_review.value]
-        if asked or any(s.signoff_open_since for s in stories):
+        if asked or any(s.signoff_open_since for s in tasks):
             return no, "The sign-off waits on a person.", _doc_evidence(asked)
         return no, "Not signed off, and no sign-off is asked yet.", []
     if key == "deployed":
-        merges = [s.merged_at for s in stories if s.merged_at is not None]
+        merges = [s.merged_at for s in tasks if s.merged_at is not None]
         since = max(merges) if merges else (inputs.release_entered_at or inputs.stage_entered_at)
         after = [d for d in inputs.deploys if d >= since]
         if after:
@@ -878,7 +978,7 @@ def follow_target(inputs: FeatureInputs) -> str | None:
 
 @dataclass
 class Behind:
-    task_id: int
+    task_id: int | None  # None: a story with no task yet
     label: str
     where: str  # build | review: where the story went back to
 
@@ -892,10 +992,11 @@ def behind(inputs: FeatureInputs) -> list[Behind]:
     past_build = inputs.stage_index_or_none > stage_index(LifecycleStage.build.value)
     past_review = inputs.stage_index_or_none > stage_index(LifecycleStage.review.value)
     for story in inputs.live_stories:
+        task_id = story.id if story.has_task else None
         if past_build and not story.built:
-            out.append(Behind(story.id, story.label, LifecycleStage.build.value))
+            out.append(Behind(task_id, story.label, LifecycleStage.build.value))
         elif past_review and not story.reviewed:
-            out.append(Behind(story.id, story.label, LifecycleStage.review.value))
+            out.append(Behind(task_id, story.label, LifecycleStage.review.value))
     return out
 
 
@@ -929,7 +1030,7 @@ def waits(inputs: FeatureInputs, results: Sequence[CheckResult] | None = None) -
                                                 inputs.stage_entered_at),
                                 f"{doc.title} waits for approval"))
             if result.key == "qa_signed_off":
-                for story in inputs.live_stories:
+                for story in inputs.live_tasks:
                     if story.signoff_open_since is not None:
                         out.append(Wait(result.key, story.signoff_open_since,
                                         f"The sign-off of {story.label} waits on a person"))
@@ -973,13 +1074,15 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
     since, again = (" since it was reopened", " again") if reopened else ("", "")
     if follow and progress.total and not blocking:
         if inputs.stage == LifecycleStage.plan.value and progress.started == 0:
+            noun = inputs.story_noun
+            plural = "stories" if noun == "story" else "tasks"
             if reopened:
                 return NextStep(
-                    f"Planned: {_count(progress.total, 'task')}, none started since it was "
-                    "reopened. It moves to build when one starts.", "wait", "stories")
+                    f"Planned: {_count(progress.total, noun, plural)}, none started since it "
+                    "was reopened. It moves to build when one starts.", "wait", "stories")
             return NextStep(
-                f"Planned: {_count(progress.total, 'task')}. It moves to build when the first "
-                "starts.", "wait", "stories")
+                f"Planned: {_count(progress.total, noun, plural)}. It moves to build when the "
+                "first starts.", "wait", "stories")
         if inputs.stage == LifecycleStage.build.value and progress.built < progress.total:
             return NextStep(
                 f"Building: {progress.built} of {progress.total} built{since}. It moves to "

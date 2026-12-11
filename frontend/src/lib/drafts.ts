@@ -3,7 +3,16 @@
  * project's tracker items, the create/update split stated before the write, the button and
  * confirm wording, and what stops it. The project's tracking mode decides — never assume Jira.
  */
-import type { Connection, DraftTask, ProjectTracking, TrackerCapabilities } from "../api/types";
+import type {
+  Connection,
+  DraftDependency,
+  DraftLinkNote,
+  DraftLinkResult,
+  DraftTask,
+  ProjectTracking,
+  SpecStory,
+  TrackerCapabilities,
+} from "../api/types";
 
 /** native: canopy tasks; tracker: the bound tracker's items (content only, never status). */
 export type FinalizeMode = "native" | "tracker";
@@ -44,19 +53,23 @@ function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-/** The pre-flight confirm: the split, stated before the write. */
+/** The pre-flight confirm: the split, stated before the write, and how many tasks get a
+ *  floor (finalising writes it as you). */
 export function finalizeConfirm(
   planTitle: string,
   mode: FinalizeMode,
   trackerLabel: string,
   split: FinalizeSplit,
+  floors = 0,
 ): string {
+  const floorLine = floors > 0 ? [`• give ${count(floors, "task")} the floor its draft task shows`] : [];
   if (mode === "native") {
     return [
       `Create the tasks of “${planTitle}”?`,
       "",
       `• create ${count(split.creates, "new task")}`,
       `• update ${count(split.updates, "existing task")}`,
+      ...floorLine,
       "",
       "They join this project's board and schedule, and the project replans.",
     ].join("\n");
@@ -66,9 +79,43 @@ export function finalizeConfirm(
     "",
     `• create ${count(split.creates, "new ticket")}`,
     `• update ${count(split.updates, "existing ticket")}`,
+    ...floorLine,
     "",
     `This writes to ${trackerLabel} directly — content only, never status. The new items sync back as tasks.`,
   ].join("\n");
+}
+
+/** A development profile in words, its floor apart (§5.3): the floor (`minimum`, a level or
+ *  a level per stage, and `required`) is what finalising writes as the person who finalises. */
+export function profileWords(profile: Record<string, unknown> | null | undefined): {
+  floor: string | null;
+  rest: string | null;
+} {
+  if (!profile) return { floor: null, rest: null };
+  const words = (value: unknown): string =>
+    Array.isArray(value)
+      ? value.map(String).join(", ")
+      : typeof value === "object" && value !== null
+        ? Object.entries(value as Record<string, unknown>)
+            .map(([key, inner]) => `${key} ${words(inner)}`)
+            .join(", ")
+        : String(value);
+  const empty = (value: unknown) =>
+    value == null || value === "" || (Array.isArray(value) && value.length === 0) ||
+    (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
+  const floor = (["minimum", "required"] as const)
+    .filter((key) => !empty(profile[key]))
+    .map((key) => `${key} ${words(profile[key])}`);
+  const rest = Object.entries(profile)
+    .filter(([key, value]) => key !== "minimum" && key !== "required" && !empty(value))
+    .map(([key, value]) => (key === "note" ? `note “${String(value)}”` : `${key} ${words(value)}`));
+  return { floor: floor.length > 0 ? floor.join(" · ") : null, rest: rest.length > 0 ? rest.join(" · ") : null };
+}
+
+/** A profile on one line: "floor: minimum heavy · required security; effort heavy". */
+export function profileLine(profile: Record<string, unknown> | null | undefined): string {
+  const { floor, rest } = profileWords(profile);
+  return [floor ? `floor: ${floor}` : null, rest].filter(Boolean).join("; ") || "empty";
 }
 
 export interface FinalizeBlocker {
@@ -110,4 +157,71 @@ export function finalizeBlocker(input: {
     return { message: `The ${label} connection isn't authorized yet.`, fix: "connectors" };
   }
   return null;
+}
+
+/** "Export → Email (FS)", "Export → Email (SS +2d)": one draft task waiting on another. */
+export function dependencyLabel(
+  dep: Pick<DraftDependency, "predecessor_id" | "successor_id" | "type" | "lag">,
+  names: ReadonlyMap<number, string>,
+): string {
+  const name = (id: number) => names.get(id) ?? `#${id}`;
+  const lag = dep.lag === 0 ? "" : ` ${dep.lag > 0 ? "+" : "−"}${Math.abs(dep.lag)}d`;
+  return `${name(dep.predecessor_id)} → ${name(dep.successor_id)} (${dep.type}${lag})`;
+}
+
+/** What finalising linked, a line each (§5.3): the stories' tasks, the dependencies, the
+ *  profiles and the delegation, then a note for anything it did not link. */
+export function linkLines(links: DraftLinkResult | null | undefined, delegateOnLink = false): string[] {
+  const lines: string[] = [];
+  if (delegateOnLink) {
+    lines.push("The tasks are delegated to agents when the sync brings them back.");
+  }
+  if (!links) return lines;
+  if (links.stories.length > 0) lines.push(`Stories: ${links.stories.join(", ")}`);
+  const deps = (n: number) => `${n} ${n === 1 ? "dependency" : "dependencies"}`;
+  if (links.dependencies > 0) lines.push(`${deps(links.dependencies)} made`);
+  if (links.dependencies_updated > 0) lines.push(`${deps(links.dependencies_updated)} brought up to date`);
+  const applied = links.applied_profiles ?? [];
+  if (applied.length > 0) {
+    for (const a of applied) {
+      lines.push(`${a.task_key ?? `Task #${a.task_id}`}'s profile written: ${profileLine(a.profile)}`);
+    }
+  } else if (links.profiles > 0) {
+    lines.push(`${count(links.profiles, "task profile")} written`);
+  }
+  if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
+  if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
+  return [...lines, ...links.notes];
+}
+
+/** What linking a plan's tasks could not do, as the plan keeps it (newest first): the
+ *  finalise's notes, then each reconciliation's after a sync brought a mirrored plan's items
+ *  back — the only place a person sees those. */
+export function linkNoteLines(notes: DraftLinkNote[] | null | undefined): string[] {
+  return [...(notes ?? [])]
+    .reverse()
+    .map((n) => `${n.source === "sync" ? "After a sync" : "At the finalise"}, ${n.at.slice(0, 10)}: ${n.text}`);
+}
+
+export interface StoryChoice {
+  id: number;
+  label: string;
+  /** Another draft task of the plan already delivers it (one draft task per story). */
+  taken: boolean;
+}
+
+/** The stories a draft task may deliver: every story of the project's specs, in order, with
+ *  the ones another draft task of the plan delivers marked. */
+export function storyChoices(
+  specs: readonly { title: string; stories?: readonly Pick<SpecStory, "id" | "ref" | "title">[] }[],
+  tasks: readonly Pick<DraftTask, "story_id">[],
+): StoryChoice[] {
+  const taken = new Set(tasks.map((t) => t.story_id).filter((id): id is number => id != null));
+  return specs.flatMap((spec) =>
+    (spec.stories ?? []).map((s) => ({
+      id: s.id,
+      label: specs.length > 1 ? `${s.ref} ${s.title} (${spec.title})` : `${s.ref} ${s.title}`,
+      taken: taken.has(s.id),
+    })),
+  );
 }
