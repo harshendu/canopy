@@ -38,8 +38,11 @@ rejects or reclassifies it — never you.
 
 ## Proposing a decision (engineer)
 
-- Use `canopy:propose_adr` (requires `proposed_by_id`) to raise a decision for the owner
-  to triage. It lands in `proposed`. Most decisions *should* originate this way.
+- Use `canopy:propose_adr` to raise a decision for the owner to triage. It lands in
+  `proposed`. Most decisions *should* originate this way. The proposer is your login's
+  engineer (an agent token's issuer's) unless you pass `proposed_by_id`; a login with no
+  engineer gets `no_engineer`, with what to do. Name the components it touches with
+  `component_ids` — the project's own only (`list_components(project_id)`).
 
 ## Running the review lifecycle
 

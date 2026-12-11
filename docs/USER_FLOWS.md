@@ -1339,8 +1339,16 @@ review it, alternatives, reversibility, and a discussion thread.
   team-wide `/decisions` page has a lighter "Propose a decision" form (engineer flow).
 - **API:** `POST /api/v1/architecture/adrs` (now also accepts `alternatives`, `reversibility`,
   `decision_owner_id`, `proposed_by_id`, `decide_by`, `rfc_url`, `stakeholder_ids`) · **MCP:**
-  `create_adr` (architect records) / `propose_adr` (engineer proposes — sets `proposed_by_id`,
-  status `proposed`).
+  `create_adr` (architect records, no proposer) / `propose_adr` (engineer proposes, status
+  `proposed`; `component_ids` the decision touches).
+- **Who proposed it:** `proposed_by_id` as sent; **left out**, canopy takes the caller's
+  engineer (`deps.current_engineer`: the engineer linked to the login — for an agent token, to
+  its issuer); a caller with no engineer gets **422 `no_engineer`** (`propose_adr` adds what to
+  do: pass `proposed_by_id`, or have an admin or planner link the login on the Team page's
+  "Link to a login"); `null` records no one (the UI's form sends it when nobody is chosen).
+- **Components:** `component_ids` on a create or `PATCH` must be the decision's own project's
+  components — another project's, or an unknown id, is **422 `invalid_component`** (the error
+  lists them) and the links stay as they were.
 - **List:** `GET /api/v1/architecture/adrs?project_id=` backs the Decisions-tab list (omit
   `project_id` for org-wide) · **MCP:** `list_adrs`.
 - **Lifecycle:** `proposed → under_discussion → accepted | rejected → superseded | deprecated`,
@@ -3215,6 +3223,16 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - `get_workspace_context` carries `learning_suite` (`mode`; when standalone the `reason`:
   `link_off` · `gate_off` · `not_available`; the contract; the rulebook; connected, `how`), which
   the skills read before every step the suite may do.
+- **Contract 2.1** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §12.5): canopy speaks 2.1, a
+  minor version, so a suite at 2.0 still connects (the majors match). 2.1 corrects
+  `advance_feature` (`feature`, `target`, `go_on`, `note`), adds optional arguments
+  (`get_feature.history`, `create_feature.no_outcome`, `add_spec_story.narrative`/`priority`,
+  `add_draft_dependency.client_ref`, `propose_adr.client_ref`/`component_ids`,
+  `get_dev_profile.feature`), makes `propose_adr.proposed_by_id` optional (§G2), and adds the
+  calls `update_spec_story`, `update_spec_criterion` (never `status`), `get_spec`,
+  `record_design_doc_version`, `update_draft_task`, `delete_draft_task`, `list_components`,
+  `list_rules` and `reopen_feature`. The plugin's `tests/test_requirements_tools.py` pins each
+  call's arguments against the tools.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -3299,7 +3317,7 @@ means standalone. With the link off, canopy behaves as if this section did not e
   additions — distinctness by session, provenance, QA's cases setting criteria, the claim's
   profile (C4) — the knowledge index (C5) and the measures (C6).
 - The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
-  speaks contract 2.0 from a constant until then.
+  speaks contract 2.1 from a constant until then, and the plugin's test pins the calls' arguments.
 - SessionStart's line about the features waiting on the session's person (§FL8);
   `get_workspace_context.lifecycle.waiting_for_you` carries them meanwhile.
 
@@ -3457,7 +3475,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   always allowed): the cockpit's work section (a planner), `PATCH /specs/{id}`, `PATCH
   /draft-plans/{id}`, `PATCH /architecture/adrs/{id}`. **MCP:** `create_spec`,
   `create_draft_plan` and `propose_adr` take `feature` (a key or an id) or `feature_id` (the
-  learning suite's contract's name).
+  learning suite's contract's name). A design's decision names the project's components
+  (`propose_adr.component_ids`, §G2), which `components_known` reads, and its proposer is the
+  session's person's engineer unless `proposed_by_id` says otherwise.
 - **The tasks:** a feature's tasks are its specs' tasks, its stories' tasks, the tasks its
   finalised plans made (whatever the plan's shape) and its epic's descendants, summaries left
   out. A plan of the feature delivers only stories of the feature's spec (§C10.1).

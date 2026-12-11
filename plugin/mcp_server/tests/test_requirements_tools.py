@@ -13,38 +13,92 @@ import pytest
 from test_lifecycle_tools import FakeClient, _status, _tools, run
 
 import tools.architecture as architecture
+import tools.docs as docs
 import tools.drafts as drafts
+import tools.learning_suite as learning_suite
 import tools.lifecycle as lifecycle
 import tools.specs as specs
+import tools.work as work
 
 NEW = {"add_spec_story", "update_spec_story", "record_criterion_evidence", "add_draft_dependency"}
 NS = lifecycle.CLIENT_NAMESPACE
 
-# The learning repository's tools/canopy/contract.json (contract 2.0): the arguments a
-# connected session sends each call this file covers. canopy's tools take each of them.
+# The learning repository's tools/canopy/contract.json, contract 2.1 (docs/LEARNING_SUITE.md
+# §12): for each call this file pins, the arguments a connected session may send, and those it
+# always sends (`required`). Contract 2.1 corrects advance_feature (feature, target, go_on,
+# note), adds optional arguments (get_feature.history, create_feature.no_outcome,
+# add_spec_story.narrative/priority, add_draft_dependency.client_ref, propose_adr.client_ref,
+# component_ids and an optional proposed_by_id, get_dev_profile.feature) and the calls from
+# update_spec_story to reopen_feature below. No my_workspace: propose_adr takes the caller's
+# engineer itself. A minor version: a suite at 2.0 still connects (the handshake compares
+# majors).
+CONTRACT_VERSION = "2.1"
 CONTRACT_ARGS = {
     "create_feature": {"project_id", "title", "idea", "for_whom", "why_now", "size",
-                       "client_ref"},
+                       "no_outcome", "client_ref"},
+    "get_feature": {"feature", "history"},
+    "advance_feature": {"feature", "target", "go_on", "note"},
+    "get_dev_profile": {"task_id", "project_id", "feature"},
     "create_spec": {"project_id", "title", "problem", "context", "out_of_scope", "source_url",
                     "adr_id", "owner_engineer_id", "feature_id", "client_ref"},
-    "add_spec_story": {"spec_id", "title", "as_a", "i_want", "so_that", "ref", "client_ref"},
+    "add_spec_story": {"spec_id", "title", "as_a", "i_want", "so_that", "narrative",
+                       "priority", "ref", "client_ref"},
     "add_spec_criterion": {"spec_id", "text", "verification", "sort_order", "story_id", "ref",
                            "kind", "priority", "design_ref", "client_ref"},
     "propose_adr": {"project_id", "title", "proposed_by_id", "context", "decision",
-                    "alternatives", "reversibility", "stakeholder_ids", "feature_id"},
+                    "alternatives", "reversibility", "stakeholder_ids", "feature_id",
+                    "client_ref", "component_ids"},
     "create_draft_plan": {"project_id", "title", "description", "source", "source_doc_id",
                           "source_doc_version", "feature_id", "client_ref"},
     "add_draft_task": {"plan_id", "name", "task_type", "estimate_days", "story_points",
                        "parent_id", "description", "story_id", "profile", "client_ref"},
-    "add_draft_dependency": {"plan_id", "predecessor_id", "successor_id", "type", "lag"},
+    "add_draft_dependency": {"plan_id", "predecessor_id", "successor_id", "type", "lag",
+                             "client_ref"},
     "get_draft_plan": {"plan_id"},
     "record_criterion_evidence": {"criterion_id", "verdict", "evidence_url", "note",
                                   "client_ref"},
+    # The calls 2.1 adds.
+    "update_spec_story": {"story_id", "title", "as_a", "i_want", "so_that", "narrative",
+                          "priority"},
+    "update_spec_criterion": {"criterion_id", "text", "verification", "story_id", "kind",
+                              "priority", "design_ref"},  # never `status`: a verdict is evidence
+    "get_spec": {"spec_id", "history"},
+    "record_design_doc_version": {"doc_id", "version", "content_hash", "change_summary"},
+    "update_draft_task": {"task_id", "name", "estimate_days", "story_points", "description",
+                          "story_id", "profile"},
+    "delete_draft_task": {"task_id"},
+    "list_components": {"project_id"},
+    "list_rules": {"project_id"},
+    "reopen_feature": {"feature", "target", "reason"},
+}
+CONTRACT_REQUIRED = {
+    "create_feature": {"project_id", "title"},
+    "get_feature": {"feature"},
+    "advance_feature": {"feature"},
+    "get_dev_profile": set(),
+    "create_spec": {"project_id", "title", "problem"},
+    "add_spec_story": {"spec_id", "title"},
+    "add_spec_criterion": {"spec_id", "text"},
+    "propose_adr": {"project_id", "title"},
+    "create_draft_plan": {"project_id", "title"},
+    "add_draft_task": {"plan_id", "name"},
+    "add_draft_dependency": {"plan_id", "predecessor_id", "successor_id"},
+    "get_draft_plan": {"plan_id"},
+    "record_criterion_evidence": {"criterion_id", "verdict"},
+    "update_spec_story": {"story_id"},
+    "update_spec_criterion": {"criterion_id"},
+    "get_spec": {"spec_id"},
+    "record_design_doc_version": {"doc_id"},
+    "update_draft_task": {"task_id"},
+    "delete_draft_task": {"task_id"},
+    "list_components": {"project_id"},
+    "list_rules": {"project_id"},
+    "reopen_feature": {"feature", "target", "reason"},
 }
 
 
 def _all(client: FakeClient) -> dict:
-    return _tools(client, specs, drafts, architecture, lifecycle)
+    return _tools(client, specs, drafts, architecture, lifecycle, learning_suite, docs, work)
 
 
 def test_the_new_verbs_register() -> None:
@@ -52,10 +106,30 @@ def test_the_new_verbs_register() -> None:
 
 
 def test_each_tool_takes_the_contracts_arguments() -> None:
+    """A contract argument a tool does not take fails here (canopy's argument check would
+    refuse every call that sends it); so does a parameter the tool requires that the contract
+    does not always send (M7: propose_adr's proposed_by_id)."""
+    assert set(CONTRACT_REQUIRED) == set(CONTRACT_ARGS)
+    assert "my_workspace" not in CONTRACT_ARGS
     tools = _all(FakeClient())
     for name, args in CONTRACT_ARGS.items():
-        params = set(inspect.signature(tools[name]).parameters)
+        assert name in tools, name
+        signature = inspect.signature(tools[name]).parameters
+        params = set(signature)
         assert args <= params, (name, sorted(args - params))
+        assert CONTRACT_REQUIRED[name] <= args, name
+        required = {p for p, spec in signature.items() if spec.default is inspect.Parameter.empty}
+        assert required <= CONTRACT_REQUIRED[name], (name, sorted(required - CONTRACT_REQUIRED[name]))
+
+
+def test_the_contract_version_is_canopys() -> None:
+    """The pin and canopy's own CONTRACT_VERSION move together (backend/app/services/
+    suite_vocabulary.py); the handshake compares majors."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[3] / "backend" / "app" / "services"
+              / "suite_vocabulary.py").read_text()
+    assert f'CONTRACT_VERSION = "{CONTRACT_VERSION}"' in source
 
 
 def test_a_story_and_its_criteria() -> None:
@@ -177,6 +251,22 @@ def test_feature_id_names_the_feature_as_the_contract_says() -> None:
     assert all(c[0] == "POST" for c in client.calls)  # an id needs no lookup
 
 
+def test_a_proposal_takes_the_callers_engineer_and_names_components() -> None:
+    """propose_adr leaves proposed_by_id out unless it is given (canopy takes the caller's
+    engineer, an agent token's issuer's) and sends the components the decision touches."""
+    client = FakeClient()
+    tools = _tools(client, architecture)
+    run(tools["propose_adr"](project_id=3, title="Ledger", component_ids=[4, 5],
+                             reversibility="one_way"))
+    run(tools["propose_adr"](project_id=3, title="Queue", proposed_by_id=2))
+    first, second = [body for _, path, body in client.calls if path == "/architecture/adrs"]
+    assert "proposed_by_id" not in first and first["component_ids"] == [4, 5]
+    assert first["status"] == "proposed" and first["reversibility"] == "one_way"
+    assert second["proposed_by_id"] == 2 and second["component_ids"] == []
+    assert "proposed_by_id" in architecture.HINTS["no_engineer"]
+    assert "Link to a login" in architecture.HINTS["no_engineer"]
+
+
 def test_refusals_say_what_to_do() -> None:
     cases = [
         (drafts, "add_draft_dependency", ("POST", "/draft-plans/2/dependencies"), 422,
@@ -187,6 +277,10 @@ def test_refusals_say_what_to_do() -> None:
          {"spec_id": 4, "title": "X", "client_ref": "r"}),
         (specs, "update_spec_criterion", ("PATCH", "/criteria/5"), 403, "planner_only",
          {"criterion_id": 5, "story_id": 9}),
+        (architecture, "propose_adr", ("POST", "/architecture/adrs"), 422, "no_engineer",
+         {"project_id": 3, "title": "Ledger"}),
+        (architecture, "propose_adr", ("POST", "/architecture/adrs"), 422, "invalid_component",
+         {"project_id": 3, "title": "Ledger", "component_ids": [40]}),
     ]
     for module, name, route, code, error, kwargs in cases:
         client = FakeClient({route: _status(code, {"code": error, "message": "No"})})

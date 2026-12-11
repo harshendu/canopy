@@ -398,6 +398,8 @@ def register(mcp, client) -> None:
                 "alternatives": alternatives or [],
                 "reversibility": reversibility,
                 "decision_owner_id": decision_owner_id,
+                # Recorded, not proposed: no proposer (propose_adr names one).
+                "proposed_by_id": None,
                 "stakeholder_ids": stakeholder_ids or [],
                 "status": status,
             },

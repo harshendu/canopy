@@ -151,7 +151,7 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
     link = (await db_session.execute(select(SuiteLink))).scalars().one()
     assert link.mode == "connected" and link.enabled_by_user_id is not None
     assert link.suite_version == ds.learning_suite.suite_version
-    assert link.last_handshake_at is not None and link.contract_version == "2.0"
+    assert link.last_handshake_at is not None and link.contract_version == "2.1"
     assert not link.vocabulary_change  # one handshake: nothing to compare yet
 
     projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}

@@ -84,7 +84,8 @@ async def test_initiative_crud_and_rollup(client, db_session):
     )
     await client.post(
         "/api/v1/architecture/adrs",
-        json={"project_id": p1["id"], "title": "Pick datastore"},  # status proposed
+        json={"project_id": p1["id"], "title": "Pick datastore",  # status proposed
+              "proposed_by_id": None},
         headers=headers,
     )
 

@@ -493,12 +493,14 @@ class ADRCreate(ClientRefFields):
     alternatives: list[str] = []
     reversibility: Reversibility | None = None
     decision_owner_id: int | None = None
+    # Left out: the caller's engineer (an agent token's issuer's), else 422 `no_engineer`;
+    # null: no one.
     proposed_by_id: int | None = None
     decide_by: date | None = None
     rfc_url: str | None = None
     supersedes_id: int | None = None
     pr_links: list[str] = []
-    component_ids: list[int] = []
+    component_ids: list[int] = []  # the project's own components (422 `invalid_component`)
     stakeholder_ids: list[int] = []
     feature_id: int | None = None  # the feature whose design made it (§4.2)
 

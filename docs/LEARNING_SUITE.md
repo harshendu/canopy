@@ -832,6 +832,28 @@ version, added in canopy first; a changed or removed call is a major version, re
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
 that changes the plugin: 0.3.0 with C1.
 
+### 12.5 Contract 2.1
+
+canopy speaks contract 2.1 (`suite_vocabulary.CONTRACT_VERSION`), a minor version over 2.0, for the learning suite's
+0.21.0: the handshake compares majors, so a suite at 2.0 still connects. 2.1:
+
+- corrects `advance_feature`: `feature` (a key or an id), `target`, `go_on` (only on the person's own words) and
+  `note`; `waive` stays a person's. No release ever made the 2.0 call, which is why this is a minor;
+- adds optional arguments: `get_feature.history`, `create_feature.no_outcome`, `add_spec_story.narrative` and
+  `priority`, `add_draft_dependency.client_ref`, `propose_adr.client_ref` and `component_ids` (the project's own
+  components; another project's are 422 `invalid_component`), and `get_dev_profile.feature`;
+- makes `propose_adr.proposed_by_id` optional: left out, canopy takes the caller's engineer (`deps.current_engineer`,
+  the engineer linked to the login, or to an agent token's issuer), and a caller with none gets 422 `no_engineer`
+  with what to do. So 2.1 has no `my_workspace` call;
+- adds the calls `update_spec_story`, `update_spec_criterion` (its arguments never include `status`: a verdict is
+  evidence), `get_spec`, `record_design_doc_version` (`doc_id`, `version`, `content_hash`, `change_summary`),
+  `update_draft_task`, `delete_draft_task`, `list_components`, `list_rules` and `reopen_feature`.
+
+Until the contract's copy (§12.4) lands, the plugin's `tests/test_requirements_tools.py` is canopy's side of it: for
+each call it pins the arguments a session may send and those it always sends, and fails when a tool does not take a
+contract argument or requires one the contract does not always send; it also checks its version against
+`suite_vocabulary.py`. `tests/test_learning_suite_link.py` holds that a suite at 2.0 connects to canopy at 2.1.
+
 ---
 
 ## 13. Screens
@@ -954,7 +976,7 @@ to do next; nothing is rewritten behind a person's back.
   when it reads them.
 - Beside `vocabulary_changed_at` the link keeps `vocabulary_change` (the names lost and added, and the two versions),
   so the admin card and the handshake's answer can say what changed without a history of vocabularies.
-- The contract is `"2.0"`, a constant in `suite_vocabulary.py`. The contract's copy (§12.4) waits for the learning
+- The contract is `"2.0"` (`"2.1"` since C3's follow-up, §12.5), a constant in `suite_vocabulary.py`. The contract's copy (§12.4) waits for the learning
   repository's `tools/canopy/contract.json`, which does not exist yet; the shared profile cases carry the version
   today.
 
@@ -1495,6 +1517,15 @@ fix:
   tasks; the reconciliation now queues the tasks it linked and follows them before its session commits.
   `test_a_feature_follows_the_stories_a_reconciliation_links`.
 - The plugin's own refusals (nothing to change, a field it cannot clear) say what to do, as canopy's refusals do.
+
+**Contract 2.1 (the follow-up).** canopy speaks 2.1 (§12.5), and a suite at 2.0 still connects
+(`test_a_suite_at_an_older_minor_still_connects`). `propose_adr` and `POST /architecture/adrs` take the proposer from
+the caller's engineer when `proposed_by_id` is left out (`deps.current_engineer`, an agent token's issuer's), else
+`422 no_engineer`; `null` records no one, as the UI's form and `create_adr` send. A decision's `component_ids`, on a
+create and a `PATCH`, are its own project's components (`422 invalid_component`): before, the route took any
+component. `propose_adr` takes `component_ids`. The plugin's `tests/test_requirements_tools.py` pins the 2.1 calls'
+arguments against the tools. `test_a_proposal_takes_the_callers_engineer`,
+`test_a_decision_names_its_own_projects_components`.
 
 The local run with nested sessions is recorded in §16.6.
 

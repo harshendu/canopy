@@ -5,6 +5,17 @@ from __future__ import annotations
 from tools.lifecycle import answer, feature_id_for, with_client_ref
 
 
+# What to do when canopy refuses a proposal (the plugin's refusal form, tools/lifecycle.py).
+HINTS = {
+    "no_engineer": "canopy takes the proposer from your login's engineer record, and your "
+    "login has none. Pass proposed_by_id (an engineer id: list_engineers shows them), or ask "
+    "an admin or planner to link your login to your engineer in canopy (Team page, the "
+    "engineer's \"Link to a login\").",
+    "invalid_component": "A decision names components of its own project only (`component_ids` "
+    "in the error lists the others): list_components(project_id) shows the project's.",
+}
+
+
 def register(mcp, client) -> None:
     @mcp.tool
     async def list_components(project_id: int) -> list[dict]:
@@ -120,7 +131,7 @@ def register(mcp, client) -> None:
     async def propose_adr(
         project_id: int,
         title: str,
-        proposed_by_id: int,
+        proposed_by_id: int | None = None,
         context: str | None = None,
         decision: str | None = None,
         alternatives: list[str] | None = None,
@@ -129,11 +140,15 @@ def register(mcp, client) -> None:
         feature: str | None = None,
         feature_id: int | None = None,
         client_ref: str | None = None,
+        component_ids: list[int] | None = None,
     ) -> dict:
         """Propose a decision (engineer flow): creates an ADR in `proposed` status.
 
         Use this when an engineer raises a decision for the owner to triage, rather than
-        an architect recording an already-made one. `proposed_by_id` is the author.
+        an architect recording an already-made one. `proposed_by_id` is the author (an
+        engineer id); leave it out and canopy takes your login's engineer (a refusal says what
+        to do when your login has none). `component_ids` are the project's components the
+        decision touches (list_components lists them; another project's are refused).
         `feature` (its key, e.g. PAY-F3, or id) or `feature_id` names the feature whose design
         made it: a one-way decision (reversibility one_way) holds the feature's design stage
         until a person accepts or rejects it. `client_ref`: a proposal sent twice makes one
@@ -145,16 +160,19 @@ def register(mcp, client) -> None:
         body = {
             "project_id": project_id,
             "title": title,
-            "proposed_by_id": proposed_by_id,
             "context": context,
             "decision": decision,
             "alternatives": alternatives or [],
             "reversibility": reversibility,
             "stakeholder_ids": stakeholder_ids or [],
+            "component_ids": component_ids or [],
             "status": "proposed",
             "feature_id": found,
         }
-        return await answer(client.post("/architecture/adrs", with_client_ref(body, client_ref)))
+        if proposed_by_id is not None:  # left out, canopy takes the caller's engineer
+            body["proposed_by_id"] = proposed_by_id
+        return await answer(client.post("/architecture/adrs", with_client_ref(body, client_ref)),
+                            hints=HINTS)
 
     @mcp.tool
     async def add_adr_fitness(
