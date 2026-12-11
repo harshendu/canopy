@@ -216,8 +216,7 @@ def downgrade() -> None:
             batch.drop_column("feature_id")
     with op.batch_alter_table("project") as batch:
         batch.drop_column("next_feature_number")
-    op.drop_index("ix_featurestageevent_feature_at", table_name="featurestageevent")
+    # Dropping a table drops its indexes. Dropping one of them first fails on MySQL/MariaDB
+    # when it backs a foreign key (ix_featurestageevent_feature_at backs feature_id's).
     op.drop_table("featurestageevent")
-    op.drop_index(op.f("ix_productfeature_epic_task_id"), table_name="productfeature")
-    op.drop_index(op.f("ix_productfeature_project_id"), table_name="productfeature")
     op.drop_table("productfeature")
