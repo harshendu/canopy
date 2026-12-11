@@ -45,6 +45,19 @@ from app.services.doc_kinds import normalize_slug
 _read = ConfigDict(from_attributes=True)
 
 
+class ClientRefFields(BaseModel):
+    """A create sent twice makes one record (docs/LEARNING_SUITE.md §5.4): the second answers
+    the first's record with `existing: true`. The namespace is the caller's (`learning-suite`
+    for the learning suite's sessions; `default` when unset)."""
+
+    client_ref: str | None = Field(default=None, max_length=128)
+    client_namespace: str | None = Field(default=None, max_length=64)
+
+
+CLIENT_REF_FIELDS: set[str] = {"client_ref", "client_namespace"}
+
+
+
 # --- Project ---
 class ProjectCreate(BaseModel):
     key: str
@@ -471,7 +484,7 @@ class ComponentRead(BaseModel):
     observability_url: str | None = None
 
 
-class ADRCreate(BaseModel):
+class ADRCreate(ClientRefFields):
     project_id: int
     title: str
     status: ADRStatus = ADRStatus.proposed
@@ -531,6 +544,7 @@ class ADRRead(BaseModel):
     component_ids: list[int] = []
     stakeholder_ids: list[int] = []
     feature_id: int | None = None
+    existing: bool = False  # a create answered by its client reference
 
 
 class ADRCommentCreate(BaseModel):
@@ -1643,7 +1657,7 @@ class RetroFollowUpResponse(BaseModel):
 
 
 # --- Draft plans (review → create Jira tickets) ---
-class DraftPlanCreate(BaseModel):
+class DraftPlanCreate(ClientRefFields):
     title: str
     description: str | None = None
     source: str | None = None  # where the plan came from (a design doc / PRD / url)
@@ -1676,9 +1690,13 @@ class DraftPlanRead(BaseModel):
     source_doc_id: int | None = None
     source_doc_version: str | None = None
     feature_id: int | None = None
+    # A mirrored plan's delegation waits for the sync (docs/LEARNING_SUITE.md §5.3).
+    delegate_on_link: bool = False
+    finalized_by_user_id: int | None = None
+    existing: bool = False  # a create answered by its client reference
 
 
-class DraftTaskCreate(BaseModel):
+class DraftTaskCreate(ClientRefFields):
     name: str
     description: str | None = None
     type: TaskType = TaskType.task
@@ -1686,6 +1704,10 @@ class DraftTaskCreate(BaseModel):
     estimate_days: int = 1
     story_points: float | None = None
     sort_order: int = 0
+    # C3 (docs/LEARNING_SUITE.md §5.3): the story it delivers (one draft task per story in a
+    # plan) and the profile of the task it becomes (kept only while the suite is connected).
+    story_id: int | None = None
+    profile: dict[str, Any] | None = None
 
 
 class DraftTaskUpdate(BaseModel):
@@ -1696,6 +1718,8 @@ class DraftTaskUpdate(BaseModel):
     estimate_days: int | None = None
     story_points: float | None = None
     sort_order: int | None = None
+    story_id: int | None = None
+    profile: dict[str, Any] | None = None
 
 
 class DraftTaskRead(BaseModel):
@@ -1713,10 +1737,51 @@ class DraftTaskRead(BaseModel):
     external_id: str | None = None
     external_key: str | None = None
     task_id: int | None = None
+    story_id: int | None = None
+    story_ref: str | None = None  # its story's reference (S-2), in a plan's detail
+    profile: dict[str, Any] | None = None
+    task_key: str | None = None  # the task it became, in a plan's detail
+    existing: bool = False
+
+
+class DraftDependencyCreate(ClientRefFields):
+    """A dependency between two draft tasks of the plan (docs/LEARNING_SUITE.md §5.3):
+    finalising makes it a dependency between the tasks they became."""
+
+    predecessor_id: int
+    successor_id: int
+    type: str = Field(default="FS", max_length=2)  # FS | SS | FF | SF
+    lag: int = 0  # working days
+
+
+class DraftDependencyRead(BaseModel):
+    model_config = _read
+    id: int
+    plan_id: int
+    predecessor_id: int
+    successor_id: int
+    type: str
+    lag: int
+    existing: bool = False
+
+
+class DraftPlanStory(BaseModel):
+    """A story the plan delivers, with the draft task that delivers it and, once the plan is
+    finalised (a mirrored one: once the sync brought its item back), the story's task."""
+
+    story_id: int
+    ref: str
+    title: str
+    spec_id: int
+    draft_task_id: int
+    task_id: int | None = None
+    task_key: str | None = None
 
 
 class DraftPlanDetail(DraftPlanRead):
     tasks: list[DraftTaskRead] = []
+    dependencies: list[DraftDependencyRead] = []
+    stories: list[DraftPlanStory] = []
 
 
 class DraftPushTaskResult(BaseModel):
@@ -2082,18 +2147,6 @@ class HarvestDocsResult(BaseModel):
 
 
 # --- Specs (spec-driven development) ---
-class ClientRefFields(BaseModel):
-    """A create sent twice makes one record (docs/LEARNING_SUITE.md §5.4): the second answers
-    the first's record with `existing: true`. The namespace is the caller's (`learning-suite`
-    for the learning suite's sessions; `default` when unset)."""
-
-    client_ref: str | None = Field(default=None, max_length=128)
-    client_namespace: str | None = Field(default=None, max_length=64)
-
-
-CLIENT_REF_FIELDS: set[str] = {"client_ref", "client_namespace"}
-
-
 class SpecCriterionCreate(ClientRefFields):
     text: str = Field(min_length=1)
     verification: str | None = None

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
 
+from app.api import refs
 from app.api.deps import (
     ContributorWriter,
     CurrentUser,
@@ -10,6 +11,7 @@ from app.api.deps import (
     TokenScopeDep,
     is_planner,
 )
+from app.api.v1.work import CallerDep
 from app.connectors import get_connector
 from app.connectors.gdrive import GoogleDriveConnector
 from app.connectors.github import GitHubConnector
@@ -26,6 +28,7 @@ from app.models.architecture import (
 from app.models.base import (
     ADRCommentKind,
     ADRStatus,
+    ClientRefEntity,
     DecisionRule,
     DocLinkEntity,
     DocRelation,
@@ -35,6 +38,7 @@ from app.models.base import (
 from app.models.integration import Connection
 from app.models.project import Project
 from app.schemas.entities import (
+    CLIENT_REF_FIELDS,
     ADRCommentCreate,
     ADRCommentRead,
     ADRCreate,
@@ -63,7 +67,7 @@ from app.schemas.traceability import (
     TracedReview,
     TracedTask,
 )
-from app.services import design_docs, lifecycle_service, traceability
+from app.services import client_refs, design_docs, lifecycle_service, traceability
 from app.services.access import ensure_project_editable
 from app.services.decisions import review_summary, valid_transition
 from app.services.impact import downstream_components
@@ -315,23 +319,46 @@ async def _next_number(session: AsyncSession, project_id: int) -> int:
     return (result.scalar() or 0) + 1
 
 
+async def _existing_adr(session: SessionDep, adr: ArchitectureDecision) -> ADRRead:
+    """An ADR a create's client reference already named (docs/LEARNING_SUITE.md §5.4)."""
+    assert adr.id is not None
+    read = _adr_read(adr, await _component_ids(session, adr.id),
+                     await _stakeholder_ids(session, adr.id))
+    read.existing = True
+    return read
+
+
 @router.post("/adrs", response_model=ADRRead, status_code=status.HTTP_201_CREATED)
-async def create_adr(session: SessionDep, user: ContributorWriter, payload: ADRCreate) -> ADRRead:
+async def create_adr(
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, payload: ADRCreate,
+    response: Response,
+) -> ADRRead:
     await ensure_project_editable(session, user, payload.project_id)
+    ref_key, found = await refs.lookup(
+        session, ClientRefEntity.adr, payload.client_ref, payload.client_namespace,
+        caller.user_id, parent=("project_id", payload.project_id),
+    )
+    if found is not None:
+        refs.answered(response)
+        return await _existing_adr(session, found)
     await _check_feature(session, payload.project_id, payload.feature_id)
     if payload.status == ADRStatus.deferred and payload.decide_by is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A deferred ADR needs a decide_by date",
         )
-    data = payload.model_dump(exclude={"component_ids", "stakeholder_ids"})
+    data = payload.model_dump(exclude={"component_ids", "stakeholder_ids", *CLIENT_REF_FIELDS})
     adr = ArchitectureDecision(number=await _next_number(session, payload.project_id), **data)
     session.add(adr)
     await session.flush()
     assert adr.id is not None  # guaranteed after flush
     await _set_component_links(session, adr.id, payload.component_ids)
     await _set_stakeholders(session, adr.id, payload.stakeholder_ids)
-    await session.commit()
+    client_refs.remember(session, ref_key, adr.id, caller.user_id, caller.token_id)
+    winner = await refs.commit(session, ref_key, caller.user_id)
+    if winner is not None:
+        refs.answered(response)
+        return await _existing_adr(session, winner)
     await session.refresh(adr)
     return _adr_read(
         adr,

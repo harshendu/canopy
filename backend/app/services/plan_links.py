@@ -261,8 +261,8 @@ async def _write_profiles(
                     "is not connected.")
         return
     if person is None:
-        report.note("Draft task profiles not applied: the person who finalised the plan is no "
-                    "longer here.")
+        report.note("Draft task profiles not applied: no person finalised this plan in canopy "
+                    "(its items were recorded by a session), or that person is no longer active.")
         return
     for draft_id in with_profile:
         draft = drafts_by_id[draft_id]
@@ -284,7 +284,7 @@ async def _delegate(
     tasks: dict[int | None, Task], person: Caller | None, report: LinkReport,
 ) -> None:
     if person is None:
-        report.note("Not delegated: the person who finalised the plan is no longer here.")
+        report.note("Not delegated: the person who finalised the plan is no longer active.")
         return
     for draft_id in sorted(fresh):
         task = tasks.get(task_for[draft_id])

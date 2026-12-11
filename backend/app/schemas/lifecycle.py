@@ -35,9 +35,12 @@ class _Fields(BaseModel):
 
 class FeatureCreate(_Fields):
     """An idea (any contributor who can see the project, a session too). Its owner defaults
-    to the caller's engineer record."""
+    to the caller's engineer record. `client_ref`: a create sent twice makes one feature
+    (docs/LEARNING_SUITE.md §5.4)."""
 
     title: str = Field(min_length=1, max_length=FEATURE_TITLE_LIMIT)
+    client_ref: str | None = Field(default=None, max_length=128)
+    client_namespace: str | None = Field(default=None, max_length=64)
 
 
 class FeatureUpdate(_Fields):
@@ -337,6 +340,7 @@ class FeatureCockpit(FeatureCard):
     verify_on: list[str] | None = None  # connected: where its verify runs, in order
     efforts: dict[str, str]
     can: FeatureAbilities
+    existing: bool = False  # a create answered by its client reference
 
 
 class FeatureEventRead(BaseModel):
