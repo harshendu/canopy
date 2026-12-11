@@ -314,8 +314,11 @@ def test_waits_name_the_document_and_the_decision() -> None:
     inputs = _inputs("requirements", docs=[_prd("in_review", asked=asked)])
     waits = lifecycle.waits(inputs)
     assert [(w.check, w.since) for w in waits] == [("prd_approved", asked)]
+    assert waits[0].what == "Refund PRD waits for approval"  # the wait names the document
     step = lifecycle.next_step(inputs)
     assert step.action == "approve" and step.waiting_on == "person"
+    # What a session is told is canopy's own words, never the document's title.
+    assert step.text == "The requirements wait for a person's approval in canopy."
     # Not asked at light: nothing waits.
     inputs.efforts = {"requirements": "light"}
     assert lifecycle.waits(inputs) == []

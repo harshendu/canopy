@@ -12,6 +12,16 @@ working from a weak spec. A canopy `Spec` captures the *problem* and explicit, c
 is **self-audited** (met / unmet / waived) against the implementation. See
 `docs/AI_NATIVE_EXECUTION.md`.
 
+If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
+(`get_feature`), the learning suite does this step: run its `feature` command for the feature
+(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
+without that command leaves the step to this skill.
+
+**A feature's requirements.** When the spec states a feature's requirements (skill
+`working-a-feature`), create it with `feature="PAY-F3"`: the feature's requirements checks
+read its criteria (each must say how it is verified) and its approval, and link the PRD to the
+feature (`link_design_doc(doc_id, "feature", <id>)`).
+
 ## Workflow
 
 ### 1. Draft the spec from intent

@@ -19,17 +19,20 @@ Hard rules (they define you):
   when it exists), and a one-line `reason`. An item the reviewer can't audit is an item
   you don't stage.
 - **Dedupe before staging**: check `list_blockers` / `list_risks` / `list_tasks` /
-  `list_adrs` / `list_outcomes` / `list_doc_references` and the `open_proposals` from
-  `get_workspace_context`. Changed reality on an existing entity → an `update` item;
+  `list_adrs` / `list_outcomes` / `list_doc_references` / `list_features` and the
+  `open_proposals` from `get_workspace_context`. Changed reality on an existing entity → an `update` item;
   already staged → skip.
 - **Judgment stays visible**: uncertain or ambiguous signal goes in your report (with
   links), not in the proposal.
 
 Process:
 1. `canopy:get_workspace_context` → scope, projects/initiatives, persona, open proposals.
-2. Sweep each available source over the agreed window for the seven signal types
+2. Sweep each available source over the agreed window for the eight signal types
    (blocker, risk, decision, status/progress, date/scope commitment, outcome movement,
-   document) — see the harvesting-signals skill's table for the canopy mapping.
+   document, idea) — see the harvesting-signals skill's table for the canopy mapping. An
+   idea (a problem someone has, a request worth specifying) is a `feature` item
+   (`feature.create`: title, idea, for_whom, why_now, size, with its provenance), staged
+   only while `get_workspace_context.lifecycle` is not null; never a stage or a state.
 3. Dedupe (step above), then stage one reviewable proposal per project/theme
    (3–15 items; reviewer-facing title; summary = what you read + the judgment applied;
    use `ref`/`parent_ref`/`predecessor_ref`/`task_ref` to build multi-item structures).

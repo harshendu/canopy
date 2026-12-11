@@ -904,7 +904,10 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
     results = list(results) if results is not None else evaluate(inputs)
     pending = waits(inputs, results)
     if pending:
-        return NextStep(f"{pending[0].what} in canopy.", "approve", "person")
+        # canopy's own words: a document's or a decision's title is content, never part of
+        # what a session is told to do (the wait itself, `Wait.what`, names it).
+        words = WAIT_WORDS.get(pending[0].check, "it waits for a person")
+        return NextStep(f"{words[0].upper()}{words[1:]} in canopy.", "approve", "person")
     blocking = [r for r in results if r.blocks]
     follow = inputs.stage in FOLLOWS_STORIES
     progress = story_progress(inputs)

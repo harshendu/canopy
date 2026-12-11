@@ -3,6 +3,8 @@ self-audit each criterion against the implementation."""
 
 from __future__ import annotations
 
+from tools.lifecycle import feature_id_for
+
 
 def register(mcp, client) -> None:
     @mcp.tool
@@ -26,11 +28,16 @@ def register(mcp, client) -> None:
         source_url: str | None = None,
         adr_id: int | None = None,
         owner_engineer_id: int | None = None,
+        feature: str | None = None,
     ) -> dict:
         """Create a spec — intent as the source of truth for a slice of work. `problem` states
         what/why; add explicit, checkable acceptance criteria with add_spec_criterion. Link the
         governing decision via adr_id and the PRD/design via source_url (the doc graph holds the
-        richer link set)."""
+        richer link set). `feature` (its key, e.g. PAY-F3, or id) makes this the feature's
+        requirements: its exit checks read the spec's criteria."""
+        feature_id = await feature_id_for(client, feature)
+        if isinstance(feature_id, dict):
+            return feature_id
         return await client.post(
             "/specs",
             {
@@ -42,6 +49,7 @@ def register(mcp, client) -> None:
                 "source_url": source_url,
                 "adr_id": adr_id,
                 "owner_engineer_id": owner_engineer_id,
+                "feature_id": feature_id,
             },
         )
 

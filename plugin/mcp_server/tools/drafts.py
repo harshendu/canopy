@@ -7,6 +7,8 @@ and the epic→story parent link, never status — which the next sync pulls bac
 
 from __future__ import annotations
 
+from tools.lifecycle import feature_id_for
+
 
 def register(mcp, client) -> None:
     @mcp.tool
@@ -22,14 +24,20 @@ def register(mcp, client) -> None:
         source: str | None = None,
         source_doc_id: int | None = None,
         source_doc_version: str | None = None,
+        feature: str | None = None,
     ) -> dict:
         """Create a draft plan the architect reviews before any Jira tickets are made.
 
         `source` is a free-text note on where the plan came from (e.g. a design-doc or PRD url).
         When the plan comes from a tracked design doc, pass `source_doc_id` (+ the version you
         read): finalising links the doc to every task it creates (native) or cites it in each
-        ticket's description (mirrored) — content only.
+        ticket's description (mirrored) — content only. `feature` (its key, e.g. PAY-F3, or
+        id) makes this the feature's plan: finalising it is the plan stage's exit check, and a
+        native finalise with one top-level epic makes that epic the feature's.
         """
+        feature_id = await feature_id_for(client, feature)
+        if isinstance(feature_id, dict):
+            return feature_id
         return await client.post(
             f"/projects/{project_id}/draft-plans",
             {
@@ -38,6 +46,7 @@ def register(mcp, client) -> None:
                 "source": source,
                 "source_doc_id": source_doc_id,
                 "source_doc_version": source_doc_version,
+                "feature_id": feature_id,
             },
         )
 

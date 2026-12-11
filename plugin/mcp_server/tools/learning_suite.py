@@ -172,23 +172,29 @@ def register(mcp, client) -> None:
         return await _call(client.post(f"/projects/{project_id}/repositories", body))
 
     @mcp.tool
-    async def get_dev_profile(task_id: int | None = None, project_id: int | None = None) -> dict:
+    async def get_dev_profile(
+        task_id: int | None = None, project_id: int | None = None, feature: str | None = None
+    ) -> dict:
         """A development profile (connected only). For a task: its profile resolved over the
-        task and its project (`effective`, `from` each value's level, `violations` below a
-        floor, `raised` up to one) with the `layers` themselves, which the suite resolves
-        with its own (the command, the session, the repository, the install). For a project:
-        its own profile. `unknown` lists names the suite's last vocabulary lacks; with
-        `names_checked: false` no handshake has told canopy the suite's names yet."""
+        task, its feature and its project (`effective`, `from` each value's level,
+        `violations` below a floor, `raised` up to one) with the `layers` themselves, which
+        the suite resolves with its own (the command, the session, the repository, the
+        install). For a project, or a feature (its key, e.g. PAY-F3, or id): its own profile.
+        `unknown` lists names the suite's last vocabulary lacks; with `names_checked: false`
+        no handshake has told canopy the suite's names yet."""
         if task_id is not None:
             return await _call(client.get(f"/tasks/{task_id}/dev-profile/effective"))
+        if feature:
+            return await _call(client.get(f"/lifecycle/features/{feature}/dev-profile"))
         if project_id is not None:
             return await _call(client.get(f"/projects/{project_id}/dev-profile"))
-        return {"ok": False, "error": "Name a task_id or a project_id."}
+        return {"ok": False, "error": "Name a task_id, a feature or a project_id."}
 
     @mcp.tool
     async def set_dev_profile(
         task_id: int | None = None,
         project_id: int | None = None,
+        feature: str | None = None,
         effort: str | None = None,
         stages: dict | None = None,
         kits: list[str] | None = None,
@@ -201,23 +207,30 @@ def register(mcp, client) -> None:
         clear: list[str] | None = None,
         remove: bool = False,
     ) -> dict:
-        """Set a task's (or a project's) development profile; connected only. Each field you
-        pass replaces that field whole; `clear` names fields to unset; `remove` deletes the
-        profile. Fields: `effort` (light | medium | heavy); `stages` ({"review": "heavy"});
+        """Set a task's, a feature's (its key or id) or a project's development profile;
+        connected only. Each field you pass replaces that field whole; `clear` names fields
+        to unset; `remove` deletes the profile. A feature's `stages` efforts also decide which
+        of its exit checks block (heavy: a record blocks until a person waives it). Fields: `effort` (light | medium | heavy); `stages` ({"review": "heavy"});
         `kits` (the kits allowed; [] allows none); `skip` (kits, `<kit>.<lens>`, concerns,
         dimensions, `path:`, `component:`, `source:`, `stage:` names); `lead` (a kit);
         `minimum` (a level, or a level per stage) and `required` (names a lower level may not
         skip) — the floor; `verify_on` (target names, `anywhere`, `machine:<name>`, `url`);
         `note` (why, in a line).
 
-        Who may: a task's planner or its assignee, above the floor. A project's profile and
-        any floor are people-only: an agent token gets `human_only` — stage it with
-        propose_changes (a `dev_profile` item) instead. A choice below a floor set above it
-        is refused (`below_floor`)."""
-        if (task_id is None) == (project_id is None):
-            return {"ok": False, "error": "Name exactly one of task_id and project_id."}
-        path = (f"/tasks/{task_id}/dev-profile" if task_id is not None
-                else f"/projects/{project_id}/dev-profile")
+        Who may: a task's planner or its assignee, a feature's planner or its owner, above
+        the floor. A project's profile and any floor are people-only: an agent token gets
+        `human_only` — stage it with propose_changes (a `dev_profile` item) instead. A choice
+        below a floor set above it is refused (`below_floor`)."""
+        named = [x for x in (task_id, project_id, feature) if x is not None and x != ""]
+        if len(named) != 1:
+            return {"ok": False,
+                    "error": "Name exactly one of task_id, feature and project_id."}
+        if task_id is not None:
+            path = f"/tasks/{task_id}/dev-profile"
+        elif feature:
+            path = f"/lifecycle/features/{feature}/dev-profile"
+        else:
+            path = f"/projects/{project_id}/dev-profile"
         if remove:
             result = await _call(client.delete(path))
             return {"ok": True, "removed": True} if result == {} else result

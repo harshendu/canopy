@@ -53,6 +53,7 @@ from tools import (  # noqa: E402
     delivery,
     docs,
     drafts,
+    lifecycle,
     metadata,
     outcomes,
     planning,
@@ -93,6 +94,9 @@ Deciding gates, delegating and changing policy are for people, in the canopy UI.
 The learning suite: get_workspace_context.learning_suite says whether canopy works with it
 (connected) or alone (standalone). Connected, a brief's learning block names the suite's
 command for your role; follow the skill working-with-the-learning-suite.
+
+Features (skill: working-a-feature): an idea's way from idea to learn, past exit checks canopy
+computes (get_feature). Waiving a check that blocks and abandoning a feature are a person's.
 """
 
 mcp = FastMCP("canopy", instructions=INSTRUCTIONS)
@@ -115,6 +119,7 @@ sprints.register(mcp, client)
 tracking.register(mcp, client)
 work.register(mcp, client)
 learning_suite.register(mcp, client)
+lifecycle.register(mcp, client)
 
 
 class BearerGuard:

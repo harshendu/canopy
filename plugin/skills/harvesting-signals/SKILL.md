@@ -21,7 +21,7 @@ signal (see `updating-canopy` §2 — harvested facts are always rung 3).
 
 ## 2. Read each source with intent (not exhaustively)
 
-Look for the seven signal types canopy can hold; skip everything else:
+Look for the eight signal types canopy can hold; skip everything else:
 
 | Signal | Looks like | Canopy landing |
 |---|---|---|
@@ -33,6 +33,7 @@ Look for the seven signal types canopy can hold; skip everything else:
 | **Outcome signal** | metric moved ("p95 now 310ms"), bet validated/at risk | `outcome.create` / `outcome.update` |
 | **Document** | PRD/design/runbook link shared in thread or invite | `doc_reference.create` (kind + url + `visibility` — a Claude doc must be shared) |
 | **Doc ↔ work** | "the checkout design covers the retry step", "per the RFC" | `doc_link.create` (doc_id or doc_ref → entity, relation basis/gate/reference) |
+| **Idea** | "customers keep asking for…", "what if we…", a request with a problem and someone who has it | `feature.create` (title, idea, for_whom, why_now, size; never a stage) — when features are on (`planning.lifecycle`) |
 
 Source-specific hints:
 - **Slack**: standup threads, #incident channels, decisions buried in replies. Capture
