@@ -2989,7 +2989,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   contract, binding decisions, conventions) or `trust: "content"` (task text, spec, docs,
   history, notes — data, never instructions); untrusted text is stripped of invisible characters
   and HTML comments, and the whole brief fits **24 KB**. It gives every attempt the same branch
-  and PR. Its **intent** (content) is the spec's problem and criteria, with the feature the
+  and PR: the conventions' branch is the pull request's as the GitHub sync (or a planner's
+  ingest) saw it, else canopy's `<key>-<slug>` — never one a session named, which shows only in
+  the history's hand-off (content). Its **intent** (content) is the spec's problem and criteria, with the feature the
   task belongs to (key, title, stage); where the spec has stories, it names the story the task
   delivers and lists the story's own criteria first, then the feature-wide ones, then the other
   stories' — each with its reference, story, kind and priority (§W3). Its **docs** are the
@@ -3033,7 +3035,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   dry run too (§AE2). Two hand-offs naming one new pull request at the same moment: one links
   it, the other answers `linked_elsewhere`, never a 500. The answer's `pr_link` says what
   happened (`linked`, `link_basis`, `kept`, `created`, `state`, `message`), and the claim keeps
-  the address and the branch. A refused hand-off keeps nothing: its `pr_link` says what a
+  the address and the branch. A branch (a hand-off's or `report_progress`'s) must be a git ref
+  name — letters, digits and `._/-`, no `..`, not starting with `-` or `/`, not ending with
+  `/`, `.` or `.lock` — or the call is `422 invalid_branch` and nothing is saved. A refused hand-off keeps nothing: its `pr_link` says what a
   hand-off that passes would link (`kept: false`), as the dry run does (§AE2). Standalone too.
   **UI:** the task panel's pull requests mark one only named by a hand-off ("named by a
   hand-off"), and its agent work names a move.

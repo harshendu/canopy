@@ -357,6 +357,7 @@ async def heartbeat(
     """Renew the lease; returns `continue`, or `stop` with the reason (taken over, undelegated,
     intake off, cancelled, claim no longer active)."""
     try:
+        work_service.check_branch(payload.branch)
         claim = await work_service.get_claim(session, claim_id)
         work_service.note_session(claim, caller, payload.session_ref)
         directive = await work_service.heartbeat(

@@ -77,6 +77,9 @@ HINTS: dict[str, str] = {
     "(`criterion_ids`): name only the criteria the brief lists (its story's, or the spec's "
     "feature-wide ones), or leave criterion_id out of that case. Nothing was saved and your "
     "claim is still active.",
+    "invalid_branch": "The branch isn't a git ref name (letters, digits and . _ / - only; no "
+    "'..'; not starting with '-' or '/'; not ending with '/', '.' or '.lock'). Nothing was "
+    "saved and your claim is still active: send the branch as git names it, or leave it out.",
     "invalid_provenance": "canopy refused the provenance or citations (`problems` says "
     "which): provenance holds tokens and numbers only (suite, contract, profile, reasoning, "
     "cross_validation, distinct; at most 4 KB), citations at most 100 references. Nothing was "

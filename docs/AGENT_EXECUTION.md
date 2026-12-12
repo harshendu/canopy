@@ -587,7 +587,7 @@ pure shaping function (`work_brief.py`) — deterministic, no model in the serve
 | `rules` | guidance that applies to this role and task; the Definition-of-Done items this hand-off must attest | `DeliveryRule` (§10) |
 | `dependencies` | predecessors with status and PR; successors; open blockers | `Dependency`, `Blocker` |
 | `history` | the latest plan and its approval state; earlier attempts with their outcome and last progress note; gate decisions and the notes people wrote; findings awaiting rework; branch and PR with review and check state | artifacts, claims, gates, `PullRequest` |
-| `conventions` | repository; branch name `<task-key>-<slug>` and PR title prefix, so the PR links itself to the task (§J6) | the components' code bindings (`ComponentCodeBinding.repo`, else its connection's repository) |
+| `conventions` | repository; branch name — the task's pull request's as the GitHub sync saw it, else `<task-key>-<slug>`, never one a session named — and PR title prefix, so the PR links itself to the task (§J6) | the components' code bindings (`ComponentCodeBinding.repo`, else its connection's repository); `PullRequest.head_branch` |
 | `more` | tool names and ids for fetching anything in full: `get_adr`, `get_spec`, `adr_impact`, `list_doc_references`, `read_design_doc`, `read_repo_file` | — |
 
 **Relevance is rule-based.** Decisions are included when the task implements them

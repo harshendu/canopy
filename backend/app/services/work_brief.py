@@ -61,6 +61,15 @@ def sanitize(text: str | None) -> str:
     return _INVISIBLE.sub("", _HTML_COMMENT.sub("", text))
 
 
+def _clean_value(value: Any) -> Any:
+    """A session's value as content: its text sanitised, a list's text items too."""
+    if isinstance(value, str):
+        return sanitize(value)
+    if isinstance(value, list):
+        return [sanitize(v) if isinstance(v, str) else v for v in value]
+    return value
+
+
 def cut(text: str | None, limit: int) -> tuple[str, bool]:
     clean = sanitize(text)
     if len(clean) <= limit:
@@ -490,8 +499,8 @@ async def build_brief(
         ),
         "handoff": (
             {"revision": handoff.revision, "body": cut(handoff.body, 2000)[0],
-             "data": {k: handoff.data.get(k) for k in ("summary", "pr_url", "branch",
-                                                       "known_gaps", "follow_ups")
+             "data": {k: _clean_value(handoff.data.get(k))
+                      for k in ("summary", "pr_url", "branch", "known_gaps", "follow_ups")
                       if handoff.data and handoff.data.get(k)}}
             if handoff is not None else None
         ),
@@ -523,7 +532,7 @@ async def build_brief(
                    "at": n.created_at.isoformat()} for n in notes[-CAPS["notes"]:]],
         "pull_requests": [
             {"repo": p.repo, "number": p.number, "url": p.url, "state": p.state,
-             "merged": p.merged, "head_branch": p.head_branch,
+             "merged": p.merged, "head_branch": sanitize(p.head_branch) or None,
              "checks_state": p.checks_state, "review_decision": p.review_decision,
              "link_basis": policy_service.link_basis(p)}
             for p in prs
@@ -539,7 +548,11 @@ async def build_brief(
 
     # --- conventions + more -----------------------------------------------------------------
     key = task.key or f"T{task.id}"
-    existing_branch = next((p.head_branch for p in reversed(prs) if p.head_branch), None)
+    # Policy takes a branch only as the sync (or a planner's ingest) saw it on a pull request —
+    # never one a session named (the review of C4, A3) — and only a git ref name.
+    existing_branch = next((p.head_branch for p in reversed(prs)
+                            if p.head_branch and work_service.is_branch_name(p.head_branch)),
+                           None)
     initiative = await session.get(Initiative, project.initiative_id) if (
         project.initiative_id) else None
     brief["conventions"] = {

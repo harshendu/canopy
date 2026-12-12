@@ -16,6 +16,7 @@ writer. Nothing here commits unless a function says so; the API layer commits.
 from __future__ import annotations
 
 import fnmatch
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -91,6 +92,33 @@ class WorkError(Exception):
 
     def detail(self) -> dict[str, Any]:
         return {"code": self.code, "message": self.message, **self.extra}
+
+
+# A branch a session names (a hand-off's or a heartbeat's `branch`): a git ref name, so the
+# session's text can't carry anything else into what canopy shows (the review of C4, A3).
+_BRANCH_FORM = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+
+
+def is_branch_name(value: str) -> bool:
+    """A git branch name as canopy accepts one from a session: letters, digits and `._/-`, at
+    most 255; no `..` or `//`, never starting with `-` or `/`, never ending with `/`, `.` or
+    `.lock`. Pure."""
+    return (bool(_BRANCH_FORM.match(value)) and ".." not in value and "//" not in value
+            and not value.startswith(("-", "/")) and not value.endswith(("/", ".", ".lock")))
+
+
+def check_branch(value: str | None) -> None:
+    """Refuse a branch that isn't a git ref name (422 `invalid_branch`), before anything is
+    saved."""
+    if value is None or value == "":
+        return
+    if not is_branch_name(value):
+        raise WorkError(
+            "invalid_branch",
+            "A branch is a git ref name: letters, digits and . _ / - only (at most 255), with no "
+            "'..', not starting with '-' or '/', not ending with '/', '.' or '.lock'.",
+            422,
+        )
 
 
 @dataclass
@@ -1521,6 +1549,8 @@ async def submit_work(
     ):
         return SubmitResult(claim=claim, task=task, evaluation={"replayed": True})
     ensure_holder(claim, caller)
+    if kind == ArtifactKind.handoff:
+        check_branch(data.get("branch"))
     await renew(session, claim)
     project = await session.get(Project, task.project_id)
     assert project is not None

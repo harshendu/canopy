@@ -113,6 +113,7 @@ def test_the_dry_run_counts_the_pull_request_a_hand_off_would_name() -> None:
     ("invalid_criterion", "criteria the brief lists"),
     ("invalid_provenance", "tokens and numbers only"),
     ("claim_limit", "another session's"),
+    ("invalid_branch", "git ref name"),
 ])
 def test_the_new_refusals_say_what_to_do(code: str, words: str) -> None:
     client = FakeClient(answers={("POST", "/work/claims/9/submit"): _status(
