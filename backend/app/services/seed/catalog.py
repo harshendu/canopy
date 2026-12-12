@@ -363,6 +363,57 @@ class AgentWorkSpec:
 
 
 @dataclass(frozen=True)
+class QACaseSpec:
+    """One case of a seeded QA report: the criterion it checks, by its reference in the task's
+    spec (``AC-2``), and what QA did and saw. Its result sets the criterion (docs/
+    LEARNING_SUITE.md §6.5): ``pass`` met, ``fail`` unmet, ``skipped`` as it was."""
+
+    criterion: str
+    ref: str
+    steps: str
+    expected: str
+    actual: str
+    result: str = "pass"  # pass | fail | skipped
+
+
+@dataclass(frozen=True)
+class SuiteRunSpec:
+    """A delegated task taken through the agentic-delivery columns while the learning suite is
+    connected (docs/LEARNING_SUITE.md §6), each role a session of its own under its own token
+    (``implementer``, ``reviewer``, ``qa`` are the tokens' labels). The implementer plans, and
+    a planner (``approver``, not the tokens' issuer) approves the plan; the implementer hands
+    off naming the pull request it opened, which the GitHub sync had cached without the task's
+    key, so the hand-off is what links it (§6.4); a reviewer reviews it, and QA runs ``cases``,
+    which set the spec's criteria (§6.5). Every artifact carries the suite's provenance and
+    citations (§6.3), every claim the profile it was made under (§6.6); the provenance names
+    the suite and contract of the last handshake. It ends waiting on a person's sign-off."""
+
+    task: str  # a task in the implementer's column, linked to a spec
+    approver: str  # an engineer who plans the project and approves the plan
+    implementer: str
+    reviewer: str
+    qa: str
+    components: tuple[str, ...]
+    plan: str
+    steps: tuple[str, ...]
+    affected_paths: tuple[str, ...]
+    pr_number: int
+    pr_title: str  # without the task's key: the sync could not match it to the task
+    pr_branch: str
+    pr_author: str  # github login
+    pr_size: tuple[int, int, int]  # additions, deletions, changed files
+    handoff: str
+    verification: tuple[tuple[str, str], ...]  # (command, result)
+    attestations: tuple[tuple[str, str, str], ...]  # (rule key, done | n/a, evidence)
+    review: str
+    findings: tuple[tuple[str, str, str], ...]  # (severity, path, note)
+    qa_report: str
+    cases: tuple[QACaseSpec, ...]
+    cites: tuple[str, ...] = ()  # code a hand-off cites (``CTX:<path>``), beside its decision
+    decision: str | None = None  # an ADR title in the project, cited as canopy prints it
+
+
+@dataclass(frozen=True)
 class RuleSpec:
     """A delivery rule (docs/AGENT_EXECUTION.md §10): guidance read in the brief, or a
     Definition-of-Done item a hand-off attests. ``scope`` is ``workspace``, ``team:<KEY>`` or
@@ -527,6 +578,9 @@ class ProjectSpec:
     # template, applied after its agent work is built (the team adopting it mid-flight).
     stage_policy: str | None = None
     repositories: tuple[RepositorySpec, ...] = ()  # where its code lives (the repository map)
+    # Work taken through the queue while the learning suite is connected (§6), built once the
+    # link is (after the dataset's learning suite).
+    suite_runs: tuple[SuiteRunSpec, ...] = ()
 
 
 @dataclass(frozen=True)

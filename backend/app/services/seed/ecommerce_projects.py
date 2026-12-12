@@ -33,12 +33,14 @@ from app.services.seed.catalog import (
     OutcomeSpec,
     PhaseSpec,
     ProjectSpec,
+    QACaseSpec,
     RepositorySpec,
     RetroCommentSpec,
     RetroSpec,
     RiskSpec,
     SpecSpec,
     StorySpec,
+    SuiteRunSpec,
     TaskSpec,
 )
 
@@ -684,6 +686,58 @@ _PAYMENTS = ProjectSpec(
     # Payments shares the checkout monorepo; its prefix is what tells the two apart.
     repositories=(RepositorySpec("example-shop/checkout", ("services/payments/",),
                                  primary=True),),
+    # Through the columns with the learning suite connected: a build session planned it (the
+    # team's director approved the plan, which touches a one-way decision; the person whose
+    # tokens did the work may not) and handed off the pull request it opened; a review session
+    # and a QA session, each under a token of its own, took it on. QA's challenge case set the
+    # spec's 3-D Secure criterion; its refund case was skipped, so that criterion stays open.
+    # It waits on a person's sign-off.
+    suite_runs=(
+        SuiteRunSpec(
+            "3-D Secure challenge flow", "Arjun Mehta",
+            implementer="payments-build", reviewer="payments-review", qa="payments-qa",
+            components=("payments-service",),
+            plan="Open the bank's 3-D Secure challenge in a frame inside checkout, resume the "
+                 "payment from the provider's result, and fall back to a redirect when the "
+                 "frame is blocked.",
+            steps=("Challenge frame in checkout", "Resume from the provider's result",
+                   "Redirect fallback", "Contract tests against the provider stub"),
+            affected_paths=("services/payments/threeds/",),
+            pr_number=421, pr_title="Challenge frame for card authentication",
+            pr_branch="threeds-challenge-frame", pr_author="gabrielsilva",
+            pr_size=(164, 22, 7),
+            handoff="The challenge opens in a frame inside checkout and the payment resumes "
+                    "from the provider's result; a blocked frame falls back to a redirect.",
+            verification=(("pytest -q services/payments/threeds", "41 passed"),
+                          ("pytest -q services/payments/contract", "18 passed")),
+            attestations=(
+                ("tests-added", "done",
+                 "Unit tests for the resume path; contract tests against the provider stub."),
+                ("card-data", "done", "Scanned the new log lines: tokens only."),
+                ("flags", "done", "Behind the checkout's challenge-frame flag."),
+            ),
+            review="Follows the approved plan and the vault decision: the services see tokens "
+                   "only. One minor finding on the fallback's timeout.",
+            findings=(("minor", "services/payments/threeds/fallback.py",
+                       "The redirect fallback waits 30 s before giving up; the provider "
+                       "answers within 10."),),
+            qa_report="Ran the provider's challenge cards against staging: the challenge "
+                      "completes inside checkout. A refund on a challenged payment waits for "
+                      "the refunds task.",
+            cases=(
+                QACaseSpec("AC-2", "QA-3DS-1",
+                           "Pay on staging with the provider's challenge card and pass the "
+                           "challenge.",
+                           "The challenge opens inside checkout and the order is placed.",
+                           "It opened in the frame; the order was placed in 4 s."),
+                QACaseSpec("AC-3", "QA-3DS-2", "Refund half of a challenged payment.",
+                           "A partial refund on the payment's token.",
+                           "Not run: partial refunds come with the refunds task.", "skipped"),
+            ),
+            cites=("CTX:services/payments/threeds/challenge.py",),
+            decision="Tokenize cards through the provider vault",
+        ),
+    ),
 )
 
 # =========================================================================== #

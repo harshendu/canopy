@@ -11,6 +11,7 @@ populated (architecture, ADRs, specs, risks, outcomes, docs, blockers, retros, a
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -99,7 +100,7 @@ from app.models.integration import (
     TrackerBinding,
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
-from app.models.learning import DevProfile, ProjectRepository
+from app.models.learning import DevProfile, ProjectRepository, SuiteLink
 from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook
 from app.models.org import Pod, Team, TeamMember
@@ -130,7 +131,7 @@ from app.models.scenario import (
     ScenarioProject,
     ScenarioTask,
 )
-from app.models.spec import Spec
+from app.models.spec import Spec, SpecCriterion
 from app.models.sprint import Sprint
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.models.user import User
@@ -1545,6 +1546,173 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
             continue  # tests/test_demo_seed.py pins that every profile is written
 
 
+async def _user_of(session: AsyncSession, refs: _Refs, name: str) -> User | None:
+    """The user an engineer's name signs in as."""
+    engineer_id = refs.eng(name)
+    engineer = await session.get(Engineer, engineer_id) if engineer_id is not None else None
+    if engineer is None or engineer.user_id is None:
+        return None
+    return await session.get(User, engineer.user_id)
+
+
+def _suite_provenance(
+    link: SuiteLink, claim: WorkClaim, *, distinct: str | None = None,
+    reasoning: dict[str, str] | None = None, verified: int | None = None,
+) -> dict[str, Any]:
+    """What a connected session's artifact says of itself (docs/LEARNING_SUITE.md §6.3): the
+    suite and contract of the last handshake, and the profile its claim was made under."""
+    profile = claim.profile or {}
+    effective = profile.get("effective") or {}
+    used: dict[str, Any] = {"kits": list(effective.get("kits") or []),
+                            "skipped": list(effective.get("skip") or []), "waived": []}
+    if profile.get("effort"):
+        used["effort"] = profile["effort"]
+    out: dict[str, Any] = {"suite": link.suite_version, "contract": link.contract_version,
+                           "profile": used, "distinct": distinct, "reasoning": reasoning}
+    if verified is not None:
+        out["cross_validation"] = {"blind_second_review": True, "verified": verified,
+                                   "refuted": 0}
+    return {key: value for key, value in out.items() if value is not None}
+
+
+async def _build_one_suite_run(
+    session: AsyncSession, refs: _Refs, spec: ProjectSpec, run: catalog.SuiteRunSpec,
+    person: work_service.Caller, tokens: dict[str, AgentTokenRecord], link: SuiteLink,
+) -> None:
+    from app.services import gates, ingest
+
+    task = refs.tasks.get(spec.key, {}).get(run.task)
+    project = refs.projects.get(spec.key)
+    approver = await _user_of(session, refs, run.approver)
+    if task is None or task.id is None or task.spec_id is None or project is None or (
+        approver is None
+    ):
+        return
+    await work_service.set_delegation(session, task, person, Delegation.agent.value)
+    comps = (await session.execute(
+        select(ArchitectureComponent).where(ArchitectureComponent.project_id == project.id)
+    )).scalars().all()
+    await work_service.set_components(
+        session, task, [c.id for c in comps if c.name in run.components and c.id is not None],
+        person)
+    # The pull request as the GitHub sync cached it: neither its title nor its branch names the
+    # task, so nothing tied it to the task until the hand-off named it (§6.4).
+    repo = refs.ds.github_repo
+    url = f"https://github.com/{repo}/pull/{run.pr_number}"
+    head = hashlib.sha1(f"{repo}#{run.pr_number}".encode()).hexdigest()  # a fake head
+    additions, deletions, files = run.pr_size
+    await ingest.upsert_pull_request(
+        session, repo=repo, number=run.pr_number, title=run.pr_title, state="open", url=url,
+        author=run.pr_author, branch=run.pr_branch, signals=ingest.PullRequestSignals(
+            head_sha=head, additions=additions, deletions=deletions, changed_files=files,
+            checks_state="passing"))
+    adr = (await session.execute(select(ArchitectureDecision).where(
+        ArchitectureDecision.project_id == project.id,
+        ArchitectureDecision.title == (run.decision or ""),
+    ))).scalars().first()
+    cited = [f"ADR-{adr.number:04d}"] if adr is not None and adr.number is not None else []
+
+    def info(label: str) -> work_service.AgentInfo:
+        return work_service.AgentInfo(label=label, runner="interactive",
+                                      session_ref=f"demo-session-{label}")
+
+    build = await _agent_caller(session, person.user, run.implementer, tokens)
+    claim = await work_service.claim_work(session, build, "implementer", task_id=task.id,
+                                          agent=info(run.implementer))
+    if claim is None:
+        return
+    planned = await work_service.submit_plan(session, claim, build, body=run.plan, data={
+        "approach": run.plan, "affected_paths": list(run.affected_paths),
+        "steps": [{"content": step, "status": "pending"} for step in run.steps],
+        "confidence": "high",
+    })
+    if planned.gate is not None:
+        signer = await work_service.caller_for(session, approver, None, is_agent=False)
+        await gates.decide(session, planned.gate, signer, decision="approve",
+                           note="Tokens only, behind the flag: go ahead.")
+        claim = await work_service.claim_work(session, build, "implementer", task_id=task.id,
+                                              agent=info(run.implementer))
+        if claim is None:
+            return
+    handed = await work_service.submit_work(
+        session, claim, build, kind=ArtifactKind.handoff, body=run.handoff, data={
+            "summary": run.handoff, "pr_url": url, "branch": run.pr_branch, "head_sha": head,
+            "verification": [{"command": c, "result": r} for c, r in run.verification],
+            "attestations": [{"rule_key": k, "status": state, "evidence": evidence}
+                             for k, state, evidence in run.attestations],
+            "provenance": _suite_provenance(link, claim),
+            "citations": [*cited, *run.cites],
+        })
+    if handed.moved_to is None:
+        return
+
+    review = await _agent_caller(session, person.user, run.reviewer, tokens)
+    claim = await work_service.claim_work(session, review, "reviewer", task_id=task.id,
+                                          agent=info(run.reviewer))
+    if claim is None:
+        return
+    reviewed = await work_service.submit_work(
+        session, claim, review, kind=ArtifactKind.review, body=run.review, verdict="pass",
+        data={
+            "kind": "review", "verdict": "pass", "body": run.review,
+            "findings": [{"severity": severity, "path": path, "note": note}
+                         for severity, path, note in run.findings],
+            "checked": list(run.affected_paths), "head_sha": head,
+            "provenance": _suite_provenance(
+                link, claim, distinct="token", verified=len(run.findings),
+                reasoning={"change-reviewer": "high", "finding-verifier": "high"}),
+            "citations": [*cited, *run.cites],
+        })
+    if reviewed.moved_to is None:
+        return
+
+    qa = await _agent_caller(session, person.user, run.qa, tokens)
+    claim = await work_service.claim_work(session, qa, "qa", task_id=task.id,
+                                          agent=info(run.qa))
+    if claim is None:
+        return
+    criteria = {c.ref: c for c in (await session.execute(
+        select(SpecCriterion).where(SpecCriterion.spec_id == task.spec_id)
+    )).scalars().all() if c.ref}
+    cases = [
+        {"criterion_id": criteria[case.criterion].id, "ref": case.ref, "steps": case.steps,
+         "expected": case.expected, "actual": case.actual, "result": case.result}
+        for case in run.cases if case.criterion in criteria
+    ]
+    await work_service.submit_work(
+        session, claim, qa, kind=ArtifactKind.qa_report, body=run.qa_report, verdict="pass",
+        data={
+            "kind": "qa_report", "verdict": "pass", "body": run.qa_report, "cases": cases,
+            "checked": [case.ref for case in run.cases], "head_sha": head,
+            "provenance": _suite_provenance(link, claim, distinct="token"),
+            "citations": list(run.cites),
+        })
+
+
+async def _build_suite_runs(session: AsyncSession, refs: _Refs) -> None:
+    """Work taken through the queue while the learning suite is connected (docs/
+    LEARNING_SUITE.md §6), through the services the API uses, so canopy keeps what a connected
+    canopy keeps: each claim's profile, the plan and a person's approval of it, the hand-off
+    that links the pull request the sync had cached, the review and the QA report whose cases
+    set the spec's criteria — each artifact with the suite's provenance and citations."""
+    from app.services import learning_suite
+
+    owner = refs.users.get(refs.ds.agent_owner_email or "")
+    link = await learning_suite.get_link(session)
+    if owner is None or link is None or not await learning_suite.is_connected(session):
+        return
+    person = await work_service.caller_for(session, owner, None, is_agent=False)
+    tokens = {
+        t.label: t for t in (await session.execute(
+            select(AgentTokenRecord).where(AgentTokenRecord.user_id == owner.id)
+        )).scalars().all() if t.label
+    }
+    for spec in refs.ds.projects:
+        for run in spec.suite_runs:
+            await _build_one_suite_run(session, refs, spec, run, person, tokens, link)
+    await session.flush()
+
+
 _Linked = Spec | ArchitectureDecision | DraftPlan
 
 
@@ -1725,6 +1893,7 @@ async def load_seed_data(
     await _build_webhooks(session, refs)
     await _build_repositories(session, refs)
     await _build_learning_suite(session, refs)
+    await _build_suite_runs(session, refs)
     await _build_features(session, refs)
     await session.commit()
     return await seed_summary(session)
