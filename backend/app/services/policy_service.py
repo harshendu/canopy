@@ -9,6 +9,7 @@ none, the built-in default does (the first in-progress column is the implementer
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,18 +70,30 @@ async def dependencies_done(session: AsyncSession, task: Task) -> bool:
     return True
 
 
-async def latest_pull_request(session: AsyncSession, task_id: int) -> PullRequest | None:
-    rows = (
-        await session.execute(
-            select(PullRequest)
-            .where(PullRequest.task_id == task_id)
-            .order_by(col(PullRequest.updated_at).desc(), col(PullRequest.id).desc())
-        )
-    ).scalars().all()
-    open_rows = [r for r in rows if r.state == "open" or r.merged]
-    if open_rows:
-        return open_rows[0]
+async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[PullRequest]:
+    """The pull requests linked to a task, the most recently changed first."""
+    return list(
+        (
+            await session.execute(
+                select(PullRequest)
+                .where(PullRequest.task_id == task_id)
+                .order_by(col(PullRequest.updated_at).desc(), col(PullRequest.id).desc())
+            )
+        ).scalars().all()
+    )
+
+
+def pick_pull_request(rows: Sequence[PullRequest]) -> PullRequest | None:
+    """The pull request a stage check reads: the first open or merged one, else the first.
+    Pure."""
+    for row in rows:
+        if row.state == "open" or row.merged:
+            return row
     return rows[0] if rows else None
+
+
+async def latest_pull_request(session: AsyncSession, task_id: int) -> PullRequest | None:
+    return pick_pull_request(await linked_pull_requests(session, task_id))
 
 
 def pr_fact(pr: PullRequest | None) -> PullRequestFact | None:

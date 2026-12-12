@@ -12,7 +12,7 @@ from sqlmodel import select
 from app.core.security import hash_password
 from app.models.architecture import ArchitectureDecision
 from app.models.base import ADRStatus, Provider, UserRole
-from app.models.integration import Connection
+from app.models.integration import Connection, PullRequest
 from app.models.org import Team
 from app.models.policy import StagePolicy
 from app.models.project import Project, Task
@@ -21,6 +21,7 @@ from app.models.user import User
 from app.models.work import TaskArtifact
 from app.services import (
     flow,
+    ingest,
     policy_template,
     stage_policy,
     suite_vocabulary,
@@ -656,3 +657,148 @@ async def test_standalone_canopy_neither_keeps_nor_shows_provenance(
         "kind": "note", "body": "Mind the currency", "data": {"provenance": {"suite": "1.0"}}})
     assert note.status_code == 200, note.text
     assert "provenance" not in note.json()["data"]
+
+
+# --------------------------------------------------------------------------- #
+# A hand-off's pull request (§6.4)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_pull_requests_address_names_its_repository_and_number() -> None:
+    parse = ingest.parse_pull_request_url
+    found = parse(" https://GitHub.com/Acme/Payments/pull/41/files?w=1#diff ")
+    assert found is not None
+    assert (found.repo, found.number, found.url) == (
+        "Acme/Payments", 41, "https://github.com/Acme/Payments/pull/41")
+    enterprise = parse("https://git.example.com:8443/acme/payments/pull/7")
+    assert enterprise is not None and enterprise.repo == "acme/payments"
+    for other in ("https://github.com/acme/payments/issues/41",
+                  "https://github.com/acme/payments/pull/0",
+                  "https://github.com/acme/payments/pull/",
+                  "javascript:alert(1)//github.com/acme/payments/pull/1",
+                  "github.com/acme/payments/pull/41", "", None):
+        assert parse(other) is None, other
+
+
+async def _in_review(client: Any, w: World, checks: list[dict[str, Any]]) -> None:
+    """The built-in columns as the project's own, with In Review's entry checks `checks`."""
+    wf = (await client.get(f"{API}/projects/{w.project_id}/workflow", headers=w.arch)).json()
+    cols = [{"name": c["name"], "category": c["category"]} for c in wf["columns"]]
+    saved = await client.put(f"{API}/projects/{w.project_id}/workflow", json={"columns": cols},
+                             headers=w.arch)
+    assert saved.status_code == 200, saved.text
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    read = (await client.get(url, headers=w.arch)).json()
+    policies = {c["status"]: c["policy"] for c in read["columns"] if c["policy"]}
+    policies["In Review"] = {"worked_by": "reviewer", "artifact": "review",
+                             "enter": {"checks": checks}}
+    put = await client.put(url, json={"policies": policies}, headers=w.arch)
+    assert put.status_code == 200, put.text
+
+
+async def _submit(client: Any, w: World, tid: int, handoff: dict[str, Any]) -> Any:
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}})
+    assert claim.status_code == 200, claim.text
+    return await client.post(f"{API}/work/claims/{claim.json()['claim']['id']}/submit",
+                             headers=w.agent, json={"handoff": handoff})
+
+
+async def _rows(db: Any) -> list[PullRequest]:
+    db.expire_all()
+    return list((await db.execute(select(PullRequest).order_by(PullRequest.id))).scalars())
+
+
+@pytest.mark.asyncio
+async def test_a_hand_off_links_the_pull_request_it_names(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _in_review(client, w, [{"check": "pr_linked", "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    refused = await _submit(client, w, tid, {"summary": "Built the export"})
+    assert refused.status_code == 409
+    assert "pr_link" not in refused.json()["detail"]
+
+    # The hand-off names its pull request, which canopy has not seen: a row is made from the
+    # address, its state unknown — enough for pr_linked, which reads no state.
+    url = "https://github.com/Acme/Payments/pull/41/files"
+    moved = await _submit(client, w, tid, {"summary": "Built the export", "pr_url": url,
+                                           "branch": "refund-export"})
+    assert moved.status_code == 200, moved.text
+    body = moved.json()
+    assert body["moved_to"] == "In Review"
+    link = body["pr_link"]
+    assert (link["linked"], link["created"], link["state"], link["repo"], link["number"]) == (
+        True, True, "unknown", "Acme/Payments", 41)
+    assert link["url"] == "https://github.com/Acme/Payments/pull/41"
+    assert "unknown until the GitHub sync sees it" in link["message"]
+    assert body["claim"]["pr_url"] == link["url"] and body["claim"]["branch"] == "refund-export"
+    [row] = await _rows(db_session)
+    assert (row.repo, row.number, row.state, row.task_id, row.head_branch) == (
+        "Acme/Payments", 41, "unknown", tid, "refund-export")
+
+    # The sync sees it later: the same row, in the source's spelling, still the task's — though
+    # its title names no task.
+    await _pr(client, w, number=41, title="Refund export", state="open", head_sha="f00")
+    [row] = await _rows(db_session)
+    assert (row.repo, row.state, row.task_id, row.head_sha) == (
+        "acme/payments", "open", tid, "f00")
+
+
+@pytest.mark.asyncio
+async def test_a_hand_off_never_takes_another_tasks_pull_request(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _in_review(client, w, [{"check": "pr_linked", "enforcement": "block"}])
+    first = await _delegated(client, w)
+    await _pr(client, w)  # #7, "PAY-1 Refund export": the sync links it to the first task
+    second = await _delegated(client, w, "Refund import")
+    taken = await _submit(client, w, second, {
+        "summary": "Built the import", "pr_url": "https://github.com/acme/payments/pull/7"})
+    assert taken.status_code == 409
+    detail = taken.json()["detail"]
+    assert detail["code"] == "checks_failed"
+    assert (detail["pr_link"]["linked"], detail["pr_link"]["reason"]) == (
+        False, "linked_elsewhere")
+    nowhere = await _submit(client, w, second, {
+        "summary": "Built the import", "pr_url": "https://github.com/acme/payments/issues/7"})
+    assert nowhere.json()["detail"]["pr_link"]["reason"] == "not_a_pull_request"
+    rows = await _rows(db_session)
+    assert [(r.number, r.task_id) for r in rows] == [(7, first)]
+
+
+@pytest.mark.asyncio
+async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _in_review(client, w, [
+        {"check": "pr_linked", "params": {"state": "open"}, "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    url = "https://github.com/acme/payments/pull/9"
+    # The dry run says what the hand-off would link, and writes nothing.
+    params = {"to_status": "In Review", "with_handoff": "true", "pr_url": url}
+    check = await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent,
+                             params=params)
+    assert check.status_code == 200, check.text
+    dry = check.json()
+    assert dry["allowed"] is False
+    assert [f["check"] for f in dry["failures"]] == ["pr_linked"]
+    assert dry["failures"][0]["message"] == "The linked PR isn't open"
+    assert (dry["pr_link"]["linked"], dry["pr_link"]["created"]) == (True, True)
+    assert await _rows(db_session) == []
+    # The hand-off is refused alike, and the link it made is undone with everything else.
+    refused = await _submit(client, w, tid, {"summary": "Built", "pr_url": url})
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["pr_link"]["state"] == "unknown"
+    assert await _rows(db_session) == []
+    # Once the sync has seen it open, the dry run and the hand-off pass.
+    await _pr(client, w, number=9, title="Refund export", state="open")
+    check = await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent,
+                             params=params)
+    assert check.json()["allowed"] is True
+    assert (check.json()["pr_link"]["created"], check.json()["pr_link"]["state"]) == (
+        False, "open")
+    moved = await _submit(client, w, tid, {"summary": "Built", "pr_url": url})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["pr_link"]["created"] is False
+    [row] = await _rows(db_session)
+    assert (row.number, row.task_id) == (9, tid)

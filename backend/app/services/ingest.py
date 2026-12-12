@@ -12,14 +12,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.connectors.base import SyncResult
-from app.models.base import Provider, StatusSource, TaskType
+from app.models.base import Provider, StatusSource, TaskType, utcnow
 from app.models.integration import Connection, EngineerIdentity, ExternalRef, PullRequest
 from app.models.project import Task
 from app.models.team import Engineer
@@ -363,6 +363,8 @@ async def upsert_pull_request(
         existing = PullRequest(repo=repo, number=number, title=title, state=state)
         session.add(existing)
         action = "created"
+    # The source's spelling of the repository wins over a hand-off's (§6.4).
+    existing.repo = repo
     existing.title = title
     existing.state = state
     existing.url = url
@@ -402,11 +404,24 @@ async def pull_request_effects(session: AsyncSession, rows: list[PullRequest]) -
 
 
 async def find_pull_request(session: AsyncSession, repo: str, number: int) -> PullRequest | None:
-    return (
+    """The cached row for a pull request: its repository spelled as given, else in another case.
+    GitHub's names are case-insensitive, and a hand-off's address (docs/LEARNING_SUITE.md §6.4)
+    spells the repository as its author typed it."""
+    exact = (
         await session.execute(
             select(PullRequest).where(PullRequest.repo == repo, PullRequest.number == number)
         )
     ).scalar_one_or_none()
+    if exact is not None:
+        return exact
+    return (
+        await session.execute(
+            select(PullRequest)
+            .where(func.lower(col(PullRequest.repo)) == repo.lower(),
+                   PullRequest.number == number)
+            .order_by(col(PullRequest.id))
+        )
+    ).scalars().first()
 
 
 @dataclass
@@ -496,3 +511,112 @@ async def ingest_pull_requests(
     await pull_request_effects(session, touched)
     await session.commit()
     return result
+
+
+# --------------------------------------------------------------------------- #
+# A hand-off's pull request (docs/LEARNING_SUITE.md §6.4)
+# --------------------------------------------------------------------------- #
+
+# A pull request's address as GitHub (or a GitHub Enterprise host) prints it, maybe with more
+# after the number (`/files`, a query, an anchor).
+_PR_URL = re.compile(
+    r"^(?P<scheme>https?)://(?P<host>[A-Za-z0-9.-]+(?::[0-9]{1,5})?)/"
+    r"(?P<owner>[A-Za-z0-9_.-]{1,100})/(?P<name>[A-Za-z0-9_.-]{1,100})/pull/"
+    r"(?P<number>[0-9]{1,9})(?:[/?#].*)?$"
+)
+# `PullRequest.url` is a plain string: VARCHAR(255) on MySQL.
+PR_URL_LIMIT = 255
+# The state of a row a hand-off made from its address, until the sync sees the pull request.
+UNKNOWN_STATE = "unknown"
+
+
+@dataclass(frozen=True)
+class PullRequestAddress:
+    repo: str  # owner/name, as the address spells it
+    number: int
+    url: str  # the address up to the number
+
+
+def parse_pull_request_url(url: str | None) -> PullRequestAddress | None:
+    """The repository and number a pull request's address names, or None for any other
+    address. Pure."""
+    found = _PR_URL.match((url or "").strip())
+    if found is None or int(found["number"]) < 1:
+        return None
+    repo = f"{found['owner']}/{found['name']}"
+    number = int(found["number"])
+    address = f"{found['scheme'].lower()}://{found['host'].lower()}/{repo}/pull/{number}"
+    if len(address) > PR_URL_LIMIT:
+        return None
+    return PullRequestAddress(repo=repo, number=number, url=address)
+
+
+@dataclass
+class PullRequestLink:
+    """What linking a hand-off's address does: the answer, and the row it links (a cached one,
+    or a new one not yet added) — None when it links nothing."""
+
+    answer: dict[str, Any]
+    row: PullRequest | None = None
+    created: bool = False
+
+
+async def plan_pull_request_link(
+    session: AsyncSession, task: Task, url: str, *, branch: str | None = None
+) -> PullRequestLink:
+    """What `link_pull_request` would do, without writing: the dry run of a hand-off reads it
+    too, so the two answer alike."""
+    address = parse_pull_request_url(url)
+    if address is None:
+        return PullRequestLink({
+            "url": url.strip()[:PR_URL_LIMIT], "linked": False, "reason": "not_a_pull_request",
+            "message": "Not a pull request's address (https://<host>/<owner>/<repo>/pull/"
+                       "<number>): nothing was linked.",
+        })
+    row = await find_pull_request(session, address.repo, address.number)
+    if row is not None and row.task_id is not None and row.task_id != task.id:
+        return PullRequestLink({
+            "url": address.url, "linked": False, "reason": "linked_elsewhere",
+            "repo": row.repo, "number": row.number, "pull_request_id": row.id,
+            "message": f"{row.repo}#{row.number} is linked to another task, and canopy leaves "
+                       "it there: name this task's own pull request.",
+        })
+    created = row is None
+    if row is None:
+        row = PullRequest(repo=address.repo, number=address.number,
+                          title=f"Pull request #{address.number}", state=UNKNOWN_STATE,
+                          url=address.url, head_branch=(branch or "").strip()[:255] or None,
+                          task_id=task.id)
+    state = "merged" if row.merged else row.state
+    message = f"{row.repo}#{row.number} is linked to the task"
+    return PullRequestLink({
+        "url": address.url, "linked": True, "repo": row.repo, "number": row.number,
+        "pull_request_id": row.id, "state": state, "created": created,
+        "message": (f"{message}; its state is unknown until the GitHub sync sees it."
+                    if state == UNKNOWN_STATE else f"{message}."),
+    }, row, created)
+
+
+async def link_pull_request(
+    session: AsyncSession, task: Task, url: str, *, branch: str | None = None
+) -> dict[str, Any]:
+    """Link the pull request a hand-off names to its task (§6.4): the cached row for its address
+    gets the task, or a row made from the address does, its state `unknown` until the sync sees
+    it. canopy takes the session's word for which pull request it is, never for its state, and
+    never takes a pull request another task has. Answers what happened: `linked`, or a
+    `reason` (not_a_pull_request | linked_elsewhere)."""
+    link = await plan_pull_request_link(session, task, url, branch=branch)
+    row = link.row
+    if row is None:
+        return link.answer
+    if link.created:
+        session.add(row)
+    else:
+        row.task_id = task.id
+        row.url = row.url or link.answer["url"]
+        if branch and not row.head_branch:
+            row.head_branch = branch.strip()[:255] or None
+    # The task's latest pull request now (`policy_service.linked_pull_requests`).
+    row.updated_at = utcnow()
+    await session.flush()
+    return {**link.answer, "pull_request_id": row.id}

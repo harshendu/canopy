@@ -66,6 +66,7 @@ from app.schemas.work import (
     PlanApproval,
     PlanData,
     PlanResponse,
+    PullRequestLinkRead,
     QueueItemRead,
     QueueResponse,
     ReleaseRequest,
@@ -483,6 +484,8 @@ async def submit(
         tracker_transition=work_service.tracker_transition(result.task),
         gate=await gate_read(session, result.gate, caller) if result.gate is not None else None,
         evaluation=result.evaluation, warnings=result.warnings,
+        pr_link=(PullRequestLinkRead.model_validate(result.pr_link)
+                 if result.pr_link is not None else None),
     )
 
 
@@ -549,11 +552,13 @@ async def advance_check(
     task_id: int,
     to_status: str | None = None,
     with_handoff: bool = False,
+    pr_url: Annotated[str | None, Query(max_length=2000)] = None,
 ) -> dict[str, Any]:
     """Dry run of the policy evaluation: could this task enter `to_status` (default: the column
     after its current one) right now? The same function a hand-off uses. `with_handoff` counts
     a new hand-off as attached — what `submit_work` does before it evaluates — so a session
-    sees what it still needs rather than the hand-off it hasn't sent yet."""
+    sees what it still needs rather than the hand-off it hasn't sent yet; `pr_url` counts the
+    pull request it would name as linked (and answers `pr_link`, what linking would do)."""
     task = await _task(session, task_id)
     project = await _project(session, task.project_id)
     pipeline = await policy_service.resolve_pipeline(session, project)
@@ -577,7 +582,14 @@ async def advance_check(
             *ctx.artifacts,
             stage_policy.ArtifactFact(kind="handoff", revision=revision + 1, created_at=utcnow()),
         ])
-    return stage_policy.evaluate(target, ctx).to_dict()
+    pr_link: dict[str, Any] | None = None
+    if pr_url is not None and pr_url.strip():
+        pr_link, row = await work_service.handoff_pull_request(session, task, pr_url)
+        ctx = dataclasses.replace(ctx, pull_request=policy_service.pr_fact(row))
+    out = stage_policy.evaluate(target, ctx).to_dict()
+    if pr_link is not None:
+        out["pr_link"] = pr_link
+    return out
 
 
 @router.get("/tasks/{task_id}/execution", response_model=ExecutionResponse)

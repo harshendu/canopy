@@ -111,7 +111,9 @@ class PullRequest(TimestampMixin, table=True):
     repo: str = Field(index=True)  # "owner/name"
     number: int
     title: str
-    state: str  # open | closed
+    # open | closed — or unknown: a row a hand-off made from its address, until the sync sees
+    # the pull request (docs/LEARNING_SUITE.md §6.4).
+    state: str
     url: str | None = None
     author: str | None = None
     remote_updated: str | None = None

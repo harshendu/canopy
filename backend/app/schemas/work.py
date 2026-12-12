@@ -366,6 +366,23 @@ class GateReassignRequest(BaseModel):
     approver_engineer_ids: list[int] = Field(min_length=1)
 
 
+class PullRequestLinkRead(BaseModel):
+    """What a hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4): the cached pull request
+    for its address, or a row made from it whose state is `unknown` until the sync sees it.
+    Nothing is linked for an address that is not a pull request's, or for one another task
+    has (`reason`)."""
+
+    url: str
+    linked: bool
+    reason: Literal["not_a_pull_request", "linked_elsewhere"] | None = None
+    repo: str | None = None
+    number: int | None = None
+    pull_request_id: int | None = None
+    state: str | None = None  # open | closed | merged | unknown
+    created: bool = False
+    message: str
+
+
 class SubmitResponse(BaseModel):
     claim: ClaimRead
     task: TaskRead
@@ -377,6 +394,7 @@ class SubmitResponse(BaseModel):
     gate: GateRead | None = None
     evaluation: dict[str, Any] = {}
     warnings: list[str] = []
+    pr_link: PullRequestLinkRead | None = None
 
 
 class QueueItemRead(BaseModel):

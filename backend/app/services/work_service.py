@@ -53,6 +53,7 @@ from app.models.base import (
     utcnow,
 )
 from app.models.gate import Gate
+from app.models.integration import PullRequest
 from app.models.project import Blocker, Project, Task
 from app.models.team import Engineer
 from app.models.user import User
@@ -1296,6 +1297,24 @@ class SubmitResult:
     warnings: list[str] = field(default_factory=list)
     # A mirrored task: canopy cleared the move instead of making it (§17).
     cleared_to: str | None = None
+    # What the hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4).
+    pr_link: dict[str, Any] | None = None
+
+
+async def handoff_pull_request(
+    session: AsyncSession, task: Task, url: str
+) -> tuple[dict[str, Any], PullRequest | None]:
+    """What a hand-off naming `url` would link, and the pull request the stage checks would then
+    read — without writing (the dry run, `GET /tasks/{id}/advance-check?pr_url=`)."""
+    from app.services import ingest
+
+    assert task.id is not None
+    link = await ingest.plan_pull_request_link(session, task, url)
+    rows = await policy_service.linked_pull_requests(session, task.id)
+    if link.row is not None:
+        # Linking makes it the task's latest pull request.
+        rows = [link.row, *(r for r in rows if r is not link.row)]
+    return link.answer, policy_service.pick_pull_request(rows)
 
 
 async def submit_work(
@@ -1347,8 +1366,18 @@ async def submit_work(
         raise WorkError("plan_missing",
                         f"{stage.status_name} requires a plan before the hand-off — "
                         "submit_plan first", 409)
-    from app.services import gates
+    from app.services import gates, ingest
 
+    # The hand-off names its pull request (§6.4): linked before the checks read it, and undone
+    # with everything else when they refuse.
+    pr_link: dict[str, Any] | None = None
+    if kind == ArtifactKind.handoff:
+        if str(data.get("pr_url") or "").strip():
+            pr_link = await ingest.link_pull_request(session, task, str(data["pr_url"]),
+                                                     branch=data.get("branch"))
+            claim.pr_url = str(pr_link["url"])
+        if data.get("branch"):
+            claim.branch = str(data["branch"])
     pr = await policy_service.latest_pull_request(session, task.id)
     head = data.get("head_sha") or (pr.head_sha if pr is not None else None)
     artifact = await add_artifact(session, task, kind, body=body, data=data, caller=caller,
@@ -1382,7 +1411,8 @@ async def submit_work(
         evaluation = result.to_dict()
         if not result.allowed:
             raise WorkError("checks_failed", "The hand-off doesn't meet the next column's checks",
-                            409, evaluation=evaluation)
+                            409, evaluation=evaluation,
+                            **({"pr_link": pr_link} if pr_link is not None else {}))
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
             reasons, waived, cls = await gates.checkpoint_decision(
@@ -1408,7 +1438,8 @@ async def submit_work(
                 await end_claim(session, claim, state=ClaimState.completed,
                                 outcome=ClaimOutcome.gated, reason="handoff_approval",
                                 caller=caller, usage=usage)
-                return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate)
+                return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate,
+                                    pr_link=pr_link)
     record_event(session, kind=WorkEventKind.checks_evaluated, project_id=task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id, data=evaluation)
     rework_exhausted = False
@@ -1441,7 +1472,8 @@ async def submit_work(
     out = SubmitResult(claim=claim, task=task, evaluation=evaluation,
                        moved_to=None if mirrored else target.status_name,
                        cleared_to=target.status_name if mirrored else None,
-                       warnings=[w["check"] for w in evaluation.get("warnings", [])])
+                       warnings=[w["check"] for w in evaluation.get("warnings", [])],
+                       pr_link=pr_link)
     if rework_exhausted:
         out.gate = await gates.open_gate(
             session, task, kind=GateKind.escalation, origin="system", stage=target.status_name,
