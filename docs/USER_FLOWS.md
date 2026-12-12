@@ -2961,9 +2961,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   to the same person's other session, §AE6) ·
   `GET /api/v1/tasks/{id}/execution` (the task's readiness per role, claims, artifacts, gates,
   events, exit contract) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
-  (the same policy evaluation a hand-off gets, as a dry run; `pr_url` counts the pull request
-  the hand-off would name as linked and answers `pr_link`, what linking it would do — `kept:
-  false`, "would be linked", nothing written, §AE3) · **MCP:** `find_work`, `get_task_execution`,
+  (`AdvanceCheckRead`: the same policy evaluation a hand-off gets, as a dry run — `target`,
+  `allowed`, `failures`, `warnings`, `results`; `pr_url` counts the pull request the hand-off
+  would name as linked and answers `pr_link`, what linking it would do — `kept: false`, "would
+  be linked", nothing written, §AE3 — null when no address was given) · **MCP:** `find_work`, `get_task_execution`,
   `check_advance`.
 
 ### AE3. Claim → brief → plan → hand off (a session's side)

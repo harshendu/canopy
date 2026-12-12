@@ -714,8 +714,16 @@ async def _submit(client: Any, w: World, tid: int, handoff: dict[str, Any]) -> A
                              headers=w.agent, json={"handoff": handoff})
 
 
-async def _rows(db: Any) -> list[PullRequest]:
+async def _fresh(db: Any) -> Any:
+    """The test's session, reading what the API has committed since: its transaction ends
+    first, so a server database at repeatable read (MariaDB's default) takes a new snapshot."""
+    await db.commit()
     db.expire_all()
+    return db
+
+
+async def _rows(db: Any) -> list[PullRequest]:
+    db = await _fresh(db)
     return list((await db.execute(select(PullRequest).order_by(PullRequest.id))).scalars())
 
 
@@ -1085,8 +1093,7 @@ async def test_standalone_canopy_neither_keeps_nor_shows_a_claims_profile(
     tid = await _delegated(client, w)
     alone = await _claim_as(client, w, tid, "implementer", "sess-build")
     assert alone["profile"] is None
-    row = await db_session.get(WorkClaim, alone["id"])
-    await db_session.refresh(row)
+    row = await (await _fresh(db_session)).get(WorkClaim, alone["id"])
     assert row is not None and row.profile is None
     await _release(client, w, alone["id"])
 
@@ -1100,6 +1107,5 @@ async def test_standalone_canopy_neither_keeps_nor_shows_a_claims_profile(
     execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
     assert one["profile"] is None
     assert [c["profile"] for c in execution["claims"]] == [None, None]
-    row = await db_session.get(WorkClaim, kept["id"])
-    await db_session.refresh(row)
+    row = await (await _fresh(db_session)).get(WorkClaim, kept["id"])
     assert row is not None and row.profile is not None and row.profile["effort"] == "heavy"

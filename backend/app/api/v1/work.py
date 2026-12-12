@@ -41,6 +41,7 @@ from app.models.project import Project, Task
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.schemas.entities import TaskRead
 from app.schemas.work import (
+    AdvanceCheckRead,
     AgentFlowResponse,
     AgentsViewResponse,
     AgentsWorkingRead,
@@ -591,7 +592,7 @@ async def advance_check(
     to_status: str | None = None,
     with_handoff: bool = False,
     pr_url: Annotated[str | None, Query(max_length=2000)] = None,
-) -> dict[str, Any]:
+) -> AdvanceCheckRead:
     """Dry run of the policy evaluation: could this task enter `to_status` (default: the column
     after its current one) right now? The same function a hand-off uses. `with_handoff` counts
     a new hand-off as attached — what `submit_work` does before it evaluates — so a session
@@ -625,9 +626,7 @@ async def advance_check(
         pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
         ctx = dataclasses.replace(ctx, pull_request=fact)
     out = stage_policy.evaluate(target, ctx).to_dict()
-    if pr_link is not None:
-        out["pr_link"] = pr_link
-    return out
+    return AdvanceCheckRead.model_validate({**out, "pr_link": pr_link})
 
 
 @router.get("/tasks/{task_id}/execution", response_model=ExecutionResponse)

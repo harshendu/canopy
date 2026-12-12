@@ -429,6 +429,31 @@ class PullRequestLinkRead(BaseModel):
     message: str
 
 
+class PolicyCheckRead(BaseModel):
+    """One entry check as the policy evaluation found it (`stage_policy.CheckResult`)."""
+
+    check: str
+    label: str
+    enforcement: str  # off | warn | block
+    fact: str  # observed | attested
+    passed: bool
+    message: str
+    applies_to: str = "agents"
+
+
+class AdvanceCheckRead(BaseModel):
+    """`GET /tasks/{id}/advance-check`: could the task enter `target` now — the evaluation a
+    hand-off or a move runs, written nowhere — and, for a `pr_url`, what linking it would do
+    (`pr_link`, never `kept`)."""
+
+    target: str
+    allowed: bool
+    failures: list[PolicyCheckRead]
+    warnings: list[PolicyCheckRead]
+    results: list[PolicyCheckRead]
+    pr_link: PullRequestLinkRead | None = None
+
+
 class CriterionVerdictRead(BaseModel):
     criterion_id: int
     ref: str | None = None

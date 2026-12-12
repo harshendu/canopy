@@ -1094,9 +1094,10 @@ def distinctness_of(
     artifacts: Sequence[TaskArtifact], claims: dict[int, WorkClaim]
 ) -> dict[int, dict[str, Any]]:
     """For each review and QA report made under a claim: how distinct its session was from the
-    session of the latest hand-off before it (a different person, a different token, the same
-    person in a separate session, or the same), keyed by the artifact's id. `artifacts` must
-    hold the task's hand-offs; `claims` the claims they name. Pure."""
+    session of the latest hand-off of its own task before it (a different person, a different
+    token, the same person in a separate session, or the same), keyed by the artifact's id.
+    `artifacts` may hold several tasks' work, and must hold their hand-offs; `claims` the
+    claims they name. Pure."""
     handoffs = sorted(
         (a for a in artifacts
          if a.kind == ArtifactKind.handoff.value and a.work_claim_id is not None
@@ -1108,7 +1109,8 @@ def distinctness_of(
         if (artifact.kind not in _JUDGED or artifact.work_claim_id is None
                 or artifact.id is None):
             continue
-        before = [h for h in handoffs if int(h.id or 0) < artifact.id]
+        before = [h for h in handoffs
+                  if h.task_id == artifact.task_id and int(h.id or 0) < artifact.id]
         if not before:
             continue
         handoff = before[-1]

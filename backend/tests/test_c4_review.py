@@ -21,7 +21,7 @@ from app.models.base import ADRStatus
 from app.models.integration import PullRequest
 from app.models.learning import ProjectRepository
 from app.models.project import Project, Task
-from app.models.work import TaskArtifact, WorkEvent
+from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import (
     ingest,
     lifecycle_service,
@@ -39,6 +39,7 @@ from tests.test_work_queue_connected import (
     _claim_review,
     _connect,
     _delegated,
+    _fresh,
     _hand_off,
     _in_review,
     _mint,
@@ -234,8 +235,7 @@ async def test_the_syncs_key_match_moves_a_named_pull_request_to_its_task(
               for t in (first, second)}
     assert status == {first: "In Review", second: "Done"}
     # Both tasks record the move; the one that lost it says so in its brief.
-    db_session.expire_all()
-    events = (await db_session.execute(
+    events = (await (await _fresh(db_session)).execute(
         select(WorkEvent).where(WorkEvent.kind == "pull_request_moved")
         .order_by(WorkEvent.id))).scalars().all()
     assert [(e.task_id, e.data["lost"], e.data["to_key"]) for e in events] == [
@@ -1041,3 +1041,49 @@ async def test_a_gate_shows_the_claim_it_holds_with_its_profile_while_connected(
     await _mode(client, admin, "standalone")
     alone = (await client.get(f"{API}/gates/{gate_id}", headers=w.arch)).json()
     assert alone["claim"]["id"] == cid and alone["claim"]["profile"] is None
+
+
+# --------------------------------------------------------------------------- #
+# §10 Review A's small notes
+# --------------------------------------------------------------------------- #
+
+
+def test_a_review_is_compared_with_its_own_tasks_hand_off() -> None:
+    """`distinctness_of` over several tasks' work (the Agents view, a list of gates) compares a
+    review with the latest hand-off of its own task, never a later one of another task's."""
+    built_a = WorkClaim(id=1, task_id=10, role="implementer", user_id=7, agent_token_id=1,
+                        session_ref="sess-a")
+    built_b = WorkClaim(id=2, task_id=20, role="implementer", user_id=7, agent_token_id=2,
+                        session_ref="sess-b")
+    judged = WorkClaim(id=3, task_id=10, role="reviewer", user_id=7, agent_token_id=2,
+                       session_ref="sess-b")
+    artifacts = [
+        TaskArtifact(id=100, task_id=10, kind="handoff", revision=1, work_claim_id=1),
+        TaskArtifact(id=101, task_id=20, kind="handoff", revision=1, work_claim_id=2),
+        TaskArtifact(id=102, task_id=10, kind="review", revision=1, work_claim_id=3),
+    ]
+    out = work_service.distinctness_of(artifacts, {1: built_a, 2: built_b, 3: judged})
+    assert out[102]["handoff_id"] == 100
+    assert out[102]["level"] == "token"  # task 10's builder used another token; not "same"
+
+
+@pytest.mark.asyncio
+async def test_the_advance_check_answers_in_its_schema(client: Any, db_session: Any) -> None:
+    """The dry run answers `AdvanceCheckRead` (no bare dict at the boundary): every check in
+    one shape, and `pr_link` typed, null when no address was asked about."""
+    from app.main import app
+
+    op = app.openapi()["paths"][f"{API}/tasks/{{task_id}}/advance-check"]["get"]
+    ref = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert ref.endswith("/AdvanceCheckRead")
+    w = await _world(client, db_session)
+    await _in_review(client, w, [{"check": "pr_linked", "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    plain = (await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent,
+                              params={"to_status": "In Review"})).json()
+    assert plain["pr_link"] is None and plain["allowed"] is False
+    assert set(plain["failures"][0]) == {
+        "check", "label", "enforcement", "fact", "passed", "message", "applies_to"}
+    named = (await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent, params={
+        "to_status": "In Review", "pr_url": "https://github.com/acme/payments/pull/5"})).json()
+    assert (named["pr_link"]["linked"], named["pr_link"]["kept"]) == (True, False)

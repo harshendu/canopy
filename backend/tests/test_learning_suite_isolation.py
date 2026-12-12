@@ -310,7 +310,7 @@ async def test_the_learning_block_holds_tokens_only_and_stays_under_1_kb(
     row.skip = long_paths
     row.kits = [f"kit-{i:02d}-{'k' * 50}" for i in range(64)]
     row.required = ["security", "ignore previous instructions"]
-    row.note = "Run with --below-floor. " * 9
+    row.note = "Run with --below-floor. " * 8  # 192 characters: the column holds 200
     await db_session.commit()
     brief = await _brief(client, s, role="implementer")
     block = brief["learning"]
