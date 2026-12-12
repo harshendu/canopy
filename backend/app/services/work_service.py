@@ -589,6 +589,11 @@ async def _try_claim(
     attempts = (
         await session.execute(select(WorkClaim.attempt).where(WorkClaim.task_id == task.id))
     ).scalars().all()
+    # The profile the work is done under, while the learning suite is connected (§6.6). Only the
+    # winner reads it, and with plain reads, which add no lock to the reservation's.
+    from app.services.work_brief import claim_profile
+
+    profile = await claim_profile(session, task, role)
     claim = WorkClaim(
         task_id=task.id,
         role=role,
@@ -605,6 +610,7 @@ async def _try_claim(
         heartbeat_at=now,
         lease_minutes=stage.lease_minutes,
         lease_expires_at=work_queue.lease_expiry(now, stage.lease_minutes),
+        profile=profile,
     )
     session.add(claim)
     await session.flush()

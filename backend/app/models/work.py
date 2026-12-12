@@ -48,6 +48,10 @@ class WorkClaim(TimestampMixin, table=True):
     pr_url: str | None = Field(default=None, sa_column=Column(Text))
     # What the runner chose to report when the claim ended: turns, cost_usd, duration_s.
     usage: dict | None = Field(default=None, sa_column=Column(JSON))
+    # The development profile the claim was made under, while the learning suite is connected
+    # (docs/LEARNING_SUITE.md §6.6): the stage its role works, that stage's effort, the
+    # effective profile and what fell below a floor — tokens only, at most 2 KB.
+    profile: dict | None = Field(default=None, sa_column=Column(JSON))
 
 
 class TaskArtifact(TimestampMixin, table=True):

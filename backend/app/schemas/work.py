@@ -52,6 +52,9 @@ class ClaimRead(BaseModel):
     branch: str | None = None
     pr_url: str | None = None
     usage: dict[str, Any] | None = None
+    # The profile the claim was made under (docs/LEARNING_SUITE.md §6.6): shown only while the
+    # learning suite is connected.
+    profile: dict[str, Any] | None = None
 
 
 class ClaimResponse(BaseModel):

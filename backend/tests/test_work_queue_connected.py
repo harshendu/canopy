@@ -18,7 +18,7 @@ from app.models.policy import StagePolicy
 from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
-from app.models.work import TaskArtifact
+from app.models.work import TaskArtifact, WorkClaim
 from app.services import (
     flow,
     ingest,
@@ -965,3 +965,107 @@ async def test_a_waiver_stays_and_a_pass_must_agree_with_its_cases(
         ("AC-1.2", "waived")]
     assert await _statuses(client, w, ids) == {
         "AC-1.1": "met", "AC-1.2": "waived", "AC-0.1": "met", "AC-2.1": "open"}
+
+
+# --------------------------------------------------------------------------- #
+# The profile on a claim (§6.6)
+# --------------------------------------------------------------------------- #
+
+
+async def _claim_as(client: Any, w: World, tid: int, role: str, ref: str) -> dict[str, Any]:
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": role, "task_id": tid, "agent": {"session_ref": ref}})
+    assert claim.status_code == 200, claim.text
+    return dict(claim.json()["claim"])
+
+
+async def _release(client: Any, w: World, cid: int) -> None:
+    done = await client.post(f"{API}/work/claims/{cid}/release", headers=w.agent,
+                             json={"reason": "done looking"})
+    assert done.status_code == 200, done.text
+
+
+@pytest.mark.asyncio
+async def test_a_claim_keeps_the_profile_it_was_made_under(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _connect(client, db_session)
+    await _review_by(client, w, "session")
+    put = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.arch, json={
+        "effort": "heavy", "stages": {"review": "light"}, "kits": ["backend"]})
+    assert put.status_code == 200, put.text
+
+    # Each role's claim records the stage it works and that stage's effort.
+    tid = await _delegated(client, w)
+    build = await _claim_as(client, w, tid, "implementer", "sess-build")
+    effective = {"effort": "heavy", "stages": {"review": "light"}, "kits": ["backend"]}
+    assert build["profile"] == {"stage": "build", "effort": "heavy", "effective": effective,
+                                "violations": []}
+    done = await client.post(f"{API}/work/claims/{build['id']}/submit", headers=w.agent,
+                             json={"handoff": {"summary": "Built the export"}})
+    assert done.status_code == 200, done.text
+    assert done.json()["claim"]["profile"]["stage"] == "build"
+    review = await _claim_as(client, w, tid, "reviewer", "sess-review")
+    assert (review["profile"]["stage"], review["profile"]["effort"]) == ("review", "light")
+    await _release(client, w, review["id"])
+
+    # A run below the floor shows on its claim: the task chose light before a person set the
+    # project's floor at heavy (and dropped the project's light review, which it would refuse).
+    audit = await _delegated(client, w, "Refund audit")
+    light = await client.put(f"{API}/tasks/{audit}/dev-profile", headers=w.arch,
+                             json={"effort": "light"})
+    assert light.status_code == 200, light.text
+    floor = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.arch,
+                             json={"minimum": "heavy", "stages": {}})
+    assert floor.status_code == 200, floor.text
+    below = await _claim_as(client, w, audit, "implementer", "sess-audit")
+    assert below["profile"]["effort"] == "light"
+    assert below["profile"]["effective"]["minimum"] == "heavy"
+    assert below["profile"]["violations"] == [{
+        "field": "effort", "stage": None, "value": "light", "floor": "heavy",
+        "chosen_at": "task", "floor_at": "project"}]
+
+    # Every read of a claim carries it.
+    listed = (await client.get(f"{API}/work/claims", params={"task_id": audit},
+                               headers=w.arch)).json()
+    one = (await client.get(f"{API}/work/claims/{below['id']}", headers=w.arch)).json()
+    execution = (await client.get(f"{API}/tasks/{audit}/execution", headers=w.arch)).json()
+    agents = (await client.get(f"{API}/projects/{w.project_id}/agents",
+                               headers=w.arch)).json()
+    assert listed[0]["profile"] == one["profile"] == below["profile"]
+    assert execution["active_claim"]["profile"] == below["profile"]
+    assert [c["claim"]["profile"] for c in agents["working"]] == [below["profile"]]
+
+
+@pytest.mark.asyncio
+async def test_standalone_canopy_neither_keeps_nor_shows_a_claims_profile(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    admin = await _connect(client, db_session)
+    put = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.arch,
+                           json={"effort": "heavy"})
+    assert put.status_code == 200, put.text
+    await _mode(client, admin, "standalone")
+    tid = await _delegated(client, w)
+    alone = await _claim_as(client, w, tid, "implementer", "sess-build")
+    assert alone["profile"] is None
+    row = await db_session.get(WorkClaim, alone["id"])
+    await db_session.refresh(row)
+    assert row is not None and row.profile is None
+    await _release(client, w, alone["id"])
+
+    # Connected, the claim keeps it; back to standalone, every read hides it and the row
+    # keeps it for when the link comes back.
+    await _mode(client, admin, "connected")
+    kept = await _claim_as(client, w, tid, "implementer", "sess-build-2")
+    assert kept["profile"]["effort"] == "heavy"
+    await _mode(client, admin, "standalone")
+    one = (await client.get(f"{API}/work/claims/{kept['id']}", headers=w.arch)).json()
+    execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
+    assert one["profile"] is None
+    assert [c["profile"] for c in execution["claims"]] == [None, None]
+    row = await db_session.get(WorkClaim, kept["id"])
+    await db_session.refresh(row)
+    assert row is not None and row.profile is not None and row.profile["effort"] == "heavy"

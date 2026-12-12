@@ -711,3 +711,56 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         description["truncated"] = True
         mark("task.description")
     return brief
+
+
+# A claim's record of the profile it was made under (docs/LEARNING_SUITE.md §6.6).
+CLAIM_PROFILE_LIMIT = 2 * 1024  # bytes
+
+
+async def claim_profile(session: AsyncSession, task: Task, role: str) -> dict[str, Any] | None:
+    """The development profile a claim is made under (§6.6), which the claim keeps for the
+    measures: the lifecycle stage its role works (`stage`, none for a team's own role), the
+    effort that stage has, the effective profile and what falls below a floor — tokens only,
+    as the learning block, and at most 2 KB, leaving out the long lists first and naming what
+    it left out in `omitted`. None unless the link is connected."""
+    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+
+    if task.id is None or not await learning_suite.is_connected(session):
+        return None
+    target = await dev_profile_service.target_for(session, "task", task.id)
+    resolved = await dev_profile_service.effective(session, target)
+    effective: dict[str, Any] = {}
+    omitted: list[str] = []
+    for key, value in resolved["effective"].items():
+        if value is None or (key != "kits" and value in ([], {})):
+            continue
+        if _tokens_only(value):
+            effective[key] = value
+        else:
+            omitted.append(key)
+    stage = suite_vocabulary.ROLE_STAGES.get(role)
+    stages = effective.get("stages")
+    effort = (stages.get(stage) if stage is not None and isinstance(stages, dict) else None) or (
+        effective.get("effort")
+    )
+    record: dict[str, Any] = {
+        "stage": stage,
+        "effort": effort,
+        "effective": effective,
+        "violations": [
+            v for v in resolved["violations"]
+            if all(x is None or _token(x) for x in v.values())
+        ][:5],
+    }
+    for part in (*_LEARNING_TRIM, *list(effective)):
+        if _learning_size({**record, "omitted": omitted}) <= CLAIM_PROFILE_LIMIT:
+            break
+        if part in effective:
+            effective.pop(part)
+            omitted.append(part)
+        elif part == "violations" and record["violations"]:
+            record["violations"] = []
+            omitted.append(part)
+    if omitted:
+        record["omitted"] = omitted
+    return record

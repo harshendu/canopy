@@ -17,6 +17,8 @@ Pure (no database, no I/O):
   without one keeps the stored vocabulary.
 * `ROLE_COMMANDS` — the suite's command for each work role, which the brief's learning block
   names (`run`). Verify arrives with the suite's verify release, so QA has none yet.
+* `ROLE_STAGES` — the lifecycle stage each work role works, whose effort a claim records with
+  the profile it was made under (§6.6).
 * `check_provenance(raw)` / `check_citations(raw)` — what an artifact's `provenance` and
   `citations` may hold (§6.3, the umbrella's Appendix A.4): tokens and numbers, at most 4 KB;
   at most 100 references. Keys canopy does not know are dropped, as a vocabulary's are.
@@ -41,6 +43,7 @@ ROLE_COMMANDS: dict[str, str | None] = {
     "reviewer": "/review-context:review <the pull request>",
     "qa": None,
 }
+ROLE_STAGES: dict[str, str] = {"implementer": "build", "reviewer": "review", "qa": "verify"}
 # One name in a vocabulary: a kit, lens, mode, concern, dimension, source, level or stage.
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _LISTS = ("levels", "stages", "concerns", "dimensions", "sources")

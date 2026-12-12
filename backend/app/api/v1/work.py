@@ -182,6 +182,25 @@ async def artifact_read(session: SessionDep, artifact: TaskArtifact) -> Artifact
     return (await artifact_reads(session, [artifact]))[0]
 
 
+async def claim_reads(session: SessionDep, claims: Sequence[WorkClaim]) -> list[ClaimRead]:
+    """Claims as the API shows them: the profile each was made under (docs/LEARNING_SUITE.md
+    §6.6) only while the learning suite is connected."""
+    connected = (
+        await learning_suite.is_connected(session) if any(c.profile for c in claims) else False
+    )
+    out: list[ClaimRead] = []
+    for claim in claims:
+        read = ClaimRead.model_validate(claim)
+        if not connected:
+            read.profile = None
+        out.append(read)
+    return out
+
+
+async def claim_read(session: SessionDep, claim: WorkClaim) -> ClaimRead:
+    return (await claim_reads(session, [claim]))[0]
+
+
 async def _may_plan(session: SessionDep, caller: Caller, task: Task) -> bool:
     project = await session.get(Project, task.project_id)
     return project is not None and await project_can_edit(session, caller.user, project)
@@ -289,7 +308,7 @@ async def create_claim(
     task = await _task(session, claim.task_id)
     await work_service.notify(task.project_id, task.id, claim_id=claim.id)
     brief = await work_brief.build_brief(session, task, claim=claim)
-    return ClaimResponse(claim=ClaimRead.model_validate(claim), brief=brief,
+    return ClaimResponse(claim=await claim_read(session, claim), brief=brief,
                          tracker_transition=work_service.tracker_transition(task))
 
 
@@ -301,7 +320,7 @@ async def list_claims(
     state: str | None = None,
     project_id: int | None = None,
     mine: bool = False,
-) -> list[WorkClaim]:
+) -> list[ClaimRead]:
     """Read claims. `mine=true&state=active` is the claim the calling token holds."""
     stmt = select(WorkClaim)
     if task_id is not None:
@@ -318,15 +337,17 @@ async def list_claims(
             if caller.token_id is not None
             else col(WorkClaim.agent_token_id).is_(None)
         )
-    return list((await session.execute(stmt.order_by(col(WorkClaim.id).desc()))).scalars().all())
+    rows = (await session.execute(stmt.order_by(col(WorkClaim.id).desc()))).scalars().all()
+    return await claim_reads(session, rows)
 
 
 @router.get("/work/claims/{claim_id}", response_model=ClaimRead)
-async def get_claim(session: SessionDep, _: CurrentUser, claim_id: int) -> WorkClaim:
+async def get_claim(session: SessionDep, _: CurrentUser, claim_id: int) -> ClaimRead:
     try:
-        return await work_service.get_claim(session, claim_id)
+        claim = await work_service.get_claim(session, claim_id)
     except WorkError as exc:
         raise http(exc) from exc
+    return await claim_read(session, claim)
 
 
 @router.post("/work/claims/{claim_id}/heartbeat", response_model=HeartbeatResponse)
@@ -480,7 +501,7 @@ async def submit(
     await session.refresh(result.task)
     await work_service.notify(result.task.project_id, result.task.id, claim_id=claim_id)
     return SubmitResponse(
-        claim=ClaimRead.model_validate(result.claim), task=TaskRead.model_validate(result.task),
+        claim=await claim_read(session, result.claim), task=TaskRead.model_validate(result.task),
         moved_to=result.moved_to, cleared_to=result.cleared_to,
         tracker_transition=work_service.tracker_transition(result.task),
         gate=await gate_read(session, result.gate, caller) if result.gate is not None else None,
@@ -495,7 +516,7 @@ async def submit(
 @router.post("/work/claims/{claim_id}/release", response_model=ClaimRead)
 async def release(
     session: SessionDep, caller: CallerDep, claim_id: int, payload: ReleaseRequest
-) -> WorkClaim:
+) -> ClaimRead:
     """Give the task back with a note for the next session — or say a person is needed
     (`needs_human`: an escalation gate opens). A planner may release anyone's claim."""
     try:
@@ -513,13 +534,13 @@ async def release(
     await session.commit()
     await session.refresh(claim)
     await work_service.notify(task.project_id, task.id, claim_id=claim.id)
-    return claim
+    return await claim_read(session, claim)
 
 
 @router.post("/work/claims/{claim_id}/usage", response_model=ClaimRead)
 async def report_usage(
     session: SessionDep, caller: CallerDep, claim_id: int, payload: UsageReport
-) -> WorkClaim:
+) -> ClaimRead:
     """A runner reports what the session under this claim cost (turns, tokens, USD) — also
     after the session ended the claim. The claim's own token only; within a day of the end."""
     try:
@@ -530,7 +551,7 @@ async def report_usage(
         raise http(exc) from exc
     await session.commit()
     await session.refresh(claim)
-    return claim
+    return await claim_read(session, claim)
 
 
 # --------------------------------------------------------------------------- #
@@ -637,8 +658,8 @@ async def execution(
         delegation=task.delegation,
         stage=stage.status_name if stage else task.status,
         worked_by=stage.worked_by if stage else None,
-        active_claim=ClaimRead.model_validate(active) if active is not None else None,
-        claims=[ClaimRead.model_validate(c) for c in claims],
+        active_claim=await claim_read(session, active) if active is not None else None,
+        claims=await claim_reads(session, claims),
         artifacts=await artifact_reads(session, artifacts),
         gates=[await gate_read(session, g, caller) for g in gates],
         events=[WorkEventRead.model_validate(e) for e in events],
@@ -813,14 +834,15 @@ async def agents_view(
     now = utcnow()
     task_ids = select(col(Task.id)).where(col(Task.project_id) == project_id)
     working: list[AgentsWorkingRead] = []
-    for claim in (await session.execute(
+    active = (await session.execute(
         select(WorkClaim).where(col(WorkClaim.task_id).in_(task_ids),
                                 WorkClaim.state == ClaimState.active.value)
         .order_by(col(WorkClaim.claimed_at))
-    )).scalars().all():
+    )).scalars().all()
+    for claim, read in zip(active, await claim_reads(session, active), strict=True):
         task = await session.get(Task, claim.task_id)
         working.append(AgentsWorkingRead(
-            claim=ClaimRead.model_validate(claim),
+            claim=read,
             task_key=task.key if task else None, task_name=task.name if task else "",
             heartbeat_age_s=max(0, int((now - claim.heartbeat_at).total_seconds())),
         ))
