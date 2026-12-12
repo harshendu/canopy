@@ -18,7 +18,9 @@ that will become tasks/tickets; finalising is the human-approved commit. A **cha
 from the Reviews queue. Don't route one through the other.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's plan is the suite's:
-make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
+open the feature with `/review-context:feature <KEY>` first (it loads the suite's protocol,
+which knows where `canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's plan.** When the plan delivers a feature (skill `working-a-feature`), create it
 with `feature="PAY-F3"` (or `feature_id`): finalising it is the feature's plan check, and every

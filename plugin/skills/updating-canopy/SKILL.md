@@ -39,7 +39,9 @@ Call `canopy:get_workspace_context` before anything else. It tells you:
   when features are off. Working a feature: skill `working-a-feature`.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's stages are the suite's:
-make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
+open the feature with `/review-context:feature <KEY>` first (it loads the suite's protocol,
+which knows where `canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints.
 
 ## 2. The write ladder — decide *how* a change lands
 

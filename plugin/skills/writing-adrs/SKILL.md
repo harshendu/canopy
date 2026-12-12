@@ -11,7 +11,9 @@ decision made, the alternatives weighed, and its consequences. In canopy the dec
 it, a discussion thread, and a review lifecycle.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's decisions are the
-suite's: make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
+suite's: open the feature with `/review-context:feature <KEY>` first (it loads the suite's
+protocol, which knows where `canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's decisions.** A decision a feature's design makes names the feature
 (`propose_adr(..., feature="PAY-F3")`, or `feature_id` on create/update): a **one-way**

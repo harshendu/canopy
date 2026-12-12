@@ -34,9 +34,11 @@ task that is done counts as built and reviewed.
 ## 1. Connected or standalone — first
 
 **Connected** (`get_workspace_context.learning_suite.mode`): open the feature with
-`/review-context:feature <KEY>`, then make only the canopy calls
-`canopy_feature.py next --feature <KEY>` prints; §2–§5 are for standalone. **Standalone**, the
-table's skills do every stage, as §2–§5 say.
+`/review-context:feature <KEY>` first (it loads the suite's protocol, which knows where
+`canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints; §2–§4 are for standalone, and §5 holds either
+way — the suite stops for the same people. **Standalone**, the table's skills do every stage,
+as §2–§5 say.
 
 ## 2. Where is it, and what next?
 
@@ -103,8 +105,9 @@ accepts it from the review queue ("New idea"). Never stage a stage or a state.
 
 ## 5. Stop for a person
 
-Approving a document (the PRD, the design, the validation report); accepting or rejecting a
-one-way decision; finalising a plan; signing QA off; waiving a check that blocks; abandoning or
-deleting a feature; changing a project's profile or a floor. Tell the user what waits and why
+Connected or standalone, these wait for a person: approving a document (the PRD, the design,
+the validation report); accepting or rejecting a one-way decision; finalising a plan; signing
+QA off; waiving a check that blocks; abandoning or deleting a feature; changing a project's
+profile or a floor. Tell the user what waits and why
 (`waits`, `get_workspace_context.lifecycle.waiting_for_you`), and point them at the feature's
 cockpit in canopy (`/projects/<id>/features/<KEY>`).

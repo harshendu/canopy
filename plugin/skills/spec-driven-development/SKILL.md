@@ -13,7 +13,9 @@ is **self-audited** (met / unmet) against the implementation. Waiving a criterio
 call. See `docs/AI_NATIVE_EXECUTION.md`.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's requirements are the
-suite's: make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
+suite's: open the feature with `/review-context:feature <KEY>` first (it loads the suite's
+protocol, which knows where `canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's requirements.** When the spec states a feature's requirements (skill
 `working-a-feature`), create it with `feature="PAY-F3"` (or `feature_id`): the feature's

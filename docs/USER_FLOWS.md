@@ -4036,10 +4036,12 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 - **Connected to the learning suite** (§LS5a), each overlapping skill hands its step to the
   suite in one line: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
   `working-the-queue` run the command the brief's `learning.run` names and make only the canopy
-  calls it prints; `spec-driven-development`, `drafting-tickets`, `writing-adrs` and
-  `updating-canopy` make only the calls `canopy_feature.py next --feature <KEY>` prints for a
-  feature's step; `working-a-feature` opens the feature with `/review-context:feature <KEY>`
-  and then does the same (its stage-by-stage runbook is for standalone).
+  calls it prints; `spec-driven-development`, `drafting-tickets`, `writing-adrs`,
+  `updating-canopy` and `working-a-feature` open the feature with
+  `/review-context:feature <KEY>` first (it loads the suite's protocol, which knows where
+  `canopy_feature.py` lives) and then make only the calls
+  `canopy_feature.py next --feature <KEY>` prints for a feature's step. `working-a-feature`'s
+  stage-by-stage runbook (§2–§4) is for standalone; its "Stop for a person" holds either way.
   `working-with-the-learning-suite` says what canopy keeps of the suite's work.
 - **Mirrored tickets** (§AE9): the contract adds one step — when a response carries
   `tracker_transition`, make exactly that move in the tracker; never move the ticket anywhere
