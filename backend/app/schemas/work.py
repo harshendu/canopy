@@ -227,7 +227,12 @@ class Finding(BaseModel):
 
 
 class QACase(BaseModel):
+    """One QA case. A case naming one of the task's criteria sets it (docs/LEARNING_SUITE.md
+    §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. `ref` is
+    the case's own reference, kept in the criterion's evidence."""
+
     criterion_id: int | None = None
+    ref: str | None = Field(default=None, max_length=128)
     steps: str = Field(default="", max_length=4000)
     expected: str = Field(default="", max_length=2000)
     actual: str = Field(default="", max_length=2000)
@@ -383,6 +388,31 @@ class PullRequestLinkRead(BaseModel):
     message: str
 
 
+class CriterionVerdictRead(BaseModel):
+    criterion_id: int
+    ref: str | None = None
+    from_status: str
+    to_status: str
+    changed: bool  # False: it already said so, with the same evidence
+
+
+class CriterionSkipRead(BaseModel):
+    criterion_id: int
+    ref: str | None = None
+    reason: Literal["skipped", "waived"]
+    message: str
+
+
+class QACriteriaRead(BaseModel):
+    """What a QA report's cases did to the criteria they name (docs/LEARNING_SUITE.md §6.5),
+    each through the criterion's one writer, with the cases' evidence and the claim in its
+    history: those `updated`, and those left as they were (`skipped`: only skipped cases, or a
+    person's waiver)."""
+
+    updated: list[CriterionVerdictRead] = []
+    skipped: list[CriterionSkipRead] = []
+
+
 class SubmitResponse(BaseModel):
     claim: ClaimRead
     task: TaskRead
@@ -395,6 +425,7 @@ class SubmitResponse(BaseModel):
     evaluation: dict[str, Any] = {}
     warnings: list[str] = []
     pr_link: PullRequestLinkRead | None = None
+    criteria: QACriteriaRead | None = None
 
 
 class QueueItemRead(BaseModel):

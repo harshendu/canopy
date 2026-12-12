@@ -608,6 +608,7 @@ class CriterionSource(StrEnum):
 
     update = "update"  # the criterion's update (PATCH /criteria/{id}, update_spec_criterion)
     evidence = "evidence"  # a verdict with its evidence (record_criterion_evidence)
+    qa_report = "qa_report"  # a QA report's cases (submit_review, kind qa_report)
     seed = "seed"  # the demo seed
 
 

@@ -802,3 +802,166 @@ async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: 
     assert moved.json()["pr_link"]["created"] is False
     [row] = await _rows(db_session)
     assert (row.number, row.task_id) == (9, tid)
+
+
+# --------------------------------------------------------------------------- #
+# QA cases set their criteria (§6.5)
+# --------------------------------------------------------------------------- #
+
+
+async def _qa_columns(client: Any, w: World) -> None:
+    """The built-in columns as the project's own: In Review worked by QA, and Done only for a
+    task whose criteria are met or waived."""
+    wf = (await client.get(f"{API}/projects/{w.project_id}/workflow", headers=w.arch)).json()
+    cols = [{"name": c["name"], "category": c["category"]} for c in wf["columns"]]
+    saved = await client.put(f"{API}/projects/{w.project_id}/workflow", json={"columns": cols},
+                             headers=w.arch)
+    assert saved.status_code == 200, saved.text
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    read = (await client.get(url, headers=w.arch)).json()
+    policies = {c["status"]: c["policy"] for c in read["columns"] if c["policy"]}
+    policies["In Review"] = {"worked_by": "qa", "artifact": "qa_report", "enter": {"checks": [
+        {"check": "artifact", "params": {"kind": "handoff"}, "enforcement": "block"}]}}
+    policies["Done"] = {"enter": {"checks": [
+        {"check": "criteria_met", "enforcement": "block"}]}}
+    put = await client.put(url, json={"policies": policies}, headers=w.arch)
+    assert put.status_code == 200, put.text
+
+
+async def _story_with_criteria(client: Any, w: World, tid: int) -> dict[str, int]:
+    """A spec whose story S-1 is the task's, with two criteria of its own, a feature-wide one
+    and another story's: their ids by reference."""
+    spec = await client.post(f"{API}/specs", json={
+        "project_id": w.project_id, "title": "Refund export", "problem": "Refunds take a week"},
+        headers=w.arch)
+    assert spec.status_code == 201, spec.text
+    sid = spec.json()["id"]
+    mine = (await client.post(f"{API}/specs/{sid}/stories", json={
+        "title": "Export refunds", "task_id": tid}, headers=w.arch)).json()
+    other = (await client.post(f"{API}/specs/{sid}/stories", json={"title": "Email it"},
+                               headers=w.arch)).json()
+    ids: dict[str, int] = {}
+    for text, story in (("Every refund is listed", mine["id"]),
+                        ("Amounts keep their currency", mine["id"]),
+                        ("Exports finish in a minute", None),
+                        ("The email has the file", other["id"])):
+        made = await client.post(f"{API}/specs/{sid}/criteria", json={
+            "text": text, **({"story_id": story} if story else {})}, headers=w.arch)
+        assert made.status_code == 201, made.text
+        ids[made.json()["ref"]] = made.json()["id"]
+    assert sorted(ids) == ["AC-0.1", "AC-1.1", "AC-1.2", "AC-2.1"]
+    return ids
+
+
+async def _claim_qa(client: Any, w: World, tid: int) -> int:
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "qa", "task_id": tid, "agent": {"session_ref": "sess-verify"}})
+    assert claim.status_code == 200, claim.text
+    return int(claim.json()["claim"]["id"])
+
+
+async def _qa(client: Any, w: World, qid: int, verdict: str, cases: list[dict[str, Any]]) -> Any:
+    return await client.post(f"{API}/work/claims/{qid}/submit", headers=w.agent, json={
+        "review": {"kind": "qa_report", "verdict": verdict, "cases": cases}})
+
+
+async def _statuses(client: Any, w: World, ids: dict[str, int]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for ref, cid in ids.items():
+        history = (await client.get(f"{API}/criteria/{cid}/history", headers=w.arch)).json()
+        out[ref] = history["events"][-1]["to_status"] if history["events"] else "open"
+    return out
+
+
+@pytest.mark.asyncio
+async def test_qa_cases_set_the_criteria_they_name(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _qa_columns(client, w)
+    tid = await _delegated(client, w)
+    ids = await _story_with_criteria(client, w, tid)
+    await _hand_off(client, w, tid, {"summary": "Built the export"})
+    qid = await _claim_qa(client, w, tid)
+
+    # Another story's criterion is not this task's to verify: refused, nothing saved.
+    refused = await _qa(client, w, qid, "pass", [
+        {"criterion_id": ids["AC-1.1"], "result": "pass"},
+        {"criterion_id": ids["AC-2.1"], "result": "pass"}])
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "invalid_criterion"
+    assert refused.json()["detail"]["criterion_ids"] == [ids["AC-2.1"]]
+    assert "qa_report" not in await _artifacts(client, w, tid)
+
+    # A failed case makes its criterion unmet, a passed one met; skipped cases leave it be.
+    failed = await _qa(client, w, qid, "fail", [
+        {"criterion_id": ids["AC-1.1"], "result": "pass", "ref": "QA-1"},
+        {"criterion_id": ids["AC-1.2"], "result": "fail", "ref": "QA-2",
+         "steps": "Export a refund in euros", "expected": "EUR 12.00", "actual": "12.00"},
+        {"criterion_id": ids["AC-0.1"], "result": "skipped"},
+        {"steps": "A case for no criterion", "result": "pass"}])
+    assert failed.status_code == 200, failed.text
+    body = failed.json()
+    assert body["moved_to"] == "In Progress"
+    assert [(c["ref"], c["from_status"], c["to_status"], c["changed"])
+            for c in body["criteria"]["updated"]] == [
+        ("AC-1.1", "open", "met", True), ("AC-1.2", "open", "unmet", True)]
+    assert [(c["ref"], c["reason"]) for c in body["criteria"]["skipped"]] == [
+        ("AC-0.1", "skipped")]
+    assert await _statuses(client, w, ids) == {
+        "AC-1.1": "met", "AC-1.2": "unmet", "AC-0.1": "open", "AC-2.1": "open"}
+    # The case's evidence and the claim are in the criterion's history.
+    history = (await client.get(f"{API}/criteria/{ids['AC-1.2']}/history",
+                                headers=w.arch)).json()
+    [event] = history["events"]
+    assert (event["source"], event["actor_kind"], event["claim_id"], event["case_refs"]) == (
+        "qa_report", "agent", qid, ["QA-2"])
+    assert event["evidence_note"] == (
+        "QA report r1: unmet\nCase: QA-2 · Steps: Export a refund in euros · "
+        "Expected: EUR 12.00 · Actual: 12.00")
+
+
+@pytest.mark.asyncio
+async def test_a_waiver_stays_and_a_pass_must_agree_with_its_cases(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _qa_columns(client, w)
+    tid = await _delegated(client, w)
+    ids = await _story_with_criteria(client, w, tid)
+    await _hand_off(client, w, tid, {"summary": "Built the export"})
+    qid = await _claim_qa(client, w, tid)
+    first = await _qa(client, w, qid, "fail", [
+        {"criterion_id": ids["AC-1.1"], "result": "pass"},
+        {"criterion_id": ids["AC-1.2"], "result": "fail", "actual": "12.00"}])
+    assert first.status_code == 200, first.text
+    # A person waives the currency criterion for now.
+    waived = await client.post(f"{API}/criteria/{ids['AC-1.2']}/evidence",
+                               json={"verdict": "waived", "evidence_note": "Euros only, for now"},
+                               headers=w.arch)
+    assert waived.status_code == 200, waived.text
+
+    await _hand_off(client, w, tid, {"summary": "Fixed the amounts"})
+    qid = await _claim_qa(client, w, tid)
+    # A pass whose case failed would leave a criterion unmet, so Done refuses it, and nothing
+    # the cases set is kept.
+    disagree = await _qa(client, w, qid, "pass", [
+        {"criterion_id": ids["AC-1.1"], "result": "fail", "actual": "One refund missing"}])
+    assert disagree.status_code == 409, disagree.text
+    detail = disagree.json()["detail"]
+    assert [f["check"] for f in detail["evaluation"]["failures"]] == ["criteria_met"]
+    assert [(c["ref"], c["to_status"]) for c in detail["criteria"]["updated"]] == [
+        ("AC-1.1", "unmet")]
+    assert (await _statuses(client, w, ids))["AC-1.1"] == "met"
+    # The waiver stays as the person left it, whatever a case says.
+    passed = await _qa(client, w, qid, "pass", [
+        {"criterion_id": ids["AC-1.1"], "result": "pass"},
+        {"criterion_id": ids["AC-1.2"], "result": "fail"},
+        {"criterion_id": ids["AC-0.1"], "result": "pass"}])
+    assert passed.status_code == 200, passed.text
+    body = passed.json()
+    assert body["moved_to"] == "Done"
+    assert [(c["ref"], c["from_status"], c["to_status"]) for c in body["criteria"]["updated"]] == [
+        ("AC-1.1", "met", "met"), ("AC-0.1", "open", "met")]
+    assert [(c["ref"], c["reason"]) for c in body["criteria"]["skipped"]] == [
+        ("AC-1.2", "waived")]
+    assert await _statuses(client, w, ids) == {
+        "AC-1.1": "met", "AC-1.2": "waived", "AC-0.1": "met", "AC-2.1": "open"}

@@ -67,6 +67,7 @@ from app.schemas.work import (
     PlanData,
     PlanResponse,
     PullRequestLinkRead,
+    QACriteriaRead,
     QueueItemRead,
     QueueResponse,
     ReleaseRequest,
@@ -486,6 +487,8 @@ async def submit(
         evaluation=result.evaluation, warnings=result.warnings,
         pr_link=(PullRequestLinkRead.model_validate(result.pr_link)
                  if result.pr_link is not None else None),
+        criteria=(QACriteriaRead.model_validate(result.criteria)
+                  if result.criteria is not None else None),
     )
 
 
