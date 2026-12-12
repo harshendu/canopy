@@ -1,0 +1,670 @@
+{
+ "about": "The calls of the learning suite's contract 2.1 (the learning repository's tools/canopy/contract.json): each call's arguments and those a connected session always sends. canopy pins every call against its tools (tests/test_contract_pin.py). A call marked C5 is canopy's to build in C5.",
+ "contract": "2.1",
+ "calls": {
+  "connect_learning_suite": {
+   "since": "C1",
+   "args": [
+    "contract",
+    "paths",
+    "repo",
+    "rulebook",
+    "session",
+    "suite_name",
+    "suite_version",
+    "vocabulary"
+   ],
+   "required": [
+    "contract",
+    "suite_name",
+    "suite_version"
+   ]
+  },
+  "get_workspace_context": {
+   "since": "existing",
+   "args": [],
+   "required": []
+  },
+  "find_projects_for_repo": {
+   "since": "C1",
+   "args": [
+    "paths",
+    "repo"
+   ],
+   "required": [
+    "repo"
+   ]
+  },
+  "link_repository": {
+   "since": "C1",
+   "args": [
+    "paths",
+    "primary",
+    "project_id",
+    "repo"
+   ],
+   "required": [
+    "project_id",
+    "repo"
+   ]
+  },
+  "get_dev_profile": {
+   "since": "C1",
+   "args": [
+    "feature",
+    "project_id",
+    "task_id"
+   ],
+   "required": []
+  },
+  "record_profile_waiver": {
+   "since": "C1",
+   "args": [
+    "reason",
+    "task_id",
+    "violations"
+   ],
+   "required": [
+    "reason",
+    "task_id"
+   ]
+  },
+  "create_feature": {
+   "since": "C2",
+   "args": [
+    "client_ref",
+    "for_whom",
+    "idea",
+    "no_outcome",
+    "project_id",
+    "size",
+    "title",
+    "why_now"
+   ],
+   "required": [
+    "project_id",
+    "title"
+   ]
+  },
+  "get_feature": {
+   "since": "C2",
+   "args": [
+    "feature",
+    "history"
+   ],
+   "required": [
+    "feature"
+   ]
+  },
+  "advance_feature": {
+   "since": "C2",
+   "args": [
+    "feature",
+    "go_on",
+    "note",
+    "target"
+   ],
+   "required": [
+    "feature"
+   ]
+  },
+  "reopen_feature": {
+   "since": "C2",
+   "args": [
+    "feature",
+    "reason",
+    "target"
+   ],
+   "required": [
+    "feature",
+    "reason",
+    "target"
+   ]
+  },
+  "register_design_doc": {
+   "since": "existing",
+   "args": [
+    "artifact_id",
+    "content",
+    "content_hash",
+    "format",
+    "kind",
+    "links",
+    "personal",
+    "scope_id",
+    "scope_level",
+    "summary",
+    "supersedes_id",
+    "title",
+    "track",
+    "url",
+    "version",
+    "visibility"
+   ],
+   "required": [
+    "kind",
+    "title",
+    "url"
+   ]
+  },
+  "link_design_doc": {
+   "since": "existing",
+   "args": [
+    "doc_id",
+    "entity_id",
+    "entity_type",
+    "pinned_version",
+    "relation"
+   ],
+   "required": [
+    "doc_id",
+    "entity_id",
+    "entity_type"
+   ]
+  },
+  "request_design_doc_review": {
+   "since": "existing",
+   "args": [
+    "doc_id",
+    "version"
+   ],
+   "required": [
+    "doc_id"
+   ]
+  },
+  "get_design_doc": {
+   "since": "existing",
+   "args": [
+    "doc_id"
+   ],
+   "required": [
+    "doc_id"
+   ]
+  },
+  "record_design_doc_version": {
+   "since": "existing",
+   "args": [
+    "change_summary",
+    "content_hash",
+    "doc_id",
+    "version"
+   ],
+   "required": [
+    "doc_id"
+   ]
+  },
+  "create_spec": {
+   "since": "existing",
+   "args": [
+    "adr_id",
+    "client_ref",
+    "context",
+    "feature_id",
+    "out_of_scope",
+    "owner_engineer_id",
+    "problem",
+    "project_id",
+    "source_url",
+    "title"
+   ],
+   "required": [
+    "problem",
+    "project_id",
+    "title"
+   ]
+  },
+  "add_spec_story": {
+   "since": "C3",
+   "args": [
+    "as_a",
+    "client_ref",
+    "i_want",
+    "narrative",
+    "priority",
+    "ref",
+    "so_that",
+    "spec_id",
+    "title"
+   ],
+   "required": [
+    "spec_id",
+    "title"
+   ]
+  },
+  "add_spec_criterion": {
+   "since": "existing",
+   "args": [
+    "client_ref",
+    "design_ref",
+    "kind",
+    "priority",
+    "ref",
+    "sort_order",
+    "spec_id",
+    "story_id",
+    "text",
+    "verification"
+   ],
+   "required": [
+    "spec_id",
+    "text"
+   ]
+  },
+  "set_spec_status": {
+   "since": "existing",
+   "args": [
+    "spec_id",
+    "status"
+   ],
+   "required": [
+    "spec_id",
+    "status"
+   ]
+  },
+  "propose_adr": {
+   "since": "existing",
+   "args": [
+    "alternatives",
+    "client_ref",
+    "component_ids",
+    "context",
+    "decision",
+    "feature_id",
+    "project_id",
+    "proposed_by_id",
+    "reversibility",
+    "stakeholder_ids",
+    "title"
+   ],
+   "required": [
+    "project_id",
+    "title"
+   ]
+  },
+  "add_adr_fitness": {
+   "since": "existing",
+   "args": [
+    "adr_id",
+    "description",
+    "kind",
+    "source_component_id",
+    "target_component_id"
+   ],
+   "required": [
+    "adr_id",
+    "source_component_id",
+    "target_component_id"
+   ]
+  },
+  "get_adr": {
+   "since": "existing",
+   "args": [
+    "adr_id"
+   ],
+   "required": [
+    "adr_id"
+   ]
+  },
+  "propose_changes": {
+   "since": "existing",
+   "args": [
+    "items",
+    "origin",
+    "scope_id",
+    "scope_level",
+    "source_doc_id",
+    "source_doc_version",
+    "summary",
+    "title"
+   ],
+   "required": [
+    "items",
+    "scope_id",
+    "scope_level",
+    "title"
+   ]
+  },
+  "create_draft_plan": {
+   "since": "existing",
+   "args": [
+    "client_ref",
+    "description",
+    "feature_id",
+    "project_id",
+    "source",
+    "source_doc_id",
+    "source_doc_version",
+    "title"
+   ],
+   "required": [
+    "project_id",
+    "title"
+   ]
+  },
+  "add_draft_task": {
+   "since": "existing",
+   "args": [
+    "client_ref",
+    "description",
+    "estimate_days",
+    "name",
+    "parent_id",
+    "plan_id",
+    "profile",
+    "story_id",
+    "story_points",
+    "task_type"
+   ],
+   "required": [
+    "name",
+    "plan_id"
+   ]
+  },
+  "add_draft_dependency": {
+   "since": "C3",
+   "args": [
+    "client_ref",
+    "lag",
+    "plan_id",
+    "predecessor_id",
+    "successor_id",
+    "type"
+   ],
+   "required": [
+    "plan_id",
+    "predecessor_id",
+    "successor_id"
+   ]
+  },
+  "get_draft_plan": {
+   "since": "existing",
+   "args": [
+    "plan_id"
+   ],
+   "required": [
+    "plan_id"
+   ]
+  },
+  "update_draft_task": {
+   "since": "existing",
+   "args": [
+    "description",
+    "estimate_days",
+    "name",
+    "profile",
+    "story_id",
+    "story_points",
+    "task_id"
+   ],
+   "required": [
+    "task_id"
+   ]
+  },
+  "delete_draft_task": {
+   "since": "existing",
+   "args": [
+    "task_id"
+   ],
+   "required": [
+    "task_id"
+   ]
+  },
+  "claim_work": {
+   "since": "existing",
+   "args": [
+    "project_id",
+    "repo",
+    "role",
+    "task_id",
+    "team_id",
+    "wait_s"
+   ],
+   "required": []
+  },
+  "get_work_brief": {
+   "since": "existing",
+   "args": [
+    "role",
+    "task_id"
+   ],
+   "required": [
+    "task_id"
+   ]
+  },
+  "submit_plan": {
+   "since": "existing",
+   "args": [
+    "affected_component_ids",
+    "affected_paths",
+    "approach",
+    "body",
+    "change_classes",
+    "claim_id",
+    "confidence",
+    "criteria_map",
+    "open_questions",
+    "out_of_scope",
+    "risks",
+    "steps",
+    "test_plan",
+    "title"
+   ],
+   "required": [
+    "approach",
+    "claim_id"
+   ]
+  },
+  "submit_work": {
+   "since": "existing",
+   "args": [
+    "attestations",
+    "body",
+    "branch",
+    "claim_id",
+    "criteria_audit",
+    "follow_ups",
+    "head_sha",
+    "known_gaps",
+    "pr_url",
+    "summary",
+    "to_status",
+    "usage",
+    "verification"
+   ],
+   "required": [
+    "claim_id",
+    "summary"
+   ]
+  },
+  "move_task": {
+   "since": "existing",
+   "args": [
+    "after_task_id",
+    "before_task_id",
+    "expected_status",
+    "position",
+    "task_id",
+    "to_status"
+   ],
+   "required": [
+    "task_id"
+   ]
+  },
+  "link_task_to_decision": {
+   "since": "existing",
+   "args": [
+    "adr_id",
+    "task_id"
+   ],
+   "required": [
+    "adr_id",
+    "task_id"
+   ]
+  },
+  "raise_blocker": {
+   "since": "existing",
+   "args": [
+    "blocking_task_id",
+    "category",
+    "needed_by",
+    "owner_engineer_id",
+    "raised_by_engineer_id",
+    "reason",
+    "severity",
+    "task_id"
+   ],
+   "required": [
+    "reason",
+    "task_id"
+   ]
+  },
+  "submit_review": {
+   "since": "existing",
+   "args": [
+    "body",
+    "cases",
+    "checked",
+    "claim_id",
+    "findings",
+    "head_sha",
+    "kind",
+    "to_status",
+    "usage",
+    "verdict"
+   ],
+   "required": [
+    "claim_id",
+    "verdict"
+   ]
+  },
+  "comment_adr": {
+   "since": "existing",
+   "args": [
+    "adr_id",
+    "body"
+   ],
+   "required": [
+    "adr_id",
+    "body"
+   ]
+  },
+  "list_components": {
+   "since": "existing",
+   "args": [
+    "project_id"
+   ],
+   "required": [
+    "project_id"
+   ]
+  },
+  "record_criterion_evidence": {
+   "since": "C3",
+   "args": [
+    "client_ref",
+    "criterion_id",
+    "evidence_url",
+    "note",
+    "verdict"
+   ],
+   "required": [
+    "criterion_id",
+    "verdict"
+   ]
+  },
+  "get_spec": {
+   "since": "existing",
+   "args": [
+    "history",
+    "spec_id"
+   ],
+   "required": [
+    "spec_id"
+   ]
+  },
+  "update_spec_story": {
+   "since": "C3",
+   "args": [
+    "as_a",
+    "i_want",
+    "narrative",
+    "priority",
+    "so_that",
+    "story_id",
+    "title"
+   ],
+   "required": [
+    "story_id"
+   ]
+  },
+  "update_spec_criterion": {
+   "since": "existing",
+   "args": [
+    "criterion_id",
+    "design_ref",
+    "kind",
+    "priority",
+    "story_id",
+    "text",
+    "verification"
+   ],
+   "required": [
+    "criterion_id"
+   ]
+  },
+  "record_activity": {
+   "since": "existing",
+   "args": [
+    "component_id",
+    "kind",
+    "project_id",
+    "reference",
+    "summary"
+   ],
+   "required": [
+    "kind",
+    "project_id",
+    "summary"
+   ]
+  },
+  "push_knowledge_index": {
+   "since": "C5",
+   "args": [
+    "entries",
+    "project_id"
+   ],
+   "required": [
+    "entries",
+    "project_id"
+   ]
+  },
+  "suggest_rules": {
+   "since": "existing",
+   "args": [
+    "project_id",
+    "weeks"
+   ],
+   "required": [
+    "project_id"
+   ]
+  },
+  "update_outcome": {
+   "since": "existing",
+   "args": [
+    "current_value",
+    "outcome_id"
+   ],
+   "required": [
+    "outcome_id"
+   ]
+  },
+  "list_rules": {
+   "since": "existing",
+   "args": [
+    "project_id"
+   ],
+   "required": [
+    "project_id"
+   ]
+  }
+ }
+}

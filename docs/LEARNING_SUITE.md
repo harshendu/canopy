@@ -1904,19 +1904,40 @@ three databases, as above. The new tests for the template, distinctness, provena
 the claim's profile and the local run's fixes were seen to fail without their change, as were nine of the plugin's
 ten; the isolation tests fail when the reads stop hiding.
 
-**Contract 2.2, for L-8.** C4 adds only optional arguments and answers, so canopy stays at 2.1 and a 2.1 session works
-unchanged. A suite that works the queue (the umbrella's L-8) needs these in contract 2.2, a minor version:
+**Contract 2.2, for L-8.** C4 adds only new calls, optional arguments and answers, so canopy stays at 2.1 and a 2.1
+session works unchanged: the plugin's `tests/test_contract_pin.py` pins all 48 calls of 2.1 against the tools (each
+2.1 argument still taken, every addition optional; only C5's `push_knowledge_index` is not built yet). A suite that
+works the queue (the umbrella's L-8) needs the following in contract 2.2, a minor version. (Rewritten after the
+review, §16.9.)
 
-| Call | New arguments | What canopy answers |
+*New calls* — 2.1 has none of them. Arguments marked `?` are optional; every answer is an object.
+
+| Call | Arguments | What canopy answers |
 |---|---|---|
-| `find_work` | none: the plugin sends the session's reference (`GET /work/queue?session_ref=`; a per-caller server sends none) | the queue as before; where a column compares by session, the same person's other session is offered the review |
-| `claim_work` | none | `claim.profile` (connected): `{stage, effort, effective, violations, omitted?}`; refusals `409 claim_limit` with `claim_ids` and `held_roles`, and `409 not_ready` with `reasons: ["same_actor"]` and `detail_text` |
-| `submit_plan` | `provenance`, `citations` | kept on the plan (connected); `422 invalid_provenance` with `problems` |
-| `submit_work` | `provenance`, `citations`; `pr_url`, an argument already, now links the pull request | `pr_link`: `{url, linked, reason?, repo, number, pull_request_id, state, created, kept, message}`; `409 checks_failed` carries `pr_link` with `kept: false`; `422 invalid_provenance` |
-| `submit_review` | `provenance`, `citations`; each case's `ref`; a case's `criterion_id`, already in a case's shape, now sets the criterion | `criteria`: `{updated: [{criterion_id, ref, from_status, to_status, changed}], skipped: [{criterion_id, ref, reason: skipped \| waived, message}]}`; `409 checks_failed` carries it; `422 invalid_criterion` with `criterion_ids`; `422 invalid_provenance` |
-| `check_advance` | `pr_url` | `pr_link`, with `kept: false` |
-| `get_task_execution` | none | each review's and QA report's `distinct`: `{level: person \| token \| session \| same, label, compared_with, handoff_id, role}`; each artifact's `data.provenance` and `data.citations` (connected); each claim's `profile` (connected) |
-| `get_gate`, `wait_for_gate` | none | the gate's `distinct`: the task's latest review and QA report, each with its `kind` and `artifact_id`; `get_gate`'s artifacts carry their own `distinct`, provenance and citations, as above |
+| `find_work` | `role?`, `project_id?`, `team_id?`, `repo?` (the plugin adds the session's reference itself: `GET /work/queue?session_ref=`; a per-caller server sends none) | `{role, roles, ready: [{task_id, key, name, project_id, project_key, status, stage, pull, rank}], reasons}`; where a column compares by session, the same person's other session is offered the review |
+| `check_advance` | `task_id`, `to_status?`, `with_handoff?`, `pr_url?` | the evaluation `{target, allowed, failures, warnings, results}` — each result `{check, label, enforcement, fact: observed \| attested, passed, message, applies_to}` — and, with `pr_url`, `pr_link` with `kept: false` (nothing is written) |
+| `get_task_execution` | `task_id` | `{task_id, delegation, stage, worked_by, active_claim, claims, artifacts, gates, events, exit_contract, readiness, tracker_transition}`; each review's and QA report's `distinct` `{level: person \| token \| session \| same, label, compared_with, handoff_id, role}`; each artifact's `data.provenance` and `data.citations` (connected); each claim's `profile` and `session_refs` |
+| `get_gate` | `gate_id` | the gate (`kind`, `status`, `title`, `prompt`, `options`, `evidence`, `allowed_decisions`, `may_decide`, `decision`, `response_note`, `response_data`, `tracker_transition`, …) and its `distinct`: the task's latest review and QA report, each `{level, label, kind, artifact_id, …}`; its artifacts carry their own `distinct`, provenance and citations |
+| `wait_for_gate` | `gate_id`, `timeout_s?` (at most 25) | the gate as `get_gate` answers it, once decided or when the wait ends |
+| `list_gates` | `status?`, `mine?`, `project_id?`, `task_id?`, `kind?` | the gates, each as `get_gate` answers it |
+| `ask_human` | `claim_id`, `title`, `prompt`, `options?`, `allow_text?`, `kind?` (question \| escalation) | the gate it opened; the claim ends and the task waits for the person's answer |
+| `report_progress` | `claim_id`, `note?`, `steps?`, `branch?` (a git ref name, else `422 invalid_branch`), `pr_url?` | `{directive: continue \| stop, reason, lease_expires_at, heartbeat_interval_s}` |
+| `release_work` | `claim_id`, `reason`, `note?`, `needs_human?` | the claim, ended |
+
+*Changed calls* — in 2.1 already; what they gain is optional.
+
+| Call | New arguments | What canopy answers now |
+|---|---|---|
+| `claim_work` | none (the plugin sends the session's reference with the agent's details) | `claim.profile` (connected): `{stage, effort, effective, violations, omitted?}`, and `claim.session_refs`. **The held-claim rule:** a token's claim found by `task_id` comes back whatever the limit; at the limit with no `task_id`, the claim it holds *in that role*; both pass the claim's stage's claim-time checks for the session asking first (so a reviewer session under the builder's token is never handed the build). Refusals: `409 claim_limit` with `claim_ids` and `held_roles`; `409 not_ready` with `reasons: ["same_actor"]` and `detail_text` |
+| `submit_plan` | `provenance`, `citations` | kept on the plan (connected), and `provenance_dropped`: the keys canopy did not keep; `422 invalid_provenance` with `problems` |
+| `submit_work` | `provenance`, `citations`; `pr_url`, an argument already, now links the pull request; `branch` must be a git ref name | `pr_link`: `{url, linked, reason?, repo, number, pull_request_id, state, link_basis: keys \| named, created, kept, message}` (`named` is the session's word until the sync's key match corroborates it); `provenance_dropped`; `409 checks_failed` carries `pr_link` with `kept: false`; `422 invalid_branch`; `422 invalid_provenance` |
+| `submit_review` | `provenance`, `citations`; each case's `ref`; a case names its criterion by `criterion_id` or `criterion_ref` (`AC-1.2`, any case), which now sets it; `checked` at most 100 items of 1 to 300 characters | `criteria`: `{updated: [{criterion_id, ref, from_status, to_status, changed, kept}], skipped: [{criterion_id, ref, reason: skipped \| waived \| unmet_by_another_task, task_key?, message}], kept, message?}`; `409 checks_failed` carries it with `kept: false`; `provenance_dropped`; `422 invalid_criterion` with `criterion_ids` or `criterion_refs`; `422 invalid_provenance` |
+
+Every claim-bound call (`report_progress`, `submit_*`, `ask_human`, `release_work`) also carries the session's
+reference, which canopy keeps with the claim's sessions (§6.2); the plugin takes it from its own environment, never
+from an argument. QA's `learning.run` stays null until the suite names its verify command (L-5); canopy's map is
+`suite_vocabulary.ROLE_COMMANDS`. 2.2's handshake may carry the suite's role → command names in its vocabulary, so a
+command the suite names later reaches the brief without a change to canopy.
 
 The vocabulary gains `distinct_actor`'s `by` (`token` | `session`), the template key `feature-stories`, and the
 criterion history's source `qa_report` (`get_spec`'s `history`). The forbidden list does not change: applying a
@@ -1926,10 +1947,8 @@ template has no tool and stays a person's, in canopy's UI.
 - The board's cards show neither the provenance nor the distinctness (§13 put them on the board too). The task panel
   and the gate page show both.
 - A team's columns take a template through the API alone; the Pipeline's choice is a project's.
-- In the story template a QA report of `concerns` cannot move on: Sign-off takes a pass alone (§6.1), and `fail`
-  sends the story back. A session that cannot run a feature-wide criterion skips its case, and one with a real
-  concern about the story fails it or asks a person. Whether Sign-off should take `concerns` for the person to weigh
-  is §18's point 4.
+- In the story template Sign-off now takes a QA report of `concerns` as well as a pass, its findings for the person
+  who signs off (§16.9); `fail` sends the story back.
 - A refused hand-off keeps nothing, a QA report's evidence included; the session sends it again with the fix.
 - Contract 2.2 is not released. canopy's copy of the contract (§12.4) still waits for the suite's file.
 
