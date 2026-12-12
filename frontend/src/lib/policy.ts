@@ -10,6 +10,7 @@ import type {
   RuleWrite,
   StageColumn,
   StagePolicyDoc,
+  TemplateKey,
 } from "../api/types";
 
 /**
@@ -75,9 +76,12 @@ export const CHECKS: CheckDef[] = [
   { check: "attestations_complete", label: "The Definition of Done is attested", fact: "attested" },
   {
     check: "distinct_actor",
-    label: "A different session than the role's",
+    label: "A different token than the role's",
     fact: "observed",
-    params: [{ name: "role", label: "role" }],
+    params: [
+      { name: "role", label: "role" },
+      { name: "by", label: "by", options: ["", "token", "session"] },
+    ],
   },
   {
     check: "distinct_issuer",
@@ -114,6 +118,25 @@ export const APPROVERS: { value: string; label: string }[] = [
 
 export const ENFORCEMENTS: Enforcement[] = ["off", "warn", "block"];
 
+/** The templates a planner may start a board's pipeline from (docs/AGENT_EXECUTION.md
+ *  Appendix A; docs/LEARNING_SUITE.md §6.1). */
+export const TEMPLATES: { key: TemplateKey; label: string; help: string }[] = [
+  {
+    key: "agentic-delivery",
+    label: "Agentic delivery",
+    help: "Implement, review and QA by agent sessions, each a different token, with a person's sign-off.",
+  },
+  {
+    key: "feature-stories",
+    label: "A feature's stories",
+    help: "Build, review and verify each story of a feature; one person's separate sessions may review each other's work.",
+  },
+];
+
+export function templateLabel(key: TemplateKey | string): string {
+  return TEMPLATES.find((t) => t.key === key)?.label ?? key;
+}
+
 /** Where a pipeline's policies are read and written: the scope its columns come from. */
 export function policyPath(
   scope: PipelineRead["scope"],
@@ -149,10 +172,16 @@ function paramText(value: unknown): string {
 
 function checkLabel(c: CheckDoc): string {
   const def = checkDef(c.check);
-  const params = Object.values(c.params ?? {})
+  const given: Record<string, unknown> = { ...(c.params ?? {}) };
+  let base = def?.label ?? c.check;
+  if (c.check === "distinct_actor") {
+    // By session, one person's two sessions count as distinct (docs/LEARNING_SUITE.md §6.2).
+    if (given.by === "session") base = "A different session than the role's";
+    delete given.by;
+  }
+  const params = Object.values(given)
     .filter((v) => v !== "" && v != null)
     .map(paramText);
-  const base = def?.label ?? c.check;
   return params.length ? `${base} (${params.join(", ")})` : base;
 }
 

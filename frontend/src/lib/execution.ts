@@ -155,7 +155,7 @@ export const READINESS_REASON_TEXT: Record<string, string> = {
   not_permitted: "Assigned to someone else",
   role_not_allowed: "No token may work that role",
   no_accountable_owner: "Nobody is accountable — assign it first",
-  same_actor: "Needs a different session than the one before",
+  same_actor: "Needs a different token than the one before (or session, where the column tells sessions apart)",
   awaiting_tracker_move: "Cleared to move — waiting for its tracker to show it",
 };
 

@@ -100,6 +100,9 @@ describe("verdicts and history", () => {
     expect(eventLine({ ...base, from_status: null, source: "seed", actor_kind: "system", case_refs: [] })).toBe(
       "met · canopy · 2026-12-11 · seeded",
     );
+    expect(eventLine({ ...base, source: "qa_report", case_refs: ["QA-3DS-1"] })).toBe(
+      "open → met · a session · 2026-12-11 · from a QA report · QA-3DS-1",
+    );
   });
 
   it("counts the criteria not yet mapped to the design", () => {

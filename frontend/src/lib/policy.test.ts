@@ -21,6 +21,8 @@ import {
   ruleEffectText,
   ruleReachText,
   slugKey,
+  TEMPLATES,
+  templateLabel,
   workedByText,
 } from "./policy";
 
@@ -76,6 +78,30 @@ describe("policy wording", () => {
       "Warns without: The PR is small (400)",
     ]);
     expect(checksSummary(null)).toEqual([]);
+  });
+
+  it("says whether a different actor means a token or a session", () => {
+    expect(
+      checksSummary({
+        worked_by: "reviewer",
+        enter: {
+          checks: [
+            { check: "distinct_actor", params: { role: "implementer" }, enforcement: "block" },
+            { check: "distinct_actor", params: { role: "implementer", by: "session" }, enforcement: "warn" },
+          ],
+        },
+      }),
+    ).toEqual([
+      "Blocks without: A different token than the role's (implementer)",
+      "Warns without: A different session than the role's (implementer)",
+    ]);
+    expect(checkDef("distinct_actor")?.params?.map((p) => p.name)).toEqual(["role", "by"]);
+  });
+
+  it("offers both templates", () => {
+    expect(TEMPLATES.map((t) => t.key)).toEqual(["agentic-delivery", "feature-stories"]);
+    expect(templateLabel("feature-stories")).toBe("A feature's stories");
+    expect(templateLabel("something-else")).toBe("something-else");
   });
 
   it("explains when a person looks", () => {
