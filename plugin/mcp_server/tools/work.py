@@ -74,9 +74,10 @@ HINTS: dict[str, str] = {
     "submit_work, a reviewer or QA session submit_review (see `expected`).",
     "plan_missing": "This stage requires a plan first: submit_plan, then hand off.",
     "invalid_criterion": "A QA case named a criterion this task doesn't have "
-    "(`criterion_ids`): name only the criteria the brief lists (its story's, or the spec's "
-    "feature-wide ones), or leave criterion_id out of that case. Nothing was saved and your "
-    "claim is still active.",
+    "(`criterion_ids`, `criterion_refs`), or a criterion_id and a criterion_ref that disagree: "
+    "name only the criteria the brief lists (its story's and the spec's feature-wide ones, or "
+    "every criterion of a spec without stories), by id or by reference, or leave the criterion "
+    "out of that case. Nothing was saved and your claim is still active.",
     "invalid_branch": "The branch isn't a git ref name (letters, digits and . _ / - only; no "
     "'..'; not starting with '-' or '/'; not ending with '/', '.' or '.lock'). Nothing was "
     "saved and your claim is still active: send the branch as git names it, or leave it out.",
@@ -513,15 +514,21 @@ def register(mcp, client) -> None:
         claimed in a review / QA stage. `verdict`: pass (canopy moves it on) | concerns (moves
         on, findings attached) | fail (back to the work column for rework, with your findings
         in the next brief). `findings`: [{severity: blocker|major|minor|nit, path, line,
-        note}]; `cases` (QA): [{criterion_id, ref, steps, expected, actual, result: pass|fail|
-        skipped}]; `checked`: what you looked at. Review against the brief — spec, plan,
-        binding decisions, rules — and don't fix what you find: the author's session does.
+        note}]; `cases` (QA): [{criterion_id or criterion_ref (AC-1.2), ref, steps, expected,
+        actual, result: pass|fail|skipped}]; `checked`: what you looked at. Review against the
+        brief — spec, plan, binding decisions, rules — and don't fix what you find: the
+        author's session does.
 
-        A QA case naming one of the task's criteria (the brief lists them) sets it: a failed
-        case makes it unmet, a passed one met, skipped ones leave it as it was, and a
-        person's waiver stays. `ref` is the case's own reference, kept with the criterion's
-        evidence. The answer's `criteria` lists what was updated and skipped; a criterion
-        the task doesn't have is refused (`invalid_criterion`). `provenance` / `citations`:
+        A QA case naming one of the task's criteria (the brief lists them, with their
+        references) sets it: a failed case makes it unmet, a passed one met, skipped ones
+        leave it as it was; a person's waiver stays, and a pass doesn't overturn an unmet
+        another task's QA report found (skipped, `unmet_by_another_task`). The QA report is
+        the evidence: it replaces the criterion's earlier link and note (its history keeps
+        them). `ref` is the case's own reference, kept with the criterion's evidence. The
+        answer's `criteria` lists what was updated and skipped, `kept: true`; a refused
+        report answers it with `kept: false` — nothing was kept, every criterion stays as it
+        was. A criterion the task doesn't have, or a criterion_ref its spec doesn't hold, is
+        refused (`invalid_criterion`). `provenance` / `citations`:
         the learning suite's, as for submit_work; citations also join `checked`."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],

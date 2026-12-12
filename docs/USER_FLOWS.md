@@ -2532,7 +2532,8 @@ owners and no team keeps the plain role rules.
   story or a spec that holds none, stay a session's to delete, as the suite does while it drafts
   requirements. A resend that changes nothing passes. A session records `unmet` with a note on
   why the criterion might be waived, and tells the person, who waives it in canopy. A hand-off's
-  `criteria_audit` sets no verdict; a QA report's cases do (§AE3), and leave a waiver as it is.
+  `criteria_audit` sets no verdict; a QA report's cases do (§AE3), and leave a waiver, and
+  another task's failed verdict, as it is.
 - **The tools' own refusals:** an `update_spec_criterion` or `update_spec_story` with nothing to
   change, or a `clear` of a field it cannot empty, answers without calling canopy, in canopy's
   refusal form: `ok: false`, `status_code` 422, an `error` with its code (`nothing_to_change`,
@@ -2577,8 +2578,8 @@ owners and no team keeps the plain role rules.
 - Editing a story's narrative in place, and a criterion's story, kind, priority or design
   reference, is the API's and the plugin's: the Specs tab adds and deletes stories and adds
   criteria with them.
-- A QA report's cases do not set verdicts yet (C4); a hand-off's `criteria_audit` stays the
-  agent's attestation in its artifact.
+- A hand-off's `criteria_audit` stays the agent's attestation in its artifact; only a QA
+  report's cases set verdicts from the queue (§AE3).
 
 ---
 
@@ -3053,19 +3054,27 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `fail` verdict sends the task back to the
   column the work came from (**rework**, with the review in the next brief); past the column's
   `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
-- **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id,
-  ref, steps, expected, actual, result: pass|fail|skipped}])`). A case may name the task's own
-  criteria (its story's) and the spec's feature-wide ones; any other is `422 invalid_criterion`
-  (with `criterion_ids`), before anything is saved. For each criterion named: a failed case
-  makes it unmet, else a passed one met, and skipped ones leave it as it was; a person's waiver
-  stays (`skipped`, `reason: waived`). Each verdict goes through the criterion's one writer
-  (`source: qa_report`, the QA session as the actor, with its claim) with an evidence note from
-  the cases that decided it ("QA report r1: met", then each case's ref, steps, expected and
-  actual) and their `ref`s, so the criterion's history shows the report (§W2). It runs on any
-  verdict, before the checks, so the Sign-off column's `criteria_met` reads what QA found: a
-  `pass` whose case failed is refused there (`409 checks_failed`), and a refusal undoes the
-  verdicts with everything else.
-  The answer's `criteria` lists `updated` (from, to, `changed`) and `skipped`. Standalone too.
+- **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id
+  | criterion_ref, ref, steps, expected, actual, result: pass|fail|skipped}])`). A case names its
+  criterion by id or by its reference in the spec (`AC-1.2`, any case), or both when they agree;
+  canopy stores both on the case. Where the spec has stories, a case may name the task's story's
+  criteria and the spec's feature-wide ones; where it has none, every criterion of the spec is
+  the task's. Any other, an unknown reference, or an id and a reference that disagree, is
+  `422 invalid_criterion` (with `criterion_ids` or `criterion_refs`), before anything is saved.
+  For each criterion named: a failed case makes it unmet, else a passed one met, and skipped
+  ones leave it as it was; a person's waiver stays (`skipped`, `reason: waived`), and so does
+  another task's failed verdict — a pass never overturns an unmet that another task's QA report
+  set last (`skipped`, `reason: unmet_by_another_task`, with that task's key); that task's next
+  report, the criterion's evidence or a person can change it. Each verdict goes through the
+  criterion's one writer (`source: qa_report`, the QA session as the actor, with its claim) with
+  an evidence note from the cases that decided it ("QA report r1 on PAY-1: met", then each
+  case's ref, steps, expected and actual) and their `ref`s; the report is the evidence now, so
+  an earlier evidence link goes (the history keeps it, §W2). It runs on any verdict, before the
+  checks, so the Sign-off column's `criteria_met` reads what QA found: a `pass` whose case
+  failed is refused there (`409 checks_failed`), and a refusal undoes the verdicts with
+  everything else. The answer's `criteria` lists `updated` (from, to, `changed`, `kept`) and
+  `skipped`, with `kept` on the whole: false in a refusal, whose `criteria` says what a report
+  that passes would set and that nothing was kept. Standalone too.
 - **Connected to the learning suite** (§LS5a), a claim keeps the development profile it was made
   under (`claim.profile`), and a plan, a hand-off, a review and a QA report carry the suite's
   `provenance` and `citations`.
@@ -3133,7 +3142,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories** (§LS5a) —
   Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
   Sign-off (people) → Done, + Cancelled — where the reviewer and QA may be the same person's
-  separate sessions. It previews where today's cards go (by what each column was for), before saving
+  separate sessions. Its Sign-off takes a QA report of `pass` or `concerns` (the findings go to
+  the person who signs off), with every criterion of the story met or waived; Verify's
+  instructions say so for each shape of spec: with stories, a feature-wide criterion QA could
+  not run does not hold the story; without them, every criterion is the story's, so a skipped
+  one holds it at Verify until it is met — by a later report, its evidence or a person's
+  waiver. It previews where today's cards go (by what each column was for), before saving
   them as the project's own (WIP enforcement `block`). A team's columns take a template through
   the API alone.
 - **API:** `GET|PUT /api/v1/projects/{id}/workflow/policy` · `GET|PUT /api/v1/teams/{id}/workflow/policy`
@@ -3495,7 +3509,8 @@ criteria (§AE3, §AE6); two are kept only while connected:
   (§AE4). The Pipeline's **Start from a template…** offers the story template (§AE6).
 - **MCP:** `find_work` (sends the session's reference), `claim_work` (`claim.profile`; a claim
   per role, `claim_limit` with `held_roles`), `submit_plan`, `submit_work` (`pr_url`, answering
-  `pr_link`) and `submit_review` (`cases` with `criterion_id` and `ref`, answering `criteria`),
+  `pr_link`) and `submit_review` (`cases` with `criterion_id` or `criterion_ref` and `ref`,
+  answering `criteria` with `kept`),
   each with `provenance` and `citations`; `check_advance(pr_url)`; `get_task_execution`
   (`distinct`, the provenance, the profile); `get_gate` and `wait_for_gate` (`distinct`).
   Refusals in the plugin's form with hints:
@@ -4002,7 +4017,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 - **What a hand-off and a QA report carry** (§AE3): `implementing-tasks` hands off with the pull
   request's address (`submit_work(pr_url=…)`, which links it; `check_advance(pr_url=…)` shows
   what it would link first), and `verifying-changes` names each case's criterion
-  (`criterion_id`) and its own reference (`ref`), since canopy sets the criteria from the cases.
+  (`criterion_id` or the spec's `criterion_ref`) and its own reference (`ref`), since canopy
+  sets the criteria from the cases, and reads `kept` before it says what it set.
 - **Connected to the learning suite** (§LS5a), each overlapping skill hands its step to the
   suite in one line: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
   `working-the-queue` run the command the brief's `learning.run` names and make only the canopy

@@ -945,7 +945,7 @@ async def test_qa_cases_set_the_criteria_they_name(client: Any, db_session: Any)
     assert (event["source"], event["actor_kind"], event["claim_id"], event["case_refs"]) == (
         "qa_report", "agent", qid, ["QA-2"])
     assert event["evidence_note"] == (
-        "QA report r1: unmet\nCase: QA-2 · Steps: Export a refund in euros · "
+        "QA report r1 on PAY-1: unmet\nCase: QA-2 · Steps: Export a refund in euros · "
         "Expected: EUR 12.00 · Actual: 12.00")
 
 
@@ -978,8 +978,9 @@ async def test_a_waiver_stays_and_a_pass_must_agree_with_its_cases(
     assert disagree.status_code == 409, disagree.text
     detail = disagree.json()["detail"]
     assert [f["check"] for f in detail["evaluation"]["failures"]] == ["criteria_met"]
-    assert [(c["ref"], c["to_status"]) for c in detail["criteria"]["updated"]] == [
-        ("AC-1.1", "unmet")]
+    assert [(c["ref"], c["to_status"], c["kept"]) for c in detail["criteria"]["updated"]] == [
+        ("AC-1.1", "unmet", False)]
+    assert detail["criteria"]["kept"] is False
     assert (await _statuses(client, w, ids))["AC-1.1"] == "met"
     # The waiver stays as the person left it, whatever a case says.
     passed = await _qa(client, w, qid, "pass", [

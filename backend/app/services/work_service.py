@@ -57,7 +57,7 @@ from app.models.base import (
 )
 from app.models.gate import Gate
 from app.models.project import Blocker, Project, Task
-from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, SpecCriterion
+from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
@@ -1417,11 +1417,14 @@ async def handoff_pull_request(
 
 
 async def qa_criteria(session: AsyncSession, task: Task) -> dict[int, SpecCriterion]:
-    """The criteria a QA report on `task` may set: the task's own (its story's, or every one of
-    a spec without stories) and its spec's feature-wide ones."""
+    """The criteria a QA report on `task` may set. Where its spec has stories: the story's own
+    and the spec's feature-wide ones (on no story). Where it has none: every criterion of the
+    spec, each of them the task's own (the review of C4, Q5)."""
     if task.spec_id is None:
         return {}
     own = await specs.criteria_for_task(session, task)
+    if not await specs.stories_of(session, [task.spec_id]):
+        return {int(c.id): c for c in own if c.id is not None}
     feature_wide = [c for c in await specs.criteria_of(session, task.spec_id)
                     if c.story_id is None]
     return {int(c.id): c for c in (*own, *feature_wide) if c.id is not None}
@@ -1433,24 +1436,62 @@ def _criterion_cases(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def check_qa_cases(session: AsyncSession, task: Task, data: dict[str, Any]) -> None:
-    """A QA report's cases name criteria of its task, or it is refused (422
-    `invalid_criterion`) before anything is saved."""
-    named = {int(c["criterion_id"]) for c in _criterion_cases(data)}
-    if not named:
+    """A QA report's cases name criteria of its task — by `criterion_id`, or by
+    `criterion_ref` (`AC-1.2`) within the task's spec, which canopy resolves into the case's
+    `criterion_id` — or it is refused (422 `invalid_criterion`) before anything is saved: a
+    criterion the task doesn't have, a reference its spec doesn't hold, or both named and
+    not the same criterion."""
+    cases = [c for c in data.get("cases") or [] if isinstance(c, dict)]
+    if not any(c.get("criterion_id") is not None or str(c.get("criterion_ref") or "").strip()
+               for c in cases):
         return
-    unknown = sorted(named - set(await qa_criteria(session, task)))
+    allowed = await qa_criteria(session, task)
+    by_ref = {str(c.ref).upper(): c for c in allowed.values() if c.ref}
+    unknown_refs: list[str] = []
+    disagree: list[str] = []
+    for case in cases:
+        ref = str(case.get("criterion_ref") or "").strip()
+        if not ref:
+            continue
+        found = by_ref.get(ref.upper())
+        if found is None:
+            unknown_refs.append(ref)
+        elif case.get("criterion_id") is not None and int(case["criterion_id"]) != found.id:
+            disagree.append(ref)
+        else:
+            case["criterion_id"] = found.id
+            case["criterion_ref"] = found.ref
+    if disagree:
+        raise WorkError(
+            "invalid_criterion",
+            "A QA case named a criterion_id and a criterion_ref that are not the same criterion: "
+            "name one of them.",
+            422, criterion_refs=disagree,
+        )
+    if unknown_refs:
+        raise WorkError(
+            "invalid_criterion",
+            "A QA case's criterion_ref names one of this task's criteria (the brief lists them, "
+            "with their references).",
+            422, criterion_refs=unknown_refs,
+        )
+    named = {int(c["criterion_id"]) for c in _criterion_cases(data)}
+    unknown = sorted(named - set(allowed))
     if unknown:
         raise WorkError(
             "invalid_criterion",
-            "A QA case names one of this task's criteria: its story's, or its spec's "
-            "feature-wide ones (the brief lists them).",
+            "A QA case names one of this task's criteria: its story's and the spec's "
+            "feature-wide ones, or every criterion of a spec without stories (the brief lists "
+            "them).",
             422, criterion_ids=unknown,
         )
 
 
-def _qa_note(revision: int, verdict: str, cases: list[dict[str, Any]]) -> str:
-    """The evidence a criterion keeps from the QA cases that decided it. Pure."""
-    lines = [f"QA report r{revision}: {verdict}"]
+def _qa_note(revision: int, verdict: str, cases: list[dict[str, Any]],
+             key: str | None = None) -> str:
+    """The evidence a criterion keeps from the QA cases that decided it: the QA report (its
+    task and revision) and the cases. Pure."""
+    lines = [f"QA report r{revision}{f' on {key}' if key else ''}: {verdict}"]
     for case in cases:
         parts = [f"{label}: {str(case.get(key) or '').strip()}"
                  for key, label in (("ref", "Case"), ("steps", "Steps"),
@@ -1471,17 +1512,43 @@ def _case_refs(cases: list[dict[str, Any]]) -> list[str]:
     return refs[:CASE_REFS_LIMIT]
 
 
+async def _unmet_by_another_task(
+    session: AsyncSession, criterion: SpecCriterion, task: Task
+) -> Task | None:
+    """The task whose QA report left `criterion` unmet, when that is another task than `task`
+    (its last event: source `qa_report`, under a claim on another task)."""
+    last = (
+        await session.execute(
+            select(CriterionEvent)
+            .where(CriterionEvent.criterion_id == criterion.id)
+            .order_by(col(CriterionEvent.id).desc())
+            .limit(1)
+        )
+    ).scalars().first()
+    if (last is None or last.source != CriterionSource.qa_report.value
+            or last.to_status != CriterionStatus.unmet.value or last.claim_id is None):
+        return None
+    claim = await session.get(WorkClaim, last.claim_id)
+    if claim is None or claim.task_id == task.id:
+        return None
+    return await session.get(Task, claim.task_id)
+
+
 async def criteria_from_qa(
     session: AsyncSession, task: Task, artifact: TaskArtifact, *, claim: WorkClaim,
     caller: Caller,
 ) -> dict[str, Any]:
     """Set each criterion a QA report's cases name, through `specs.set_criterion_status` (the
     one writer): a failed case makes it unmet, else a passed one met; skipped cases leave it as
-    it was. The cases' evidence and the claim go into its history (source `qa_report`). A
-    criterion a person waived stays as they waived it. Answers what was updated and skipped."""
+    it was. The QA report is the evidence: its note names the report (task and revision) and
+    the cases, and an earlier evidence link goes (the history keeps it). The claim goes into the
+    history (source `qa_report`). A criterion a person waived stays as they waived it, and a
+    pass never overturns an unmet another task's QA report found (`unmet_by_another_task`).
+    Answers what was updated and skipped, `kept` true; a refused hand-off answers it with
+    `kept` false (`criteria_not_kept`)."""
     cases = _criterion_cases(artifact.data or {})
     if not cases:
-        return {"updated": [], "skipped": []}
+        return {"updated": [], "skipped": [], "kept": True}
     allowed = await qa_criteria(session, task)
     by = specs.Verdictor(kind=caller.actor_kind, user_id=caller.user_id,
                          agent_token_id=caller.token_id, claim_id=claim.id)
@@ -1511,20 +1578,44 @@ async def criteria_from_qa(
                             "reason": "waived",
                             "message": "A person waived it: it stays as they waived it."})
             continue
-        # The QA report's evidence replaces the note and the cases; the history keeps both.
+        if verdict == CriterionStatus.met and before == CriterionStatus.unmet.value:
+            other = await _unmet_by_another_task(session, criterion, task)
+            if other is not None:
+                skipped.append({
+                    "criterion_id": criterion_id, "ref": criterion.ref,
+                    "reason": "unmet_by_another_task", "task_key": other.key,
+                    "message": f"{other.key or 'Another task'}'s QA report found it unmet: a "
+                               "pass here doesn't overturn it. That task's next QA report, "
+                               "or a person, does."})
+                continue
+        # The QA report's evidence replaces the note, the cases and the link; the history keeps
+        # what they were.
         refs = _case_refs(deciding)
         try:
             event = await specs.set_criterion_status(
                 session, criterion, verdict, by=by, source=CriterionSource.qa_report,
-                evidence_note=_qa_note(artifact.revision, verdict.value, deciding),
+                evidence_url=None,
+                evidence_note=_qa_note(artifact.revision, verdict.value, deciding, task.key),
                 case_refs=refs,
             )
         except specs.SpecError as exc:
             raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
         updated.append({"criterion_id": criterion_id, "ref": criterion.ref,
                         "from_status": before, "to_status": verdict.value,
-                        "changed": event is not None})
-    return {"updated": updated, "skipped": skipped}
+                        "changed": event is not None, "kept": True})
+    return {"updated": updated, "skipped": skipped, "kept": True}
+
+
+def criteria_not_kept(criteria: dict[str, Any]) -> dict[str, Any]:
+    """What a refused QA report's cases would have set: nothing was kept, so each criterion
+    stays as it was — the answer says so (`kept` false), as a hand-off's `pr_link` does.
+    Pure."""
+    return {
+        **criteria, "kept": False,
+        "updated": [{**u, "kept": False} for u in criteria.get("updated") or []],
+        "message": "Nothing was kept: the hand-off was refused, so every criterion stays as it "
+                   "was. `updated` is what a QA report that passes would set.",
+    }
 
 
 async def submit_work(
@@ -1607,7 +1698,8 @@ async def submit_work(
         target = pipeline.rework_target(stage)
         if target is None:
             raise WorkError("no_rework_target", "There is no earlier column to send this back to",
-                            409)
+                            409, **({"criteria": criteria_not_kept(criteria)}
+                                    if criteria is not None else {}))
         evaluation = {"target": target.status_name, "allowed": True, "failures": [],
                       "warnings": [], "results": []}
     else:
@@ -1633,7 +1725,8 @@ async def submit_work(
                             409, evaluation=evaluation,
                             **({"pr_link": ingest.link_not_kept(pr_link)}
                                if pr_link is not None else {}),
-                            **({"criteria": criteria} if criteria is not None else {}))
+                            **({"criteria": criteria_not_kept(criteria)}
+                               if criteria is not None else {}))
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
             reasons, waived, cls = await gates.checkpoint_decision(

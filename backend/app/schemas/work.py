@@ -242,10 +242,13 @@ class Finding(BaseModel):
 
 class QACase(BaseModel):
     """One QA case. A case naming one of the task's criteria sets it (docs/LEARNING_SUITE.md
-    §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. `ref` is
-    the case's own reference, kept in the criterion's evidence."""
+    §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. It names
+    the criterion by `criterion_id` or by `criterion_ref` (`AC-1.2`, within the task's spec);
+    both, only when they are the same criterion. `ref` is the case's own reference, kept in the
+    criterion's evidence."""
 
     criterion_id: int | None = None
+    criterion_ref: str | None = Field(default=None, max_length=32)
     ref: str | None = Field(default=None, max_length=128)
     steps: str = Field(default="", max_length=4000)
     expected: str = Field(default="", max_length=2000)
@@ -423,23 +426,29 @@ class CriterionVerdictRead(BaseModel):
     from_status: str
     to_status: str
     changed: bool  # False: it already said so, with the same evidence
+    kept: bool = True  # False in a refused hand-off's answer: nothing was kept
 
 
 class CriterionSkipRead(BaseModel):
     criterion_id: int
     ref: str | None = None
-    reason: Literal["skipped", "waived"]
+    reason: Literal["skipped", "waived", "unmet_by_another_task"]
+    task_key: str | None = None  # unmet_by_another_task: the task whose QA report found it
     message: str
 
 
 class QACriteriaRead(BaseModel):
     """What a QA report's cases did to the criteria they name (docs/LEARNING_SUITE.md §6.5),
     each through the criterion's one writer, with the cases' evidence and the claim in its
-    history: those `updated`, and those left as they were (`skipped`: only skipped cases, or a
-    person's waiver)."""
+    history: those `updated`, and those left as they were (`skipped`: only skipped cases, a
+    person's waiver, or an unmet another task's QA report found, which a pass doesn't
+    overturn). `kept` says whether it stands: false in a refused hand-off's answer, where
+    `updated` is what a QA report that passes would set."""
 
     updated: list[CriterionVerdictRead] = []
     skipped: list[CriterionSkipRead] = []
+    kept: bool = True
+    message: str | None = None
 
 
 class SubmitResponse(BaseModel):

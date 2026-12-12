@@ -1231,13 +1231,17 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
             "worked_by": "qa",
             "artifact": "qa_report",
             "instructions": (
-                "Verify each of the story's acceptance criteria against the running change: one "
-                "case per criterion, naming its criterion_id, with what you did and saw; a "
-                "feature-wide criterion may have a case too. canopy sets each criterion from its "
-                "case: a pass meets it, a fail leaves it unmet, a skipped case leaves it as it "
-                "was. A failed case is a fail verdict. A feature-wide criterion you could not "
-                "run is a skipped case, not a concern: it stays open for the feature, and the "
-                "story's pass goes on to Sign-off."
+                "Verify each acceptance criterion the brief lists for this story against the "
+                "running change: one case per criterion, naming it (criterion_id, or "
+                "criterion_ref such as AC-1.2), with what you did and saw. canopy sets each "
+                "criterion from its case: a pass meets it, a fail leaves it unmet, a skipped "
+                "case leaves it as it was. A failed case is a fail verdict; concerns goes on to "
+                "Sign-off with your findings for the person who signs off. Where the spec has "
+                "stories, Sign-off counts the story's own criteria: a feature-wide criterion "
+                "may have a case too, and one you could not run is a skipped case that doesn't "
+                "hold the story. Where it has none, every criterion of the spec is the story's: "
+                "one you could not run holds the story at Verify until it is met — by a later "
+                "QA report, its evidence, or a person's waiver."
             ),
             "on_changes": "Build",
             "enter": {"checks": [
@@ -1249,7 +1253,9 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
         "Sign-off": {
             "worked_by": HUMAN,
             "enter": {"checks": [
-                {"check": "verdict", "params": {"kind": "qa_report", "in": ["pass"]},
+                # Concerns go on, findings attached: the person who signs off decides (the
+                # review of C4, Q3); an unmet criterion still blocks.
+                {"check": "verdict", "params": {"kind": "qa_report", "in": ["pass", "concerns"]},
                  "enforcement": "block"},
                 {"check": "criteria_met", "enforcement": "block"},
             ]},

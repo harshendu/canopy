@@ -77,8 +77,9 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
   it first. A pull request linked only by naming it (`link_basis: named`) passes a bare
   `pr_linked`; checks that read it wait until the sync finds the task's key in its title or
   branch.
-- A QA report's cases name criteria (`criterion_id`, with the case's `ref`) and set them
-  (`criteria` in the answer).
+- A QA report's cases name criteria (`criterion_id` or `criterion_ref`, with the case's
+  `ref`) and set them (`criteria` in the answer, `kept: false` when the report was refused
+  and nothing stands).
 - A column whose `distinct_actor` reads sessions (`by: session`, the story template's) lets
   one person's second session review the first's work; `find_work` sends this session's ref.
 
