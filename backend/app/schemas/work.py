@@ -180,6 +180,8 @@ class PlanResponse(BaseModel):
     fitness_rules: list[dict[str, Any]] = []
     unsettled: list[DecisionRead]
     approval: PlanApproval
+    # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
+    provenance_dropped: list[str] = []
 
 
 class QuestionOption(BaseModel):
@@ -468,6 +470,8 @@ class SubmitResponse(BaseModel):
     warnings: list[str] = []
     pr_link: PullRequestLinkRead | None = None
     criteria: QACriteriaRead | None = None
+    # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
+    provenance_dropped: list[str] = []
 
 
 class QueueItemRead(BaseModel):

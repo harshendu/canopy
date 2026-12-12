@@ -1028,8 +1028,10 @@ async def add_artifact(
     from app.services import learning_suite
 
     suite_raw = {name: data.pop(name) for name in learning_suite.ARTIFACT_FIELDS if name in data}
-    if claim is not None and suite_raw:
-        data.update(await _suite_fields(session, suite_raw))
+    if claim is not None:
+        session.info[_DROPPED] = []
+        if suite_raw:
+            data.update(await _suite_fields(session, suite_raw))
     previous = await latest_artifact(session, task.id, kind)
     artifact = TaskArtifact(
         task_id=task.id,
@@ -1062,17 +1064,30 @@ async def add_artifact(
 _JUDGED = (ArtifactKind.review.value, ArtifactKind.qa_report.value)
 
 
+# Where `add_artifact` leaves the provenance's keys canopy dropped, for the answer to name.
+_DROPPED = "provenance_dropped"
+
+
 async def _suite_fields(session: AsyncSession, raw: dict[str, Any]) -> dict[str, Any]:
     """What a session's artifact keeps of the suite's `provenance` and `citations`: nothing
     standalone; connected, their checked shape. They stay in their own fields — the citations
     never join `checked`, which is the session's own list — so a read while standalone hides
-    them whole and the traceability ledger reads them only while connected (§6.3)."""
+    them whole and the traceability ledger reads them only while connected (§6.3). The keys
+    canopy dropped are left for `provenance_dropped`."""
     from app.services import learning_suite
 
     try:
-        return await learning_suite.artifact_fields(session, raw)
+        kept, dropped = await learning_suite.artifact_fields(session, raw)
     except learning_suite.SuiteError as exc:
         raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
+    session.info[_DROPPED] = dropped
+    return kept
+
+
+def provenance_dropped(session: AsyncSession) -> list[str]:
+    """The provenance's keys canopy dropped from the artifact this request made under a claim
+    (`profile.skip`, `mood`), so the session learns what canopy didn't keep; [] standalone."""
+    return list(session.info.pop(_DROPPED, None) or [])
 
 
 def distinctness_of(

@@ -82,9 +82,10 @@ HINTS: dict[str, str] = {
     "'..'; not starting with '-' or '/'; not ending with '/', '.' or '.lock'). Nothing was "
     "saved and your claim is still active: send the branch as git names it, or leave it out.",
     "invalid_provenance": "canopy refused the provenance or citations (`problems` says "
-    "which): provenance holds tokens and numbers only (suite, contract, profile, reasoning, "
-    "cross_validation, distinct; at most 4 KB), citations at most 100 references. Nothing was "
-    "saved and your claim is still active: fix them or leave them out, and submit again.",
+    "which): provenance holds tokens and numbers only (suite, contract, profile — its stages "
+    "a stage to its effort, or a list —, reasoning, cross_validation, distinct; at most 4 KB), "
+    "citations at most 100 references. Nothing was saved and your claim is still active: fix "
+    "them or leave them out, and submit again.",
 }
 
 
@@ -476,9 +477,11 @@ def register(mcp, client) -> None:
           goes to the user as a proposal (propose_changes), not as silent scope.
         - `usage`: what you can report about cost (turns, cost_usd, duration_s).
         - `provenance` / `citations`: the learning suite's (the suite's and the contract's
-          versions, the profile used, what was skipped and waived, the reasoning effort, the
-          cross-validation counts; the references the work cites) — kept only while the suite
-          is connected (422 `invalid_provenance` on a bad shape)."""
+          versions, the profile used — the claim's `profile.effective` as it came will do,
+          `stages` a stage to its effort —, what was skipped and waived, the reasoning effort,
+          the cross-validation counts; the references the work cites) — kept only while the
+          suite is connected (422 `invalid_provenance` on a bad shape). The answer's
+          `provenance_dropped` names the keys canopy did not keep."""
         handoff = _clean({
             "summary": summary, "body": body, "pr_url": pr_url, "branch": branch,
             "head_sha": head_sha, "verification": verification or [],

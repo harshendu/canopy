@@ -1763,10 +1763,13 @@ does the work; a person's acts stay a person's. Each part below says whether it 
 - A plan, a hand-off, a review and a QA report take `provenance` and `citations`, both optional. Connected,
   `learning_suite.artifact_fields` keeps them after the pure checks `suite_vocabulary.check_provenance` and
   `check_citations`:
-  - provenance: the suite's and the contract's versions; the profile used (`effort`; `stages`, `kits`, `skipped`,
-    `waived`, each a list of at most 64 tokens); `reasoning` (a name to a level); `cross_validation`
-    (`blind_second_review`; `verified` and `refuted`, counts); `distinct` (a name). Tokens and numbers only, at most
-    4 KB; keys canopy does not know are dropped;
+  - provenance: the suite's and the contract's versions; the profile used (`effort`; `stages`, a stage to its effort
+    as `claim.profile.effective` hands it out, or a list of tokens; `kits`, `skipped`, `waived`, each a list of at
+    most 64 tokens — so the claim's effective profile can be sent as it came, its `skip`, `lead` and floor
+    dropped); `reasoning` (a name to a level); `cross_validation` (`blind_second_review`; `verified` and `refuted`,
+    counts); `distinct` (a name). Tokens and numbers only, at most 4 KB; keys canopy does not know are dropped and
+    named in the answer's `provenance_dropped` (`submit_plan`, `submit_work`, `submit_review`; empty standalone,
+    as fixed after the review, §16.9);
   - citations: at most 100, each 1 to 300 printable characters, a repeat kept once;
   - a bad shape answers `422 invalid_provenance` with the problems, before anything is saved.
 - They are kept only on an artifact made under a claim, so a person who edits a plan never carries a session's

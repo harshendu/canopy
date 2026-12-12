@@ -3491,13 +3491,18 @@ What the agent work queue (§AE) keeps so that the suite can work it
 — the story template, distinctness by session, a hand-off's pull request and QA's cases setting
 criteria (§AE3, §AE6); two are kept only while connected:
 - **Provenance and citations** — `submit_plan`, `submit_work` and `submit_review` take
-  `provenance` (the suite's and the contract's versions; the profile used — `effort`, `stages`,
-  `kits`, `skipped`, `waived`; `reasoning`, a subagent's name to its effort; `cross_validation`
+  `provenance` (the suite's and the contract's versions; the profile used — `effort`, `stages`
+  (a stage to its effort, as `claim.profile.effective` hands it out, or a list of tokens),
+  `kits`, `skipped`, `waived`, so the claim's `profile.effective` can be sent as it came; its
+  other keys — `skip`, `lead`, the floor — are dropped; `reasoning`, a subagent's name to its
+  effort; `cross_validation`
   — `blind_second_review`, `verified`, `refuted`; the `distinct` the suite saw) and `citations`
   (references such as `ADR-12`, `DR:<rule>`, `PAY-F3:AC-1.2`, `CTX:<path>`: at most 100, each
   1 to 300 printable characters, repeats kept once). Tokens and numbers only: canopy checks the
-  shape, drops keys it does not know, and refuses a bad shape (`422 invalid_provenance`, with
-  `problems`) before anything is saved; a provenance over 4 KB is refused whole. They are kept
+  shape, drops keys it does not know and names them in the answer's `provenance_dropped`
+  (`profile.skip`, `mood`; empty standalone), and refuses a bad shape (`422
+  invalid_provenance`, with `problems`) before anything is saved; a provenance over 4 KB is
+  refused whole. They are kept
   only on an artifact made under a claim (a person's plan edit carries none). The citations
   stay in their own field — a review's `checked` is the session's own list (at most 100 items of
   1 to 300 characters) — and, while connected, the traceability ledger reads the citations of

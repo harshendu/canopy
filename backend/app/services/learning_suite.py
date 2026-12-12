@@ -409,13 +409,16 @@ async def link_view(session: AsyncSession) -> dict[str, Any]:
 ARTIFACT_FIELDS: tuple[str, ...] = ("provenance", "citations")
 
 
-async def artifact_fields(session: AsyncSession, raw: dict[str, Any]) -> dict[str, Any]:
+async def artifact_fields(
+    session: AsyncSession, raw: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
     """What canopy keeps of an artifact's `provenance` and `citations` (docs/LEARNING_SUITE.md
-    §6.3): connected, their shape is checked — keys canopy does not know are dropped, a bad
-    shape is refused (422 `invalid_provenance`, with the problems); standalone, nothing (§2.4).
+    §6.3), and the provenance's keys it dropped: connected, their shape is checked — keys canopy
+    does not know are dropped and named (`profile.skip`, `mood`), a bad shape is refused (422
+    `invalid_provenance`, with the problems); standalone, nothing, and nothing named (§2.4).
     Empty ones are not kept."""
     if not any(raw.get(name) for name in ARTIFACT_FIELDS) or not await is_connected(session):
-        return {}
+        return {}, []
     provenance = suite_vocabulary.check_provenance(raw.get("provenance") or None)
     citations = suite_vocabulary.check_citations(raw.get("citations") or None)
     problems = provenance.problems + citations.problems
@@ -432,7 +435,7 @@ async def artifact_fields(session: AsyncSession, raw: dict[str, Any]) -> dict[st
         kept["provenance"] = provenance.provenance
     if citations.citations:
         kept["citations"] = citations.citations
-    return kept
+    return kept, provenance.dropped[:UNKNOWN_LIST_LIMIT]
 
 
 def hide_artifact_fields(data: dict[str, Any]) -> dict[str, Any]:

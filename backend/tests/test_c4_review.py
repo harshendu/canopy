@@ -933,3 +933,73 @@ async def test_citations_stay_the_suites_and_count_only_while_connected(
     trace, row = await ledger()
     assert [r["checked"] for r in trace["reviews"]] == [False] and trace["cited_by"] == []
     assert (row["reviews_checked"], row["cited"]) == (0, 0)
+
+
+# --------------------------------------------------------------------------- #
+# §6 Provenance takes what canopy hands out (B6)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_provenances_profile_takes_stages_as_a_mapping_or_a_list() -> None:
+    """B6: `provenance.profile.stages` took only a list of tokens, so the profile canopy hands a
+    claim (`claim.profile.effective`, its stages a mapping of stage to effort) was refused."""
+    from app.services import suite_vocabulary
+
+    kept = suite_vocabulary.check_provenance({"profile": {
+        "effort": "heavy", "stages": {"review": "light", "verify": "heavy"}, "kits": ["backend"],
+        "skip": ["pythonic.style"], "lead": "pythonic"}, "mood": "fine"})
+    assert kept.problems == []
+    assert kept.provenance == {"profile": {"effort": "heavy", "kits": ["backend"],
+                                           "stages": {"review": "light", "verify": "heavy"}}}
+    assert kept.dropped == ["profile.skip", "profile.lead", "mood"]
+    listed = suite_vocabulary.check_provenance({"profile": {"stages": ["review", "verify"]}})
+    assert listed.problems == [] and listed.provenance["profile"]["stages"] == ["review", "verify"]
+    for bad in ({"review": "a light touch"}, {"": "light"}, {"review": 3},
+                {f"s{i}": "light" for i in range(65)}, "review"):
+        assert suite_vocabulary.check_provenance({"profile": {"stages": bad}}).problems, bad
+
+
+@pytest.mark.asyncio
+async def test_a_hand_off_records_the_profile_its_claim_was_made_under(
+    client: Any, db_session: Any
+) -> None:
+    """B6 (the repro, extended): a hand-off whose provenance carries `claim.profile.effective`
+    as canopy handed it out is kept, its stages a mapping; the answer names what canopy dropped
+    (`provenance_dropped`), and says nothing standalone."""
+    w = await _world(client, db_session)
+    admin = await _connect(client, db_session)
+    put = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.arch, json={
+        "effort": "heavy", "stages": {"review": "light"}, "kits": ["backend"]})
+    assert put.status_code == 200, put.text
+    tid = await _delegated(client, w)
+    claim = await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}})
+    assert claim.status_code == 200, claim.text
+    used = claim.json()["claim"]["profile"]["effective"]
+    assert used["stages"] == {"review": "light"}
+    cid = claim.json()["claim"]["id"]
+    plan = await client.post(f"{API}/work/claims/{cid}/artifacts", headers=w.agent, json={
+        "kind": "plan", "body": "Export refunds", "data": {
+            "approach": "Export refunds",
+            "provenance": {"suite": "0.23.0", "profile": used, "mood": "fine"}}})
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["provenance_dropped"] == ["mood"]
+    done = await client.post(f"{API}/work/claims/{cid}/submit", headers=w.agent, json={
+        "handoff": {"summary": "Built the export", "provenance": {
+            "suite": "0.23.0", "contract": "2.1",
+            "profile": {**used, "skip": ["pythonic.style"]}}}})
+    assert done.status_code == 200, done.text
+    assert done.json()["provenance_dropped"] == ["profile.skip"]
+    handoff = (await _artifacts(client, w, tid))["handoff"]
+    assert handoff["data"]["provenance"]["profile"] == {
+        k: v for k, v in used.items() if k in ("effort", "stages", "kits")}
+
+    # Standalone canopy keeps none of it, and so names nothing.
+    await _mode(client, admin, "standalone")
+    other = await _delegated(client, w, "Refund import")
+    oclaim = (await client.post(f"{API}/work/claims", headers=w.agent, json={
+        "role": "implementer", "task_id": other})).json()["claim"]["id"]
+    alone = await client.post(f"{API}/work/claims/{oclaim}/submit", headers=w.agent, json={
+        "handoff": {"summary": "Built", "provenance": {"suite": "0.23.0", "mood": "fine"}}})
+    assert alone.status_code == 200, alone.text
+    assert alone.json()["provenance_dropped"] == []

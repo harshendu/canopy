@@ -189,6 +189,22 @@ def _token_list(value: Any, where: str, problems: list[str]) -> list[str]:
     return out
 
 
+def _stage_map(value: dict[Any, Any], where: str, problems: list[str]) -> dict[str, str]:
+    """A profile's `stages` as `claim.profile.effective.stages` hands it out: a stage to its
+    effort, both tokens."""
+    if len(value) > PROVENANCE_LIST_LIMIT:
+        problems.append(f"{where}: at most {PROVENANCE_LIST_LIMIT} stages")
+        return {}
+    out: dict[str, str] = {}
+    for stage, effort in value.items():
+        if not (isinstance(stage, str) and TOKEN.match(stage) and isinstance(effort, str)
+                and TOKEN.match(effort)):
+            problems.append(f"{where}: {str(stage)[:40]!r} is not a stage with an effort")
+        else:
+            out[stage] = effort
+    return out
+
+
 def _count(value: Any, where: str, problems: list[str]) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100_000:
         problems.append(f"{where}: a whole number from 0")
@@ -198,8 +214,9 @@ def _count(value: Any, where: str, problems: list[str]) -> int | None:
 
 def check_provenance(raw: Any) -> ProvenanceCheck:
     """Keep what an artifact's provenance may hold (§6.3, the umbrella's Appendix A.4): the
-    suite's and the contract's versions, the profile used (`effort`, and lists of tokens:
-    `stages`, `kits`, `skipped`, `waived`), the subagents' reasoning effort (`reasoning`: a name
+    suite's and the contract's versions, the profile used (`effort`; `stages`, a stage to its
+    effort as `claim.profile.effective` hands it out, or a list of tokens; lists of tokens:
+    `kits`, `skipped`, `waived`), the subagents' reasoning effort (`reasoning`: a name
     to a name), the cross-validation counts (`blind_second_review`, `verified`, `refuted`) and the
     distinctness the suite saw (`distinct`). Tokens and numbers only — no prose. Keys canopy
     does not know are dropped and named in `dropped`; a malformed value is a problem, and a
@@ -236,6 +253,8 @@ def check_provenance(raw: Any) -> ProvenanceCheck:
                         profile[name] = entry
                     else:
                         problems.append("provenance.profile.effort: a level such as heavy")
+                elif name == "stages" and isinstance(entry, dict):
+                    profile[name] = _stage_map(entry, "provenance.profile.stages", problems)
                 elif name in _PROFILE_LISTS:
                     profile[name] = _token_list(entry, f"provenance.profile.{name}", problems)
                 else:

@@ -71,8 +71,10 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
 - `submit_plan`, `submit_work` and `submit_review` take the suite's `provenance` (its version,
   the contract, the profile used, what was skipped and waived, the reasoning effort, the
   cross-validation counts, the distinctness it saw: tokens and numbers only, at most 4 KB) and
-  `citations` (what the work cites: `ADR-12`, a path, a case). canopy keeps them only while
-  connected; a bad shape is `invalid_provenance`, and nothing is saved.
+  `citations` (what the work cites: `ADR-12`, a path, a case). The profile used may be the
+  claim's `profile.effective` as it came (`stages` a stage to its effort). canopy keeps them
+  only while connected; the answer's `provenance_dropped` names the keys it did not keep, and a
+  bad shape is `invalid_provenance`, with nothing saved.
 - `submit_work(pr_url=…)` links the pull request (`pr_link`); `check_advance(pr_url=…)` shows
   it first. A pull request linked only by naming it (`link_basis: named`) passes a bare
   `pr_linked`; checks that read it wait until the sync finds the task's key in its title or

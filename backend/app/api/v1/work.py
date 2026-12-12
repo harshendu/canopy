@@ -395,6 +395,7 @@ async def add_claim_artifact(
                 session, claim, caller, body=payload.body or data["approach"], data=data,
                 title=payload.title,
             )
+            dropped = work_service.provenance_dropped(session)
             await session.commit()
             plan_task = await _task(session, claim.task_id)
             await work_service.notify(plan_task.project_id, claim.task_id,
@@ -411,6 +412,7 @@ async def add_claim_artifact(
                     required=result.approval_required, reasons=result.reasons,
                     gate_id=result.gate.id if result.gate is not None else None,
                 ),
+                provenance_dropped=dropped,
             )
         work_service.ensure_holder(claim, caller)
         await work_service.renew(session, claim)
@@ -427,9 +429,11 @@ async def add_claim_artifact(
         raise HTTPException(
             status_code=422, detail={"code": "bad_plan", "message": str(exc)}
         ) from exc
+    dropped = work_service.provenance_dropped(session)
     await session.commit()
     return PlanResponse(artifact=await artifact_read(session, artifact), governing_decisions=[],
-                        unsettled=[], approval=PlanApproval(required=False))
+                        unsettled=[], approval=PlanApproval(required=False),
+                        provenance_dropped=dropped)
 
 
 @router.post("/work/claims/{claim_id}/gates", response_model=GateRead)
@@ -484,6 +488,7 @@ async def submit(
             )
     except WorkError as exc:
         await session.rollback()
+        work_service.provenance_dropped(session)  # nothing was kept
         if exc.code == "checks_failed":
             # Nothing was saved, but the refusal is part of the decision log, and asking still
             # proves the session is alive. (The rollback expired the caller's rows.)
@@ -503,6 +508,7 @@ async def submit(
                 )
                 await session.commit()
         raise http(exc) from exc
+    dropped = work_service.provenance_dropped(session)
     await session.commit()
     await session.refresh(result.task)
     await work_service.notify(result.task.project_id, result.task.id, claim_id=claim_id)
@@ -516,6 +522,7 @@ async def submit(
                  if result.pr_link is not None else None),
         criteria=(QACriteriaRead.model_validate(result.criteria)
                   if result.criteria is not None else None),
+        provenance_dropped=dropped,
     )
 
 
