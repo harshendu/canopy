@@ -25,6 +25,7 @@ import {
   workflowQueryKey,
 } from "../lib/board";
 import { spreadConfidence, spreadTone } from "../lib/estimates";
+import { namedPullRequestNote } from "../lib/execution";
 import { canContribute, isPlanner } from "../lib/permissions";
 import { invalidateSprintData } from "../lib/sprintCache";
 import { STATE_LABELS, formatSprintDates, liveSprints, usesSprints } from "../lib/sprints";
@@ -690,6 +691,14 @@ function ExternalLinksSection({ taskId }: { taskId: number }) {
                 >
                   {pr.state}
                 </span>
+                {namedPullRequestNote(pr.link_basis) && (
+                  <span
+                    className="rounded bg-amber-50 px-1 py-0.5 text-[10px] text-amber-700"
+                    title={namedPullRequestNote(pr.link_basis) ?? undefined}
+                  >
+                    named by a hand-off
+                  </span>
+                )}
               </li>
             ))}
           </ul>

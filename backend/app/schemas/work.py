@@ -394,17 +394,24 @@ class GateReassignRequest(BaseModel):
 class PullRequestLinkRead(BaseModel):
     """What a hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4): the cached pull request
     for its address, or a row made from it whose state is `unknown` until the sync sees it.
-    Nothing is linked for an address that is not a pull request's, or for one another task
-    has (`reason`). `kept` says whether the link stands: false in the dry run and in a refused
-    hand-off, whose answer says what a hand-off that passes would link."""
+    Nothing is linked for an address that is not a pull request's, for one in a repository
+    that is not the project's, or for one another task has or whose keys name another task
+    (`reason`). `link_basis` says why it is the task's: `keys`, the sync's own match by the
+    task's key, or `named`, the hand-off's word — which satisfies a bare `pr_linked` and no
+    check that reads the pull request's state. `kept` says whether the link stands: false in
+    the dry run and in a refused hand-off, whose answer says what a hand-off that passes would
+    link."""
 
     url: str
     linked: bool
-    reason: Literal["not_a_pull_request", "linked_elsewhere"] | None = None
+    reason: Literal[
+        "not_a_pull_request", "repository_not_in_project", "linked_elsewhere"
+    ] | None = None
     repo: str | None = None
     number: int | None = None
     pull_request_id: int | None = None
     state: str | None = None  # open | closed | merged | unknown
+    link_basis: Literal["keys", "named"] | None = None
     created: bool = False  # the row is (or would be) made from the address
     kept: bool = False
     message: str

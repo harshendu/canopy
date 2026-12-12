@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
-from app.models.base import ArtifactKind, DocScope, GateStatus
+from app.models.base import ArtifactKind, DocScope, GateStatus, WorkEventKind
 from app.models.doc import DocReference
 from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
@@ -38,7 +38,7 @@ from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARG
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
-from app.models.work import TaskArtifact, WorkClaim
+from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
 from app.services.stage_policy import Pipeline, StageDef
 from app.services.workflow import category_of_task
@@ -405,7 +405,7 @@ async def build_brief(
         other = await session.get(Task, dep.predecessor_id)
         if other is None:
             continue
-        pr = await policy_service.latest_pull_request(session, other.id or 0)
+        pr = await policy_service.checked_pull_request(session, other.id or 0)
         pred_rows.append({"key": other.key, "name": sanitize(other.name),
                           "category": category_of_task(other),
                           "type": str(dep.type.value if hasattr(dep.type, "value") else dep.type),
@@ -467,6 +467,18 @@ async def build_brief(
             .order_by(col(PullRequest.id))
         )
     ).scalars().all()
+    # Pull requests a hand-off named here that the sync moved to the task their keys name.
+    moved = [
+        e for e in (
+            await session.execute(
+                select(WorkEvent)
+                .where(WorkEvent.task_id == task.id,
+                       WorkEvent.kind == WorkEventKind.pull_request_moved.value)
+                .order_by(col(WorkEvent.id))
+            )
+        ).scalars().all()
+        if (e.data or {}).get("lost")
+    ]
     brief["history"] = {
         "trust": CONTENT,
         "plan": (
@@ -512,8 +524,16 @@ async def build_brief(
         "pull_requests": [
             {"repo": p.repo, "number": p.number, "url": p.url, "state": p.state,
              "merged": p.merged, "head_branch": p.head_branch,
-             "checks_state": p.checks_state, "review_decision": p.review_decision}
+             "checks_state": p.checks_state, "review_decision": p.review_decision,
+             "link_basis": policy_service.link_basis(p)}
             for p in prs
+        ],
+        "pull_requests_moved": [
+            {"repo": (e.data or {}).get("repo"), "number": (e.data or {}).get("number"),
+             "to": (e.data or {}).get("to_key"), "at": e.at.isoformat(),
+             "note": "The sync found the other task's key in its title or branch, and the key "
+                     "wins: name this task's own pull request."}
+            for e in moved[-CAPS["notes"]:]
         ],
     }
 

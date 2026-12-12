@@ -263,6 +263,13 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
         ? `Pre-approved ${cls} work skipped part of the ${checkpoint} checkpoint; a person still decides the rest`
         : `Pre-approved ${cls} work: the ${checkpoint} checkpoint didn't need a person`;
     }
+    case "pull_request_moved": {
+      // A pull request a hand-off named, moved to the task its key names (the sync's match wins).
+      const pr = `${str(d.repo)}#${str(d.number)}`;
+      return d.lost
+        ? `${pr} moved to ${str(d.to_key) || "another task"}: the sync found that task's key in its title or branch`
+        : `${pr} linked here by its key (${str(d.from_key) || "another task"}'s hand-off had named it)`;
+    }
     case "profile_waived": {
       // A session ran below the development profile's floor (the suite's --below-floor).
       const n = Array.isArray(d.violations) ? d.violations.length : 0;
@@ -272,6 +279,14 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
     default:
       return event.kind.replaceAll("_", " ");
   }
+}
+
+/** Why a pull request shows on a task it was only named for: a hand-off named it, and canopy
+ *  reads its state once the GitHub sync matches it by the task's key. Null for a keys match. */
+export function namedPullRequestNote(basis: string | null | undefined): string | null {
+  return basis === "named"
+    ? "Named by a hand-off: its state counts once the GitHub sync finds the task's key in its title or branch"
+    : null;
 }
 
 /** The human-readable part of a refused call: FastAPI sends `{"detail": "..."}` or

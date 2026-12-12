@@ -71,8 +71,12 @@ attestations=[{rule_key, status, evidence}], known_gaps=[…], follow_ups=[…])
   one `{rule_key, status: done | n/a | not_done, evidence}` each. A rule marked `block` refuses
   the hand-off until it is attested; `not_done` is honest and allowed where the rule only warns.
 - `pr_url` links the pull request to the task (the answer's `pr_link`: linked, or why not — not
-  a pull request's address, or another task's), so the task's key need not be in its title or
-  branch; its state and checks stay GitHub's, from the sync.
+  a pull request's address, one in a repository that isn't the project's, or another task's).
+  Its `link_basis` says how: `keys` when the sync has matched the task's key in its title or
+  branch, `named` when it is only your word. A `named` link passes a bare `pr_linked` and
+  nothing that reads the pull request (its state, checks, approvals or size): those wait until
+  the sync finds the task's key, so keep the key in the title or branch (the conventions above).
+  Its state and checks stay GitHub's, from the sync.
 - `check_advance(task_id, pr_url=…)` first shows what the next column still needs (a linked PR,
   passing checks, an approved plan…), counting the PR you will name; its `pr_link` says what
   would be linked (`kept: false`: nothing is written until the hand-off passes).

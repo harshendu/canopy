@@ -77,7 +77,14 @@ from app.models.spec import Spec, SpecCriterion, SpecStory
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact
-from app.services import access, dev_profile_service, doc_kinds, learning_suite, lifecycle
+from app.services import (
+    access,
+    dev_profile_service,
+    doc_kinds,
+    learning_suite,
+    lifecycle,
+    stage_policy,
+)
 from app.services.alerts import AlertFeature
 from app.services.features import feature_enabled
 from app.services.work_service import Caller
@@ -1010,7 +1017,10 @@ def _story(
 ) -> lifecycle.StoryInput:
     from app.services.workflow import category_of_task, parse_remote_time
 
-    merges = [pr.merged_at for pr in prs if pr.merged_at is not None]
+    # A merge counts only on a pull request the sync matched by key: one a hand-off only named
+    # is the session's word for which pull request it is (docs/LEARNING_SUITE.md §6.4).
+    merges = [pr.merged_at for pr in prs
+              if pr.merged_at is not None and pr.link_basis != stage_policy.LINK_NAMED]
     reviews = sorted((a for a in artifacts if a.kind == ArtifactKind.review.value),
                      key=lambda a: (a.revision, a.id or 0))
     handoffs = [a.created_at for a in artifacts if a.kind == ArtifactKind.handoff.value]

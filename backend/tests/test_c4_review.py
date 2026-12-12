@@ -3,21 +3,37 @@ repros, adapted where a decision of the review's differs from what a repro expec
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import select
 
-from app.services import stage_policy
-from app.services.stage_policy import ActorFact, EvalContext
+from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
+from app.models.integration import PullRequest
+from app.models.learning import ProjectRepository
+from app.models.project import Project, Task
+from app.models.work import WorkEvent
+from app.services import ingest, lifecycle_service, stage_policy
+from app.services.stage_policy import ActorFact, CheckSpec, EvalContext, PullRequestFact, StageDef
+from tests.test_claim_race import race_engine  # noqa: F401 — two hand-offs on two connections
 from tests.test_work_queue_connected import (
     API,
     _artifacts,
     _built,
     _claim_review,
     _delegated,
+    _hand_off,
+    _in_review,
     _mint,
+    _pr,
     _review_by,
+    _rows,
     _stage,
+    _submit,
     _world,
 )
 
@@ -165,3 +181,255 @@ def test_every_session_of_a_role_is_compared_not_only_the_one_that_made_its_clai
     assert stage_policy.distinctness(before, ActorFact(7, 1, "sess-C"))[0] == "session"
     judged = ActorFact(7, 1, "sess-C", frozenset({"sess-A"}))
     assert stage_policy.distinctness(before, judged)[0] == "same"
+
+
+# --------------------------------------------------------------------------- #
+# §2 A hand-off's pull request: named, then corroborated by the sync (A4, A5, A6, A11)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_the_syncs_key_match_moves_a_named_pull_request_to_its_task(
+    client: Any, db_session: Any
+) -> None:
+    """A4: a hand-off kept a pull request the sync showed to be another task's, so the task the
+    keys named could neither link it nor see its merge. Keys win: the sync moves it, and the
+    task that lost it says so."""
+    w = await _world(client, db_session)
+    await _in_review(client, w, [{"check": "pr_linked", "enforcement": "block"}])
+    first = await _delegated(client, w)  # PAY-1
+    second = await _delegated(client, w, "Refund import")  # PAY-2
+    url = "https://github.com/acme/payments/pull/42"
+    named = await _submit(client, w, first, {"summary": "Built the export", "pr_url": url})
+    assert named.status_code == 200, named.text
+    assert named.json()["pr_link"]["link_basis"] == "named"
+    await _pr(client, w, number=42, title="PAY-2 Refund import", branch="pay-2-refund-import")
+    [row] = await _rows(db_session)
+    assert (row.task_id, row.link_basis) == (second, "keys")
+    own = await _submit(client, w, second, {"summary": "Built the import", "pr_url": url})
+    assert own.status_code == 200, own.text
+    assert own.json()["pr_link"]["link_basis"] == "keys"
+    # The merge is PAY-2's: it moves PAY-2 ahead of its review (§9.4), and nothing of PAY-1's.
+    await _pr(client, w, number=42, title="PAY-2 Refund import", branch="pay-2-refund-import",
+              state="closed", merged=True)
+    status = {t: (await client.get(f"{API}/tasks/{t}", headers=w.arch)).json()["status"]
+              for t in (first, second)}
+    assert status == {first: "In Review", second: "Done"}
+    # Both tasks record the move; the one that lost it says so in its brief.
+    db_session.expire_all()
+    events = (await db_session.execute(
+        select(WorkEvent).where(WorkEvent.kind == "pull_request_moved")
+        .order_by(WorkEvent.id))).scalars().all()
+    assert [(e.task_id, e.data["lost"], e.data["to_key"]) for e in events] == [
+        (first, True, "PAY-2"), (second, False, "PAY-2")]
+    brief = (await client.get(f"{API}/tasks/{first}/brief", headers=w.arch)).json()
+    [moved] = brief["history"]["pull_requests_moved"]
+    assert (moved["repo"], moved["number"], moved["to"]) == ("acme/payments", 42, "PAY-2")
+    assert brief["history"]["pull_requests"] == []
+    timeline = (await client.get(f"{API}/tasks/{first}/execution", headers=w.arch)).json()
+    assert "pull_request_moved" in [e["kind"] for e in timeline["events"]]
+
+
+@pytest.mark.asyncio
+async def test_an_address_outside_the_projects_repositories_links_nothing(
+    client: Any, db_session: Any
+) -> None:
+    """A5: a made-up address on any host satisfied the story template's `pr_linked`."""
+    w = await _world(client, db_session)
+    tpl = f"{API}/projects/{w.project_id}/workflow/apply-template"
+    applied = await client.post(tpl, json={"template": "feature-stories", "dry_run": False},
+                                headers=w.arch)
+    assert applied.status_code == 200, applied.text
+    tid = int((await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": "Refund export", "status": "Ready"},
+        headers=w.arch)).json()["id"])
+    await client.post(f"{API}/tasks/{tid}/delegation", json={"delegation": "agent"},
+                      headers=w.arch)
+    await client.post(f"{API}/projects/{w.project_id}/agent-intake", json={"state": "on"},
+                      headers=w.arch)
+    build = {"role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}}
+    cid = (await client.post(f"{API}/work/claims", json=build,
+                             headers=w.agent)).json()["claim"]["id"]
+    plan = (await client.post(f"{API}/work/claims/{cid}/artifacts", headers=w.agent, json={
+        "kind": "plan", "body": "Export refunds as CSV",
+        "data": {"approach": "Export refunds as CSV"}})).json()
+    await client.post(f"{API}/gates/{plan['approval']['gate_id']}/decide",
+                      json={"decision": "approve", "subject_revision": 1}, headers=w.arch)
+    cid = (await client.post(f"{API}/work/claims", json=build,
+                             headers=w.agent)).json()["claim"]["id"]
+    for made_up in ("https://nowhere.invalid/nobody/nothing/pull/999999999",
+                    "https://github.com/someone-else/payments/pull/5"):
+        moved = await client.post(f"{API}/work/claims/{cid}/submit", headers=w.agent, json={
+            "handoff": {"summary": "Refunds export as CSV", "pr_url": made_up}})
+        assert moved.status_code == 409, moved.text
+        link = moved.json()["detail"]["pr_link"]
+        assert (link["linked"], link["reason"], link["kept"]) == (
+            False, "repository_not_in_project", False)
+        assert "link_repository" in link["message"]
+    assert await _rows(db_session) == []
+
+
+@pytest.mark.asyncio
+async def test_a_component_code_binding_makes_a_repository_the_projects(
+    client: Any, db_session: Any
+) -> None:
+    """R1: without the repository map, the project's components' GitHub code bindings name its
+    repositories, as they do for the queue."""
+    w = await _world(client, db_session)
+    await db_session.execute(ProjectRepository.__table__.delete())  # type: ignore[attr-defined]
+    component = ArchitectureComponent(project_id=w.project_id, name="Refunds")
+    db_session.add(component)
+    await db_session.flush()
+    assert component.id is not None
+    db_session.add(ComponentCodeBinding(component_id=component.id,
+                                        connection_id=w.connection_id,
+                                        path_glob="services/refunds/**"))
+    await db_session.commit()
+    await _in_review(client, w, [{"check": "pr_linked", "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    moved = await _submit(client, w, tid, {
+        "summary": "Built", "pr_url": "https://github.com/acme/payments/pull/5"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["pr_link"]["linked"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_named_merged_pull_request_never_passes_a_merged_check(
+    client: Any, db_session: Any
+) -> None:
+    """A5: an unrelated merged pull request, named by a hand-off, satisfied `pr_linked` merged."""
+    w = await _world(client, db_session)
+    await _in_review(client, w, [
+        {"check": "pr_linked", "params": {"state": "merged"}, "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    await _pr(client, w, number=3, title="Bump the HTTP client", branch="deps/httpx",
+              state="closed", merged=True)
+    moved = await _submit(client, w, tid, {
+        "summary": "Built the export", "pr_url": "https://github.com/acme/payments/pull/3"})
+    assert moved.status_code == 409, moved.text
+    detail = moved.json()["detail"]
+    assert (detail["pr_link"]["link_basis"], detail["pr_link"]["kept"]) == ("named", False)
+    [failure] = detail["evaluation"]["failures"]
+    assert failure["check"] == "pr_linked" and "hand-off's word" in failure["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_named_pull_requests_merge_never_moves_its_task(
+    client: Any, db_session: Any
+) -> None:
+    """A5: naming an old merged pull request moved the task past its review when the sync saw
+    it again."""
+    w = await _world(client, db_session)
+    await _review_by(client, w, "session")
+    tid = await _delegated(client, w)
+    await _pr(client, w, number=3, title="Bump the HTTP client", branch="deps/httpx",
+              state="closed", merged=True)
+    await _hand_off(client, w, tid, {"summary": "Built the export",
+                                     "pr_url": "https://github.com/acme/payments/pull/3"})
+    await _pr(client, w, number=3, title="Bump the HTTP client", branch="deps/httpx",
+              state="closed", merged=True)
+    status = (await client.get(f"{API}/tasks/{tid}", headers=w.arch)).json()["status"]
+    assert status == "In Review", status
+
+
+@pytest.mark.asyncio
+async def test_the_checks_read_the_pull_request_the_hand_off_named(
+    client: Any, db_session: Any
+) -> None:
+    """A6: the checks read the first attempt's pull request rather than the one the rework's
+    hand-off named. The dry run reads the same."""
+    w = await _world(client, db_session)
+    await _in_review(client, w, [
+        {"check": "pr_linked", "params": {"state": "open"}, "enforcement": "block"},
+        {"check": "pr_checks", "params": {"state": "passing"}, "enforcement": "block"}])
+    tid = await _delegated(client, w)
+    await _pr(client, w, number=7, title="PAY-1 Refund export", state="open",
+              checks_state="passing")
+    url = "https://github.com/acme/payments/pull/9"
+    dry = (await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent, params={
+        "to_status": "In Review", "with_handoff": "true", "pr_url": url})).json()
+    assert dry["allowed"] is False
+    assert {f["check"] for f in dry["failures"]} == {"pr_linked", "pr_checks"}
+    moved = await _submit(client, w, tid, {"summary": "Reworked in a new PR", "pr_url": url})
+    assert moved.status_code == 409, moved.text
+    failures = moved.json()["detail"]["evaluation"]["failures"]
+    assert {f["check"] for f in failures} == {"pr_linked", "pr_checks"}
+    assert all("acme/payments#9" in f["message"] for f in failures)
+    # A hand-off naming no pull request reads the task's keys-linked one.
+    plain = await _submit(client, w, tid, {"summary": "Built on #7"})
+    assert plain.status_code == 200, plain.text
+
+
+def test_a_named_link_satisfies_only_a_bare_pr_linked() -> None:
+    """R4, pure: the hand-off's word says which pull request it is, never what state it is in."""
+    named = PullRequestFact(state="open", merged=True, checks_state="passing",
+                            approved_by=["someone"], changed_lines=10, basis="named",
+                            name="acme/payments#9")
+    keyed = PullRequestFact(state="open", checks_state="passing", approved_by=["someone"],
+                            changed_lines=10)
+    for check, params, ok_named in (
+        ("pr_linked", {}, True),
+        ("pr_linked", {"state": "open"}, False),
+        ("pr_linked", {"state": "merged"}, False),
+        ("pr_checks", {"state": "passing"}, False),
+        ("pr_approved", {}, False),
+        ("pr_size", {"max_changed_lines": 400}, False),
+    ):
+        stage = StageDef(status_name="In Review", category="in_progress", position=2,
+                         enter_checks=[CheckSpec(check, params, "block")])
+        got = stage_policy.evaluate(stage, EvalContext(pull_request=named))
+        assert got.allowed is ok_named, (check, params, got.results[0].message)
+        if not ok_named:
+            assert "acme/payments#9 is linked on the hand-off's word" in got.results[0].message
+        if (check, params) != ("pr_linked", {"state": "merged"}):
+            assert stage_policy.evaluate(stage, EvalContext(pull_request=keyed)).allowed, check
+
+
+def test_a_named_pull_requests_merge_is_not_a_storys_merge() -> None:
+    """R4: a story counts a merge only on a pull request the sync matched by key."""
+    task = Task(id=1, project_id=1, name="Refund export", key="PAY-1")
+    merged_at = datetime(2026, 12, 1)
+    named = PullRequest(repo="acme/payments", number=3, title="Bump", state="closed",
+                        merged=True, merged_at=merged_at, task_id=1, link_basis="named")
+    story = lifecycle_service._story(task, [named], [], [], [])
+    assert (story.has_pr, story.merged_at) == (True, None)
+    keyed = PullRequest(repo="acme/payments", number=4, title="PAY-1", state="closed",
+                        merged=True, merged_at=merged_at, task_id=1, link_basis=None)
+    assert lifecycle_service._story(task, [named, keyed], [], [], []).merged_at == merged_at
+
+
+@pytest.mark.asyncio
+async def test_two_hand_offs_naming_one_new_pull_request_at_once(
+    race_engine: Any,  # noqa: F811 — the fixture imported above
+) -> None:
+    """A11: the second of two hand-offs naming one new pull request at once was a 500 (a
+    duplicate insert); it now reads the first's row and answers `linked_elsewhere`."""
+    maker = async_sessionmaker(race_engine, class_=AsyncSession, expire_on_commit=False)
+    async with maker() as setup:
+        project = Project(key="PAY", name="Payments")
+        setup.add(project)
+        await setup.flush()
+        assert project.id is not None
+        setup.add(ProjectRepository(project_id=project.id, repo="acme/payments"))
+        first = Task(project_id=project.id, name="Refund export")
+        second = Task(project_id=project.id, name="Refund import")
+        setup.add_all([first, second])
+        await setup.commit()
+        ids = (first.id, second.id)
+    url = "https://github.com/acme/payments/pull/77"
+    async with maker() as a, maker() as b:
+        task_a = await a.get(Task, ids[0])
+        task_b = await b.get(Task, ids[1])
+        assert task_a is not None and task_b is not None
+        made = await ingest.link_pull_request(a, task_a, url)
+        assert made["created"] is True and made["linked"] is True
+        racing = asyncio.create_task(ingest.link_pull_request(b, task_b, url))
+        await asyncio.sleep(0.5)
+        await a.commit()
+        try:
+            answer = await asyncio.wait_for(racing, 30)
+            outcome: object = (answer.get("linked"), answer.get("reason"))
+        except DBAPIError as exc:
+            outcome = f"{type(exc).__name__}: {str(exc.orig)[:90]}"
+        await b.rollback()
+    assert outcome == (False, "linked_elsewhere"), outcome

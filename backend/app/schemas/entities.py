@@ -699,6 +699,9 @@ class PullRequestRead(BaseModel):
     url: str | None
     author: str | None
     task_id: int | None = None
+    # Why it is the task's: `keys` (the sync matched the task's key; None on older rows means
+    # this too) or `named` (a hand-off named it) — docs/LEARNING_SUITE.md §6.4.
+    link_basis: str | None = None
     draft: bool = False
     merged: bool = False
     merged_at: datetime | None = None

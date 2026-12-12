@@ -614,8 +614,8 @@ async def advance_check(
         ])
     pr_link: dict[str, Any] | None = None
     if pr_url is not None and pr_url.strip():
-        pr_link, row = await work_service.handoff_pull_request(session, task, pr_url)
-        ctx = dataclasses.replace(ctx, pull_request=policy_service.pr_fact(row))
+        pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
+        ctx = dataclasses.replace(ctx, pull_request=fact)
     out = stage_policy.evaluate(target, ctx).to_dict()
     if pr_link is not None:
         out["pr_link"] = pr_link

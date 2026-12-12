@@ -209,10 +209,15 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   sessions are distinct; pure `stage_policy.distinctness` labels how distinct two actors were,
   shown on reviews, QA reports and gates. A hand-off's `pr_url` links its `PullRequest`
   (`ingest.link_pull_request`: the cached row by repository and number, else one from the
-  address, state `unknown` until the sync; never another task's; `kept` false in the dry run and
-  in a refusal), and a QA report's cases set the criteria they name through
-  `specs.set_criterion_status` (`source` `qa_report`; `work_service.criteria_from_qa`) — both
-  before the checks, undone by a refusal, standalone too.
+  address, state `unknown` until the sync; only in one of the project's repositories; never
+  another task's; `kept` false in the dry run and in a refusal) with `link_basis` `named` — the
+  session's word, which satisfies a bare `pr_linked` and no check that reads the pull request,
+  never moves a card and never counts as a merge — until the sync's key match
+  (`ingest.settle_link`) makes it `keys` or moves it to the task its key names
+  (`pull_request_moved`); the checks read `policy_service.checked_pull_request`. A QA report's
+  cases set the criteria they name through `specs.set_criterion_status` (`source` `qa_report`;
+  `work_service.criteria_from_qa`). Both happen before the checks, are undone by a refusal, and
+  work standalone too.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the

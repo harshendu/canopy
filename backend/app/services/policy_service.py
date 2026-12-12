@@ -84,19 +84,67 @@ async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[Pull
 
 
 def pick_pull_request(rows: Sequence[PullRequest]) -> PullRequest | None:
-    """The pull request a stage check reads: the first open or merged one, else the first.
-    Pure."""
+    """Of a task's pull requests (the most recently changed first): the first open or merged
+    one, else the first. Pure."""
     for row in rows:
         if row.state == "open" or row.merged:
             return row
     return rows[0] if rows else None
 
 
-async def latest_pull_request(session: AsyncSession, task_id: int) -> PullRequest | None:
-    return pick_pull_request(await linked_pull_requests(session, task_id))
+def link_basis(pr: PullRequest) -> str:
+    """Why a pull request is its task's: `keys` (the sync's match; None on older rows) or
+    `named` (a hand-off's word)."""
+    return pr.link_basis or stage_policy.LINK_KEYS
 
 
-def pr_fact(pr: PullRequest | None) -> PullRequestFact | None:
+async def latest_named_url(session: AsyncSession, task_id: int) -> str | None:
+    """The pull request address the task's latest hand-off that named one gave."""
+    handoffs = (
+        await session.execute(
+            select(TaskArtifact)
+            .where(TaskArtifact.task_id == task_id,
+                   TaskArtifact.kind == ArtifactKind.handoff.value)
+            .order_by(col(TaskArtifact.id).desc())
+        )
+    ).scalars().all()
+    for handoff in handoffs:
+        url = str((handoff.data or {}).get("pr_url") or "").strip()
+        if url:
+            return url
+    return None
+
+
+def named_row(rows: Sequence[PullRequest], url: str | None) -> PullRequest | None:
+    """The row among a task's pull requests that `url` names, if it is one of them. Pure."""
+    from app.services.ingest import parse_pull_request_url
+
+    address = parse_pull_request_url(url)
+    if address is None:
+        return None
+    return next((r for r in rows if r.number == address.number
+                 and r.repo.lower() == address.repo.lower()), None)
+
+
+async def checked_pull_request(
+    session: AsyncSession, task_id: int, *, pr_url: str | None = None
+) -> PullRequest | None:
+    """The pull request the stage checks read (docs/LEARNING_SUITE.md §6.4; the review of C4,
+    §16.9): the one the latest hand-off naming a pull request named, when it is linked to this
+    task — `pr_url`, for a hand-off being recorded or the dry run's — otherwise the task's latest
+    `keys`-linked one (an open or merged one first). Never another `named` row: those are only
+    the hand-off's word for which pull request it is."""
+    rows = await linked_pull_requests(session, task_id)
+    url = pr_url.strip() if pr_url and pr_url.strip() else await latest_named_url(session, task_id)
+    named = named_row(rows, url)
+    if named is not None:
+        return named
+    return pick_pull_request([r for r in rows if r.link_basis != stage_policy.LINK_NAMED])
+
+
+def pr_fact(pr: PullRequest | None, *, basis: str | None = None) -> PullRequestFact | None:
+    """What the checks read of a pull request; `basis` overrides the row's (the dry run's
+    plan, before anything is written)."""
     if pr is None:
         return None
     lines = None
@@ -109,6 +157,8 @@ def pr_fact(pr: PullRequest | None) -> PullRequestFact | None:
         checks_state=pr.checks_state,
         approved_by=list(pr.approved_by or []),
         changed_lines=lines,
+        basis=basis or link_basis(pr),
+        name=f"{pr.repo}#{pr.number}",
     )
 
 
@@ -254,7 +304,7 @@ async def evaluation_context(
         approved_plan_revision=approved_plan,
         plan_approval_required=plan_needed,
         approved_gate_kinds=frozenset(approved_kinds),
-        pull_request=pr_fact(await latest_pull_request(session, task.id)),
+        pull_request=pr_fact(await checked_pull_request(session, task.id)),
         requester_logins=await github_logins(session, requester_ids),
         rules_required=rules_required,
         attested=attested,

@@ -457,10 +457,13 @@ def register(mcp, client) -> None:
         *clears* the move instead (`cleared_to` + `tracker_transition`): make it in the tracker.
 
         - `pr_url`: the pull request's address. canopy links it to the task before the checks
-          run (`pr_link`: linked, or why not — not a pull request's address, another task's),
-          so the column's pull-request checks read it; its state and checks stay GitHub's,
-          from the sync. A refused hand-off keeps nothing (`kept: false`, "would be linked").
-          check_advance(pr_url=…) shows what it would do.
+          run (`pr_link`: linked, or why not — not a pull request's address, not in one of the
+          project's repositories, another task's), so the column's pull-request checks read
+          it. `link_basis` `keys`: the sync matched the task's key in its title or branch;
+          `named`: only your word, which passes a bare `pr_linked` and nothing that reads its
+          state, checks, approvals or size until the sync finds the key. Its state and checks
+          stay GitHub's, from the sync. A refused hand-off keeps nothing (`kept: false`,
+          "would be linked"). check_advance(pr_url=…) shows what it would do.
         - `verification`: [{command, result}] — what you ran and what it showed.
         - `attestations`: [{rule_key, status: done | n/a | not_done, evidence}] for the
           Definition-of-Done rules the brief lists.

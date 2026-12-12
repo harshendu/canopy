@@ -1595,15 +1595,17 @@ async def _build_one_suite_run(
     await work_service.set_components(
         session, task, [c.id for c in comps if c.name in run.components and c.id is not None],
         person)
-    # The pull request as the GitHub sync cached it: neither its title nor its branch names the
-    # task, so nothing tied it to the task until the hand-off named it (§6.4).
+    # The pull request as the GitHub sync cached it: its branch starts with the task's key, so
+    # the sync matched it to the task (`link_basis` keys) and the hand-off that names it reads
+    # its state and checks (§6.4).
     repo = refs.ds.github_repo
     url = f"https://github.com/{repo}/pull/{run.pr_number}"
+    branch = f"{(task.key or '').lower()}-{run.pr_branch}".lstrip("-")
     head = hashlib.sha1(f"{repo}#{run.pr_number}".encode()).hexdigest()  # a fake head
     additions, deletions, files = run.pr_size
     await ingest.upsert_pull_request(
         session, repo=repo, number=run.pr_number, title=run.pr_title, state="open", url=url,
-        author=run.pr_author, branch=run.pr_branch, signals=ingest.PullRequestSignals(
+        author=run.pr_author, branch=branch, signals=ingest.PullRequestSignals(
             head_sha=head, additions=additions, deletions=deletions, changed_files=files,
             checks_state="passing"))
     adr = (await session.execute(select(ArchitectureDecision).where(
@@ -1636,7 +1638,7 @@ async def _build_one_suite_run(
             return
     handed = await work_service.submit_work(
         session, claim, build, kind=ArtifactKind.handoff, body=run.handoff, data={
-            "summary": run.handoff, "pr_url": url, "branch": run.pr_branch, "head_sha": head,
+            "summary": run.handoff, "pr_url": url, "branch": branch, "head_sha": head,
             "verification": [{"command": c, "result": r} for c, r in run.verification],
             "attestations": [{"rule_key": k, "status": state, "evidence": evidence}
                              for k, state, evidence in run.attestations],

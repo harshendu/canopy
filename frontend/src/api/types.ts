@@ -1935,6 +1935,9 @@ export interface PullRequest {
   url: string | null;
   author: string | null;
   task_id: number | null;
+  /** `keys` — the sync matched the task's key (null on older rows) — or `named`: a hand-off
+   *  named it, and its state counts only once the sync matches it. */
+  link_basis?: "keys" | "named" | null;
 }
 
 /** The tracker item behind a mirrored task, whatever the tracker. */

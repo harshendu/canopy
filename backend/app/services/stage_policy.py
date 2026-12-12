@@ -576,6 +576,12 @@ class ArtifactFact:
     data: Mapping[str, Any] = field(default_factory=dict)
 
 
+# Why a pull request is its task's (`PullRequest.link_basis`, docs/LEARNING_SUITE.md §6.4): the
+# sync matched the task's key in its title or branch, or a hand-off named it.
+LINK_KEYS = "keys"
+LINK_NAMED = "named"
+
+
 @dataclass
 class PullRequestFact:
     state: str
@@ -584,6 +590,16 @@ class PullRequestFact:
     checks_state: str | None = None
     approved_by: Sequence[str] = ()
     changed_lines: int | None = None
+    # `keys` — canopy's own match — or `named`: a hand-off's word, which satisfies a bare
+    # `pr_linked` and no check that reads the pull request itself (its state, checks,
+    # approvals or size).
+    basis: str = LINK_KEYS
+    name: str = ""  # owner/repo#number, for the words
+
+
+def _named_only(pr: PullRequestFact, what: str) -> str:
+    return (f"{pr.name or 'The PR'} is linked on the hand-off's word: canopy reads {what} once "
+            "the sync matches it to the task by its key")
 
 
 @dataclass
@@ -753,6 +769,8 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         want = params.get("state")
         if pr is None:
             return False, "No pull request is linked"
+        if want in ("merged", "open") and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its state")
         if want == "merged":
             return pr.merged, "The PR is merged" if pr.merged else "The PR isn't merged"
         if want == "open":
@@ -760,10 +778,14 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
             return ok, "An open PR is linked" if ok else "The linked PR isn't open"
         return True, "A pull request is linked"
     if name == "pr_checks":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its checks")
         ok = pr is not None and pr.checks_state == "passing"
         state = pr.checks_state if pr is not None else None
         return ok, "PR checks pass" if ok else f"PR checks: {state or 'none seen'}"
     if name == "pr_approved":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its approvals")
         others = [
             login for login in (pr.approved_by if pr is not None else [])
             if login not in ctx.requester_logins
@@ -772,6 +794,8 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         return ok, (f"Approved by {', '.join(others)}" if ok
                     else "No approval from someone other than the requester")
     if name == "pr_size":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its size")
         limit = int(params.get("max_changed_lines") or 400)
         lines = pr.changed_lines if pr is not None else None
         if lines is None:

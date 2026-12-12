@@ -74,7 +74,9 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
   `citations` (what the work cites: `ADR-12`, a path, a case). canopy keeps them only while
   connected; a bad shape is `invalid_provenance`, and nothing is saved.
 - `submit_work(pr_url=…)` links the pull request (`pr_link`); `check_advance(pr_url=…)` shows
-  it first.
+  it first. A pull request linked only by naming it (`link_basis: named`) passes a bare
+  `pr_linked`; checks that read it wait until the sync finds the task's key in its title or
+  branch.
 - A QA report's cases name criteria (`criterion_id`, with the case's `ref`) and set them
   (`criteria` in the answer).
 - A column whose `distinct_actor` reads sessions (`by: session`, the story template's) lets

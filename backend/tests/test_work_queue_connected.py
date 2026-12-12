@@ -13,6 +13,7 @@ from app.core.security import hash_password
 from app.models.architecture import ArchitectureDecision
 from app.models.base import ADRStatus, Provider, UserRole
 from app.models.integration import Connection, PullRequest
+from app.models.learning import ProjectRepository
 from app.models.org import Team
 from app.models.policy import StagePolicy
 from app.models.project import Project, Task
@@ -137,6 +138,10 @@ async def _world(client: Any, db: Any) -> World:
                             config={"owner": "acme", "repo": "payments"})
     db.add_all([Engineer(name="Ari Arch", email="arch@e.com", user_id=arch.id,
                          github_login="ari-gh"), project, connection])
+    await db.commit()
+    assert project.id is not None
+    # The project's code lives in acme/payments: a hand-off may name its pull requests (§6.4).
+    db.add(ProjectRepository(project_id=project.id, repo="acme/payments", is_primary=True))
     await db.commit()
     w = World()
     w.arch = await _login(client, "arch@e.com")
@@ -732,21 +737,28 @@ async def test_a_hand_off_links_the_pull_request_it_names(client: Any, db_sessio
     assert (link["linked"], link["created"], link["state"], link["repo"], link["number"]) == (
         True, True, "unknown", "Acme/Payments", 41)
     assert link["url"] == "https://github.com/Acme/Payments/pull/41"
-    assert link["kept"] is True
+    assert (link["kept"], link["link_basis"]) == (True, "named")
     assert link["message"] == (
-        "Acme/Payments#41 is linked to the task; its state is unknown until the GitHub sync "
-        "sees it.")
+        "Acme/Payments#41 is linked to the task on the hand-off's word; its state is unknown "
+        "until the GitHub sync sees it. Its state counts once the sync finds PAY-1 in its title "
+        "or branch.")
     assert body["claim"]["pr_url"] == link["url"] and body["claim"]["branch"] == "refund-export"
+    # The row holds the address alone: the hand-off's branch is the session's text, not the
+    # pull request's (the review of C4, §16.9).
     [row] = await _rows(db_session)
-    assert (row.repo, row.number, row.state, row.task_id, row.head_branch) == (
-        "Acme/Payments", 41, "unknown", tid, "refund-export")
+    assert (row.repo, row.number, row.state, row.task_id, row.head_branch, row.link_basis) == (
+        "Acme/Payments", 41, "unknown", tid, None, "named")
 
     # The sync sees it later: the same row, in the source's spelling, still the task's — though
-    # its title names no task.
+    # its title names no task, so still only on the hand-off's word.
     await _pr(client, w, number=41, title="Refund export", state="open", head_sha="f00")
     [row] = await _rows(db_session)
-    assert (row.repo, row.state, row.task_id, row.head_sha) == (
-        "acme/payments", "open", tid, "f00")
+    assert (row.repo, row.state, row.task_id, row.head_sha, row.link_basis) == (
+        "acme/payments", "open", tid, "f00", "named")
+    # Once its title names the task, the sync's own match corroborates it.
+    await _pr(client, w, number=41, title="PAY-1 Refund export", state="open", head_sha="f00")
+    [row] = await _rows(db_session)
+    assert (row.task_id, row.link_basis) == (tid, "keys")
 
 
 @pytest.mark.asyncio
@@ -787,12 +799,15 @@ async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: 
     dry = check.json()
     assert dry["allowed"] is False
     assert [f["check"] for f in dry["failures"]] == ["pr_linked"]
-    assert dry["failures"][0]["message"] == "The linked PR isn't open"
+    assert dry["failures"][0]["message"] == (
+        "acme/payments#9 is linked on the hand-off's word: canopy reads its state once the sync "
+        "matches it to the task by its key")
     # It says what would be linked, never that anything is.
     assert (dry["pr_link"]["linked"], dry["pr_link"]["created"], dry["pr_link"]["kept"]) == (
         True, True, False)
-    would = ("acme/payments#9 would be linked to the task; its state is unknown until the "
-             "GitHub sync sees it.")
+    would = ("acme/payments#9 would be linked to the task on the hand-off's word; its state is "
+             "unknown until the GitHub sync sees it. Its state counts once the sync finds PAY-1 "
+             "in its title or branch.")
     assert dry["pr_link"]["message"] == would
     assert await _rows(db_session) == []
     # The hand-off is refused alike, and the link it made is undone with everything else: its
@@ -802,8 +817,9 @@ async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: 
     undone = refused.json()["detail"]["pr_link"]
     assert (undone["state"], undone["kept"], undone["message"]) == ("unknown", False, would)
     assert await _rows(db_session) == []
-    # Once the sync has seen it open, the dry run and the hand-off pass.
-    await _pr(client, w, number=9, title="Refund export", state="open")
+    # Once the sync has seen it open, with the task's key in its title, the dry run and the
+    # hand-off pass: an open state counts on the sync's own match, never on the hand-off's word.
+    await _pr(client, w, number=9, title="PAY-1 Refund export", state="open")
     check = await client.get(f"{API}/tasks/{tid}/advance-check", headers=w.agent,
                              params=params)
     assert check.json()["allowed"] is True

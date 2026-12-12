@@ -202,6 +202,10 @@ class WorkEventKind(StrEnum):
     # The learning suite (docs/LEARNING_SUITE.md §3.3): a session ran below the profile's floor
     # with the suite's `--below-floor` waiver (data.reason, data.violations).
     profile_waived = "profile_waived"
+    # A pull request a hand-off named moved to the task its keys name (§6.4: the sync's match
+    # wins) — on both tasks: data.repo, number, from_key, to_key, lost (true on the one that
+    # lost it).
+    pull_request_moved = "pull_request_moved"
 
 
 class RuleScope(StrEnum):

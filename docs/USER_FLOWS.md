@@ -3013,15 +3013,30 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   session's). A retried hand-off replays the stored result.
 - **A hand-off names its pull request** (`submit_work(pr_url=…, branch=…)`): canopy links it to
   the task before the checks run, so `pr_linked` reads it — the cached pull request for that
-  repository and number (found case-insensitively), else a row made from the address with its
-  state `unknown` until the GitHub sync sees it (the sync then keeps that row, in GitHub's
-  spelling of the repository). canopy takes the session's word for which pull request it is,
-  never for its state: `pr_linked` without a state passes, `open` or `merged` wait for the sync.
-  It never takes a pull request another task has (`reason: linked_elsewhere`) and links nothing
-  for an address that is not a pull request's (`not_a_pull_request`). The answer's `pr_link`
-  says what happened (`linked`, `kept`, `created`, `state`, `message`), and the claim keeps the
-  address and the branch. A refused hand-off keeps nothing: its `pr_link` says what a hand-off
-  that passes would link (`kept: false`), as the dry run does (§AE2). Standalone too.
+  repository and number (found case-insensitively), else a row made from the address alone,
+  its state `unknown` until the GitHub sync sees it (the sync then keeps that row, in GitHub's
+  spelling of the repository). The address must be in one of the project's repositories (the
+  repository map, else its components' GitHub code bindings): otherwise nothing is linked
+  (`reason: repository_not_in_project`; a person maps it with `link_repository`). It never
+  takes a pull request another task has, or one whose title or branch, as the sync saw them,
+  names another task's key (`linked_elsewhere`), and links nothing for an address that is not a
+  pull request's (`not_a_pull_request`). **The sync's key match wins** (`link_basis`): a pull
+  request whose title or branch carries the task's key is linked by `keys`; one the hand-off
+  only named is linked by `named` — the session's word for which pull request it is, never for
+  its state. A `named` link satisfies a bare `pr_linked`; `pr_linked` with a state,
+  `pr_checks`, `pr_approved` and `pr_size` wait until the sync finds the task's key on it, and
+  its merge never moves a card ahead (§AE4) nor counts as a story's merge. When the sync finds
+  another task's key on a named pull request, the link moves there (`pull_request_moved` on
+  both tasks; the task that lost it says so in its brief's `history.pull_requests_moved`); when
+  it finds this task's, the link becomes `keys`. The checks read the pull request the latest
+  hand-off named while it is linked to the task, else the task's latest `keys`-linked one — the
+  dry run too (§AE2). Two hand-offs naming one new pull request at the same moment: one links
+  it, the other answers `linked_elsewhere`, never a 500. The answer's `pr_link` says what
+  happened (`linked`, `link_basis`, `kept`, `created`, `state`, `message`), and the claim keeps
+  the address and the branch. A refused hand-off keeps nothing: its `pr_link` says what a
+  hand-off that passes would link (`kept: false`), as the dry run does (§AE2). Standalone too.
+  **UI:** the task panel's pull requests mark one only named by a hand-off ("named by a
+  hand-off"), and its agent work names a move.
 - **Each role hands off what its column says** (§AE6): an implementer a `handoff`
   (`submit_work`), a reviewer a `review` and QA a `qa_report` (`submit_review`, with a verdict
   `pass` · `concerns` · `fail` and findings) — anything else is `409 wrong_artifact` naming the

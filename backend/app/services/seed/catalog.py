@@ -398,8 +398,8 @@ class SuiteRunSpec:
     steps: tuple[str, ...]
     affected_paths: tuple[str, ...]
     pr_number: int
-    pr_title: str  # without the task's key: the sync could not match it to the task
-    pr_branch: str
+    pr_title: str  # without the task's key
+    pr_branch: str  # the loader puts the task's key in front, so the sync matches it by key
     pr_author: str  # github login
     pr_size: tuple[int, int, int]  # additions, deletions, changed files
     handoff: str

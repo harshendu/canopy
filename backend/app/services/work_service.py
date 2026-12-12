@@ -55,7 +55,6 @@ from app.models.base import (
     utcnow,
 )
 from app.models.gate import Gate
-from app.models.integration import PullRequest
 from app.models.project import Blocker, Project, Task
 from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, SpecCriterion
 from app.models.team import Engineer
@@ -64,7 +63,7 @@ from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import flow, policy_service, specs, stage_policy, work_queue
 from app.services.access import project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
-from app.services.stage_policy import ActorFact, Pipeline, StageDef
+from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
 from app.services.work_queue import CallerFacts, ClaimFact, Readiness, TaskFacts
 from app.services.workflow import (
     TrackingError,
@@ -1368,18 +1367,20 @@ class SubmitResult:
 
 async def handoff_pull_request(
     session: AsyncSession, task: Task, url: str
-) -> tuple[dict[str, Any], PullRequest | None]:
-    """What a hand-off naming `url` would link, and the pull request the stage checks would then
-    read — without writing (the dry run, `GET /tasks/{id}/advance-check?pr_url=`)."""
+) -> tuple[dict[str, Any], PullRequestFact | None]:
+    """What a hand-off naming `url` would link, and what the stage checks would then read of the
+    pull request — without writing (the dry run, `GET /tasks/{id}/advance-check?pr_url=`): the
+    named one when it would be linked to this task, otherwise the task's latest keys-linked one,
+    as `policy_service.checked_pull_request` reads once the hand-off is recorded."""
     from app.services import ingest
 
     assert task.id is not None
     link = await ingest.plan_pull_request_link(session, task, url)
-    rows = await policy_service.linked_pull_requests(session, task.id)
     if link.row is not None:
-        # Linking makes it the task's latest pull request.
-        rows = [link.row, *(r for r in rows if r is not link.row)]
-    return link.answer, policy_service.pick_pull_request(rows)
+        return link.answer, policy_service.pr_fact(link.row, basis=link.basis)
+    rows = await policy_service.linked_pull_requests(session, task.id)
+    keyed = [r for r in rows if r.link_basis != stage_policy.LINK_NAMED]
+    return link.answer, policy_service.pr_fact(policy_service.pick_pull_request(keyed))
 
 
 # --------------------------------------------------------------------------- #
@@ -1554,14 +1555,15 @@ async def submit_work(
     # The hand-off names its pull request (§6.4): linked before the checks read it, and undone
     # with everything else when they refuse.
     pr_link: dict[str, Any] | None = None
+    named_url: str | None = None
     if kind == ArtifactKind.handoff:
         if str(data.get("pr_url") or "").strip():
-            pr_link = await ingest.link_pull_request(session, task, str(data["pr_url"]),
-                                                     branch=data.get("branch"))
+            named_url = str(data["pr_url"])
+            pr_link = await ingest.link_pull_request(session, task, named_url)
             claim.pr_url = str(pr_link["url"])
         if data.get("branch"):
             claim.branch = str(data["branch"])
-    pr = await policy_service.latest_pull_request(session, task.id)
+    pr = await policy_service.checked_pull_request(session, task.id, pr_url=named_url)
     head = data.get("head_sha") or (pr.head_sha if pr is not None else None)
     artifact = await add_artifact(session, task, kind, body=body, data=data, caller=caller,
                                   claim=claim, verdict=verdict, head_sha=head)
