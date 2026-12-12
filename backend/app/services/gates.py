@@ -99,11 +99,12 @@ def allowed_for(kind: str) -> list[str]:
 
 
 async def _pr_snapshot(session: AsyncSession, task_id: int) -> dict[str, Any] | None:
-    pr = await policy_service.latest_pull_request(session, task_id)
+    pr = await policy_service.checked_pull_request(session, task_id)
     if pr is None:
         return None
     return {
         "repo": pr.repo, "number": pr.number, "url": pr.url, "state": pr.state,
+        "link_basis": policy_service.link_basis(pr),
         "merged": pr.merged, "head_sha": pr.head_sha, "checks_state": pr.checks_state,
         "review_decision": pr.review_decision, "approved_by": list(pr.approved_by or []),
         "changed_lines": (int(pr.additions or 0) + int(pr.deletions or 0))
@@ -789,9 +790,10 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
     """React to a PR's new review / merge state (called after the PR cache is updated): satisfy
     gates that accept GitHub evidence, retry approved gates waiting for it, and — when a PR is
     merged while its delegated task is still upstream — move the task to done (the board follows
-    reality) and record the stages it skipped."""
+    reality) and record the stages it skipped. Only for a pull request the sync matched to its
+    task by key: one a hand-off only named never decides a gate or moves a card (§6.4)."""
     effects = PullRequestEffects()
-    if pr.task_id is None:
+    if pr.task_id is None or pr.link_basis == stage_policy.LINK_NAMED:
         return effects
     task = await session.get(Task, pr.task_id)
     if task is None or task.id is None:

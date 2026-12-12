@@ -38,10 +38,10 @@ Call `canopy:get_workspace_context` before anything else. It tells you:
   approval or one-way decision waits on this user (tell them; they decide in canopy). Null
   when features are off. Working a feature: skill `working-a-feature`.
 
-If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
-(`get_feature`), the learning suite does this step: run its `feature` command for the feature
-(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
-without that command leaves the step to this skill.
+**Connected** (`get_workspace_context.learning_suite.mode`), a feature's stages are the suite's:
+open the feature with `/review-context:feature <KEY>` first (it loads the suite's protocol,
+which knows where `canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints.
 
 ## 2. The write ladder — decide *how* a change lands
 

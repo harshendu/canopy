@@ -15,13 +15,28 @@ import {
   trackerMoveText,
   waitedPhrase,
 } from "../lib/execution";
+import {
+  citationKind,
+  citationsOf,
+  claimProfileText,
+  claimRows,
+  distinctText,
+  distinctWarns,
+  provenanceLines,
+  provenanceOf,
+  qaCaseText,
+  qaCasesOf,
+} from "../lib/provenance";
 import { timeAgo } from "../lib/proposals";
 
 /**
  * A task's agent work (docs/AGENT_EXECUTION.md §16): delegate it to the work queue or take it
  * back, see why it is or isn't moving, the session working it, what waits on a person, the
- * latest plan and hand-off, the timeline — and leave guidance for the next attempt. Every
- * write here is a person's (the API refuses agent tokens for delegation and take-over).
+ * latest plan, hand-off, review and QA report, the timeline — and leave guidance for the next
+ * attempt. Connected to the learning suite, each artifact shows its provenance and citations
+ * and the claim the profile it was made under; a review or QA report says how distinct its
+ * session was from the build's (docs/LEARNING_SUITE.md §6). Every write here is a person's
+ * (the API refuses agent tokens for delegation and take-over).
  */
 export default function ExecutionSection({
   task,
@@ -76,6 +91,11 @@ export default function ExecutionSection({
   const error = delegate.error ?? takeOver.error ?? addNote.error;
   const plan = latest(data?.artifacts ?? [], "plan");
   const handoff = latest(data?.artifacts ?? [], "handoff");
+  const review = latest(data?.artifacts ?? [], "review");
+  const qaReport = latest(data?.artifacts ?? [], "qa_report");
+  const claimProfile = claimProfileText(data?.active_claim?.profile);
+  // Every claim the task has had, each with the profile it was made under (connected, §6.6).
+  const claims = claimRows(data?.claims ?? [], claimSummary);
   const openGates = (data?.gates ?? []).filter((g) => g.status === "open");
   const events = data?.events ?? [];
   const shown = showAll ? events : events.slice(-6);
@@ -165,6 +185,7 @@ export default function ExecutionSection({
             {claimSummary(data.active_claim)} · checked in{" "}
             {heartbeatPhrase(secondsSince(data.active_claim.heartbeat_at))}
           </p>
+          {claimProfile && <p className="text-violet-700">Profile: {claimProfile}</p>}
           {data.active_claim.progress_note && (
             <p className="mt-0.5 italic">“{data.active_claim.progress_note}”</p>
           )}
@@ -190,6 +211,22 @@ export default function ExecutionSection({
 
       {plan && <ArtifactCard artifact={plan} />}
       {handoff && <ArtifactCard artifact={handoff} />}
+      {review && <ArtifactCard artifact={review} />}
+      {qaReport && <ArtifactCard artifact={qaReport} />}
+
+      {claims.length > 0 && (
+        <div>
+          <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">Claims</h4>
+          <ol className="mt-1 space-y-1 text-xs text-slate-600">
+            {claims.map((c) => (
+              <li key={c.id}>
+                {c.summary}
+                {c.profile && <span className="block text-slate-500">Profile: {c.profile}</span>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {events.length > 0 && (
         <div>
@@ -299,6 +336,9 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
     artifact.kind === "handoff" && typeof artifact.data.summary === "string"
       ? artifact.data.summary
       : null;
+  const provenance = provenanceOf(artifact.data);
+  const citations = citationsOf(artifact.data);
+  const cases = artifact.kind === "qa_report" ? qaCasesOf(artifact.data) : [];
   return (
     <div className="rounded border border-slate-200 px-2 py-1.5 text-xs">
       <button
@@ -309,11 +349,20 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
       >
         <span className="font-medium text-slate-700">
           Latest {artifactLabel(artifact.kind)} · revision {artifact.revision}
+          {artifact.verdict ? ` · ${artifact.verdict}` : ""}
           {artifact.author_kind === "agent" ? " · by an agent" : ""}
+          {provenance && (
+            <span className="ml-1 rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">learning suite</span>
+          )}
         </span>
         <span className="text-slate-400">{timeAgo(artifact.created_at)}</span>
       </button>
       {summary && <p className="mt-1 text-slate-600">{summary}</p>}
+      {artifact.distinct && (
+        <p className={distinctWarns(artifact.distinct) ? "mt-1 text-amber-800" : "mt-1 text-slate-500"}>
+          {distinctText(artifact.distinct)}
+        </p>
+      )}
       {open && (
         <div className="mt-1 space-y-1 text-slate-600">
           <p className="whitespace-pre-wrap">{artifact.body}</p>
@@ -325,6 +374,30 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
                 </li>
               ))}
             </ul>
+          )}
+          {cases.length > 0 && (
+            <ul className="space-y-0.5">
+              {cases.map((c, i) => (
+                <li key={i}>{qaCaseText(c)}</li>
+              ))}
+            </ul>
+          )}
+          {provenance && (
+            <ul className="space-y-0.5 text-emerald-800">
+              {provenanceLines(provenance).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {citations.length > 0 && (
+            <p>
+              Cites:{" "}
+              {citations.map((c) => (
+                <span key={c} title={citationKind(c)} className="mr-1 rounded bg-slate-100 px-1 font-mono text-[10px]">
+                  {c}
+                </span>
+              ))}
+            </p>
           )}
         </div>
       )}

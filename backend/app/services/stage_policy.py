@@ -44,9 +44,14 @@ CHECKS: dict[str, tuple[str, frozenset[str]]] = {
     "verdict": (ATTESTED, frozenset({"kind", "in"})),
     "criteria_met": (ATTESTED, frozenset()),
     "attestations_complete": (ATTESTED, frozenset()),
-    "distinct_actor": (OBSERVED, frozenset({"role"})),
+    "distinct_actor": (OBSERVED, frozenset({"role", "by"})),
     "distinct_issuer": (OBSERVED, frozenset({"role"})),
 }
+
+# How `distinct_actor` tells two sessions apart (docs/LEARNING_SUITE.md §6.2): by their agent
+# tokens (the default), or by their session references, so that one person whose plugin
+# carries one token may review their own build in a separate session.
+DISTINCT_BY = ("token", "session")
 
 # Checks about *who works* a column, evaluated when a session claims work in it (and when it
 # submits its verdict) — never when an earlier role's hand-off moves the task in.
@@ -423,6 +428,9 @@ def parse_check(doc: Mapping[str, Any], column: str) -> CheckSpec:
         )
     if name in ("distinct_actor", "distinct_issuer") and not params.get("role"):
         raise PolicyError(f"Check {name!r} needs params.role", column=column)
+    if name == "distinct_actor" and "by" in params and params["by"] not in DISTINCT_BY:
+        raise PolicyError("Check 'distinct_actor': params.by must be token|session",
+                          column=column)
     return CheckSpec(check=name, params=params, enforcement=enforcement, applies_to=applies_to)
 
 
@@ -568,6 +576,12 @@ class ArtifactFact:
     data: Mapping[str, Any] = field(default_factory=dict)
 
 
+# Why a pull request is its task's (`PullRequest.link_basis`, docs/LEARNING_SUITE.md §6.4): the
+# sync matched the task's key in its title or branch, or a hand-off named it.
+LINK_KEYS = "keys"
+LINK_NAMED = "named"
+
+
 @dataclass
 class PullRequestFact:
     state: str
@@ -576,14 +590,76 @@ class PullRequestFact:
     checks_state: str | None = None
     approved_by: Sequence[str] = ()
     changed_lines: int | None = None
+    # `keys` — canopy's own match — or `named`: a hand-off's word, which satisfies a bare
+    # `pr_linked` and no check that reads the pull request itself (its state, checks,
+    # approvals or size).
+    basis: str = LINK_KEYS
+    name: str = ""  # owner/repo#number, for the words
+
+
+def _named_only(pr: PullRequestFact, what: str) -> str:
+    return (f"{pr.name or 'The PR'} is linked on the hand-off's word: canopy reads {what} once "
+            "the sync matches it to the task by its key")
 
 
 @dataclass
 class ActorFact:
-    """Who completed a stage (or holds the current claim): their token and issuer."""
+    """Who completed a stage (or holds the current claim): their token, its issuer, and the
+    session's reference (`WorkClaim.session_ref`; None when the session sent none) — with every
+    other session that worked under the same claims (`session_refs`: a claim handed between
+    sessions, docs/LEARNING_SUITE.md §6.2)."""
 
     agent_token_id: int | None
     user_id: int | None
+    session_ref: str | None = None
+    session_refs: frozenset[str] = frozenset()
+
+
+# How distinct two actors were (docs/LEARNING_SUITE.md §6.2), from the most to the least.
+DISTINCT_PERSON = "person"
+DISTINCT_TOKEN = "token"
+DISTINCT_SESSION = "session"
+DISTINCT_SAME = "same"
+DISTINCT_LABELS = {
+    DISTINCT_PERSON: "a different person",
+    DISTINCT_TOKEN: "a different token",
+    DISTINCT_SESSION: "the same person, a separate session (as the sessions say)",
+}
+
+
+def same_token(a: ActorFact, b: ActorFact) -> bool:
+    """The same agent token — or, for two of a person's own sessions (no token), the same
+    person: today's `distinct_actor` rule."""
+    if a.agent_token_id is not None or b.agent_token_id is not None:
+        return a.agent_token_id == b.agent_token_id
+    return a.user_id == b.user_id
+
+
+def refs_of(actor: ActorFact) -> frozenset[str]:
+    """Every session reference an actor worked under: its own and those of the sessions its
+    claims passed through. Pure."""
+    refs = {r.strip() for r in actor.session_refs if r and r.strip()}
+    if actor.session_ref and actor.session_ref.strip():
+        refs.add(actor.session_ref.strip())
+    return frozenset(refs)
+
+
+def distinctness(before: ActorFact, now: ActorFact) -> tuple[str, str]:
+    """How distinct `now` was from `before`, and the words for it: a different person, a
+    different token, the same person in a separate session (both named references and no
+    session worked as both), or the same — one session, or one token with no reference to tell
+    its sessions apart. A separate session is the sessions' own word: canopy sees tokens, not
+    sessions. Pure."""
+    if before.user_id != now.user_id:
+        return DISTINCT_PERSON, DISTINCT_LABELS[DISTINCT_PERSON]
+    if not same_token(before, now):
+        return DISTINCT_TOKEN, DISTINCT_LABELS[DISTINCT_TOKEN]
+    first, second = refs_of(before), refs_of(now)
+    if first and second and not first & second:
+        return DISTINCT_SESSION, DISTINCT_LABELS[DISTINCT_SESSION]
+    if first and second:
+        return DISTINCT_SAME, "the same session"
+    return DISTINCT_SAME, "the same token, with no session reference to tell its sessions apart"
 
 
 @dataclass
@@ -693,6 +769,8 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         want = params.get("state")
         if pr is None:
             return False, "No pull request is linked"
+        if want in ("merged", "open") and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its state")
         if want == "merged":
             return pr.merged, "The PR is merged" if pr.merged else "The PR isn't merged"
         if want == "open":
@@ -700,10 +778,14 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
             return ok, "An open PR is linked" if ok else "The linked PR isn't open"
         return True, "A pull request is linked"
     if name == "pr_checks":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its checks")
         ok = pr is not None and pr.checks_state == "passing"
         state = pr.checks_state if pr is not None else None
         return ok, "PR checks pass" if ok else f"PR checks: {state or 'none seen'}"
     if name == "pr_approved":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its approvals")
         others = [
             login for login in (pr.approved_by if pr is not None else [])
             if login not in ctx.requester_logins
@@ -712,6 +794,8 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         return ok, (f"Approved by {', '.join(others)}" if ok
                     else "No approval from someone other than the requester")
     if name == "pr_size":
+        if pr is not None and pr.basis == LINK_NAMED:
+            return False, _named_only(pr, "its size")
         limit = int(params.get("max_changed_lines") or 400)
         lines = pr.changed_lines if pr is not None else None
         if lines is None:
@@ -745,16 +829,41 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
         if before is None or now is None:
             return True, f"No {role} work to compare against"
         if name == "distinct_actor":
-            same = (before.agent_token_id is not None
-                    and before.agent_token_id == now.agent_token_id)
-            if before.agent_token_id is None and now.agent_token_id is None:
-                same = before.user_id == now.user_id
-            return not same, (f"A different session than the {role}" if not same
-                              else f"The same session that did the {role} work")
+            return _distinct_actor(before, now, role, by=str(params.get("by") or "token"))
         same_user = before.user_id is not None and before.user_id == now.user_id
         return not same_user, (f"A different person than the {role}'s issuer" if not same_user
                                else f"The same person who issued the {role} session")
     return True, "Unknown check"  # pragma: no cover - validated on save
+
+
+def fact_of(spec: CheckSpec) -> str:
+    """Who vouches for a check's result: canopy (observed) or someone's word (attested).
+    `distinct_actor` by session rests on the session references the sessions sent, so it is
+    attested; by token it is canopy's own observation. Pure."""
+    if spec.check == "distinct_actor" and str((spec.params or {}).get("by") or "") == "session":
+        return ATTESTED
+    return CHECKS[spec.check][0]
+
+
+def _distinct_actor(
+    before: ActorFact, now: ActorFact, role: str, *, by: str
+) -> tuple[bool, str]:
+    """`distinct_actor`: by token, the session must hold another token (or be another person's);
+    by session, a separate session of the same person and token passes too — when both claims
+    carry a session reference. Without one on either, the token rule decides, and says so."""
+    level, _label = distinctness(before, now)
+    if level == DISTINCT_PERSON:
+        return True, f"A different person than the {role}"
+    if level == DISTINCT_TOKEN:
+        return True, f"A different token than the {role}"
+    if by != "session":
+        return False, f"The same token that did the {role} work"
+    if level == DISTINCT_SESSION:
+        return True, f"The same person as the {role}, in a separate session (as the sessions say)"
+    if refs_of(before) and refs_of(now):
+        return False, f"The same session that did the {role} work"
+    return False, (f"The same token that did the {role} work, and no session reference to tell "
+                   "the sessions apart: the token rule decides")
 
 
 def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Evaluation:
@@ -772,7 +881,7 @@ def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Eva
         passed, message = _check(spec, ctx)
         result = CheckResult(
             check=spec.check, label=spec.label(), enforcement=spec.enforcement,
-            fact=CHECKS[spec.check][0], passed=passed, message=message,
+            fact=fact_of(spec), passed=passed, message=message,
             applies_to=spec.applies_to,
         )
         results.append(result)
@@ -1048,3 +1157,166 @@ def agentic_delivery_template() -> tuple[list[tuple[str, str]], dict[str, dict[s
         },
     }
     return columns, policies
+
+
+# --------------------------------------------------------------------------- #
+# The story template (docs/LEARNING_SUITE.md §6.1)
+# --------------------------------------------------------------------------- #
+
+FEATURE_STORIES_KEY = "feature-stories"
+
+
+def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[str, Any]]]:
+    """The columns a feature's stories move through, for the learning suite to work them
+    (§6.1). Every check exists in `CHECKS`, and the checks are the same at every effort: the
+    effort changes the work behind them. Review and Verify ask for another session than the
+    build's — by session, so one person whose plugin carries one token can still review their
+    own build in a separate session (§6.2)."""
+    columns = [
+        ("Backlog", flow.TODO),
+        ("Ready", flow.TODO),
+        ("Build", flow.IN_PROGRESS),
+        ("Review", flow.IN_PROGRESS),
+        ("Verify", flow.IN_PROGRESS),
+        ("Sign-off", flow.IN_PROGRESS),
+        ("Done", flow.DONE),
+        ("Cancelled", flow.CANCELLED),
+    ]
+    distinct = {"check": "distinct_actor", "params": {"role": "implementer", "by": "session"},
+                "enforcement": "block"}
+    policies: dict[str, dict[str, Any]] = {
+        "Ready": {
+            "worked_by": None,
+            "enter": {"checks": [
+                {"check": "spec_approved", "enforcement": "block"},
+                {"check": "dependencies_done", "enforcement": "block"},
+                {"check": "no_open_blockers", "enforcement": "block"},
+            ]},
+        },
+        "Build": {
+            "worked_by": "implementer",
+            "artifact": "handoff",
+            "instructions": (
+                "Build the story to its acceptance criteria. Plan first: submit_plan, and wait "
+                "if a person must approve. Open a pull request, then hand off with submit_work: "
+                "its pr_url, the criteria audit and what you verified."
+            ),
+            "pulls_from": ["Ready"],
+            # Ready's observed checks again: a person who moves a story into Ready is warned,
+            # not stopped (D4), and a predecessor can be reopened after the move.
+            "enter": {"checks": [
+                {"check": "dependencies_done", "enforcement": "block"},
+                {"check": "no_open_blockers", "enforcement": "block"},
+            ]},
+            "checkpoints": {"plan": {"required": True,
+                                     "approval_when": list(DEFAULT_PLAN_APPROVAL_WHEN)}},
+        },
+        "Review": {
+            "worked_by": "reviewer",
+            "artifact": "review",
+            "instructions": (
+                "Review the pull request against the story's criteria, the approved plan and the "
+                "binding decisions. Record findings by severity and cite what you checked; don't "
+                "fix them — a failed review goes back to Build."
+            ),
+            "on_changes": "Build",
+            "enter": {"checks": [
+                {"check": "artifact", "params": {"kind": "handoff"}, "enforcement": "block"},
+                {"check": "pr_linked", "enforcement": "block"},
+                {"check": "plan_approved", "enforcement": "block"},
+                distinct,
+            ]},
+        },
+        "Verify": {
+            "worked_by": "qa",
+            "artifact": "qa_report",
+            "instructions": (
+                "Verify each acceptance criterion the brief lists for this story against the "
+                "running change: one case per criterion, naming it (criterion_id, or "
+                "criterion_ref such as AC-1.2), with what you did and saw. canopy sets each "
+                "criterion from its case: a pass meets it, a fail leaves it unmet, a skipped "
+                "case leaves it as it was. A failed case is a fail verdict; concerns goes on to "
+                "Sign-off with your findings for the person who signs off. Where the spec has "
+                "stories, Sign-off counts the story's own criteria: a feature-wide criterion "
+                "may have a case too, and one you could not run is a skipped case that doesn't "
+                "hold the story. Where it has none, every criterion of the spec is the story's: "
+                "one you could not run holds the story at Verify until it is met — by a later "
+                "QA report, its evidence, or a person's waiver."
+            ),
+            "on_changes": "Build",
+            "enter": {"checks": [
+                {"check": "verdict", "params": {"kind": "review", "in": ["pass", "concerns"]},
+                 "enforcement": "block"},
+                dict(distinct),
+            ]},
+        },
+        "Sign-off": {
+            "worked_by": HUMAN,
+            "enter": {"checks": [
+                # Concerns go on, findings attached: the person who signs off decides (the
+                # review of C4, Q3); an unmet criterion still blocks.
+                {"check": "verdict", "params": {"kind": "qa_report", "in": ["pass", "concerns"]},
+                 "enforcement": "block"},
+                {"check": "criteria_met", "enforcement": "block"},
+            ]},
+            "decision": {
+                "kind": "signoff",
+                "when": "always",
+                "approvers": "project_planners",
+                "exclude_requester": True,
+                "satisfied_by": ["canopy"],
+                "remind_after_hours": DEFAULT_REMIND_HOURS,
+                "escalate_after_hours": DEFAULT_ESCALATE_HOURS,
+                "on_approve": "Done",
+                "on_changes": "Build",
+                "on_reject": "Cancelled",
+            },
+        },
+        "Done": {
+            "worked_by": None,
+            "enter": {"checks": [
+                {"check": "pr_linked", "params": {"state": "merged"}, "enforcement": "block"},
+            ]},
+        },
+    }
+    return columns, policies
+
+
+@dataclass(frozen=True)
+class Template:
+    """A template a planner applies to a board: its columns and their policies, and where
+    `policy_template.suggest_moves` sends the cards of a column it lacks, by what that column
+    was for (`slots`: backlog, ready, work, review, qa, signoff, done, cancelled)."""
+
+    key: str
+    name: str  # the workflow's name, when the scope had no columns of its own
+    slots: Mapping[str, str]
+
+    def build(self) -> tuple[list[tuple[str, str]], dict[str, dict[str, Any]]]:
+        if self.key == FEATURE_STORIES_KEY:
+            return feature_stories_template()
+        return agentic_delivery_template()
+
+
+TEMPLATES: dict[str, Template] = {
+    TEMPLATE_KEY: Template(
+        key=TEMPLATE_KEY, name="Agentic delivery",
+        slots={"backlog": "Backlog", "ready": "Ready", "work": "In Progress",
+               "review": "In Review", "qa": "QA", "signoff": "Sign-off", "done": "Done",
+               "cancelled": "Cancelled"},
+    ),
+    FEATURE_STORIES_KEY: Template(
+        key=FEATURE_STORIES_KEY, name="A feature's stories",
+        slots={"backlog": "Backlog", "ready": "Ready", "work": "Build", "review": "Review",
+               "qa": "Verify", "signoff": "Sign-off", "done": "Done",
+               "cancelled": "Cancelled"},
+    ),
+}
+
+
+def template(key: str | None) -> Template:
+    """The template a key names (the agentic-delivery one when none is named)."""
+    found = TEMPLATES.get(key or TEMPLATE_KEY)
+    if found is None:
+        raise PolicyError(f"Unknown template {key!r}: {', '.join(TEMPLATES)}")
+    return found

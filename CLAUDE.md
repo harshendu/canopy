@@ -202,7 +202,26 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   row per workflow column (`policy_store.py`, carried over on column renames), resolved with the
   workflow (`policy_service.py`; no rows = the built-in default: the first in-progress column is
   the implementer's); every policy write is human-only, and so is a workflow edit once it has
-  policies. The Appendix A template is applied by `policy_template.py` (API + demo seed).
+  policies. Two templates (`stage_policy.TEMPLATES`: Appendix A's `agentic-delivery` and
+  `feature-stories`, a feature's stories: Build with a plan first, Review, Verify, Sign-off) are
+  applied by `policy_template.py` (`apply-template {template}`, API + demo seed).
+  `distinct_actor` compares claims `by` token (default, observed) or session — one person's
+  separate sessions are distinct, on the sessions' word (attested; the plugin stamps a claim from
+  its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
+  compared); a held claim goes back to a session only once its stage's claim-time checks pass;
+  pure `stage_policy.distinctness` labels how distinct two actors were, shown on reviews, QA
+  reports and gates (the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
+  (`ingest.link_pull_request`: the cached row by repository and number, else one from the
+  address, state `unknown` until the sync; only in one of the project's repositories; never
+  another task's; `kept` false in the dry run and in a refusal) with `link_basis` `named` — the
+  session's word, which satisfies a bare `pr_linked` and no check that reads the pull request,
+  never moves a card and never counts as a merge — until the sync's key match
+  (`ingest.settle_link`) makes it `keys` or moves it to the task its key names
+  (`pull_request_moved`); the checks read `policy_service.checked_pull_request`. A QA report's
+  cases set the criteria they name (by id or `criterion_ref`) through
+  `specs.set_criterion_status` (`source` `qa_report`; `work_service.criteria_from_qa`; a pass
+  never overturns another task's failed verdict). Both happen before the checks, are undone by
+  a refusal (`kept` false), and work standalone too.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the
@@ -258,9 +277,19 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   link); with the link or the gate off nothing shows or is stored
   (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
-  `record_profile_waiver`; skill `working-with-the-learning-suite`. Features are C2 (below);
-  stories, the queue's connected additions, the knowledge index and the measures are C3–C6 in
-  the design.
+  `record_profile_waiver`; skill `working-with-the-learning-suite`. **The queue, connected**
+  (C4, USER_FLOWS §LS5a): connected, a claim keeps the profile it was made under
+  (`WorkClaim.profile`, `work_brief.claim_profile`: stage, effort, effective tokens, violations,
+  ≤ 2 KB), and a plan, hand-off, review or QA report keeps the suite's `provenance` and
+  `citations` (`learning_suite.artifact_fields`, shape-checked by pure
+  `suite_vocabulary.check_provenance`/`check_citations`, 422 `invalid_provenance`; the
+  citations stay in their own field, never in `checked`, and the traceability ledger reads them
+  on every artifact only while connected — `traceability_service`, `ProjectContext.connected`);
+  standalone neither is stored, and stored ones are hidden (`hide_artifact_fields`,
+  `claim_read`). The contract's copy stays 2.1 (all 48 calls pinned
+  by `plugin/mcp_server/tests/test_contract_pin.py`); what 2.2 adds for the suite's L-8 is
+  listed in `docs/LEARNING_SUITE.md` §16.7; the review of C4 and its fixes are §16.9. Features are C2 (below); stories
+  are C3; the knowledge index and the measures are C5–C6 in the design.
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
@@ -431,7 +460,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   spec holds `SpecStory` rows (`S-<n>`, a narrative, a priority, its task once it exists); a
   criterion is a story's or feature-wide, with a reference (`AC-2.1`/`AC-0.1`/`AC-4`, unique per
   spec), a kind, a priority, a `design_ref` (`criteria_mapped` reads it) and its evidence.
-  **`specs.set_criterion_status` is the only writer of `SpecCriterion.status`** and appends a
+  **`specs.set_criterion_status` is the only writer of `SpecCriterion.status`** (the PATCH, the
+  evidence route, a QA report's cases and the seed all end there) and appends a
   `CriterionEvent` whenever the verdict or its evidence changes
   (`tests/test_criterion_single_writer.py`; `POST /criteria/{id}/evidence`,
   `GET /criteria/{id}/history`, the whole spec's `GET /specs/{id}/history`, both paged by

@@ -8,9 +8,9 @@ description: The implementer's runbook for a claimed canopy task — plan agains
 You hold an **implementer** claim and its brief (`working-the-queue`). This is the stage's
 work, in order. Keep `report_progress` going throughout.
 
-If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does this
-step: run the command in the brief's learning block, and follow
-`working-with-the-learning-suite`.
+**Connected** (`get_workspace_context.learning_suite.mode`): run the command the brief's
+`learning.run` names (`working-with-the-learning-suite` §2) and, where it prints canopy calls,
+make only those.
 
 ## 1. Understand before you plan
 
@@ -70,8 +70,16 @@ attestations=[{rule_key, status, evidence}], known_gaps=[…], follow_ups=[…])
 - `attestations` answer `brief.rules.attestations` (the Definition-of-Done rules for this stage):
   one `{rule_key, status: done | n/a | not_done, evidence}` each. A rule marked `block` refuses
   the hand-off until it is attested; `not_done` is honest and allowed where the rule only warns.
-- `check_advance(task_id)` first shows what the next column still needs (a linked PR, passing
-  checks, an approved plan…).
+- `pr_url` links the pull request to the task (the answer's `pr_link`: linked, or why not — not
+  a pull request's address, one in a repository that isn't the project's, or another task's).
+  Its `link_basis` says how: `keys` when the sync has matched the task's key in its title or
+  branch, `named` when it is only your word. A `named` link passes a bare `pr_linked` and
+  nothing that reads the pull request (its state, checks, approvals or size): those wait until
+  the sync finds the task's key, so keep the key in the title or branch (the conventions above).
+  Its state and checks stay GitHub's, from the sync.
+- `check_advance(task_id, pr_url=…)` first shows what the next column still needs (a linked PR,
+  passing checks, an approved plan…), counting the PR you will name; its `pr_link` says what
+  would be linked (`kept: false`: nothing is written until the hand-off passes).
 - `checks_failed` → nothing was saved, the claim is still yours: fix what the evaluation lists
   (a missing PR link, an unmet criterion…) and submit again.
 - A gate in the response → a person decides next; give the user the `review_url`.

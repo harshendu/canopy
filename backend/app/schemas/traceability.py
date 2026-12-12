@@ -33,6 +33,15 @@ class TracedReview(BaseModel):
     checked: bool
 
 
+class TracedCitation(BaseModel):
+    """An artifact of the work whose learning-suite citations name the decision (only while
+    the suite is connected)."""
+
+    task_id: int
+    artifact_id: int
+    kind: str  # plan | handoff | review | qa_report
+
+
 class TracedFitness(BaseModel):
     fitness_id: int
     kind: str
@@ -64,6 +73,7 @@ class DecisionTraceRead(BaseModel):
     tasks: list[TracedTask] = []
     pull_requests: list[TracedPullRequest] = []
     reviews: list[TracedReview] = []
+    cited_by: list[TracedCitation] = []
     fitness: list[TracedFitness] = []
     drift: list[TracedDrift] = []
 
@@ -83,4 +93,5 @@ class LedgerRow(BaseModel):
     fitness: int
     violated: int
     reviews_checked: int
+    cited: int = 0  # artifacts whose learning-suite citations name it (connected only)
     open_drift: int

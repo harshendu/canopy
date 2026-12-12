@@ -16,6 +16,10 @@ standalone with a reason (`link_off`, `contract_major`) and nothing stored; or c
 the projects for the session's repository, the caller's rights on each, canopy's vocabulary and
 the gate map. With no project found it lists the projects the caller may plan (`plannable`), so
 the session can ask its person and call `link_repository`.
+
+An artifact's `provenance` and `citations` (§6.3) are the suite's too: `artifact_fields` keeps
+them, shape-checked, while connected, and nothing standalone; `hide_artifact_fields` takes them
+out of a read while canopy is standalone.
 """
 
 from __future__ import annotations
@@ -395,3 +399,48 @@ async def link_view(session: AsyncSession) -> dict[str, Any]:
         view["profiles_with_unknown_names"] = await profiles_with_unknown_names(
             session, link.vocabulary or None)
     return view
+
+
+# --------------------------------------------------------------------------- #
+# An artifact's provenance and citations (§6.3)
+# --------------------------------------------------------------------------- #
+
+# The keys of an artifact's data that are the suite's: kept only while connected.
+ARTIFACT_FIELDS: tuple[str, ...] = ("provenance", "citations")
+
+
+async def artifact_fields(
+    session: AsyncSession, raw: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """What canopy keeps of an artifact's `provenance` and `citations` (docs/LEARNING_SUITE.md
+    §6.3), and the provenance's keys it dropped: connected, their shape is checked — keys canopy
+    does not know are dropped and named (`profile.skip`, `mood`), a bad shape is refused (422
+    `invalid_provenance`, with the problems); standalone, nothing, and nothing named (§2.4).
+    Empty ones are not kept."""
+    if not any(raw.get(name) for name in ARTIFACT_FIELDS) or not await is_connected(session):
+        return {}, []
+    provenance = suite_vocabulary.check_provenance(raw.get("provenance") or None)
+    citations = suite_vocabulary.check_citations(raw.get("citations") or None)
+    problems = provenance.problems + citations.problems
+    if problems:
+        raise SuiteError(
+            "invalid_provenance",
+            "An artifact's provenance is the suite's versions, the profile, the reasoning "
+            "effort, the cross-validation counts and the distinctness — tokens and numbers, at "
+            "most 4 KB; its citations are at most 100 references of 1 to 300 characters.",
+            422, problems=problems[:UNKNOWN_LIST_LIMIT],
+        )
+    kept: dict[str, Any] = {}
+    if provenance.provenance:
+        kept["provenance"] = provenance.provenance
+    if citations.citations:
+        kept["citations"] = citations.citations
+    return kept, provenance.dropped[:UNKNOWN_LIST_LIMIT]
+
+
+def hide_artifact_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """An artifact's data without the suite's fields — what a read shows while canopy is
+    standalone (§2.4: a provenance kept while connected stays, hidden)."""
+    if not any(name in data for name in ARTIFACT_FIELDS):
+        return data
+    return {k: v for k, v in data.items() if k not in ARTIFACT_FIELDS}

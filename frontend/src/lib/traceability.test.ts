@@ -5,6 +5,7 @@ import {
   VERDICT_ORDER,
   VERDICTS,
   attentionCount,
+  citedBy,
   fitnessSentence,
   httpUrl,
   ledgerFacts,
@@ -28,6 +29,7 @@ const row = (over: Partial<TraceLedgerRow> = {}): TraceLedgerRow => ({
   fitness: 0,
   violated: 0,
   reviews_checked: 0,
+  cited: 0,
   open_drift: 0,
   ...over,
 });
@@ -55,6 +57,31 @@ describe("traceability", () => {
       "1 review checked it",
       "2 open drift",
     ]);
+    expect(ledgerFacts(row({ cited: 1 }))).toEqual(["cited by 1 artifact"]);
+    expect(ledgerFacts(row({ reviews_checked: 2, cited: 3 }))).toEqual([
+      "2 reviews checked it",
+      "cited by 3 artifacts",
+    ]);
+  });
+
+  it("lists the artifacts that cite a decision once per task and kind", () => {
+    const trace = {
+      cited_by: [
+        { task_id: 1, artifact_id: 10, kind: "plan" },
+        { task_id: 1, artifact_id: 11, kind: "handoff" },
+        { task_id: 1, artifact_id: 12, kind: "handoff" },
+        { task_id: 2, artifact_id: 13, kind: "qa_report" },
+        { task_id: 9, artifact_id: 14, kind: "review" },
+      ],
+    } as unknown as DecisionTrace;
+    const labelOf = (id: number) => (id === 9 ? null : `PAY-${id}`);
+    expect(citedBy(trace, labelOf)).toEqual([
+      "PAY-1 plan",
+      "PAY-1 hand-off",
+      "PAY-2 QA report",
+      "#9 review",
+    ]);
+    expect(citedBy({ cited_by: [] } as unknown as DecisionTrace, labelOf)).toEqual([]);
   });
 
   it("splits implementing work from governed work", () => {

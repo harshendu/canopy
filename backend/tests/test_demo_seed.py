@@ -173,6 +173,76 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 
 
 @pytest.mark.asyncio
+async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_session):
+    """Work taken through the queue while the learning suite is connected (docs/
+    LEARNING_SUITE.md §6): each claim keeps its profile, the pull request is the task's by the
+    sync's key match (its branch starts with the task's key) and the hand-off names it, every
+    artifact — the plan too — carries the suite's provenance and citations, each citing the
+    decision the work follows, and QA's cases set the spec's criteria. It waits on a person's
+    sign-off."""
+    from app.models.gate import Gate
+    from app.models.integration import PullRequest
+    from app.models.learning import SuiteLink
+    from app.models.project import Project
+    from app.models.spec import CriterionEvent, SpecCriterion
+    from app.models.work import TaskArtifact, WorkClaim
+    from app.services import work_service
+
+    ds = seed.get_dataset()
+    await seed.load_seed_data(db_session, set())
+    link = (await db_session.execute(select(SuiteLink))).scalars().one()
+    payments = (await db_session.execute(
+        select(Project).where(Project.key == "PAYMENTS"))).scalars().one()
+    run = next(r for p in ds.projects for r in p.suite_runs)
+    task = (await db_session.execute(select(Task).where(
+        Task.project_id == payments.id, Task.name == run.task))).scalars().one()
+    assert task.status == "Sign-off" and task.delegation == "agent"
+    assert task.active_claim_id is None
+    signoff = (await db_session.execute(select(Gate).where(
+        Gate.task_id == task.id, Gate.status == "open"))).scalars().one()
+    assert signoff.kind == "signoff"
+
+    claims = (await db_session.execute(select(WorkClaim).where(
+        WorkClaim.task_id == task.id).order_by(WorkClaim.id))).scalars().all()
+    # The plan went to a person (the claim ended gated); the build resumed once it was approved.
+    outcomes = [(c.role, c.outcome) for c in claims]
+    assert outcomes == [
+        ("implementer", "gated"), ("implementer", "advanced"), ("reviewer", "advanced"),
+        ("qa", "advanced")], outcomes
+    assert [(c.profile or {}).get("stage") for c in claims] == [
+        "build", "build", "review", "verify"]
+    assert [(c.profile or {}).get("effort") for c in claims] == [
+        "medium", "medium", "heavy", "heavy"]
+
+    pr = (await db_session.execute(select(PullRequest).where(
+        PullRequest.number == run.pr_number))).scalars().one()
+    assert pr.task_id == task.id and pr.state == "open" and pr.link_basis == "keys"
+    assert task.key is not None and (pr.head_branch or "").upper().startswith(task.key)
+
+    arts = {a.kind: a for a in (await db_session.execute(select(TaskArtifact).where(
+        TaskArtifact.task_id == task.id))).scalars().all()}
+    assert set(arts) == {"plan", "handoff", "review", "qa_report"}
+    for kind in ("plan", "handoff", "review", "qa_report"):
+        provenance = arts[kind].data["provenance"]
+        assert provenance["suite"] == link.suite_version, kind
+        assert provenance["contract"] == link.contract_version, kind
+        assert arts[kind].data["citations"][0].startswith("ADR-"), kind
+    assert arts["review"].data["provenance"]["profile"]["effort"] == "heavy"
+    distinct = await work_service.artifact_distinctness(
+        db_session, [arts["review"], arts["qa_report"]])
+    assert {d["label"] for d in distinct.values()} == {"a different token"}
+
+    criteria = {c.ref: c for c in (await db_session.execute(select(SpecCriterion).where(
+        SpecCriterion.spec_id == task.spec_id))).scalars().all()}
+    assert criteria["AC-2"].status == "met" and criteria["AC-3"].status == "open"
+    event = (await db_session.execute(select(CriterionEvent).where(
+        CriterionEvent.criterion_id == criteria["AC-2"].id).order_by(
+        CriterionEvent.id.desc()))).scalars().first()
+    assert event is not None and event.source == "qa_report"
+    assert event.case_refs == ["QA-3DS-1"] and event.claim_id == claims[-1].id
+
+
+@pytest.mark.asyncio
 async def test_seed_features_fill_the_lifecycle(db_session):
     """Every seeded feature is made and moved through the lifecycle service and lands where the
     dataset says, its history dated back move by move (canopy's own moves among them); each
@@ -802,6 +872,27 @@ def _check_references(ds: Dataset) -> None:
             assert ds.agent_owner_email in users, f"{ds.key}: agent work needs an owner"
         assert p.stage_policy in (None, "agentic-delivery"), (p.key, p.stage_policy)
         assert p.stage_policy is None or ds.agent_owner_email in users, p.key
+        # Work through the connected queue (§6): Appendix A's columns, a planner who is not the
+        # tokens' issuer, one token per role (its distinct_actor is by token), a decision and
+        # rules of the project's, a pull request of its own, and QA cases that name criteria of
+        # the task's spec (a spec without stories: AC-1, AC-2, …).
+        prs = {pr.number for pr in ds.pull_requests}
+        rule_keys = {r.key for r in ds.rules}
+        for run in p.suite_runs:
+            assert p.stage_policy == "agentic-delivery" and ds.learning_suite is not None, p.key
+            assert run.task in leaves and leaves[run.task].status == "In Progress", run.task
+            eng(run.approver)
+            assert len({run.implementer, run.reviewer, run.qa}) == 3, run.task
+            assert set(run.components) <= comps, run.task
+            assert run.decision is None or run.decision in {a.title for a in p.adrs}, run.task
+            assert {key for key, _, _ in run.attestations} <= rule_keys, run.task
+            assert run.pr_number not in prs, run.task
+            prs.add(run.pr_number)
+            homes = [sp for sp in p.specs if run.task in sp.task_names]
+            assert len(homes) == 1 and not homes[0].stories, run.task
+            refs = {f"AC-{i}" for i in range(1, len(homes[0].criteria) + 1)}
+            for case in run.cases:
+                assert case.criterion in refs and case.result in ("pass", "fail", "skipped"), case
 
     # Rules name real scopes (and decisions in their own project); keys are unique per scope.
     seen: set[tuple[str, str]] = set()

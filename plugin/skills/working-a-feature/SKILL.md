@@ -1,6 +1,6 @@
 ---
 name: working-a-feature
-description: Takes a canopy feature (a key like PAY-F3) from an idea to what was learned — the nine stages (idea, requirements, design, plan, build, review, verify, release, learn), reading each stage's exit checks, doing the stage's work with the right skill, advancing past the checks, and stopping for the decisions only people make. Use when the user talks about an idea, a feature or its stage, the lifecycle board or the feature cockpit, when get_workspace_context.lifecycle lists features or waits, or when a canopy tool answers exit_checks_failing for a feature.
+description: Takes a canopy feature (a key like PAY-F3) from an idea to what was learned — the nine stages (idea, requirements, design, plan, build, review, verify, release, learn), reading each stage's exit checks, doing the stage's work with the right skill, advancing past the checks (standalone; connected, the learning suite's feature command says which calls to make), and stopping for the decisions only people make. Use when the user talks about an idea, a feature or its stage, the lifecycle board or the feature cockpit, when get_workspace_context.lifecycle lists features or waits, or when a canopy tool answers exit_checks_failing for a feature.
 ---
 
 # Working a feature
@@ -33,13 +33,12 @@ task that is done counts as built and reviewed.
 
 ## 1. Connected or standalone — first
 
-`get_workspace_context.learning_suite.mode`. **Connected**, the learning suite does a stage's
-work and canopy keeps the records: if the suite offers a `feature` command
-(`/review-context:feature next <KEY>`), run it for the feature and follow
-`working-with-the-learning-suite`; build, review and verify run through the work queue, where a
-claimed task's brief names the suite's command. A suite without a `feature` command leaves the
-requirements, design and plan to the skills in the table. **Standalone**, the table's skills do
-every stage.
+**Connected** (`get_workspace_context.learning_suite.mode`): open the feature with
+`/review-context:feature <KEY>` first (it loads the suite's protocol, which knows where
+`canopy_feature.py` lives), then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints; §2–§4 are for standalone, and §5 holds either
+way — the suite stops for the same people. **Standalone**, the table's skills do every stage,
+as §2–§5 say.
 
 ## 2. Where is it, and what next?
 
@@ -106,8 +105,9 @@ accepts it from the review queue ("New idea"). Never stage a stage or a state.
 
 ## 5. Stop for a person
 
-Approving a document (the PRD, the design, the validation report); accepting or rejecting a
-one-way decision; finalising a plan; signing QA off; waiving a check that blocks; abandoning or
-deleting a feature; changing a project's profile or a floor. Tell the user what waits and why
+Connected or standalone, these wait for a person: approving a document (the PRD, the design,
+the validation report); accepting or rejecting a one-way decision; finalising a plan; signing
+QA off; waiving a check that blocks; abandoning or deleting a feature; changing a project's
+profile or a floor. Tell the user what waits and why
 (`waits`, `get_workspace_context.lifecycle.waiting_for_you`), and point them at the feature's
 cockpit in canopy (`/projects/<id>/features/<KEY>`).

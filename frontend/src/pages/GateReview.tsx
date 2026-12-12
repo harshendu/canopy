@@ -8,6 +8,7 @@ import {
   DECISION_EFFECT,
   DECISION_LABEL,
   artifactLabel,
+  claimSummary,
   decisionNeedsNote,
   decisionsFor,
   decisionTone,
@@ -19,6 +20,17 @@ import {
   waitedPhrase,
 } from "../lib/execution";
 import { evidenceChecks, type EvidenceCheck } from "../lib/policy";
+import {
+  citationKind,
+  citationsOf,
+  claimProfileText,
+  distinctText,
+  distinctWarns,
+  provenanceLines,
+  provenanceOf,
+  qaCaseText,
+  qaCasesOf,
+} from "../lib/provenance";
 import { timeAgo } from "../lib/proposals";
 import { PageHeader } from "../components/PageHeader";
 
@@ -50,7 +62,8 @@ export default function GateReview() {
       </div>
     );
   }
-  const { gate, task, subject, previous, handoff, reviews, trail } = detail.data;
+  const { gate, task, subject, previous, handoff, reviews, trail, claim } = detail.data;
+  const claimProfile = claimProfileText(claim?.profile);
   const pr = (gate.evidence?.pull_request ?? null) as Record<string, unknown> | null;
   const checks = evidenceChecks(gate.evidence);
 
@@ -109,6 +122,15 @@ export default function GateReview() {
                   <li key={r}>{r}</li>
                 ))}
               </ul>
+            </section>
+          )}
+          {claim && (
+            <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <h2 className="font-semibold text-slate-700">The session's claim</h2>
+              <p className="mt-1 text-slate-600">
+                {claim.agent_label ?? "An agent session"} · {claimSummary(claim)}
+              </p>
+              {claimProfile && <p className="mt-1 text-xs text-slate-500">Profile: {claimProfile}</p>}
             </section>
           )}
           {subject && <ArtifactPanel title="Under review" artifact={subject} previous={previous} />}
@@ -375,6 +397,9 @@ function ArtifactPanel({
   const findings = Array.isArray(d.findings)
     ? (d.findings as { severity?: string; note?: string; path?: string }[])
     : [];
+  const provenance = provenanceOf(d);
+  const citations = citationsOf(d);
+  const cases = artifact.kind === "qa_report" ? qaCasesOf(d) : [];
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -387,6 +412,17 @@ function ArtifactPanel({
           {timeAgo(artifact.created_at)}
         </span>
       </div>
+      {artifact.distinct && (
+        <p
+          className={
+            distinctWarns(artifact.distinct)
+              ? "mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900"
+              : "mt-1 text-xs text-slate-500"
+          }
+        >
+          {distinctText(artifact.distinct)}
+        </p>
+      )}
       {typeof d.summary === "string" && d.summary.trim() !== artifact.body.trim() && (
         <p className="mt-2 font-medium text-slate-700">{d.summary}</p>
       )}
@@ -436,6 +472,17 @@ function ArtifactPanel({
           </>
         )}
       </dl>
+      {cases.length > 0 && (
+        <ul className="mt-2 space-y-1 text-xs">
+          {cases.map((c, i) => (
+            <li key={i} className="rounded bg-slate-50 px-2 py-1">
+              <span className="font-medium">{qaCaseText(c)}</span>
+              {c.steps && <span className="text-slate-500"> — {c.steps}</span>}
+              {c.actual && c.result !== "pass" && <span className="text-slate-500"> (saw: {c.actual})</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       {findings.length > 0 && (
         <ul className="mt-2 space-y-1 text-xs">
           {findings.map((f, i) => (
@@ -445,6 +492,28 @@ function ArtifactPanel({
             </li>
           ))}
         </ul>
+      )}
+      {(provenance || citations.length > 0) && (
+        <div className="mt-2 rounded border border-emerald-100 bg-emerald-50/50 px-2 py-1.5 text-xs text-emerald-900">
+          <p className="font-medium">Recorded by the learning suite</p>
+          {provenance && (
+            <ul className="mt-0.5 space-y-0.5">
+              {provenanceLines(provenance).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {citations.length > 0 && (
+            <p className="mt-0.5">
+              Cites:{" "}
+              {citations.map((c) => (
+                <span key={c} title={citationKind(c)} className="mr-1 rounded bg-white px-1 font-mono text-[10px]">
+                  {c}
+                </span>
+              ))}
+            </p>
+          )}
+        </div>
       )}
       {previous && (
         <div className="mt-3 border-t border-slate-100 pt-2">

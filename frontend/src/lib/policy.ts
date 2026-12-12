@@ -10,6 +10,7 @@ import type {
   RuleWrite,
   StageColumn,
   StagePolicyDoc,
+  TemplateKey,
 } from "../api/types";
 
 /**
@@ -75,9 +76,12 @@ export const CHECKS: CheckDef[] = [
   { check: "attestations_complete", label: "The Definition of Done is attested", fact: "attested" },
   {
     check: "distinct_actor",
-    label: "A different session than the role's",
+    label: "A different token than the role's",
     fact: "observed",
-    params: [{ name: "role", label: "role" }],
+    params: [
+      { name: "role", label: "role" },
+      { name: "by", label: "by", options: ["", "token", "session"] },
+    ],
   },
   {
     check: "distinct_issuer",
@@ -91,6 +95,14 @@ const CHECK_BY_NAME = new Map(CHECKS.map((c) => [c.check, c]));
 
 export function checkDef(name: string): CheckDef | undefined {
   return CHECK_BY_NAME.get(name);
+}
+
+/** Who vouches for a check as configured: canopy (observed) or someone's word (attested).
+ *  `distinct_actor` by session rests on the session references the sessions send — canopy sees
+ *  tokens, not sessions — so it is attested; by token it is observed (`stage_policy.fact_of`). */
+export function factOf(check: string, params?: Record<string, unknown> | null): FactKind {
+  if (check === "distinct_actor" && params?.by === "session") return "attested";
+  return checkDef(check)?.fact ?? "observed";
 }
 
 /** The conditions that make a person approve a plan / hand-off / sign-off (§9.3). */
@@ -113,6 +125,25 @@ export const APPROVERS: { value: string; label: string }[] = [
 ];
 
 export const ENFORCEMENTS: Enforcement[] = ["off", "warn", "block"];
+
+/** The templates a planner may start a board's pipeline from (docs/AGENT_EXECUTION.md
+ *  Appendix A; docs/LEARNING_SUITE.md §6.1). */
+export const TEMPLATES: { key: TemplateKey; label: string; help: string }[] = [
+  {
+    key: "agentic-delivery",
+    label: "Agentic delivery",
+    help: "Implement, review and QA by agent sessions, each a different token, with a person's sign-off.",
+  },
+  {
+    key: "feature-stories",
+    label: "A feature's stories",
+    help: "Build, review and verify each story of a feature; one person's separate sessions may review each other's work.",
+  },
+];
+
+export function templateLabel(key: TemplateKey | string): string {
+  return TEMPLATES.find((t) => t.key === key)?.label ?? key;
+}
 
 /** Where a pipeline's policies are read and written: the scope its columns come from. */
 export function policyPath(
@@ -149,10 +180,16 @@ function paramText(value: unknown): string {
 
 function checkLabel(c: CheckDoc): string {
   const def = checkDef(c.check);
-  const params = Object.values(c.params ?? {})
+  const given: Record<string, unknown> = { ...(c.params ?? {}) };
+  let base = def?.label ?? c.check;
+  if (c.check === "distinct_actor") {
+    // By session, one person's two sessions count as distinct (docs/LEARNING_SUITE.md §6.2).
+    if (given.by === "session") base = "A different session than the role's";
+    delete given.by;
+  }
+  const params = Object.values(given)
     .filter((v) => v !== "" && v != null)
     .map(paramText);
-  const base = def?.label ?? c.check;
   return params.length ? `${base} (${params.join(", ")})` : base;
 }
 
@@ -374,7 +411,7 @@ function asCheck(raw: unknown): EvidenceCheck | null {
     check: r.check,
     label: checkDef(r.check)?.label ?? (typeof r.label === "string" ? r.label : r.check),
     enforcement,
-    fact: r.fact === "attested" ? "attested" : r.fact === "observed" ? "observed" : (checkDef(r.check)?.fact ?? "observed"),
+    fact: r.fact === "attested" ? "attested" : r.fact === "observed" ? "observed" : factOf(r.check),
     passed: r.passed,
     message: typeof r.message === "string" ? r.message : "",
   };

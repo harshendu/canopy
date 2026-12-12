@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Column, UniqueConstraint
+from sqlalchemy import JSON, Column, String, UniqueConstraint
 from sqlmodel import Field
 
 from app.models.base import Provider, ProviderType, ReadStrategy, TimestampMixin, WriteStrategy
@@ -111,7 +111,9 @@ class PullRequest(TimestampMixin, table=True):
     repo: str = Field(index=True)  # "owner/name"
     number: int
     title: str
-    state: str  # open | closed
+    # open | closed — or unknown: a row a hand-off made from its address, until the sync sees
+    # the pull request (docs/LEARNING_SUITE.md §6.4).
+    state: str
     url: str | None = None
     author: str | None = None
     remote_updated: str | None = None
@@ -119,6 +121,12 @@ class PullRequest(TimestampMixin, table=True):
     # or branch — any tracker's key, or a native canopy key). Lets the UI surface a task's code
     # changes alongside its tracker item and design docs.
     task_id: int | None = Field(default=None, foreign_key="task.id", index=True)
+    # Why it is the task's (docs/LEARNING_SUITE.md §6.4): `keys` — the sync found the task's key
+    # in its title or branch (None, for every row linked before C4's review, means keys too); or
+    # `named` — a session's hand-off named it, which the sync has not corroborated. Keys win: the
+    # sync moves a named row to the task its keys name. A named link satisfies a bare
+    # `pr_linked`, never a state check or the merged-ahead rule.
+    link_basis: str | None = Field(default=None, sa_column=Column(String(16)))
     # Review and check state at the PR's current head (docs/AGENT_EXECUTION.md §11.3), kept fresh
     # by the `pull_request`, `pull_request_review`, `check_suite` / `check_run` and `status`
     # webhooks and by MCP / file ingest. Stage checks and gates read these; a webhook never moves a

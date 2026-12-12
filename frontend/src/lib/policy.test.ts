@@ -5,6 +5,7 @@ import {
   addableScopes,
   classEvidenceText,
   checkDef,
+  factOf,
   checksSummary,
   decisionText,
   draftFrom,
@@ -21,6 +22,8 @@ import {
   ruleEffectText,
   ruleReachText,
   slugKey,
+  TEMPLATES,
+  templateLabel,
   workedByText,
 } from "./policy";
 
@@ -50,6 +53,16 @@ describe("policy wording", () => {
     expect(checkDef("nope")).toBeUndefined();
   });
 
+  it("calls a by-session distinctness the sessions' word, by token canopy's own", () => {
+    // canopy sees tokens, not sessions: a separate session is what the sessions say.
+    expect(factOf("distinct_actor", { role: "implementer", by: "session" })).toBe("attested");
+    expect(factOf("distinct_actor", { role: "implementer", by: "token" })).toBe("observed");
+    expect(factOf("distinct_actor", { role: "implementer" })).toBe("observed");
+    expect(factOf("distinct_actor")).toBe("observed");
+    expect(factOf("verdict")).toBe("attested");
+    expect(factOf("nope")).toBe("observed");
+  });
+
   it("says who works a column", () => {
     expect(workedByText({ worked_by: null, hands_off: null })).toBe("No one works it (a queue)");
     expect(workedByText({ worked_by: "human", hands_off: null })).toMatch(/decision column/);
@@ -76,6 +89,30 @@ describe("policy wording", () => {
       "Warns without: The PR is small (400)",
     ]);
     expect(checksSummary(null)).toEqual([]);
+  });
+
+  it("says whether a different actor means a token or a session", () => {
+    expect(
+      checksSummary({
+        worked_by: "reviewer",
+        enter: {
+          checks: [
+            { check: "distinct_actor", params: { role: "implementer" }, enforcement: "block" },
+            { check: "distinct_actor", params: { role: "implementer", by: "session" }, enforcement: "warn" },
+          ],
+        },
+      }),
+    ).toEqual([
+      "Blocks without: A different token than the role's (implementer)",
+      "Warns without: A different session than the role's (implementer)",
+    ]);
+    expect(checkDef("distinct_actor")?.params?.map((p) => p.name)).toEqual(["role", "by"]);
+  });
+
+  it("offers both templates", () => {
+    expect(TEMPLATES.map((t) => t.key)).toEqual(["agentic-delivery", "feature-stories"]);
+    expect(templateLabel("feature-stories")).toBe("A feature's stories");
+    expect(templateLabel("something-else")).toBe("something-else");
   });
 
   it("explains when a person looks", () => {

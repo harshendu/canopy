@@ -9,6 +9,7 @@ none, the built-in default does (the first in-progress column is the implementer
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,21 +70,81 @@ async def dependencies_done(session: AsyncSession, task: Task) -> bool:
     return True
 
 
-async def latest_pull_request(session: AsyncSession, task_id: int) -> PullRequest | None:
-    rows = (
-        await session.execute(
-            select(PullRequest)
-            .where(PullRequest.task_id == task_id)
-            .order_by(col(PullRequest.updated_at).desc(), col(PullRequest.id).desc())
-        )
-    ).scalars().all()
-    open_rows = [r for r in rows if r.state == "open" or r.merged]
-    if open_rows:
-        return open_rows[0]
+async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[PullRequest]:
+    """The pull requests linked to a task, the most recently changed first."""
+    return list(
+        (
+            await session.execute(
+                select(PullRequest)
+                .where(PullRequest.task_id == task_id)
+                .order_by(col(PullRequest.updated_at).desc(), col(PullRequest.id).desc())
+            )
+        ).scalars().all()
+    )
+
+
+def pick_pull_request(rows: Sequence[PullRequest]) -> PullRequest | None:
+    """Of a task's pull requests (the most recently changed first): the first open or merged
+    one, else the first. Pure."""
+    for row in rows:
+        if row.state == "open" or row.merged:
+            return row
     return rows[0] if rows else None
 
 
-def pr_fact(pr: PullRequest | None) -> PullRequestFact | None:
+def link_basis(pr: PullRequest) -> str:
+    """Why a pull request is its task's: `keys` (the sync's match; None on older rows) or
+    `named` (a hand-off's word)."""
+    return pr.link_basis or stage_policy.LINK_KEYS
+
+
+async def latest_named_url(session: AsyncSession, task_id: int) -> str | None:
+    """The pull request address the task's latest hand-off that named one gave."""
+    handoffs = (
+        await session.execute(
+            select(TaskArtifact)
+            .where(TaskArtifact.task_id == task_id,
+                   TaskArtifact.kind == ArtifactKind.handoff.value)
+            .order_by(col(TaskArtifact.id).desc())
+        )
+    ).scalars().all()
+    for handoff in handoffs:
+        url = str((handoff.data or {}).get("pr_url") or "").strip()
+        if url:
+            return url
+    return None
+
+
+def named_row(rows: Sequence[PullRequest], url: str | None) -> PullRequest | None:
+    """The row among a task's pull requests that `url` names, if it is one of them. Pure."""
+    from app.services.ingest import parse_pull_request_url
+
+    address = parse_pull_request_url(url)
+    if address is None:
+        return None
+    return next((r for r in rows if r.number == address.number
+                 and r.repo.lower() == address.repo.lower()), None)
+
+
+async def checked_pull_request(
+    session: AsyncSession, task_id: int, *, pr_url: str | None = None
+) -> PullRequest | None:
+    """The pull request the stage checks read (docs/LEARNING_SUITE.md §6.4; the review of C4,
+    §16.9): the one the latest hand-off naming a pull request named, when it is linked to this
+    task — `pr_url`, for a hand-off being recorded or the dry run's — otherwise the task's latest
+    `keys`-linked one (an open or merged one first). Never another `named` row: those are only
+    the hand-off's word for which pull request it is."""
+    rows = await linked_pull_requests(session, task_id)
+    url = pr_url.strip() if pr_url and pr_url.strip() else await latest_named_url(session, task_id)
+    named = named_row(rows, url)
+    if named is not None:
+        return named
+    return pick_pull_request([r for r in rows if r.link_basis != stage_policy.LINK_NAMED])
+
+
+def pr_fact(pr: PullRequest | None, *, basis: str | None = None) -> PullRequestFact | None:
+    """What the checks read of a pull request; `basis` overrides the row's (the dry run's
+    plan, before anything is written)."""
     if pr is None:
         return None
     lines = None
@@ -96,6 +157,8 @@ def pr_fact(pr: PullRequest | None) -> PullRequestFact | None:
         checks_state=pr.checks_state,
         approved_by=list(pr.approved_by or []),
         changed_lines=lines,
+        basis=basis or link_basis(pr),
+        name=f"{pr.repo}#{pr.number}",
     )
 
 
@@ -113,21 +176,41 @@ async def round_started_at(session: AsyncSession, task_id: int) -> Any:
 async def stage_actors(
     session: AsyncSession, task_id: int, pipeline: Pipeline
 ) -> dict[str, ActorFact]:
-    """Per role, the session that last finished that role's work on this task."""
+    """Per role, the session that last finished that role's work on this task — with every
+    session that worked any of that role's claims in the current round (one that released its
+    claim, or another session that was handed it), so `distinct_actor` by session counts each
+    of them as the role's (docs/LEARNING_SUITE.md §6.2)."""
     claims = (
         await session.execute(
-            select(WorkClaim)
-            .where(
-                WorkClaim.task_id == task_id,
-                WorkClaim.outcome == ClaimOutcome.advanced.value,
-            )
-            .order_by(col(WorkClaim.id))
+            select(WorkClaim).where(WorkClaim.task_id == task_id).order_by(col(WorkClaim.id))
         )
     ).scalars().all()
+    started = await round_started_at(session, task_id)
     out: dict[str, ActorFact] = {}
-    for claim in claims:
-        out[claim.role] = ActorFact(agent_token_id=claim.agent_token_id, user_id=claim.user_id)
+    for claim in claims:  # the last advanced claim of each role: its token and its person
+        if claim.outcome == ClaimOutcome.advanced.value:
+            out[claim.role] = claim_actor(claim)
+    for claim in claims:  # and every session of that role's claims in this round
+        actor = out.get(claim.role)
+        if actor is not None and (started is None or claim.claimed_at >= started):
+            actor.session_refs = actor.session_refs | claim_refs(claim)
     return out
+
+
+def claim_refs(claim: WorkClaim) -> frozenset[str]:
+    """The references of every session that worked under a claim: the one that made it and
+    those it was handed to. Pure."""
+    refs = {str(r).strip() for r in (claim.session_refs or []) if str(r or "").strip()}
+    if claim.session_ref and claim.session_ref.strip():
+        refs.add(claim.session_ref.strip())
+    return frozenset(refs)
+
+
+def claim_actor(claim: WorkClaim) -> ActorFact:
+    """Who worked under a claim: its token, the token's issuer, the session that made it and
+    every session it passed through."""
+    return ActorFact(agent_token_id=claim.agent_token_id, user_id=claim.user_id,
+                     session_ref=claim.session_ref, session_refs=claim_refs(claim))
 
 
 async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:
@@ -221,7 +304,7 @@ async def evaluation_context(
         approved_plan_revision=approved_plan,
         plan_approval_required=plan_needed,
         approved_gate_kinds=frozenset(approved_kinds),
-        pull_request=pr_fact(await latest_pull_request(session, task.id)),
+        pull_request=pr_fact(await checked_pull_request(session, task.id)),
         requester_logins=await github_logins(session, requester_ids),
         rules_required=rules_required,
         attested=attested,

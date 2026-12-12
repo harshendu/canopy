@@ -9,6 +9,7 @@ import type {
   PipelineRead,
   StageColumn,
   StagePolicyDoc,
+  TemplateKey,
   TemplatePreview,
 } from "../api/types";
 import { refusalText } from "../lib/execution";
@@ -18,16 +19,20 @@ import {
   CONDITIONS,
   ENFORCEMENTS,
   SCOPE_LABEL,
+  TEMPLATES,
   checksSummary,
+  factOf,
   gateSummary,
   policyPath,
+  templateLabel,
   workedByText,
 } from "../lib/policy";
 
 /**
  * The project's pipeline for agents (docs/AGENT_EXECUTION.md §9, Appendix A): each column with
  * who works it, what it requires to enter, and when a person looks — editable (people only) at
- * the scope the columns come from, plus a previewed one-step "agentic delivery" template.
+ * the scope the columns come from, plus a previewed one-step template: Appendix A's "agentic
+ * delivery", or a feature's stories (docs/LEARNING_SUITE.md §6.1).
  */
 export default function StagePolicyPanel({
   projectId,
@@ -48,14 +53,18 @@ export default function StagePolicyPanel({
     void qc.invalidateQueries({ queryKey: ["agents", projectId] });
     void qc.invalidateQueries({ queryKey: ["board", projectId] });
   };
+  const [choosing, setChoosing] = useState(false);
   const previewTemplate = useMutation({
-    mutationFn: () =>
-      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { dry_run: true }),
-    onSuccess: setPreview,
+    mutationFn: (template: TemplateKey) =>
+      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { template, dry_run: true }),
+    onSuccess: (data) => {
+      setChoosing(false);
+      setPreview(data);
+    },
   });
   const applyTemplate = useMutation({
-    mutationFn: () =>
-      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { dry_run: false }),
+    mutationFn: (template: TemplateKey) =>
+      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { template, dry_run: false }),
     onSuccess: () => {
       setPreview(null);
       refresh();
@@ -85,14 +94,32 @@ export default function StagePolicyPanel({
         {canApplyTemplate && (
           <button
             type="button"
-            onClick={() => previewTemplate.mutate()}
+            onClick={() => setChoosing((v) => !v)}
+            aria-expanded={choosing}
             disabled={previewTemplate.isPending}
             className="rounded border border-violet-300 px-2.5 py-1 text-sm text-violet-700 hover:bg-violet-50 disabled:opacity-50"
           >
-            {data.configured ? "Reset to the agentic delivery template…" : "Start from the agentic delivery template…"}
+            {data.configured ? "Reset to a template…" : "Start from a template…"}
           </button>
         )}
       </div>
+      {choosing && (
+        <ul aria-label="Templates" className="mt-2 space-y-1 rounded border border-violet-200 bg-violet-50/50 p-2 text-sm">
+          {TEMPLATES.map((t) => (
+            <li key={t.key}>
+              <button
+                type="button"
+                onClick={() => previewTemplate.mutate(t.key)}
+                disabled={previewTemplate.isPending}
+                className="w-full rounded px-2 py-1 text-left hover:bg-violet-100 disabled:opacity-50"
+              >
+                <span className="font-medium text-violet-800">{t.label}</span>
+                <span className="block text-xs text-slate-600">{t.help}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {(previewTemplate.error ?? applyTemplate.error) && (
         <p role="alert" className="mt-2 text-xs text-red-700">
           {refusalText(previewTemplate.error ?? applyTemplate.error)}
@@ -153,7 +180,7 @@ export default function StagePolicyPanel({
           preview={preview}
           busy={applyTemplate.isPending}
           onCancel={() => setPreview(null)}
-          onApply={() => applyTemplate.mutate()}
+          onApply={() => applyTemplate.mutate(preview.template)}
         />
       )}
     </section>
@@ -172,10 +199,11 @@ function TemplateDialog({
   onApply: () => void;
 }) {
   const moving = preview.moves.filter((m) => m.tasks > 0);
+  const name = templateLabel(preview.template);
   return (
-    <div role="dialog" aria-modal aria-label="Apply the agentic delivery template" className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+    <div role="dialog" aria-modal aria-label={`Apply the template: ${name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
       <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-5 shadow-xl">
-        <h2 className="text-lg font-semibold">The agentic delivery template</h2>
+        <h2 className="text-lg font-semibold">The template: {name}</h2>
         <p className="mt-1 text-sm text-slate-500">
           Saves these columns and their stage policies as this project’s own, with WIP limits
           enforced (<code>{preview.wip_enforcement}</code>). WIP limits themselves are yours to set.
@@ -332,7 +360,9 @@ function PolicyDrawer({
                     </select>
                     <span className="min-w-0 flex-1 text-xs">
                       {def.label}{" "}
-                      <span className="text-slate-400">({def.fact === "observed" ? "canopy sees it" : "someone states it"})</span>
+                      <span className="text-slate-400">
+                        ({factOf(def.check, current?.params) === "observed" ? "canopy sees it" : "someone states it"})
+                      </span>
                     </span>
                     {current &&
                       def.params?.map((p) => (

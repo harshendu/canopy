@@ -20,6 +20,12 @@ The rules every worker follows (the `working-the-queue` skill has the full runbo
 Deciding a gate, delegating, switching intake and editing policy are deliberately absent:
 they are human-only (§13).
 
+Connected to the learning suite (docs/LEARNING_SUITE.md §6), a claim keeps the development
+profile it was made under (`claim.profile`), a plan, hand-off or review takes the suite's
+`provenance` and `citations` (kept only while connected), a hand-off's `pr_url` links the pull
+request, and a QA report's cases set the criteria they name. Standalone, the same calls work
+and canopy keeps none of the suite's fields.
+
 The last three tools (`session_context`, `heartbeat`, `handoff_check`) exist for the plugin's
 hooks (`plugin/hooks/hooks.json`); their results are hook output JSON. Every session a person
 runs shares their token, so a claim is this session's only when it carries one of the session
@@ -47,8 +53,11 @@ HINTS: dict[str, str] = {
     "still active. Fix what `evaluation.failures` lists, then submit again.",
     "already_claimed": "Another session holds this task. Call claim_work without task_id for "
     "the next ready one.",
-    "claim_limit": "You already hold a claim. Finish it (submit_work / submit_review / "
-    "ask_human / release_work) before claiming another — or resume it (get_work_brief).",
+    "claim_limit": "Your token holds as many claims as it allows (`claim_ids`, "
+    "`held_roles`). If one is this session's, finish it (submit_work / submit_review / "
+    "ask_human / release_work) or resume it (get_work_brief). A claim in another role is "
+    "another session's under the same token: leave it to that session and claim once it "
+    "hands off.",
     "not_ready": "The task isn't ready for this role; `reasons` says why. find_work lists "
     "what is.",
     "not_delegated": "Nobody delegated this task to agents. Ask the user whether they want to "
@@ -64,11 +73,25 @@ HINTS: dict[str, str] = {
     "wrong_artifact": "This claim's stage hands off something else: an implementer submits "
     "submit_work, a reviewer or QA session submit_review (see `expected`).",
     "plan_missing": "This stage requires a plan first: submit_plan, then hand off.",
+    "invalid_criterion": "A QA case named a criterion this task doesn't have "
+    "(`criterion_ids`, `criterion_refs`), or a criterion_id and a criterion_ref that disagree: "
+    "name only the criteria the brief lists (its story's and the spec's feature-wide ones, or "
+    "every criterion of a spec without stories), by id or by reference, or leave the criterion "
+    "out of that case. Nothing was saved and your claim is still active.",
+    "invalid_branch": "The branch isn't a git ref name (letters, digits and . _ / - only; no "
+    "'..'; not starting with '-' or '/'; not ending with '/', '.' or '.lock'). Nothing was "
+    "saved and your claim is still active: send the branch as git names it, or leave it out.",
+    "invalid_provenance": "canopy refused the provenance or citations (`problems` says "
+    "which): provenance holds tokens and numbers only (suite, contract, profile — its stages "
+    "a stage to its effort, or a list —, reasoning, cross_validation, distinct; at most 4 KB), "
+    "citations at most 100 references. Nothing was saved and your claim is still active: fix "
+    "them or leave them out, and submit again.",
 }
 
 
 # The session's id, as the SessionStart hook last passed it after a compaction or a clear (a
-# clear starts a new id while this server keeps running). None until then.
+# clear starts a new id while this server keeps running). None until then. Used only to tell
+# this session's own claims apart (own_session_refs); never stamped on a claim.
 _hook_session_id: str | None = None
 # Every id the SessionStart hook has passed in this server's life (see own_session_refs).
 _hook_session_ids: set[str] = set()
@@ -82,13 +105,15 @@ def _cut_ref(value: str | None) -> str:
 
 def session_ref(client) -> str | None:
     """Which session this server serves, for a claim's `session_ref` and the handshake
-    (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first; else the id the
-    SessionStart hook last passed; else `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in
-    the environment of the server it starts for a session. At most 200 characters. A
+    (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first, else
+    `CLAUDE_CODE_SESSION_ID` — both from this server's own environment, which Claude Code sets
+    when it starts the server for a session. Never a value a tool call passed (the hook's
+    `session_context` included): a session can't name itself someone else, and a clear stays
+    the same session — a clear is not a fresh pair of eyes. At most 200 characters. A
     per-caller server serves many sessions, so it sends none."""
     if getattr(client, "per_caller", False):
         return None
-    for value in (os.environ.get("CANOPY_SESSION_REF"), _hook_session_id,
+    for value in (os.environ.get("CANOPY_SESSION_REF"),
                   os.environ.get("CLAUDE_CODE_SESSION_ID")):
         value = _cut_ref(value)
         if value:
@@ -97,11 +122,11 @@ def session_ref(client) -> str | None:
 
 
 def own_session_refs(client) -> set[str]:
-    """Every session ref this server has used in its life — `CANOPY_SESSION_REF` and
-    `CLAUDE_CODE_SESSION_ID` from its environment, and each id the SessionStart hook passed
-    after a compaction or a clear — so every ref it has stamped on a claim: a claim carrying
-    one is this session's. A per-caller server serves many sessions and stamps none, so it
-    has none and cannot tell them apart."""
+    """Every session ref that marks a claim as this session's — `CANOPY_SESSION_REF` and
+    `CLAUDE_CODE_SESSION_ID` from its environment (the refs it stamps), and each id the
+    SessionStart hook passed after a compaction or a clear (an older plugin stamped those). A
+    per-caller server serves many sessions and stamps none, so it has none and cannot tell
+    them apart."""
     if getattr(client, "per_caller", False):
         return set()
     refs = {_cut_ref(os.environ.get(name))
@@ -269,9 +294,11 @@ def register(mcp, client) -> None:
         wip_limit, parked, checks_failed, intake_paused …). Roles come from the board's stage
         policy (`roles` lists them; the built-in default has `implementer`). `repo`
         (owner/name) narrows to projects whose components are bound to that repository —
-        pass the current repository when working in a checkout."""
+        pass the current repository when working in a checkout. This session's ref goes
+        with it, so a column that tells sessions apart (`distinct_actor` by session) can
+        offer a review to the same person's other session."""
         params = _clean({"role": role, "project_id": project_id, "team_id": team_id,
-                         "repo": repo})
+                         "repo": repo, "session_ref": session_ref(client)})
         return await _call(client.get("/work/queue", params=params))
 
     @mcp.tool
@@ -287,9 +314,16 @@ def register(mcp, client) -> None:
         in the same call. The claim is a lease: keep it alive with report_progress (every
         `brief.claim.heartbeat_interval_s`), and end it with submit_work / submit_review /
         ask_human / release_work. Nothing ready: `claim` is null with `retry_after_s` and the
-        reasons; `wait_s` (≤ 25) long-polls first. A token holds one claim at a time — calling
-        again returns the claim you already hold. On a mirrored project the answer may carry
-        `tracker_transition`: move that ticket to that status in its tracker yourself."""
+        reasons; `wait_s` (≤ 25) long-polls first. A token holds one claim at a time: calling
+        again in the same role returns the claim you already hold — the one on `task_id`
+        whatever the limit (how you resume after a clear) — once the column's checks pass for
+        this session (a session that built the work is never handed its review: 409
+        `not_ready`, `same_actor`); a claim held in another role is another session's
+        (`claim_limit`). canopy keeps every session that works under a claim, so the review
+        must come from one that never did. Connected to the learning suite,
+        `claim.profile` is the development profile the claim was made under — {stage, effort,
+        effective, violations} — kept for the measures. On a mirrored project the answer may
+        carry `tracker_transition`: move that ticket to that status in its tracker yourself."""
         body = _clean({
             "role": role, "task_id": task_id, "project_id": project_id, "team_id": team_id,
             "repo": repo, "wait_s": max(0, min(int(wait_s or 0), 25)),
@@ -319,7 +353,8 @@ def register(mcp, client) -> None:
         ([{content, status: pending|in_progress|completed|canceled}]); `branch` / `pr_url`
         record where the work lives. Returns `directive`: `continue`, or `stop` with a reason
         (taken over, undelegated, intake off, cancelled) — on `stop`, stop work on the task."""
-        body = _clean({"note": note, "steps": steps, "branch": branch, "pr_url": pr_url})
+        body = _clean({"note": note, "steps": steps, "branch": branch, "pr_url": pr_url,
+                       "session_ref": session_ref(client)})
         return await _call(client.post(f"/work/claims/{claim_id}/heartbeat", body))
 
     @mcp.tool
@@ -338,6 +373,8 @@ def register(mcp, client) -> None:
         criteria_map: dict[str, str] | None = None,
         title: str | None = None,
         body: str | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Record your plan before you change code. canopy answers with the accepted decisions
         that govern the paths and components it touches (`governing_decisions`, with their
@@ -347,7 +384,9 @@ def register(mcp, client) -> None:
 
         `change_classes`: schema_migration | public_api | security_boundary | data_deletion |
         infrastructure | dependency_upgrade. `confidence`: high | medium | low (low asks for
-        review). `criteria_map`: acceptance criterion id → how the plan meets it."""
+        review). `criteria_map`: acceptance criterion id → how the plan meets it.
+        `provenance` / `citations`: the learning suite's record of how the plan was made and
+        what it cites (`ADR-12`, a path, a case) — kept only while the suite is connected."""
         data = _clean({
             "approach": approach,
             "steps": [{"content": s.strip()[:300], "status": "pending"}
@@ -361,10 +400,13 @@ def register(mcp, client) -> None:
             "open_questions": open_questions or [],
             "confidence": confidence,
             "criteria_map": criteria_map or {},
+            "provenance": provenance or None,
+            "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/artifacts",
-            _clean({"kind": "plan", "title": title, "body": body or approach, "data": data}),
+            _clean({"kind": "plan", "title": title, "body": body or approach, "data": data,
+                    "session_ref": session_ref(client)}),
         ))
         approval = result.get("approval") if isinstance(result, dict) else None
         if isinstance(approval, dict) and approval.get("required"):
@@ -389,6 +431,7 @@ def register(mcp, client) -> None:
         body = {
             "kind": kind, "title": title, "prompt": prompt, "allow_text": allow_text,
             "options": [{"value": o, "label": o} for o in (options or [])],
+            **_clean({"session_ref": session_ref(client)}),
         }
         gate = await _call(client.post(f"/work/claims/{claim_id}/gates", body))
         if isinstance(gate, dict) and gate.get("id") and gate.get("ok") is not False:
@@ -410,28 +453,46 @@ def register(mcp, client) -> None:
         body: str = "",
         to_status: str | None = None,
         usage: dict | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Hand off the stage's work. canopy evaluates the next column's entry checks, then
         advances the card, opens a gate for a person, or refuses (`checks_failed`: nothing was
         saved, your claim stays active — fix and resubmit). On a mirrored project canopy
         *clears* the move instead (`cleared_to` + `tracker_transition`): make it in the tracker.
 
+        - `pr_url`: the pull request's address. canopy links it to the task before the checks
+          run (`pr_link`: linked, or why not — not a pull request's address, not in one of the
+          project's repositories, another task's), so the column's pull-request checks read
+          it. `link_basis` `keys`: the sync matched the task's key in its title or branch;
+          `named`: only your word, which passes a bare `pr_linked` and nothing that reads its
+          state, checks, approvals or size until the sync finds the key. Its state and checks
+          stay GitHub's, from the sync. A refused hand-off keeps nothing (`kept: false`,
+          "would be linked"). check_advance(pr_url=…) shows what it would do.
         - `verification`: [{command, result}] — what you ran and what it showed.
         - `attestations`: [{rule_key, status: done | n/a | not_done, evidence}] for the
           Definition-of-Done rules the brief lists.
         - `criteria_audit`: [{criterion_id, status: met | unmet | waived, evidence}].
         - `known_gaps` / `follow_ups`: what is left — say it, don't hide it. Follow-up work
           goes to the user as a proposal (propose_changes), not as silent scope.
-        - `usage`: what you can report about cost (turns, cost_usd, duration_s)."""
+        - `usage`: what you can report about cost (turns, cost_usd, duration_s).
+        - `provenance` / `citations`: the learning suite's (the suite's and the contract's
+          versions, the profile used — the claim's `profile.effective` as it came will do,
+          `stages` a stage to its effort —, what was skipped and waived, the reasoning effort,
+          the cross-validation counts; the references the work cites) — kept only while the
+          suite is connected (422 `invalid_provenance` on a bad shape). The answer's
+          `provenance_dropped` names the keys canopy did not keep."""
         handoff = _clean({
             "summary": summary, "body": body, "pr_url": pr_url, "branch": branch,
             "head_sha": head_sha, "verification": verification or [],
             "attestations": attestations or [], "criteria_audit": criteria_audit or [],
             "known_gaps": known_gaps or [], "follow_ups": follow_ups or [],
+            "provenance": provenance or None, "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
-            _clean({"handoff": handoff, "to_status": to_status, "usage": usage}),
+            _clean({"handoff": handoff, "to_status": to_status, "usage": usage,
+                    "session_ref": session_ref(client)}),
         ))
         if isinstance(result, dict) and isinstance(result.get("gate"), dict):
             result.update(_gate_next(result["gate"]))
@@ -449,21 +510,41 @@ def register(mcp, client) -> None:
         head_sha: str | None = None,
         to_status: str | None = None,
         usage: dict | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Record a review (`kind="review"`) or a QA report (`kind="qa_report"`) for the task you
         claimed in a review / QA stage. `verdict`: pass (canopy moves it on) | concerns (moves
         on, findings attached) | fail (back to the work column for rework, with your findings
         in the next brief). `findings`: [{severity: blocker|major|minor|nit, path, line,
-        note}]; `cases` (QA): [{criterion_id, steps, expected, actual, result: pass|fail|
-        skipped}]; `checked`: what you looked at. Review against the brief — spec, plan,
-        binding decisions, rules — and don't fix what you find: the author's session does."""
+        note}]; `cases` (QA): [{criterion_id or criterion_ref (AC-1.2), ref, steps, expected,
+        actual, result: pass|fail|skipped}]; `checked`: what you looked at. Review against the
+        brief — spec, plan, binding decisions, rules — and don't fix what you find: the
+        author's session does.
+
+        A QA case naming one of the task's criteria (the brief lists them, with their
+        references) sets it: a failed case makes it unmet, a passed one met, skipped ones
+        leave it as it was; a person's waiver stays, and a pass doesn't overturn an unmet
+        another task's QA report found (skipped, `unmet_by_another_task`). The QA report is
+        the evidence: it replaces the criterion's earlier link and note (its history keeps
+        them). `ref` is the case's own reference, kept with the criterion's evidence. The
+        answer's `criteria` lists what was updated and skipped, `kept: true`; a refused
+        report answers it with `kept: false` — nothing was kept, every criterion stays as it
+        was. A criterion the task doesn't have, or a criterion_ref its spec doesn't hold, is
+        refused (`invalid_criterion`). `checked`: what the review checked the work against
+        (paths, decisions as ADR-12, criteria), at most 100 items of 1 to 300 characters; the
+        traceability ledger counts a decision it names. `provenance` / `citations`: the
+        learning suite's, as for submit_work, kept in their own fields; the ledger reads the
+        citations only while canopy is connected."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],
             "cases": cases or [], "checked": checked or [], "head_sha": head_sha,
+            "provenance": provenance or None, "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
-            _clean({"review": review, "to_status": to_status, "usage": usage}),
+            _clean({"review": review, "to_status": to_status, "usage": usage,
+                    "session_ref": session_ref(client)}),
         ))
         if isinstance(result, dict) and isinstance(result.get("gate"), dict):
             result.update(_gate_next(result["gate"]))
@@ -480,7 +561,8 @@ def register(mcp, client) -> None:
         for a person."""
         result = await _call(client.post(
             f"/work/claims/{claim_id}/release",
-            _clean({"reason": reason, "note": note, "needs_human": needs_human}),
+            _clean({"reason": reason, "note": note, "needs_human": needs_human,
+                    "session_ref": session_ref(client)}),
         ))
         return result
 
@@ -533,21 +615,28 @@ def register(mcp, client) -> None:
         """A task's agent-work timeline: every claim (who, which role, how it ended, its last
         progress note), the plan / hand-off / review artifacts with their revisions, the gates
         and their decisions, the event log — plus, for a delegated task, why it is or isn't
-        ready for each role."""
+        ready for each role. Each review, QA report and gate says how distinct its session was
+        from the hand-off's (`distinct`). Connected to the learning suite, artifacts carry the
+        suite's provenance and citations, and each claim the profile it was made under."""
         return await _call(client.get(f"/tasks/{task_id}/execution"))
 
     @mcp.tool
     async def check_advance(
-        task_id: int, to_status: str | None = None, with_handoff: bool = True
+        task_id: int, to_status: str | None = None, with_handoff: bool = True,
+        pr_url: str | None = None,
     ) -> dict:
         """Dry run: would this task pass the entry checks of `to_status` (default: the next
         column) right now? Returns each check with its result — the same evaluation a hand-off
         gets. By default it counts the hand-off you're about to submit as present (submit_work
         attaches it before the checks run), so what's left is what you still need — a linked
-        PR, passing checks, criteria. `with_handoff=False` evaluates the task exactly as it is."""
+        PR, passing checks, criteria. `with_handoff=False` evaluates the task exactly as it is.
+        `pr_url` counts the pull request your hand-off would name as linked, and answers
+        `pr_link`: what linking it would do (`kept: false` — nothing is written)."""
         params: dict = {"with_handoff": "true" if with_handoff else "false"}
         if to_status:
             params["to_status"] = to_status
+        if pr_url and pr_url.strip():
+            params["pr_url"] = pr_url.strip()
         return await _call(client.get(f"/tasks/{task_id}/advance-check", params=params))
 
     @mcp.tool
@@ -627,8 +716,10 @@ def register(mcp, client) -> None:
     @mcp.tool
     async def session_context(session_id: str | None = None) -> dict:
         """(For the plugin's SessionStart hook, after a compaction or a clear.) Learns the
-        session's current id (a clear starts a new one while this server keeps running) and, if
-        this session's token holds an active claim, reminds it to resume. Hook output JSON."""
+        session's current id (a clear starts a new one while this server keeps running), only to
+        recognise this session's own claims — what canopy is told about the session is the
+        server's own environment's, never this argument — and, if this session's token holds
+        an active claim, reminds it to resume. Hook output JSON."""
         global _hook_session_id
         if session_id and session_id.strip() and not session_id.startswith("${"):
             _hook_session_id = _cut_ref(session_id)
@@ -667,7 +758,8 @@ def register(mcp, client) -> None:
                 continue
             _last_beat[claim_id] = now
             try:
-                beat = await client.post(f"/work/claims/{claim_id}/heartbeat", {})
+                beat = await client.post(f"/work/claims/{claim_id}/heartbeat",
+                                         _clean({"session_ref": session_ref(client)}))
             except (httpx.HTTPError, RuntimeError):
                 continue
             if isinstance(beat, dict) and beat.get("directive") == "stop":

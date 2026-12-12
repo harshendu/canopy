@@ -77,6 +77,7 @@ export function eventLine(e: CriterionEvent): string {
         : e.to_status;
   const parts = [move, actorWord(e.actor_kind), dayOf(e.at)];
   if (e.source === "seed") parts.push("seeded");
+  if (e.source === "qa_report") parts.push("from a QA report");
   if (e.case_refs && e.case_refs.length > 0) parts.push(e.case_refs.join(", "));
   return parts.join(" · ");
 }

@@ -155,7 +155,9 @@ def test_the_session_ref_is_cut_to_what_canopy_keeps(monkeypatch: pytest.MonkeyP
     assert work.session_ref(client) == long_id[:200]
     tools = _tools(client)
     asyncio.run(tools["session_context"](session_id="c" * 500))
-    assert work.session_ref(client) == "c" * 200
+    # The hook's id marks this session's claims, cut the same way; it never becomes the stamp.
+    assert work.session_ref(client) == long_id[:200]
+    assert "c" * 200 in work.own_session_refs(client)
     # A claim stamped before the clear, with the cut startup id, is still this session's.
     text = _context(asyncio.run(tools["session_context"](session_id="c" * 500)))
     assert "this session holds claim 1" in text

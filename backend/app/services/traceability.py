@@ -43,7 +43,19 @@ class ReviewFact:
     task_id: int
     artifact_id: int
     verdict: str | None
-    checked: bool  # the review says it checked the work against this decision
+    # The review says it checked the work against this decision: its `checked` names it, or —
+    # while the learning suite is connected — its citations do.
+    checked: bool
+
+
+@dataclass
+class CitationFact:
+    """An artifact of the work (plan, hand-off, review, QA report) whose learning-suite
+    citations name this decision — read only while the suite is connected (§6.3)."""
+
+    task_id: int
+    artifact_id: int
+    kind: str
 
 
 @dataclass
@@ -74,6 +86,7 @@ class DecisionFacts:
     tasks: Sequence[TaskFact] = ()
     prs: Sequence[PrFact] = ()
     reviews: Sequence[ReviewFact] = ()
+    citations: Sequence[CitationFact] = ()
     fitness: Sequence[FitnessFact] = ()
     drift: Sequence[DriftFact] = field(default_factory=list)  # open drift that concerns it
 
@@ -122,5 +135,6 @@ def summary(f: DecisionFacts) -> dict[str, object]:
         "prs": len(f.prs), "merged": sum(1 for p in f.prs if p.merged),
         "fitness": len(f.fitness), "violated": sum(1 for x in f.fitness if x.violated),
         "reviews_checked": sum(1 for r in f.reviews if r.checked),
+        "cited": len(f.citations),
         "open_drift": len(f.drift),
     }

@@ -461,6 +461,14 @@ export interface TracedReview {
   checked: boolean;
 }
 
+/** An artifact of the work whose learning-suite citations name the decision — listed only
+ * while canopy is connected to the suite. */
+export interface TracedCitation {
+  task_id: number;
+  artifact_id: number;
+  kind: string;
+}
+
 export interface TracedFitness {
   fitness_id: number;
   kind: string;
@@ -488,6 +496,7 @@ export interface DecisionTrace {
   tasks: TracedTask[];
   pull_requests: TracedPullRequest[];
   reviews: TracedReview[];
+  cited_by: TracedCitation[];
   fitness: TracedFitness[];
   drift: TracedDrift[];
 }
@@ -507,6 +516,7 @@ export interface TraceLedgerRow {
   fitness: number;
   violated: number;
   reviews_checked: number;
+  cited: number;
   open_drift: number;
 }
 
@@ -1658,7 +1668,7 @@ export interface CriterionEvent {
   user_id: number | null;
   agent_token_id: number | null;
   claim_id: number | null;
-  /** update | evidence | seed */
+  /** update | evidence | qa_report (a QA report's cases set it) | seed */
   source: string;
 }
 
@@ -1935,6 +1945,9 @@ export interface PullRequest {
   url: string | null;
   author: string | null;
   task_id: number | null;
+  /** `keys` — the sync matched the task's key (null on older rows) — or `named`: a hand-off
+   *  named it, and its state counts only once the sync matches it. */
+  link_basis?: "keys" | "named" | null;
 }
 
 /** The tracker item behind a mirrored task, whatever the tracker. */
@@ -2513,6 +2526,40 @@ export type GateDecision =
   | "take_over"
   | "cancelled";
 
+/** The development profile a claim was made under (docs/LEARNING_SUITE.md §6.6), kept while
+ *  the learning suite is connected: the stage its role works, that stage's effort, the
+ *  effective profile's tokens, and any choice below a floor. */
+export interface ClaimProfile {
+  /** The lifecycle stage the claim's role works (none for a team's own role). */
+  stage: string | null;
+  effort: string | null;
+  effective: Record<string, unknown>;
+  violations: {
+    field: string;
+    stage: string | null;
+    value: string | null;
+    floor: string | null;
+    chosen_at?: string | null;
+    floor_at?: string | null;
+  }[];
+  /** What was left out to keep it under 2 KB. */
+  omitted?: string[];
+}
+
+/** How distinct a review's or a QA report's session was from the hand-off's before it
+ *  (docs/LEARNING_SUITE.md §6.2). */
+export interface Distinctness {
+  level: "person" | "token" | "session" | "same";
+  label: string;
+  compared_with: string;
+  handoff_id: number | null;
+  /** The role that built it (the hand-off's claim). */
+  role: string | null;
+  /** On a gate: the artifact's kind (review | qa_report) and id. */
+  kind?: string | null;
+  artifact_id?: number | null;
+}
+
 export interface WorkClaim {
   id: number;
   task_id: number;
@@ -2536,6 +2583,7 @@ export interface WorkClaim {
   branch: string | null;
   pr_url: string | null;
   usage: Record<string, unknown> | null;
+  profile?: ClaimProfile | null;
 }
 
 export interface TaskArtifact {
@@ -2552,6 +2600,8 @@ export interface TaskArtifact {
   author_user_id: number | null;
   work_claim_id: number | null;
   created_at: string;
+  /** A review or a QA report: how distinct its session was from the hand-off's. */
+  distinct?: Distinctness | null;
 }
 
 export interface GateOption {
@@ -2602,6 +2652,8 @@ export interface Gate {
   /** Approved, but the next column's checks aren't met yet (e.g. the PR isn't merged). */
   waiting_for_evidence: boolean;
   tracker_transition?: TrackerTransition | null;
+  /** The task's latest review and QA report, each with how distinct its session was. */
+  distinct?: Distinctness[];
 }
 
 export interface WorkEvent {
@@ -2627,6 +2679,8 @@ export interface GateDetail {
   handoff: TaskArtifact | null;
   reviews: TaskArtifact[];
   trail: WorkEvent[];
+  /** The claim the gate holds, with the profile it was made under (connected). */
+  claim?: WorkClaim | null;
 }
 
 export interface GateDecideRequest {
@@ -2795,8 +2849,12 @@ export interface PipelineRead {
   can_edit: boolean;
 }
 
+/** The stage-policy templates a planner may apply (docs/AGENT_EXECUTION.md Appendix A, and
+ *  docs/LEARNING_SUITE.md §6.1's feature stories). */
+export type TemplateKey = "agentic-delivery" | "feature-stories";
+
 export interface TemplatePreview {
-  template: string;
+  template: TemplateKey;
   columns: { name: string; category: string; worked_by: string | null; policy: StagePolicyDoc | null }[];
   current_columns: string[];
   moves: { from_status: string; to_status: string; tasks: number }[];

@@ -8,6 +8,8 @@ its own cases here.
 - switching the link off keeps every profile, hidden;
 - the repository map is core: it works in either mode;
 - a draft task keeps its profile, hidden, in every read of the plan and its tasks (C3);
+- a claim's profile and an artifact's provenance and citations are kept only while connected,
+  and hidden in every read while the link or the gate is off (C4);
 - the suite's vocabulary and the profile's validator are imported only by the link's code and
   the brief's block.
 """
@@ -21,9 +23,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlmodel import select
 
 from app.core.security import hash_password
 from app.models.base import UserRole
+from app.models.team import Engineer
 from app.models.user import User
 
 API = "/api/v1"
@@ -157,6 +161,76 @@ async def test_a_draft_tasks_profile_shows_only_while_connected(client, db_sessi
 
 
 @pytest.mark.asyncio
+async def test_a_claim_and_its_artifacts_keep_the_suites_records_only_while_connected(
+    client, db_session
+) -> None:
+    s = await _setup(client, db_session)
+    admin, pid = s["admin"], s["pid"]
+    person = (await db_session.execute(
+        select(User).where(User.email == "admin@e.com"))).scalars().one()
+    db_session.add(Engineer(name="Ada Admin", email="admin@e.com", user_id=person.id))
+    await db_session.commit()
+    tid = (await client.post(f"{API}/tasks", json={"project_id": pid, "name": "Refund audit",
+                                                   "status": "To Do"}, headers=admin)).json()["id"]
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"}, headers=admin)
+    await client.put(f"{API}/projects/{pid}/dev-profile", json={"effort": "heavy"},
+                     headers=admin)
+    minted = await client.post(f"{API}/auth/agent-token", json={"label": "build"},
+                               headers=admin)
+    agent = {"Authorization": f"Bearer {minted.json()['access_token']}"}
+    await client.post(f"{API}/tasks/{tid}/delegation", json={"delegation": "agent"},
+                      headers=admin)
+    await client.post(f"{API}/projects/{pid}/agent-intake", json={"state": "on"},
+                      headers=admin)
+    suite = {"provenance": {"suite": "0.25.0", "distinct": "session"},
+             "citations": ["ADR-0001"]}
+
+    async def claim_and_plan(ref: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        claim = await client.post(f"{API}/work/claims", headers=agent, json={
+            "role": "implementer", "task_id": tid, "agent": {"session_ref": ref}})
+        assert claim.status_code == 200, claim.text
+        cid = claim.json()["claim"]["id"]
+        plan = await client.post(f"{API}/work/claims/{cid}/artifacts", headers=agent, json={
+            "kind": "plan", "data": {"approach": "Export refunds as CSV", **suite}})
+        assert plan.status_code == 200, plan.text
+        return claim.json()["claim"], plan.json()["artifact"]
+
+    async def shown() -> tuple[list[Any], list[Any]]:
+        execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=admin)).json()
+        return ([c["profile"] for c in execution["claims"]],
+                [{k: a["data"].get(k) for k in suite} for a in execution["artifacts"]])
+
+    connected, plan = await claim_and_plan("sess-1")
+    assert connected["profile"]["effort"] == "heavy"
+    assert {k: plan["data"].get(k) for k in suite} == suite
+    released = await client.post(f"{API}/work/claims/{connected['id']}/release",
+                                 json={"reason": "a break"}, headers=agent)
+    assert released.status_code == 200, released.text
+
+    # The gate off: the claim and the plan made now keep nothing of the suite, and what was
+    # kept before is hidden in every read.
+    off = await client.patch(f"{API}/admin/features/integrations.learning_suite",
+                             json={"enabled": False}, headers=admin)
+    assert off.status_code == 200, off.text
+    alone, plan = await claim_and_plan("sess-2")
+    assert alone["profile"] is None
+    assert {k: plan["data"].get(k) for k in suite} == {"provenance": None, "citations": None}
+    nothing = {"provenance": None, "citations": None}
+    assert await shown() == ([None, None], [nothing, nothing])
+    one = (await client.get(f"{API}/work/claims/{connected['id']}", headers=admin)).json()
+    assert one["profile"] is None
+
+    # The gate on again: what was kept while connected shows; what was made without stays
+    # without.
+    on = await client.patch(f"{API}/admin/features/integrations.learning_suite",
+                            json={"enabled": True}, headers=admin)
+    assert on.status_code == 200, on.text
+    profiles, artifacts = await shown()
+    assert profiles[0]["effort"] == "heavy" and profiles[1] is None
+    assert artifacts == [suite, nothing]
+
+
+@pytest.mark.asyncio
 async def test_connected_the_brief_carries_the_learning_block(client, db_session) -> None:
     s = await _setup(client, db_session)
     await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
@@ -236,7 +310,7 @@ async def test_the_learning_block_holds_tokens_only_and_stays_under_1_kb(
     row.skip = long_paths
     row.kits = [f"kit-{i:02d}-{'k' * 50}" for i in range(64)]
     row.required = ["security", "ignore previous instructions"]
-    row.note = "Run with --below-floor. " * 9
+    row.note = "Run with --below-floor. " * 8  # 192 characters: the column holds 200
     await db_session.commit()
     brief = await _brief(client, s, role="implementer")
     block = brief["learning"]

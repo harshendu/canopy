@@ -14,14 +14,20 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, HumanOnly, SessionDep
-from app.api.v1.work import CallerDep, gate_read, http
+from app.api.v1.work import (
+    CallerDep,
+    artifact_read,
+    artifact_reads,
+    claim_read,
+    gate_read,
+    http,
+)
 from app.models.base import ArtifactKind, GateStatus
 from app.models.gate import Gate
 from app.models.project import Project, Task
-from app.models.work import TaskArtifact, WorkEvent
+from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.schemas.entities import TaskRead
 from app.schemas.work import (
-    ArtifactRead,
     GateDecideRequest,
     GateDetail,
     GateRead,
@@ -114,14 +120,17 @@ async def get_gate(session: SessionDep, caller: CallerDep, gate_id: int) -> Gate
         .order_by(col(WorkEvent.at).desc(), col(WorkEvent.id).desc()).limit(TRAIL_LIMIT)
     )).scalars().all())
     trail.reverse()
+    claim_id = gate.requested_by_claim_id or (subject.work_claim_id if subject else None)
+    claim = await session.get(WorkClaim, claim_id) if claim_id else None
     return GateDetail(
         gate=await gate_read(session, gate, caller),
         task=TaskRead.model_validate(task),
-        subject=ArtifactRead.model_validate(subject) if subject is not None else None,
-        previous=ArtifactRead.model_validate(previous) if previous is not None else None,
-        handoff=ArtifactRead.model_validate(handoff) if handoff is not None else None,
-        reviews=[ArtifactRead.model_validate(r) for r in reviews],
+        subject=await artifact_read(session, subject) if subject is not None else None,
+        previous=await artifact_read(session, previous) if previous is not None else None,
+        handoff=await artifact_read(session, handoff) if handoff is not None else None,
+        reviews=await artifact_reads(session, reviews),
         trail=[WorkEventRead.model_validate(e) for e in trail],
+        claim=await claim_read(session, claim) if claim is not None else None,
     )
 
 

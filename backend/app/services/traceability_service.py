@@ -4,6 +4,7 @@ fitness functions and the open drift that concerns it."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,14 +31,45 @@ def _value(raw: Any) -> str:
     return str(raw.value if hasattr(raw, "value") else raw) if raw is not None else ""
 
 
-def _mentions(checked: Any, adr: ArchitectureDecision) -> bool:
-    """Does a review's `checked` list name this decision (by id or as ADR-0001)?"""
-    label = f"adr-{adr.number:04d}"
-    for item in checked if isinstance(checked, list) else []:
-        text = str(item).strip().lower()
-        if text in (str(adr.id), label) or text.startswith(label) or f"#{adr.id}" == text:
+# A decision as a review or a citation names it: ADR-0012 as canopy prints it, or the number
+# unpadded (ADR-12), as a citation typed by hand has it (docs/LEARNING_SUITE.md §6.3). The whole
+# number is read, so ADR-120 is never ADR-12, and it is at most nine digits: a longer one names
+# no decision (and is never handed to `int`, which refuses past 4300 digits).
+_ADR_REF = re.compile(r"^adr-?\s*0*(\d{1,9})\b")
+# An item is at most 300 characters where canopy takes it (`checked`, citations); older rows
+# are read up to this much.
+_ITEM_READ = 300
+
+
+def _mentions(items: Any, adr: ArchitectureDecision) -> bool:
+    """Does a list — a review's `checked`, an artifact's citations — name this decision (by id,
+    or as ADR-0012 or ADR-12)? Whatever a row holds, it answers and never raises."""
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, (str, int)) or isinstance(item, bool):
+            continue
+        text = str(item)[:_ITEM_READ].strip().lower()
+        if text == str(adr.id) or f"#{adr.id}" == text:
+            return True
+        found = _ADR_REF.match(text)
+        if found is not None and int(found.group(1)) == adr.number:
             return True
     return False
+
+
+def _ids(raw: Any) -> set[int]:
+    """The component ids a plan resolved — those a row holds as whole numbers, and no other."""
+    found: set[int] = set()
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, int) and not isinstance(item, bool):
+            found.add(item)
+        elif isinstance(item, str) and item.isdigit() and len(item) <= 18:
+            found.add(int(item))
+    return found
+
+
+# The artifacts of the work whose learning-suite citations the ledger reads while connected.
+_CITING = (ArtifactKind.plan.value, ArtifactKind.handoff.value, ArtifactKind.review.value,
+           ArtifactKind.qa_report.value)
 
 
 @dataclass
@@ -46,6 +78,9 @@ class ProjectContext:
 
     plan_components: dict[int, set[int]]  # task id -> components its plans resolved
     open_drift: list[DriftEvent]
+    # The learning suite is connected: the ledger reads the artifacts' citations too. Standalone
+    # it reads `checked` alone, so nothing of the suite's shows or counts (§6.3).
+    connected: bool = False
 
 
 async def project_context(session: AsyncSession, project_id: int) -> ProjectContext:
@@ -54,14 +89,17 @@ async def project_context(session: AsyncSession, project_id: int) -> ProjectCont
         select(TaskArtifact).join(Task, col(Task.id) == col(TaskArtifact.task_id)).where(
             Task.project_id == project_id, TaskArtifact.kind == ArtifactKind.plan.value)
     )).scalars().all():
-        resolved = {int(c) for c in (plan.data or {}).get("resolved_component_ids") or []}
+        resolved = _ids((plan.data or {}).get("resolved_component_ids"))
         if resolved:
             plan_components.setdefault(plan.task_id, set()).update(resolved)
     open_drift = list((await session.execute(
         select(DriftEvent).where(DriftEvent.project_id == project_id,
                                  DriftEvent.status == "open")
     )).scalars().all())
-    return ProjectContext(plan_components=plan_components, open_drift=open_drift)
+    from app.services import learning_suite
+
+    return ProjectContext(plan_components=plan_components, open_drift=open_drift,
+                          connected=await learning_suite.is_connected(session))
 
 
 async def decision_facts(
@@ -100,10 +138,16 @@ async def decision_facts(
     prs = (await session.execute(
         select(PullRequest).where(col(PullRequest.task_id).in_(task_ids or [-1]))
     )).scalars().all()
-    reviews = (await session.execute(
+    artifacts = (await session.execute(
         select(TaskArtifact).where(col(TaskArtifact.task_id).in_(task_ids or [-1]),
-                                   TaskArtifact.kind == ArtifactKind.review.value)
+                                   col(TaskArtifact.kind).in_(_CITING))
+        .order_by(col(TaskArtifact.id))
     )).scalars().all()
+
+    def cites(artifact: TaskArtifact) -> bool:
+        return ctx.connected and _mentions((artifact.data or {}).get("citations"), adr)
+
+    reviews = [a for a in artifacts if a.kind == ArtifactKind.review.value]
     open_drift = ctx.open_drift
     fitness = (await session.execute(
         select(ADRFitnessFunction).where(ADRFitnessFunction.adr_id == adr.id)
@@ -132,9 +176,11 @@ async def decision_facts(
             for t in sorted(tasks.values(), key=lambda t: t.id or 0) if t.id is not None],
         prs=[traceability.PrFact(p.task_id, p.repo, p.number, p.url, p.state, bool(p.merged),
                                  p.checks_state, p.review_decision) for p in prs],
-        reviews=[traceability.ReviewFact(r.task_id, r.id, r.verdict,
-                                         _mentions((r.data or {}).get("checked"), adr))
-                 for r in reviews if r.id is not None],
+        reviews=[traceability.ReviewFact(
+            r.task_id, r.id, r.verdict, _mentions((r.data or {}).get("checked"), adr) or cites(r))
+            for r in reviews if r.id is not None],
+        citations=[traceability.CitationFact(a.task_id, a.id, a.kind)
+                   for a in artifacts if a.id is not None and cites(a)],
         fitness=[traceability.FitnessFact(
             f.id, f.kind, comp_names.get(f.source_component_id, "?"),
             comp_names.get(f.target_component_id, "?"), f.description,

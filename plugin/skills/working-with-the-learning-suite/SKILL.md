@@ -57,24 +57,48 @@ offer them to you. Do what the command file does: load the skill `review-context
 read canopy's profile itself (before its connected release) takes the effective profile as the
 command's options: `--effort <the stage's level>`, `--kits a,b`, `--skip x,y`.
 
-The rest of the work contract is unchanged (`working-the-queue`): claim, plan, keep the lease,
-hand off with `submit_work` / `submit_review`. The suite's output is evidence for your hand-off
-(its findings, what was applied or gone against), not a replacement for it.
+**Where the command prints canopy calls, make only those** — it has worked out what is due.
+Where it prints none, the work contract is unchanged (`working-the-queue`): claim, plan, keep the
+lease, hand off with `submit_work` / `submit_review`; the suite's output is evidence for your
+hand-off (its findings, what was applied or gone against), not a replacement for it.
+
+What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
+
+- `claim_work` answers `claim.profile`: the profile the claim was made under (`stage`, its
+  `effort`, the `effective` tokens, any `violations`), kept for the measures. One token holds
+  one claim: the same role gets its claim back, another role's is another session's
+  (`claim_limit`).
+- `submit_plan`, `submit_work` and `submit_review` take the suite's `provenance` (its version,
+  the contract, the profile used, what was skipped and waived, the reasoning effort, the
+  cross-validation counts, the distinctness it saw: tokens and numbers only, at most 4 KB) and
+  `citations` (what the work cites: `ADR-12`, a path, a case). The profile used may be the
+  claim's `profile.effective` as it came (`stages` a stage to its effort). canopy keeps them
+  only while connected; the answer's `provenance_dropped` names the keys it did not keep, and a
+  bad shape is `invalid_provenance`, with nothing saved.
+- `submit_work(pr_url=…)` links the pull request (`pr_link`); `check_advance(pr_url=…)` shows
+  it first. A pull request linked only by naming it (`link_basis: named`) passes a bare
+  `pr_linked`; checks that read it wait until the sync finds the task's key in its title or
+  branch.
+- A QA report's cases name criteria (`criterion_id` or `criterion_ref`, with the case's
+  `ref`) and set them (`criteria` in the answer, `kept: false` when the report was refused
+  and nothing stands).
+- A column whose `distinct_actor` reads sessions (`by: session`, the story template's) lets
+  one person's second session review the first's work; `find_work` sends this session's ref.
 
 ## 3. What canopy expects at each stage
 
 | Stage | Connected: who does the work | What canopy records |
 |---|---|---|
-| build | the suite, as implementer, under your claim | the plan and hand-off artifacts; the pull request's link |
-| review | the suite, as reviewer, under a reviewer's claim | the review artifact and its verdict |
-| verify | the suite, as QA; a person signs off | the QA report; each criterion's verdict and evidence |
+| build | the suite, as implementer, under your claim | the claim's profile; the plan and hand-off with their provenance and citations; the pull request the hand-off names |
+| review | the suite, as reviewer, under a reviewer's claim | the review and its verdict, with how distinct its session was from the build's |
+| verify | the suite, as QA; a person signs off | the QA report, whose cases set the criteria they name (verdict, evidence, the case's ref) |
 
 canopy's feature lifecycle (skill `working-a-feature`) keeps a feature's nine stages and their
-exit checks. The suite does a feature's requirements, design and plan through its `feature`
-command (`/review-context:feature next <KEY>`) once it has one; until then, use
-`spec-driven-development`, `writing-adrs` and `drafting-tickets` with the feature named. A
-feature's profile (`get_dev_profile(feature=…)`) also sets each stage's effort, which decides
-which of its exit checks block.
+exit checks. The suite does a feature's requirements, design and plan: open the feature with
+`/review-context:feature <KEY>`, then make only the canopy calls
+`canopy_feature.py next --feature <KEY>` prints. A feature's profile
+(`get_dev_profile(feature=…)`) also sets each stage's effort, which decides which of its exit
+checks block.
 
 **Verify runs where the application runs.** `verify_on` names where (a repository's target,
 `anywhere`, `machine:<name>`, a `url`). Claim the QA role only if this machine can start the

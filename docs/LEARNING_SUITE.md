@@ -1,6 +1,7 @@
 # Learning suite — the feature lifecycle, development profiles and connected mode
 
-> **Status: proposal, not yet built.** This document designs canopy's side of working with the learning suite: a
+> **Status: C1 to C4 are built (as built: §16.1, §16.3, §16.5 and §16.7, with their local runs); C5 and C6 are still
+> a proposal.** This document designs canopy's side of working with the learning suite: a
 > feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
 > task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
 > decisions while the suite does the development work. Each product keeps working alone when the mode is off.
@@ -480,64 +481,99 @@ Every check in it exists today (`stage_policy.CHECKS`); claim-time checks are ma
 |---|---|---|---|
 | Backlog | | | |
 | Ready | | | `spec_approved`, `dependencies_done`, `no_open_blockers` |
-| Build | implementer | `handoff` | |
-| Review | reviewer | `review` | `artifact` (handoff), `pr_linked`; claim: `distinct_actor` (implementer, by session) |
+| Build | implementer | `handoff` | `dependencies_done`, `no_open_blockers`; a plan checkpoint, required (as built, §16.7) |
+| Review | reviewer | `review` | `artifact` (handoff), `pr_linked`, `plan_approved`; claim: `distinct_actor` (implementer, by session) |
 | Verify | QA | `qa_report` | `verdict` (review: pass or concerns); claim: `distinct_actor` (implementer, by session) |
-| Sign-off | a person | | `verdict` (qa_report: pass), `criteria_met` |
-| Done | | | `pr_linked` (merged), observed through the GitHub connection |
+| Sign-off | a person | | `verdict` (qa_report: pass or concerns, as fixed after the review, §16.9), `criteria_met` |
+| Done | | | `pr_linked` (merged), observed through the GitHub connection on the sync's own match (§6.4) |
 | Cancelled | | | |
 
 The checks are the same at every effort: the effort changes the work behind them (a light review is still a review).
 A story whose profile skips a stage (`stage:review`) is moved past that column by a person, whose move is not refused
-by checks meant for agents (AGENT_EXECUTION's D4). Applying the template is the existing people-only policy write.
+by checks meant for agents (AGENT_EXECUTION's D4). Applying the template is the existing people-only policy write,
+for a project's columns or a team's (`apply-template` with `template: feature-stories`). Build's checks and its plan
+checkpoint were added in the build (§16.7).
 
 ### 6.2 Distinctness by session
 
 `distinct_actor` compares agent tokens today, so one person whose plugin carries one token is the same actor in every
 session, and a review of their own build is refused. The check gains a parameter, `by`: `token` (today's rule, and
 the default) or `session`, under which two claims with different session references are distinct even under one
-token. The template above uses `session` (the umbrella's E9).
+token. The template above uses `session` (the umbrella's E9), because one person works every role.
+
+A result by session rests on the sessions' word: canopy observes tokens, and a session reference is what the
+plugin says. So a by-session result is **attested**, not observed — it shows among what a session stated, and its
+label says so ("the same person, a separate session (as the sessions say)"); by token stays observed. A team that
+wants canopy's own observation sets `by: token` and gives each role a token of its own (as fixed after the review,
+§16.9).
 
 A claim's session reference is `WorkClaim.session_ref`, which the plugin filled only from `CANOPY_SESSION_REF`, set
 by runners, until C1. Interactive sessions get one too (built in C1): Claude Code starts the plugin's server, one per session over stdio, with
 the session's id in `CLAUDE_CODE_SESSION_ID`, and the server sends it with each claim when `CANOPY_SESSION_REF` is unset
-(seen in the umbrella's M0). A clear starts a new session id while the server keeps running, so the SessionStart hook
-after a compaction or a clear passes the current one (`"input": {"session_id": "${session_id}"}`); a hook of type
-`mcp_tool` cannot run when a session starts or resumes. A per-caller server, which serves many sessions, sends none.
-With no reference on either claim, `by: session` falls back to the token rule and says so; a person can then give the
-reviewer session a second token from the Agent Setup tab, as teams do today.
+(seen in the umbrella's M0). The stamp is always the server's own, from its environment, never a value a tool call
+passed. A clear starts a new session id while the server keeps running; the SessionStart hook after a compaction or a
+clear passes the current one (`"input": {"session_id": "${session_id}"}`), and the server keeps it only to recognise
+its own claims and remind the session of them. So a clear stays the same session for distinctness: a clear is not a
+fresh pair of eyes. A hook of type `mcp_tool` cannot run when a session starts or resumes. A per-caller server, which
+serves many sessions, sends none. With no reference on either claim, `by: session` falls back to the token rule and
+says so; a person can then give the reviewer session a second token from the Agent Setup tab, as teams do today.
 
-Each artifact and gate shows how distinct its actors were: "a different person", "a different token", or "the same
-person, a separate session".
+A claim knows every session that worked under it (`WorkClaim.session_refs`, at most 20): each claim-bound call
+carries the session's reference, and a held claim handed back to another session records it. By session, the asking
+session is compared with every reference on every claim of the compared role in the current round, so a session that
+was handed another session's build cannot review it. A held claim goes back to a session only once the stage's
+claim-time checks pass for that session, as a fresh claim would.
+
+Each review, QA report and gate shows how distinct its actors were: "a different person", "a different token", "the
+same person, a separate session", or "the same session". The check, the queue and the labels work standalone too:
+they read claims and tokens, nothing of the suite.
 
 ### 6.3 Provenance and citations
 
 `TaskArtifact.data` carries a `provenance` object and a `citations` list (the umbrella's Appendix A.4: the suite's
 version, the profile used, what was skipped and waived, the subagents' reasoning effort, the cross-validation counts,
-the distinctness). canopy checks their shape when the link is connected and shows them on the artifact. A review's
-citations go into its `checked` list, so the traceability ledger (USER_FLOWS §G8) counts a cited ADR. The ledger
-matches a decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`); it now accepts the
-number unpadded too (`ADR-12`), so a citation typed by hand counts as well.
+the distinctness). canopy checks their shape when the link is connected and shows them on the artifact. The
+citations stay in their own field (a review's `checked` is the session's own list). While connected, the
+traceability ledger (USER_FLOWS §G8) reads the citations of every artifact of the work — plan, hand-off, review, QA
+report: a review that cites an ADR counts as having checked against it, and every citing artifact is listed
+(`cited_by`). Standalone it reads `checked` alone, so nothing of the suite's shows or counts. The ledger matches a
+decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`) and unpadded (`ADR-12`), at most
+nine digits, so a citation typed by hand counts as well and no stored text can make it fail.
 
 ### 6.4 A hand-off's pull request
 
-`pr_linked` reads the `PullRequest` rows whose `task_id` is the task (`policy_service.latest_pull_request`), and today
-only the GitHub sync sets that, when a pull request's title or branch names the task's key. `submit_work(pr_url=…)`
-now links it as well: the cached `PullRequest` with that URL gets the task, or a row made from the URL (its
-repository and number) does, with its state unknown until the sync sees it. `pr_linked` is an observed check, so
-canopy takes a hand-off's word for which pull request it is, never for its state: `pr_linked` without a state then
-passes whatever the branch is called, and `open` or `merged` wait for the sync.
+`pr_linked` reads the `PullRequest` rows whose `task_id` is the task, and before C4 only the GitHub sync set that,
+when a pull request's title or branch names the task's key. `submit_work(pr_url=…)` now links it as well, as the
+session's word until the sync corroborates it (as fixed after the review, §16.9):
+- The address must name a pull request in one of the project's repositories (the repository map, else its GitHub
+  code bindings); otherwise nothing is linked (`repository_not_in_project`). The cached `PullRequest` for its
+  repository and number gets the task, or a row made from the address does, its state unknown until the sync sees
+  it. A pull request another task has is never taken.
+- The row says why it is the task's (`link_basis`): `keys`, the sync's own match by the task's key, or `named`, a
+  hand-off's word. Keys win: the sync upgrades a named link whose keys name the task, and moves one whose keys name
+  another task, recording the move on both.
+- A named link satisfies a bare `pr_linked`, so Review can start. A state (`open`, `merged`), the checks that read
+  the pull request and the merged-ahead rule need a `keys` link; a named link never moves a card.
+- The checks read the pull request the latest hand-off named, when it is the task's, else the task's latest
+  `keys`-linked one (`policy_service.checked_pull_request`).
+The answer says what was linked; the dry run (`check_advance(pr_url=…)`) and a refused hand-off say what would be
+(§16.7).
 
 ### 6.5 QA cases set their criteria
 
-A `qa_report`'s cases name a `criterion_id` and a result (`pass`, `fail`, `skipped`). canopy now sets each criterion
-through `specs.set_criterion_status`: pass to met, fail to unmet, skipped unchanged, with the case's evidence and the
-claim in the criterion's history. The Sign-off column's `criteria_met` then reads what QA found.
+A `qa_report`'s cases name a criterion, by `criterion_id` or `criterion_ref` (`AC-1.2`), and a result (`pass`,
+`fail`, `skipped`). canopy now sets each criterion through `specs.set_criterion_status`: pass to met, fail to unmet,
+skipped unchanged, with the report as the evidence (its note names the report, its revision and the task) and the
+claim in the criterion's history. The Sign-off column's `criteria_met` then reads what QA found. A case may name the
+task's own criteria and the spec's feature-wide ones (a story-less spec's are all the task's); a person's waiver
+stays, and a pass never overturns another task's failed verdict. The answer says whether the verdicts were kept
+(`kept`), as `pr_link` does (§16.7, §16.9).
 
 ### 6.6 The profile on a claim
 
 `WorkClaim.profile` (JSON) records the effective profile when the claim is made, so the measures can say what effort
-each piece of work had, and a run below the floor is visible beside the `profile_waived` event.
+each piece of work had, and a run below the floor is visible beside the `profile_waived` event. It is kept only while
+the link is connected, as provenance is.
 
 ---
 
@@ -633,7 +669,7 @@ The gate is `governance.docs`, and the routes also need the link connected.
 
 New members, each stored in a VARCHAR column and so needing no migration: `DocStage.verify` and
 `DocLinkEntity.feature` (C2), `ProposalEntity.feature` (C2), `ProposalEntity.dev_profile` (C1),
-`ProposalEntity.code_binding` (C5) and `WorkEventKind.profile_waived` (C1).
+`ProposalEntity.code_binding` (C5), `WorkEventKind.profile_waived` (C1) and `CriterionSource.qa_report` (C4).
 
 ### 9.3 Portability
 
@@ -669,6 +705,9 @@ Each migration is autogenerated and reviewed, and CI runs it on SQLite, PostgreS
   knowledge entries scoped to it with their component links;
 - **a component:** its knowledge links; **an ADR:** `KnowledgeEntry.adr_id` set to null.
 
+C4 adds no table: a claim's profile is a column of the claim, deleted with it, and a hand-off's pull request is an
+ordinary `PullRequest` row, cleared with the task as before.
+
 `tests/test_cascade_delete.py` runs over the demo graph with `PRAGMA foreign_keys=ON`, so the seed holds rows of
 every new table (§17).
 
@@ -691,6 +730,12 @@ every new table (§17).
 | `knowledge_index.py` | no | `apply_push`, `list_entries`, and their visibility (§7) |
 | `lifecycle_metrics.py`, `lifecycle_trace.py` | yes | the measures and the traceability (§8) |
 
+C4 adds no module. It extends `stage_policy.py` (pure: the story template, `distinct_actor`'s `by`, `distinctness`),
+`suite_vocabulary.py` (pure: `check_provenance`, `check_citations`, `ROLE_STAGES`), `policy_template.py`
+(`template`), `learning_suite.py` (`artifact_fields`, `hide_artifact_fields`), `ingest.py` (a hand-off's pull
+request), `work_service.py` (QA's criteria, distinctness on artifacts and gates, a held claim by role),
+`work_brief.py` (`claim_profile`) and `traceability_service.py` (`ADR-12`).
+
 ### 10.2 Single writers
 
 | What | Its only writer | Pinned by |
@@ -698,12 +743,13 @@ every new table (§17).
 | `SuiteLink.mode` | `learning_suite.set_mode` | `tests/test_learning_suite_link.py` |
 | the handshake's fields on `SuiteLink` | `learning_suite.record_handshake` | the same |
 | `ProductFeature.stage` and `.state` | `lifecycle_service.record_stage` | `tests/test_lifecycle_single_writer.py` |
-| `SpecCriterion.status` | `specs.set_criterion_status` | `tests/test_criterion_single_writer.py` |
+| `SpecCriterion.status` (a QA report's cases too, C4) | `specs.set_criterion_status` | `tests/test_criterion_single_writer.py` |
 | `KnowledgeEntry` rows | `knowledge_index.apply_push` | `tests/test_knowledge_index.py` |
 
 The existing single writers keep their fields: `workflow.record_transition` a task's status, `work_service` the
-claims, `gates.py` the gates, `design_docs.approve` a document's approval, `sprint_service.record_membership` a
-sprint's members. The lifecycle writes none of them: a feature follows its stories and never moves them.
+claims (a claim's profile too, set once when it is made, C4), `gates.py` the gates, `design_docs.approve` a
+document's approval, `sprint_service.record_membership` a sprint's members. The lifecycle writes none of them: a
+feature follows its stories and never moves them.
 
 `on_story_event` runs in the transaction of what caused it. `workflow.record_transition` calls it after a task's
 status changes (a no-op for a task outside a feature, so what the status's single writer writes is unchanged), and
@@ -767,7 +813,13 @@ it leave, as apply writes them (§16.1).
 
 Changed routes: the creates of §5.4 take `client_ref`; `POST /specs/{id}/criteria` and `PATCH /criteria/{id}` take
 the new fields; the hand-off links its pull request (§6.4); the QA report sets its criteria (§6.5); a claim stores
-the profile and the session reference (§6.2, §6.6). Shapes are Pydantic schemas in `app/schemas/`
+the profile and the session reference (§6.2, §6.6). As built (§16.7), C4 changes these: `GET /work/queue` takes
+`session_ref`; `POST /work/claims` answers `claim.profile`, and `claim_limit` names `held_roles`;
+`POST /work/claims/{id}/artifacts` (a plan) and `…/submit` take `provenance` and `citations` (`422
+invalid_provenance`); `…/submit` takes a hand-off's `pr_url` (answering `pr_link`) and a QA report's cases with
+`criterion_id` and `ref` (answering `criteria`; `422 invalid_criterion`); `GET /tasks/{id}/advance-check` takes
+`pr_url`; artifacts and gates answer `distinct` (`GET /tasks/{id}/execution`, `GET /gates/{id}` and its wait); and
+`apply-template` takes `template`. Shapes are Pydantic schemas in `app/schemas/`
 (`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and `work.py`).
 
 ---
@@ -791,7 +843,12 @@ Changed tools: `get_workspace_context` (§10.4); `create_spec`, `create_draft_pl
 `add_spec_criterion` (the story, reference, kind, priority and design reference); `add_draft_task` (the story and a
 profile); `finalize_draft_plan` (`delegate`, `open_intake`); `claim_work` (the session reference); and `client_ref` on
 the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, `what_to_do`), with hints for
-`learning_suite_off`, `exit_checks_failing`, `below_floor` and `human_only`.
+`learning_suite_off`, `exit_checks_failing`, `below_floor` and `human_only`. C4 adds no tool and changes these:
+`find_work` (it sends the session's reference), `claim_work` (`claim.profile`; a claim per role), `submit_plan`,
+`submit_work` and `submit_review` (`provenance`, `citations`; `submit_work`'s `pr_url` answers `pr_link`;
+`submit_review`'s cases answer `criteria`), `check_advance` (`pr_url`), `get_task_execution` (`distinct`, the
+provenance, the profile), and `get_gate` and `wait_for_gate` (`distinct`), with hints for `invalid_criterion`,
+`invalid_provenance` and `claim_limit`.
 
 ### 12.2 Skills and subagents
 
@@ -806,7 +863,10 @@ the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, 
 - **One line in each overlapping skill**: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
   `working-the-queue` (C1), and `spec-driven-development`, `drafting-tickets`, `writing-adrs` and `updating-canopy`
   (C2): "If `learning_suite.mode` is `connected`, the learning suite does this step: run the command in the brief's
-  learning block, and follow `working-with-the-learning-suite`."
+  learning block, and follow `working-with-the-learning-suite`." C4 makes each one firm and names what the suite
+  prints: the queue skills run the command `learning.run` names and make only the canopy calls it prints; the
+  feature-stage skills and `working-a-feature` make only the calls `canopy_feature.py next --feature <KEY>` prints
+  (`working-a-feature` after `/review-context:feature <KEY>`), §16.7.
 - **The subagents stay**, for standalone use. Connected, the hub's critics review; the two `change-reviewer`s are
   told apart by their plugins' prefixes, and the connected skill names which to use. `signal-harvester` stages
   `feature` items for the ideas it finds (C2).
@@ -830,7 +890,7 @@ test cases and the forbidden calls. The handshake answers with the version in th
 `backend/tests/test_learning_suite_contract.py` (§8) checks the copy against the server. A new call is a minor
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
-that changes the plugin: 0.3.0 with C1.
+that changes the plugin: 0.3.0 with C1, 0.6.0 with C4.
 
 ### 12.5 Contract 2.1
 
@@ -854,6 +914,9 @@ each call it pins the arguments a session may send and those it always sends, an
 contract argument or requires one the contract does not always send; it also checks its version against
 `suite_vocabulary.py`. `tests/test_learning_suite_link.py` holds that a suite at 2.0 connects to canopy at 2.1.
 
+C4 adds only optional arguments and answers, so canopy stays at 2.1. What contract 2.2 should add for the suite's
+L-8 is listed in §16.7.
+
 ---
 
 ## 13. Screens
@@ -870,7 +933,8 @@ contract argument or requires one the contract does not always send; it also che
 | Review queue | "New idea" items (C2), profile items (C1) and code-binding items (C5) | C1, C2, C5 |
 | Spec view | stories; criteria by story, with references, evidence and history | C3 |
 | Draft plan | stories, dependencies, and "delegate and open intake" in the finalise dialog | C3 |
-| Board and task drawer | an artifact's provenance and citations; how distinct its actors were | C4 |
+| Task drawer (Agent work) and the gate page | an artifact's provenance and citations; how distinct its actors were; a claim's profile; a QA report's cases (the board's cards: not built, §16.7) | C4 |
+| Project → Execution → Agents → Pipeline | "Start from a template…": Appendix A's or a feature's stories | C4 |
 | Component panel; ADR page; Governance → Knowledge | the knowledge index (§7) | C5 |
 | Delivery; retrospective; initiative digest | the lifecycle's measures | C6 |
 | Feature cockpit | the traceability section | C6 |
@@ -899,7 +963,7 @@ Everything else rides on existing gates: `governance.specs`, `planning.draft_pla
 | Action | An agent token | A person |
 |---|---|---|
 | the handshake; reading profiles, features, checks and knowledge | yes | yes |
-| adding an idea; editing a feature's fields; documents; specs, stories, criteria and evidence (a verdict of met, unmet or open); draft plans with their tasks and dependencies | yes | yes |
+| adding an idea; editing a feature's fields; documents; specs, stories, criteria and evidence (a verdict of met, unmet or open, a QA report's cases included); draft plans with their tasks and dependencies | yes | yes |
 | commenting on a decision, as its issuer; an outcome's numbers, statement, metric and target | yes | yes |
 | advancing a feature whose checks pass, or with `go_on` at medium | yes | yes |
 | reopening a feature; closing it from learn | yes | yes |
@@ -948,7 +1012,7 @@ its tests:
 | C1 | M1 | the link and the handshake; the repository map; profiles with the resolver and the shared cases; the brief's learning block; `dev_profile` items; `working-with-the-learning-suite`; the session's id from the server's environment, and the hook's input after a compaction or a clear; the stale items below | new §LS; §AE (the brief, the hook); §A10 (the gate) | |
 | C2 | M2 | the feature: its record and history, exit checks, board, cockpit, alerts, `feature` items, the `verify` stage and kinds, feature profiles, "Feature gates"; `working-a-feature` | new §FL; §AA; §V; §A10 | C1 |
 | C3 | M2 | stories; criteria with references, evidence and history; draft dependencies and profiles; finalise and delegate; client references; the mirrored reconciliation | §W; §C10 | C2 |
-| C4 | M3 | the story template; distinctness by session; provenance; the hand-off's pull request; QA cases setting criteria; the profile on a claim | §AE | C3 |
+| C4 | M3 | the story template; distinctness by session; provenance; the hand-off's pull request; QA cases setting criteria; the profile on a claim | §AE; new §LS5a; §W2; §G8; §L21 | C3 |
 | C5 | M4 | the knowledge index; rule suggestions' code themes; `code_binding` items | §V; §AA; §AE (rule suggestions) | C1 |
 | C6 | M4 | the measures; the retrospective's and the digest's lines; the feature's traceability; the contract's test | §FL; §G8; §X; the retrospective's section | C2 to C4 |
 
@@ -1670,6 +1734,451 @@ Not run here:
 - Profiles on draft tasks, since the suite was not connected.
 - The UI.
 
+### 16.7 C4, as built
+
+C4 is built as §6 says (`USER_FLOWS.md` §AE, §LS5a, §W2, §G8, §L21). Where the design left room, it was decided for
+now by three principles: one person works in several sessions; canopy owns the stage and the records while the suite
+does the work; a person's acts stay a person's. Each part below says whether it works standalone.
+
+**The story template (§6.1).**
+- `stage_policy.TEMPLATES` holds two templates: Appendix A's (`agentic-delivery`, "Agentic delivery") and
+  `feature-stories` ("A feature's stories"). A `Template` builds its columns and their policies, and names the column
+  for each purpose (backlog, ready, work, review, qa, signoff, done, cancelled). `policy_template.suggest_moves` sends
+  the cards of a column the template lacks to the column for what theirs was for, so a board's cards land in Build,
+  Review and Verify as they land in Appendix A's In Progress, In Review and QA.
+- `POST /projects|teams/{id}/workflow/apply-template` takes `template`, one of the two keys. Left out, it is Appendix
+  A's, so earlier callers are unchanged; another key answers 422. Applying stays people-only.
+- Three changes from §6.1's table:
+  - Build repeats Ready's `dependencies_done` and `no_open_blockers` (block). A person who moves a story into Ready is
+    warned, not stopped (AGENT_EXECUTION's D4), and a predecessor can be reopened after the move, so the pull into
+    Build is where an agent is stopped.
+  - Build carries Appendix A's plan checkpoint (required, with the default conditions), and Review checks
+    `plan_approved`. A one-way door, an unsettled decision or a low-confidence plan waits for a person before any
+    code. A plan a person must approve ends the claim (`gated`, `plan_approval`); the approved task is offered again,
+    and the next claim builds on that plan.
+  - Each agent column's instructions say what its session does. Verify's say what pass, fail and skipped do, per
+    spec shape: with stories, a feature-wide criterion that could not run is a skipped case, not a concern, and does
+    not hold the story (§16.8); without stories, every criterion counts, so a skipped one holds the story at Verify
+    until it is met or a person waives it (§16.9).
+- Sign-off is a decision column: a `signoff` gate, always, for the project's planners, decided in canopy (a pull
+  request's approval does not count). It takes a QA report of `pass` or `concerns`, the findings for the person who
+  signs off, while `criteria_met` still blocks an unmet criterion (§16.9). The requester may not decide unless no one else may, so one person decides
+  their own story. Approve → Done, changes → Build, reject → Cancelled. Done waits for the pull request merged, as the
+  GitHub sync sees it.
+- Standalone too: the template needs nothing of the suite.
+
+**Distinctness by session (§6.2).**
+- `distinct_actor` takes `by`: `token`, the default, so every policy stored before C4 reads as it did, or `session`
+  (`stage_policy.DISTINCT_BY`, checked in `parse_check`). By session, two claims of one person under one token are
+  distinct when both carry a session reference and the references differ. With a reference missing on either, the
+  token rule decides and the message says why.
+- The session asking reaches the check at claim time and in the queue. `GET /work/queue` takes `session_ref` (at most
+  2000 characters), which `find_work` sends, so the same person's other session is offered the review it may claim. A
+  per-caller server serves many sessions and sends none. A claim refused at claim time carries the check's message
+  (`detail_text`).
+- **A held claim, by role.** A token at its claim limit gets back the claim it holds only in the same role (and for
+  the task named). A claim in another role is another session's work, so `claim_limit` answers with `claim_ids` and
+  `held_roles`. Before, a reviewer session under the implementer's token was handed the implementer's claim. It is
+  not decided by session reference, since after a clear the server's new id would lose its own claim. Since the
+  review (§16.9), a claim named by `task_id` in the same role comes back whatever the limit — how a session resumes
+  after a clear — and any held claim comes back only once its stage's claim-time checks pass for the session asking.
+- **Every session of a claim** (§16.9). The plugin stamps a claim with its own environment's reference, never a tool
+  argument, and every claim-bound call carries it; `WorkClaim.session_refs` (migration `b7c4e19a2d6f`, at most 20 of
+  200 characters, written by `work_service` alone) keeps each session beside the one that made the claim. By
+  session, `distinct_actor` compares the asking session with every reference on every claim of the compared role in
+  the current round.
+- How distinct, in words (pure `stage_policy.distinctness`): "a different person", "a different token", "the same
+  person, a separate session (as the sessions say)" and "the same session"; a by-session result is attested, the
+  sessions' word (§16.9). With no reference to compare: "the same token, with no session
+  reference to tell its sessions apart". A review or QA report answers `distinct` against the latest hand-off before
+  it: the level, the label, the hand-off and the role that built it. A gate answers the task's latest review and
+  latest QA report, each with its distinctness.
+- Standalone too.
+
+**Provenance and citations (§6.3).**
+- A plan, a hand-off, a review and a QA report take `provenance` and `citations`, both optional. Connected,
+  `learning_suite.artifact_fields` keeps them after the pure checks `suite_vocabulary.check_provenance` and
+  `check_citations`:
+  - provenance: the suite's and the contract's versions; the profile used (`effort`; `stages`, a stage to its effort
+    as `claim.profile.effective` hands it out, or a list of tokens; `kits`, `skipped`, `waived`, each a list of at
+    most 64 tokens — so the claim's effective profile can be sent as it came, its `skip`, `lead` and floor
+    dropped); `reasoning` (a name to a level); `cross_validation` (`blind_second_review`; `verified` and `refuted`,
+    counts); `distinct` (a name). Tokens and numbers only, at most 4 KB; keys canopy does not know are dropped and
+    named in the answer's `provenance_dropped` (`submit_plan`, `submit_work`, `submit_review`; empty standalone,
+    as fixed after the review, §16.9);
+  - citations: at most 100, each 1 to 300 printable characters, a repeat kept once;
+  - a bad shape answers `422 invalid_provenance` with the problems, before anything is saved.
+- They are kept only on an artifact made under a claim, so a person who edits a plan never carries a session's
+  provenance forward.
+- Standalone, nothing is kept, and `hide_artifact_fields` hides what was kept while connected from every read until
+  the link is on again.
+- Citations stay in their own field; a review's `checked` is the session's own list, at most 100 items of 1 to 300
+  characters. While connected, the traceability ledger reads the citations of every artifact of the work (a citing
+  review counts as checked; each citing artifact is listed in `cited_by`, counted as `cited`); standalone it reads
+  `checked` alone. It reads `ADR-12` as well as `ADR-0012`, at most nine digits, and never reads `ADR-120` as
+  `ADR-12` (`traceability_service._mentions` compares the number whole). (As fixed after the review, §16.9.)
+
+**A hand-off's pull request (§6.4).**
+- `ingest.parse_pull_request_url` reads `https://<host>/<owner>/<repo>/pull/<number>`. Whatever follows the number is
+  dropped, and an address longer than 255 characters (MySQL's VARCHAR) is not read as one.
+- `ingest.link_pull_request` gives the task the cached row for that repository and number, found as spelled, then
+  case-insensitively, if the repository is one of the project's (the map, else its GitHub code bindings; else
+  `repository_not_in_project`). Otherwise it makes one from the address: "Pull request #<number>", state `unknown`,
+  no branch (a hand-off's branch is the session's text, never the pull request's). A row another task has, or whose
+  sync-seen keys name another task, is never taken (`linked_elsewhere`), and an address that is not a pull request's
+  links nothing (`not_a_pull_request`). Two hand-offs naming one new pull request at once: the second reads the
+  first's row inside a savepoint and answers `linked_elsewhere`, never a 500. The GitHub sync later finds the same
+  row, case-insensitively, and writes GitHub's spelling of the repository, the state, the title and the branch.
+- `PullRequest.link_basis` (§16.9): a hand-off's link is `named` until the sync's key match (`ingest.settle_link`)
+  makes it `keys`, or moves it to the task its keys name (`pull_request_moved` on both tasks). A named link
+  satisfies a bare `pr_linked` only, never moves a card and is never a merge. The checks read the pull request the
+  latest hand-off named, else the latest `keys`-linked one (`policy_service.checked_pull_request`).
+- It links before the checks, so `pr_linked` reads it, and a refusal undoes it with everything else. The claim keeps
+  the address and the branch, which must be a git ref name (`422 invalid_branch`); the brief's conventions take a
+  branch only from a row the sync saw.
+- The answer's `pr_link`: `url`, `linked`, `reason`, `repo`, `number`, `pull_request_id`, `state`, `link_basis`,
+  `created` and `kept`, with a message. The dry run (`GET /tasks/{id}/advance-check?pr_url=`, `work_service.handoff_pull_request`)
+  writes nothing, and its checks read the pull request as linked. Its answer, and a refused hand-off's, say "would be
+  linked" with `kept: false` (§16.8).
+- canopy takes the session's word for which pull request it is, never for its state: `pr_linked` passes on the link,
+  while `open` and `merged` wait for the sync's own match.
+- Standalone too: the link is the queue's.
+
+**QA cases set their criteria (§6.5).**
+- A case names `criterion_id` or `criterion_ref` (`AC-1.2`, at most 32 characters, matched case-insensitively; §16.9)
+  and may carry its own `ref` (at most 128 characters). It may name the task's own criteria
+  (`specs.criteria_for_task`: its story's, or all of a story-less spec's) and the spec's feature-wide ones. Another,
+  or an id and a reference that disagree, answers `422 invalid_criterion` with `criterion_ids` or `criterion_refs`,
+  before anything is saved.
+- Per criterion, a failed case makes it unmet, or else a passed one met. Skipped cases alone leave it as it was. A
+  person's waiver stays, and the answer reports it. A pass never overturns another task's failed verdict (skipped,
+  `unmet_by_another_task`, with that task's key).
+- Each verdict goes through `specs.set_criterion_status`, with `source` `qa_report` (a VARCHAR member, so no
+  migration) and the QA session and its claim as the actor. The evidence comes from the cases that decided it: a note
+  that names the report, its revision, the task and the verdict ("QA report r1 on PAY-1: met"), then each case's
+  reference, steps, expected and actual; and the cases' references. The report is the evidence, so an earlier
+  evidence link is cleared.
+- It runs on any verdict, before the checks, so Sign-off's `criteria_met` reads what QA found. A pass whose case
+  failed is refused there, and the refusal undoes the verdicts with everything else.
+- The answer's `criteria` has `updated` (`criterion_id`, `ref`, `from_status`, `to_status`, `changed`, `kept`),
+  `skipped` (`reason`: skipped, waived or `unmet_by_another_task`, with a message) and `kept`. A refusal's detail
+  carries it too, with `kept: false` and words that say nothing was kept (§16.9).
+- Standalone too: the verdicts are canopy's records.
+
+**The profile on a claim (§6.6).**
+- `WorkClaim.profile` (JSON) comes with migration `8d5e021fef9a`, after C3's `90456e0a1134`. It was run up and down
+  on SQLite, PostgreSQL 16 and MariaDB 10.11, with `alembic check` clean.
+- `work_brief.claim_profile` makes it, connected only, once the claim's reservation is won:
+  - `stage`: the role's, from `suite_vocabulary.ROLE_STAGES` (implementer build, reviewer review, qa verify); none
+    for a team's own role;
+  - `effort`: that stage's, or else the profile's;
+  - `effective`: tokens only, as in the brief's learning block;
+  - `violations`: at most five.
+  It is at most 2 KB, leaving the long lists out first and naming them in `omitted`.
+- Every read of a claim carries it (`claim_read`: the claim made, one claim, the list, the hand-off's answer, the
+  release, usage, the task's execution and the Agents view). It is hidden while standalone.
+
+**Not changed.** No new table, route, tool, gate or proposal item. The template rides `ai.stage_policy`, and the rest
+rides `ai.work_queue` and the link. canopy's own `task-implementer`, `change-reviewer` and `qa-verifier` stay as they
+are, for standalone use.
+
+**The plugin (0.6.0).** 196 tools, none new.
+- `find_work` sends the session's reference, and since the review every claim-bound call does too, from the server's
+  own environment (§16.9).
+- `submit_plan`, `submit_work` and `submit_review` take `provenance` and `citations`, and answer
+  `provenance_dropped`.
+- `submit_work`'s `pr_url` answers `pr_link` (with `link_basis`), and `check_advance` takes `pr_url`.
+- `submit_review`'s cases name `criterion_id` or `criterion_ref` and `ref`, and answer `criteria` (with `kept`).
+- `claim_work` says a token holds a claim per role and answers `claim.profile`; `get_task_execution` answers
+  `distinct`, the provenance and the profile.
+- Hints for `invalid_criterion`, `invalid_provenance` and `claim_limit` (with `held_roles`).
+- canopy still speaks 2.1 (`suite_vocabulary.CONTRACT_VERSION`, pinned by the plugin's tests).
+
+**The skills: the brief's item from the M2 trials.** C1 and C2 had put one connected line in each of the eight
+overlapping skills, pointing at the brief's learning block. `working-a-feature`'s runbook still told a session to drive
+the lifecycle itself, and in a trial a session did so around the suite. Each line is now firm, and names what the
+suite prints:
+- `implementing-tasks`, `reviewing-changes`, `verifying-changes` and `working-the-queue` run the command
+  `learning.run` names, and make only the canopy calls it prints;
+- `spec-driven-development`, `drafting-tickets`, `writing-adrs` and `updating-canopy` make only the calls
+  `canopy_feature.py next --feature <KEY>` prints for a feature's step;
+- `working-a-feature` opens the feature with `/review-context:feature <KEY>` and then does the same; its
+  stage-by-stage sections are for standalone;
+- `working-with-the-learning-suite` says what canopy keeps of the suite's work at each stage.
+
+**The frontend.**
+- Pure `lib/provenance.ts`, with tests: the provenance as lines, each citation's kind (a decision, a rule, a
+  criterion, a context path, an organisation source), the distinct line, a claim's profile in a line, a QA report's
+  cases.
+- The task panel's **Agent work** shows the review and QA cards with their findings and cases, how distinct each was
+  (marked when "the same session"), the suite's record, what each artifact cites, and each claim's profile — every
+  claim the task has had, under **Claims**, since the review (§16.9).
+- The gate page shows the same, under "Recorded by the learning suite", and the claim it holds with its profile.
+- The Pipeline's "Start from a template…" ("Reset to a template…" once a project has policies) chooses between the
+  two templates for a project.
+
+**The demo seed.** Payments' "3-D Secure challenge flow" runs through the connected queue. It is a task already in
+progress under a spec without stories; a new task was not added, since seeded tasks are chained and a new one would
+shift the schedule.
+- After the link connects, three tokens of its own take it (build, review, QA), since Appendix A compares tokens.
+- Its plan was gated, and the director approved it (the tokens' issuer may not approve their work).
+- Its hand-off names pull request 421, which the sync had matched to the task by its branch (it starts with the
+  task's key; the title names no task), so the link is the sync's own (`keys`).
+- Its review passes with one minor finding.
+- Its QA report passes: `AC-2` met by `QA-3DS-1`, and `AC-3` skipped and still open.
+- A Sign-off gate waits on a person.
+- Each artifact, the plan too, carries the suite's provenance (the version and contract from the link's last
+  handshake) and cites the vault decision and a code path (§16.9).
+- `tests/test_demo_seed.py` pins it, with every new cross-reference.
+
+**Decided for now.**
+1. `by: token` stays the default. `by: session` needs a reference on both claims and otherwise falls back to the token
+   rule and says so: one person's sessions count as two only when canopy can tell them apart.
+2. How distinct is said in four phrases a person reads at once, computed when read and never stored.
+3. A held claim is returned by role, not by session reference, and only once its stage's claim-time checks pass
+   for the session asking (§16.9).
+4. The story template adds Build's checks, the plan checkpoint and Review's `plan_approved` to §6.1's table.
+5. Provenance and citations are kept only while connected, only under a claim, with the shape checked and unknown
+   keys dropped. Citations stay in their own field, and the ledger reads them only while connected (§16.9).
+6. A hand-off's pull request is the session's word for which (`named`, in one of the project's repositories), the
+   sync's for its state and for a card's move (`keys`), and never another task's. Standalone too (§16.9).
+7. QA's cases set verdicts on any verdict: fail before pass, skipped leaves it, a waiver stays, a pass never
+   overturns another task's fail, and feature-wide criteria may be named, by id or reference. Standalone too.
+8. A claim's profile is kept only while connected, set once when the claim is made.
+9. The seed reuses Payments' task rather than adding one.
+10. Isolation: the gate off and the link standalone each hide the suite's records, and neither stores new ones.
+11. From the local run: the link's answer says whether it was kept.
+12. From the local run: Verify's instructions say what a skipped case does.
+
+**Checks.** The backend's 853 tests passed (1 skipped; its 2 warnings come from tests C4 did not touch), with
+`ruff check .` and `mypy app` (222 files) clean. The plugin's 47 tests passed, its pyflakes check was clean, and its
+server imported with 196 tools. The frontend's lint, 383 tests (35 files) and build passed. The migration ran on the
+three databases, as above. The new tests for the template, distinctness, provenance, the pull request, QA's cases,
+the claim's profile and the local run's fixes were seen to fail without their change, as were nine of the plugin's
+ten; the isolation tests fail when the reads stop hiding.
+
+**Contract 2.2, for L-8.** C4 adds only new calls, optional arguments and answers, so canopy stays at 2.1 and a 2.1
+session works unchanged: the plugin's `tests/test_contract_pin.py` pins all 48 calls of 2.1 against the tools (each
+2.1 argument still taken, every addition optional; only C5's `push_knowledge_index` is not built yet). A suite that
+works the queue (the umbrella's L-8) needs the following in contract 2.2, a minor version. (Rewritten after the
+review, §16.9.)
+
+*New calls* — 2.1 has none of them. Arguments marked `?` are optional; every answer is an object.
+
+| Call | Arguments | What canopy answers |
+|---|---|---|
+| `find_work` | `role?`, `project_id?`, `team_id?`, `repo?` (the plugin adds the session's reference itself: `GET /work/queue?session_ref=`; a per-caller server sends none) | `{role, roles, ready: [{task_id, key, name, project_id, project_key, status, stage, pull, rank}], reasons}`; where a column compares by session, the same person's other session is offered the review |
+| `check_advance` | `task_id`, `to_status?`, `with_handoff?`, `pr_url?` | the evaluation `{target, allowed, failures, warnings, results}` — each result `{check, label, enforcement, fact: observed \| attested, passed, message, applies_to}` — and, with `pr_url`, `pr_link` with `kept: false` (nothing is written) |
+| `get_task_execution` | `task_id` | `{task_id, delegation, stage, worked_by, active_claim, claims, artifacts, gates, events, exit_contract, readiness, tracker_transition}`; each review's and QA report's `distinct` `{level: person \| token \| session \| same, label, compared_with, handoff_id, role}`; each artifact's `data.provenance` and `data.citations` (connected); each claim's `profile` and `session_refs` |
+| `get_gate` | `gate_id` | the gate (`kind`, `status`, `title`, `prompt`, `options`, `evidence`, `allowed_decisions`, `may_decide`, `decision`, `response_note`, `response_data`, `tracker_transition`, …) and its `distinct`: the task's latest review and QA report, each `{level, label, kind, artifact_id, …}`; its artifacts carry their own `distinct`, provenance and citations |
+| `wait_for_gate` | `gate_id`, `timeout_s?` (at most 25) | the gate as `get_gate` answers it, once decided or when the wait ends |
+| `list_gates` | `status?`, `mine?`, `project_id?`, `task_id?`, `kind?` | the gates, each as `get_gate` answers it |
+| `ask_human` | `claim_id`, `title`, `prompt`, `options?`, `allow_text?`, `kind?` (question \| escalation) | the gate it opened; the claim ends and the task waits for the person's answer |
+| `report_progress` | `claim_id`, `note?`, `steps?`, `branch?` (a git ref name, else `422 invalid_branch`), `pr_url?` | `{directive: continue \| stop, reason, lease_expires_at, heartbeat_interval_s}` |
+| `release_work` | `claim_id`, `reason`, `note?`, `needs_human?` | the claim, ended |
+
+*Changed calls* — in 2.1 already; what they gain is optional.
+
+| Call | New arguments | What canopy answers now |
+|---|---|---|
+| `claim_work` | none (the plugin sends the session's reference with the agent's details) | `claim.profile` (connected): `{stage, effort, effective, violations, omitted?}`, and `claim.session_refs`. **The held-claim rule:** a token's claim found by `task_id` comes back whatever the limit; at the limit with no `task_id`, the claim it holds *in that role*; both pass the claim's stage's claim-time checks for the session asking first (so a reviewer session under the builder's token is never handed the build). Refusals: `409 claim_limit` with `claim_ids` and `held_roles`; `409 not_ready` with `reasons: ["same_actor"]` and `detail_text` |
+| `submit_plan` | `provenance`, `citations` | kept on the plan (connected), and `provenance_dropped`: the keys canopy did not keep; `422 invalid_provenance` with `problems` |
+| `submit_work` | `provenance`, `citations`; `pr_url`, an argument already, now links the pull request; `branch` must be a git ref name | `pr_link`: `{url, linked, reason?, repo, number, pull_request_id, state, link_basis: keys \| named, created, kept, message}` (`named` is the session's word until the sync's key match corroborates it); `provenance_dropped`; `409 checks_failed` carries `pr_link` with `kept: false`; `422 invalid_branch`; `422 invalid_provenance` |
+| `submit_review` | `provenance`, `citations`; each case's `ref`; a case names its criterion by `criterion_id` or `criterion_ref` (`AC-1.2`, any case), which now sets it; `checked` at most 100 items of 1 to 300 characters | `criteria`: `{updated: [{criterion_id, ref, from_status, to_status, changed, kept}], skipped: [{criterion_id, ref, reason: skipped \| waived \| unmet_by_another_task, task_key?, message}], kept, message?}`; `409 checks_failed` carries it with `kept: false`; `provenance_dropped`; `422 invalid_criterion` with `criterion_ids` or `criterion_refs`; `422 invalid_provenance` |
+
+Every claim-bound call (`report_progress`, `submit_*`, `ask_human`, `release_work`) also carries the session's
+reference, which canopy keeps with the claim's sessions (§6.2); the plugin takes it from its own environment, never
+from an argument. QA's `learning.run` stays null until the suite names its verify command (L-5); canopy's map is
+`suite_vocabulary.ROLE_COMMANDS`. 2.2's handshake may carry the suite's role → command names in its vocabulary, so a
+command the suite names later reaches the brief without a change to canopy.
+
+The vocabulary gains `distinct_actor`'s `by` (`token` | `session`), the template key `feature-stories`, and the
+criterion history's source `qa_report` (`get_spec`'s `history`). The forbidden list does not change: applying a
+template has no tool and stays a person's, in canopy's UI.
+
+**Left open.**
+- The board's cards show neither the provenance nor the distinctness (§13 put them on the board too). The task panel
+  and the gate page show both.
+- A team's columns take a template through the API alone; the Pipeline's choice is a project's.
+- In the story template Sign-off now takes a QA report of `concerns` as well as a pass, its findings for the person
+  who signs off (§16.9); `fail` sends the story back.
+- A refused hand-off keeps nothing, a QA report's evidence included; the session sends it again with the fix.
+- Contract 2.2 is not released. canopy's copy of the contract (§12.4) still waits for the suite's file.
+
+### 16.8 C4's local run
+
+On 2026-12-12 canopy ran locally as in §16.6, on a scratch SQLite database migrated to head (`8d5e021fef9a`). The
+setup:
+- the first admin, with an engineer record, and the native project `LOCAL` on the story template;
+- the link, connected by a handshake (suite 0.21.0, contract 2.1), and the project's profile (heavy, review light,
+  the `pythonic` kit);
+- an accepted decision, "Exports stream rows, never load a whole table", and the task `LOCAL-1`, "Export refunds as
+  CSV", which implements it and delivers the one story of an approved spec: two criteria of the story's own and one
+  feature-wide. The task was delegated and the intake on;
+- one agent token for every session, as one person's plugin has.
+
+A scratch copy of the plugin (0.6.0) was loaded into six nested headless sessions (the small model), each with
+canopy's tools and `Read` only. From the third session on, the working tree held the change, a streaming export and
+two tests, which the person had run first (2 passed). A loop stood in for the person to approve the plan gate, and the
+person answered a question through the REST route.
+
+- **Build.**
+  - The first session claimed `LOCAL-1`. Its `claim.profile` read build, heavy, review light, `pythonic`, no
+    violations. It recorded its plan with the suite's provenance and citations (`ADR-1`, a `CTX:` path).
+  - The plan gate opened ("Fewer than 5 agent-worked tasks have reached done in this project"), and the claim ended
+    at the gate. The person, the token's issuer, could approve it because no one else may decide.
+  - The second session, after the approval, claimed again and gave the task back with a note: with no code and no
+    shell, it would not hand off results it could not show.
+  - The third, with the working tree, read the files, dry-ran the hand-off and handed off with the pull request's
+    address, and the card moved to Review. Its criteria audit marked the story's two criteria met and the
+    feature-wide one unmet, since there was no timed test.
+- **Review.**
+  - A fourth session under the same token was offered the task by `find_work`, which sent its session reference,
+    and claimed it (review, light).
+  - Its review read `concerns`, with two findings (the plan's timed test is missing; no test covers an empty month),
+    and cited `ADR-1`.
+  - The card moved to Verify, and canopy said of the review: "the same person, a separate session". The decision's
+    traceability counted the review, through the citation in its `checked`.
+- **Verify.**
+  - A fifth session claimed QA (verify, heavy) and filed `concerns`. It could not time a month's export, and would
+    not pass a criterion it had not run.
+  - Sign-off takes a pass alone, so canopy refused the report and kept nothing. The session asked a person, with
+    three options: time a month of data and run QA again, have a person waive the criterion, or accept it and move
+    the card by hand.
+  - The person answered that the timing criterion is the feature's, not the story's.
+  - A sixth session, with Verify's instructions reworded (below), passed the story. `AC-1.1` and `AC-1.2` were met
+    from their cases (`source: qa_report`), and `AC-0.1` was skipped and stays open ("Its cases were skipped: it
+    stays as it was").
+  - The card moved to Sign-off, and a sign-off gate waits on the person. Both artifacts read "the same person, a
+    separate session".
+- **Found, fixed:**
+  - **The dry run read as a write.** `check_advance(pr_url=…)` answered that the pull request "is linked to the
+    task", with `created: true`. The first session asked the person to check whether the link now existed, since
+    the answer read like a write though the tool says a dry run writes nothing. The link's answer now carries
+    `kept`, and only a hand-off that passes says "is linked". The dry run and a refused hand-off say "would be
+    linked", with `kept: false`; the third session reported the dry run's "would be linked" and the hand-off's "is
+    linked" as they were. `test_an_open_pull_request_waits_for_the_sync`,
+    `test_a_hand_off_links_the_pull_request_it_names` and `test_a_hand_off_never_takes_another_tasks_pull_request`
+    pin the words and `kept`, and fail without the fix.
+  - **Verify's instructions left a skipped case to a guess.** They said a failed case is a fail verdict, and nothing
+    of a case that could not run, so the session filed `concerns`, which Sign-off refuses. They now say what pass,
+    fail and skipped do, and that a feature-wide criterion that could not run is a skipped case, not a concern: it
+    stays open for the feature, and the story's pass goes on to Sign-off. The sixth session followed them.
+- **Seen, not changed.**
+  - The brief suggests a branch for the task (`local-1-export-refunds-as-csv`), while the session's prompt named
+    another (`refunds-csv`). The hand-off carried the prompt's, the claim keeps it, and the session asked the person
+    which branch the pull request is on.
+  - The sessions did not run the suite's commands in the brief's learning block, since they had canopy's tools
+    alone.
+- **The cost.** $0.012, $0.011, $0.012, $0.012, $0.011 and $0.014: $0.071 together.
+
+Not run here:
+- The GitHub sync, as no connection was made: the pull request stayed `unknown`, which is enough for `pr_linked`.
+- A person's sign-off.
+- The UI.
+- The suite itself.
+
+**Since the review (§16.9).** The run is recorded as it happened; five things it saw read differently now:
+- The hand-off's address must name a pull request in one of the project's repositories, so the run would first map
+  the repository (`link_repository`). The link is then `named`, which still satisfies the bare `pr_linked` Review
+  checks.
+- How distinct the review and QA report were reads "the same person, a separate session (as the sessions say)", and
+  shows among what the sessions stated: by session is their word, not canopy's observation.
+- The review's citation of `ADR-1` stays in its citations; its `checked` is the session's own list. The ledger counts
+  the review as checked through the citation while the link is connected.
+- Sign-off takes a QA report of `concerns` too, so the fifth session's report would go on to Sign-off with its
+  findings for the person, as long as the story's own criteria were met (`criteria_met`).
+- The criteria answer of a refused report says `kept: false`, as the pull request's link does.
+
+### 16.9 The review of C4, and its fixes
+
+Two independent reviews read C4 (`2280382..6193981`). Review A read the backend code: 5 high, 2 medium and 4 low
+findings, and notes. Review B read the contract, the docs, the skills and the frontend: 3 high, 4 medium and 4 low.
+Every repro the reviewers wrote failed on C4 as stated. Each code fix below has a test that fails without it, most
+in `backend/tests/test_c4_review.py` (one section per group of rows); B4 is this document, and B11's pin is a guard
+that passes on C4 too (it was seen to catch a dropped argument and a newly required one). The reviewers' three repro
+files pass as adapted (below).
+
+| Finding | What was wrong | Fix | Commit |
+|---|---|---|---|
+| A1 | A token's held claim came back to any session, so a reviewer session under the builder's token was handed the build | A held claim comes back only once its stage's claim-time checks pass for the session asking; one named by `task_id` in the same role comes back whatever the limit | `8656d06` |
+| A2 | By session, distinctness read as canopy's observation, though a session can send any reference | A by-session result is attested, "(as the sessions say)"; the plugin stamps a claim from its own environment, never a tool argument | `8656d06` |
+| B1 | A session handed another session's build claim could review that build | `WorkClaim.session_refs` keeps every session of a claim; by session compares the asking one with all of them | `8656d06` |
+| A4 | The sync kept a hand-off's task on a pull request whose keys name another task | `PullRequest.link_basis`: `named` until the sync's key match makes it `keys` or moves it, recorded on both tasks | `9c0e0db` |
+| A5 | A made-up address, or an old merged pull request, passed `pr_linked` and could move a card past Review | The address must be in one of the project's repositories; a named link satisfies a bare `pr_linked` only, never moves a card, is never a merge | `9c0e0db` |
+| A6 | The checks read the task's latest pull request, not the one the hand-off named | `policy_service.checked_pull_request`: the latest hand-off's, else the latest `keys` one | `9c0e0db` |
+| A11 | Two hand-offs naming one new pull request at once answered 500 | A savepoint around the insert, then a locking read: `linked_elsewhere` | `9c0e0db` |
+| A3 | A hand-off's branch, the session's text, reached the brief's policy section | A branch is a git ref name or `422 invalid_branch`; conventions take a branch only from a row the sync saw | `7f348ad` |
+| A9, B2 | A refused QA report's criteria answer read as if the verdicts were kept | `kept` on each verdict and on the answer, false in a refusal, with words that say so | `a37fb33` |
+| A10 | A QA verdict kept the criterion's older evidence link | The report is the evidence: the link is cleared and the note names the report, its revision and the task | `a37fb33` |
+| B3 | Sign-off refused `concerns`, though the skill and the tool said concerns go on with their findings | Sign-off takes `pass` or `concerns`; `criteria_met` still blocks | `a37fb33` |
+| B8 | Verify's instructions let a story-less spec's skipped criterion go on to Sign-off, where it held | The instructions per spec shape: without stories a skipped criterion holds the story at Verify | `a37fb33` |
+| A's decision 6 | A pass could overturn another task's failed verdict on a shared criterion | Skipped, `unmet_by_another_task`, with that task's key | `a37fb33` |
+| (for L-8) | A case could name its criterion by id only | `criterion_ref` (`AC-1.2`); unknown, not the task's or disagreeing: `422 invalid_criterion` | `a37fb33` |
+| A7 | Stored text — a 4400-digit decision number, a plan's components that are not ids — made the ledger answer 500 | A bounded match (at most nine digits) that never raises; `checked` at most 100 items of 1 to 300 characters | `a23dd2e` |
+| A8, B10 | Citations merged into a review's `checked`, so they showed and counted while standalone | Citations stay in their own field; the ledger reads them on every artifact only while connected (`cited_by`, `cited`) | `a23dd2e` |
+| B6 | A provenance refused the profile canopy hands a claim (`stages` a mapping), and dropped keys went unsaid | `stages` takes the mapping; the answer's `provenance_dropped` names what was not kept | `e108fb3` |
+| B5 | The feature skills told a session to run `canopy_feature.py` before the suite's protocol was loaded; `working-a-feature`'s stops were standalone-only | Open the feature with `/review-context:feature <KEY>` first; a person's decisions wait for a person either way | `42447b1` |
+| B4 | §16.7's list of what contract 2.2 adds was incomplete | Rewritten as new calls and changed calls, with the held-claim rule | `c505fdb` |
+| B11 | Nothing pinned contract 2.1's calls against the tools | `plugin/mcp_server/tests/test_contract_pin.py`: all 48 calls | `c505fdb` |
+| B7 | The task panel showed the active claim's profile only, and the gate page none | Every claim with its profile under **Claims**; the gate page shows the claim it holds (`GateDetail.claim`) | `a66628e` |
+| B9 | The seed's plan carried no provenance, and its QA report did not cite the decision | Both now do; the seed test asserts every artifact | `a66628e` |
+| A's notes | `distinctness_of` compared across tasks; the advance check answered a bare dict; three tests read stale rows on MariaDB; a C3 test wrote 216 characters into VARCHAR(200) | Compared within a task; `AdvanceCheckRead`; the tests end their transaction before reading; the note fits | `cdc85e4` |
+
+**Decided for now, and why.** These follow the standing principles: decide for now, one person for now, and record
+each decision where the plan lives.
+1. **A claim's session reference is the server's own.** A tool argument is the caller's word, so the plugin stamps
+   from its environment (`CANOPY_SESSION_REF`, else `CLAUDE_CODE_SESSION_ID`). The hook's id only recognises the
+   session's own claims, so a clear stays the same session: a clear is not a fresh pair of eyes.
+2. **By session is attested; by token stays observed.** canopy observes tokens; session references are the
+   sessions' word. The story template keeps `by: session`, because one person runs every role; a team that wants
+   canopy's own observation sets `by: token` and mints a token per role.
+3. **A claim keeps every session that worked under it** (at most 20), and by session compares them all, so being
+   handed a build is building it.
+4. **A held claim goes back only through its stage's claim-time checks**, as a fresh claim would; by `task_id` in the
+   same role, whatever the limit, which is how a session resumes after a clear (L-8 needs it).
+5. **Verify stays distinct from the implementer only.** Independence from the build is what matters; a person can add
+   `distinct_actor` against the reviewer to a column.
+6. **A hand-off's pull request is the session's word until the sync corroborates it.** Which pull request, yes,
+   within the project's repositories; its state, a card's move and a merge, only on the sync's own key match. Keys
+   win, and a move is recorded on both tasks.
+7. **Session text never reaches policy.** A branch is a ref name or refused; the brief's policy section takes a branch
+   only from what the sync saw.
+8. **QA's answer says whether it was kept**, as the pull request's link does; the report replaces older evidence; a
+   pass never overturns another task's fail (a fail always stands).
+9. **Sign-off takes `pass` or `concerns`** (§18 point 4): a person decides there, with the findings, and
+   `criteria_met` still blocks. Verify's instructions say what a skipped case does for each spec shape.
+10. **Citations stay the suite's.** They are kept and hidden as provenance is, and count in the ledger only while
+    connected, so nothing of the suite's shows or counts standalone.
+11. **A provenance takes what canopy hands out**, and the answer names what it dropped; standalone it names nothing,
+    since nothing is kept.
+12. **Left as they are:** the case-insensitive pull request lookup's scan (an exact match first; few rows), and QA's
+    `learning.run`, null until the suite names its verify command (§16.7's note on 2.2's handshake).
+
+**The reviewers' repros, adapted.** Of the 19 backend repros (review A's 14, review B's 5), 14 pass as written, as
+does review A's plugin repro. Five differ by decision, and pass adapted:
+- A2: the label reads "(as the sessions say)" (decision 2).
+- A3: the injected branch is `422 invalid_branch`; a valid hand-off's branch never reaches the conventions
+  (decision 7).
+- A7: the 4400-digit `checked` item is refused at the door; the ledger answers for rows stored before the bound.
+- A11: the race's project maps its repository (decision 6).
+- B8: a story-less spec's skipped criterion holds the story at Verify (decision 9).
+In the repository, each repro lives under a meaningful name in `test_c4_review.py` (and the plugin's
+`test_c4_review_sessions.py`), with the tests it changed: `test_work_queue_connected.py` (the world maps its repository,
+the labels, the evidence note, the citations), `test_demo_seed.py` and the frontend's `provenance.test.ts`.
+
+**Migration.** `b7c4e19a2d6f` (after `8d5e021fef9a`) adds `workclaim.session_refs` (JSON) and
+`pullrequest.link_basis` (VARCHAR(16)), both nullable, through `batch_alter_table` with `recreate='auto'`. It ran
+up, down and up again on SQLite, PostgreSQL 16 and MariaDB 10.11; `alembic check` is clean on PostgreSQL and
+MariaDB, and on SQLite lists only the deliberate VARCHAR→TEXT widenings it always has.
+
+**Checks.** The backend's 900 tests passed (1 skipped; its 2 warnings come from tests the review did not touch), with
+`ruff check .` and `mypy app` (222 files) clean. `test_claim_race.py`, `test_c4_review.py` and the four tests that
+read stale rows on MariaDB passed on PostgreSQL 16 and MariaDB 10.11 (53 each); those four fail there without the
+change. The adapted repros passed on SQLite and MariaDB (19), and the plugin's (1). The plugin's 105 tests passed,
+its pyflakes check was clean, and its server imported with 196 tools. The frontend's lint, 388 tests (35 files) and
+build passed.
+
 ---
 
 ## 17. Test plan
@@ -1694,12 +2203,17 @@ Not run here:
 | `test_lifecycle_stories.py` | the checks with stories (criteria of their own, design references, stories as the units, a story without a task) and canopy's following by them; without stories, the tasks; a feature's tasks through its stories and plans | C3 |
 | `plugin/mcp_server/tests/test_requirements_tools.py` | what the new and changed spec and draft tools send canopy; client references; the refusals' hints; `get_spec`'s histories | C3 |
 | `test_work_queue_connected.py` | the template; distinctness by session, with and without references; the hand-off's pull request, with its state left to the sync; QA cases setting criteria; the claim's profile | C4 |
+| `plugin/mcp_server/tests/test_work_tools_connected.py` | what the queue's tools send canopy (the session's reference, provenance, citations, `pr_url`, the cases' criteria); the hints for the new refusals | C4 |
+| `test_c4_review.py` | the review of C4's fixes, one section per group (§16.9): sessions, the pull request's basis, branches, QA's cases, citations and the ledger, provenance, the gate's claim, the notes | C4 |
+| `plugin/mcp_server/tests/test_c4_review_sessions.py` | the claim's session stamp is the server's own; every claim-bound call carries it | C4 |
+| `plugin/mcp_server/tests/test_connected_skills.py` | the feature skills open the feature with the suite's command first; a person's stops hold connected | C4 |
+| `plugin/mcp_server/tests/test_contract_pin.py` | all 48 calls of contract 2.1 against the tools: every 2.1 argument taken, every addition optional | C4 |
 | `test_knowledge_index.py` | push; a complete push retiring; stale entries; visibility (personal, shared, an admin, impersonation); no entry per fact | C5 |
 | `test_rule_suggestions.py`, extended | findings citing a house rule left out; code and process themes | C5 |
 | `test_lifecycle_metrics.py`, `test_lifecycle_trace.py` | the pure measures and the trace; team-level only | C6 |
 | `test_learning_suite_contract.py` | the contract's copy against the server; the profile's cases | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |
-| Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts` | C1 to C3 |
+| Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts`; `provenance.ts` and the templates in `policy.ts` | C1 to C4 |
 
 ---
 
@@ -1717,3 +2231,6 @@ Still open:
    planner changes it.
 3. **Features in sprints.** A feature's stories join sprints as tasks do; the feature itself does not. If teams want
    a feature's progress against a sprint goal, it is a later addition.
+4. **A QA report of concerns, in the story template** (C4). Decided by the review (§16.9): Sign-off takes `pass` or
+   `concerns`, so a concern QA cannot settle reaches the person who signs off, beside the cases, while
+   `criteria_met` still blocks an unmet criterion. The M3 trials show whether people want it otherwise.

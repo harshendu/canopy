@@ -16,6 +16,7 @@ writer. Nothing here commits unless a function says so; the API layer commits.
 from __future__ import annotations
 
 import fnmatch
+import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,8 @@ from app.models.base import (
     ArtifactKind,
     ClaimOutcome,
     ClaimState,
+    CriterionSource,
+    CriterionStatus,
     Delegation,
     GateDecision,
     GateKind,
@@ -54,13 +57,14 @@ from app.models.base import (
 )
 from app.models.gate import Gate
 from app.models.project import Blocker, Project, Task
+from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, policy_service, stage_policy, work_queue
+from app.services import flow, policy_service, specs, stage_policy, work_queue
 from app.services.access import project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
-from app.services.stage_policy import ActorFact, Pipeline, StageDef
+from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
 from app.services.work_queue import CallerFacts, ClaimFact, Readiness, TaskFacts
 from app.services.workflow import (
     TrackingError,
@@ -88,6 +92,33 @@ class WorkError(Exception):
 
     def detail(self) -> dict[str, Any]:
         return {"code": self.code, "message": self.message, **self.extra}
+
+
+# A branch a session names (a hand-off's or a heartbeat's `branch`): a git ref name, so the
+# session's text can't carry anything else into what canopy shows (the review of C4, A3).
+_BRANCH_FORM = re.compile(r"^[A-Za-z0-9._/-]{1,255}$")
+
+
+def is_branch_name(value: str) -> bool:
+    """A git branch name as canopy accepts one from a session: letters, digits and `._/-`, at
+    most 255; no `..` or `//`, never starting with `-` or `/`, never ending with `/`, `.` or
+    `.lock`. Pure."""
+    return (bool(_BRANCH_FORM.match(value)) and ".." not in value and "//" not in value
+            and not value.startswith(("-", "/")) and not value.endswith(("/", ".", ".lock")))
+
+
+def check_branch(value: str | None) -> None:
+    """Refuse a branch that isn't a git ref name (422 `invalid_branch`), before anything is
+    saved."""
+    if value is None or value == "":
+        return
+    if not is_branch_name(value):
+        raise WorkError(
+            "invalid_branch",
+            "A branch is a git ref name: letters, digits and . _ / - only (at most 255), with no "
+            "'..', not starting with '-' or '/', not ending with '/', '.' or '.lock'.",
+            422,
+        )
 
 
 @dataclass
@@ -120,8 +151,11 @@ class Caller:
             return f"{base} (agent: {self.token.label})"
         return f"{base} (agent)" if self.is_agent else base
 
-    def actor_fact(self) -> ActorFact:
-        return ActorFact(agent_token_id=self.token_id, user_id=self.user_id)
+    def actor_fact(self, session_ref: str | None = None) -> ActorFact:
+        """This caller as an actor; `session_ref` names the session asking (a claim's
+        `agent.session_ref`, the queue's `session_ref`), for `distinct_actor` by session."""
+        return ActorFact(agent_token_id=self.token_id, user_id=self.user_id,
+                         session_ref=session_ref)
 
 
 async def caller_for(
@@ -357,8 +391,10 @@ async def readiness_of(
         )
         if pull:
             entry_failures = [r.check for r in stage_policy.evaluate(stage, ctx).failures]
+        # Who may work it (a different session must review, …): the check's own words, so a
+        # refusal says why — by session or, with no reference to compare, by token.
         claim_failures = [
-            r.check for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
+            r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
         ]
     return work_queue.readiness(
         facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
@@ -430,8 +466,11 @@ async def find_work(
     team_id: int | None = None,
     repo: str | None = None,
     now: datetime | None = None,
+    session_ref: str | None = None,
 ) -> QueueResult:
-    """The ready tasks for `role`, best first, and why the rest of the delegated work isn't."""
+    """The ready tasks for `role`, best first, and why the rest of the delegated work isn't.
+    `session_ref` names the session asking, for the claim-time checks (`distinct_actor` by
+    session); without one, those checks read the caller's token alone."""
     now = now or utcnow()
     result = QueueResult()
     for project in await scoped_projects(
@@ -448,7 +487,7 @@ async def find_work(
         facts = await caller_facts(session, caller, project)
         for task in work.tasks:
             verdict = await readiness_of(
-                session, work, task, role, facts, caller.actor_fact(), now
+                session, work, task, role, facts, caller.actor_fact(session_ref), now
             )
             if verdict.ready and verdict.stage is not None:
                 assert task.id is not None
@@ -577,6 +616,11 @@ async def _try_claim(
     attempts = (
         await session.execute(select(WorkClaim.attempt).where(WorkClaim.task_id == task.id))
     ).scalars().all()
+    # The profile the work is done under, while the learning suite is connected (§6.6). Only the
+    # winner reads it, and with plain reads, which add no lock to the reservation's.
+    from app.services.work_brief import claim_profile
+
+    profile = await claim_profile(session, task, role)
     claim = WorkClaim(
         task_id=task.id,
         role=role,
@@ -593,6 +637,7 @@ async def _try_claim(
         heartbeat_at=now,
         lease_minutes=stage.lease_minutes,
         lease_expires_at=work_queue.lease_expiry(now, stage.lease_minutes),
+        profile=profile,
     )
     session.add(claim)
     await session.flush()
@@ -668,17 +713,29 @@ async def claim_work(
                                 409)
             return existing
     held = await active_claims_of(session, caller)
-    if len(held) >= claim_limit(caller):
-        mine = next((c for c in held if task_id is None or c.task_id == task_id), None)
-        if mine is not None:
-            return mine
-        raise WorkError(
-            "claim_limit",
-            "This session already holds as many claims as its token allows — hand off, ask or "
-            "release first",
-            409,
-            claim_ids=[c.id for c in held],
-        )
+    # A retried claim gets back the claim the token already holds in this role: the one on the
+    # task it names, whatever the limit (how a session resumes after a clear), or — at the
+    # limit, naming no task — the role's. Another role's claim is another session's work under
+    # the same token (one person's build and review sessions, docs/LEARNING_SUITE.md §6.2),
+    # never this one's. Either goes back only once the stage's claim-time checks pass for the
+    # session asking, as a fresh claim would (§16.9: a build session is never handed a review).
+    mine = next((c for c in held if task_id is not None and c.task_id == task_id
+                 and c.role == role), None)
+    if mine is None and len(held) >= claim_limit(caller):
+        mine = next((c for c in held if task_id is None and c.role == role), None)
+        if mine is None:
+            raise WorkError(
+                "claim_limit",
+                "This token already holds as many claims as it allows — hand off, ask or "
+                "release first, or let the session that holds it finish",
+                409,
+                claim_ids=[c.id for c in held],
+                held_roles=sorted({c.role for c in held}),
+            )
+    if mine is not None:
+        await check_held_claim(session, mine, caller, agent.session_ref)
+        note_session(mine, caller, agent.session_ref)
+        return mine
     key = (idempotency_key or uuid.uuid4().hex)[:64]
     if task_id is not None:
         task = await session.get(Task, task_id)
@@ -692,7 +749,7 @@ async def claim_work(
         work = await load_project_work(session, project, task_ids=[task_id])
         verdict = await readiness_of(
             session, work, task, role, await caller_facts(session, caller, project),
-            caller.actor_fact(), now,
+            caller.actor_fact(agent.session_ref), now,
         )
         if not verdict.ready:
             code = ("already_claimed" if verdict.reason == work_queue.REASON_CLAIMED
@@ -708,7 +765,7 @@ async def claim_work(
             raise WorkError("already_claimed", "Another session claimed this task first", 409)
         return claim
     queue = await find_work(session, caller, role, project_id=project_id, team_id=team_id,
-                            repo=repo, now=now)
+                            repo=repo, now=now, session_ref=agent.session_ref)
     for item in queue.ready:
         pipeline = await policy_service.resolve_pipeline(session, item.project)
         stage = pipeline.stage(item.stage)
@@ -754,6 +811,53 @@ def ensure_holder(claim: WorkClaim, caller: Caller) -> None:
     """Only the session that made a claim (same person, same token) may act under it."""
     if claim.user_id != caller.user_id or claim.agent_token_id != caller.token_id:
         raise WorkError("not_claim_holder", "This claim belongs to another session", 403)
+
+
+# What a claim keeps of the sessions that worked under it (docs/LEARNING_SUITE.md §6.2).
+SESSION_REFS_MAX = 20
+SESSION_REF_LIMIT = 200
+
+
+def note_session(claim: WorkClaim, caller: Caller, session_ref: str | None) -> None:
+    """A session acting under a claim — handed it back, or calling under it — joins the claim's
+    sessions, so `distinct_actor` by session counts it as the claim's role. Only the holder's
+    token's sessions; a reference the claim has already changes nothing; at most 20."""
+    ref = (session_ref or "").strip()[:SESSION_REF_LIMIT]
+    if not ref or claim.user_id != caller.user_id or claim.agent_token_id != caller.token_id:
+        return
+    if ref == (claim.session_ref or "").strip()[:SESSION_REF_LIMIT]:
+        return
+    refs = [str(r) for r in (claim.session_refs or [])]
+    if ref in refs or len(refs) >= SESSION_REFS_MAX:
+        return
+    claim.session_refs = [*refs, ref]
+
+
+async def check_held_claim(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, session_ref: str | None
+) -> None:
+    """Before a held claim goes back to a session asking for it: the claim's stage's claim-time
+    checks (`distinct_actor`, `distinct_issuer`) for that session, refused as a fresh claim
+    would be (409 `not_ready`, `same_actor`)."""
+    task = await session.get(Task, claim.task_id)
+    project = await session.get(Project, task.project_id) if task is not None else None
+    if task is None or project is None:
+        return
+    pipeline = await policy_service.resolve_pipeline(session, project)
+    stage = pipeline.stage(claim.stage)
+    if stage is None:
+        return
+    ctx = await policy_service.evaluation_context(
+        session, task, pipeline, actor="agent", current=caller.actor_fact(session_ref)
+    )
+    failures = [r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures]
+    if failures:
+        detail = ", ".join(failures)
+        raise WorkError(
+            "not_ready",
+            f"Task isn't ready for {claim.role}: {work_queue.REASON_SAME_ACTOR}",
+            409, reasons=[work_queue.REASON_SAME_ACTOR], detail_text=detail,
+        )
 
 
 async def renew(session: AsyncSession, claim: WorkClaim, now: datetime | None = None) -> None:
@@ -915,7 +1019,19 @@ async def add_artifact(
     verdict: str | None = None,
     head_sha: str | None = None,
 ) -> TaskArtifact:
+    """Append an artifact revision. Its `provenance` and `citations` are the learning suite's
+    (docs/LEARNING_SUITE.md §6.3): kept, shape-checked, on a session's artifact (one made under
+    a claim) while the suite is connected — 422 `invalid_provenance` before anything is saved —
+    and never otherwise."""
     assert task.id is not None
+    data = dict(data or {})
+    from app.services import learning_suite
+
+    suite_raw = {name: data.pop(name) for name in learning_suite.ARTIFACT_FIELDS if name in data}
+    if claim is not None:
+        session.info[_DROPPED] = []
+        if suite_raw:
+            data.update(await _suite_fields(session, suite_raw))
     previous = await latest_artifact(session, task.id, kind)
     artifact = TaskArtifact(
         task_id=task.id,
@@ -923,7 +1039,7 @@ async def add_artifact(
         revision=(previous.revision + 1) if previous is not None else 1,
         title=(title or "").strip()[:200] or None,
         body=body[:20000],
-        data=data or {},
+        data=data,
         verdict=verdict,
         head_sha=head_sha,
         author_kind=caller.actor_kind if caller else ActorKind.system.value,
@@ -942,6 +1058,111 @@ async def add_artifact(
 
     await lifecycle_service.on_story_event(session, task)
     return artifact
+
+
+# The artifacts whose session is compared with the hand-off's (docs/LEARNING_SUITE.md §6.2).
+_JUDGED = (ArtifactKind.review.value, ArtifactKind.qa_report.value)
+
+
+# Where `add_artifact` leaves the provenance's keys canopy dropped, for the answer to name.
+_DROPPED = "provenance_dropped"
+
+
+async def _suite_fields(session: AsyncSession, raw: dict[str, Any]) -> dict[str, Any]:
+    """What a session's artifact keeps of the suite's `provenance` and `citations`: nothing
+    standalone; connected, their checked shape. They stay in their own fields — the citations
+    never join `checked`, which is the session's own list — so a read while standalone hides
+    them whole and the traceability ledger reads them only while connected (§6.3). The keys
+    canopy dropped are left for `provenance_dropped`."""
+    from app.services import learning_suite
+
+    try:
+        kept, dropped = await learning_suite.artifact_fields(session, raw)
+    except learning_suite.SuiteError as exc:
+        raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
+    session.info[_DROPPED] = dropped
+    return kept
+
+
+def provenance_dropped(session: AsyncSession) -> list[str]:
+    """The provenance's keys canopy dropped from the artifact this request made under a claim
+    (`profile.skip`, `mood`), so the session learns what canopy didn't keep; [] standalone."""
+    return list(session.info.pop(_DROPPED, None) or [])
+
+
+def distinctness_of(
+    artifacts: Sequence[TaskArtifact], claims: dict[int, WorkClaim]
+) -> dict[int, dict[str, Any]]:
+    """For each review and QA report made under a claim: how distinct its session was from the
+    session of the latest hand-off of its own task before it (a different person, a different
+    token, the same person in a separate session, or the same), keyed by the artifact's id.
+    `artifacts` may hold several tasks' work, and must hold their hand-offs; `claims` the
+    claims they name. Pure."""
+    handoffs = sorted(
+        (a for a in artifacts
+         if a.kind == ArtifactKind.handoff.value and a.work_claim_id is not None
+         and a.id is not None),
+        key=lambda a: int(a.id or 0),
+    )
+    out: dict[int, dict[str, Any]] = {}
+    for artifact in artifacts:
+        if (artifact.kind not in _JUDGED or artifact.work_claim_id is None
+                or artifact.id is None):
+            continue
+        before = [h for h in handoffs
+                  if h.task_id == artifact.task_id and int(h.id or 0) < artifact.id]
+        if not before:
+            continue
+        handoff = before[-1]
+        built = claims.get(int(handoff.work_claim_id or 0))
+        judged = claims.get(artifact.work_claim_id)
+        if built is None or judged is None:
+            continue
+        level, label = stage_policy.distinctness(
+            policy_service.claim_actor(built), policy_service.claim_actor(judged)
+        )
+        out[artifact.id] = {"level": level, "label": label, "compared_with": "handoff",
+                            "handoff_id": handoff.id, "role": built.role}
+    return out
+
+
+async def artifact_distinctness(
+    session: AsyncSession, artifacts: Sequence[TaskArtifact]
+) -> dict[int, dict[str, Any]]:
+    """`distinctness_of` for any artifacts: loads their tasks' hand-offs and the claims."""
+    task_ids = sorted({a.task_id for a in artifacts if a.kind in _JUDGED})
+    if not task_ids:
+        return {}
+    handoffs = (
+        await session.execute(
+            select(TaskArtifact).where(
+                col(TaskArtifact.task_id).in_(task_ids),
+                TaskArtifact.kind == ArtifactKind.handoff.value,
+                col(TaskArtifact.work_claim_id).is_not(None),
+            )
+        )
+    ).scalars().all()
+    rows = {a.id: a for a in [*handoffs, *artifacts] if a.id is not None}
+    claim_ids = sorted({int(a.work_claim_id) for a in rows.values() if a.work_claim_id})
+    claims = {
+        int(c.id or 0): c for c in (
+            await session.execute(select(WorkClaim).where(col(WorkClaim.id).in_(claim_ids)))
+        ).scalars().all()
+    } if claim_ids else {}
+    return distinctness_of(list(rows.values()), claims)
+
+
+async def gate_distinctness(session: AsyncSession, task_id: int) -> list[dict[str, Any]]:
+    """What a gate shows of its task's work (§6.2): the latest review and QA report, each with
+    how distinct its session was from the hand-off's."""
+    latest = [
+        a for a in (await latest_artifact(session, task_id, ArtifactKind.review),
+                    await latest_artifact(session, task_id, ArtifactKind.qa_report))
+        if a is not None
+    ]
+    found = await artifact_distinctness(session, latest)
+    return [{"kind": a.kind, "artifact_id": a.id, **found[a.id]}
+            for a in latest if a.id is not None and a.id in found]
 
 
 @dataclass
@@ -1177,6 +1398,235 @@ class SubmitResult:
     warnings: list[str] = field(default_factory=list)
     # A mirrored task: canopy cleared the move instead of making it (§17).
     cleared_to: str | None = None
+    # What the hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4).
+    pr_link: dict[str, Any] | None = None
+    # What a QA report's cases did to the criteria they name (§6.5).
+    criteria: dict[str, Any] | None = None
+
+
+async def handoff_pull_request(
+    session: AsyncSession, task: Task, url: str
+) -> tuple[dict[str, Any], PullRequestFact | None]:
+    """What a hand-off naming `url` would link, and what the stage checks would then read of the
+    pull request — without writing (the dry run, `GET /tasks/{id}/advance-check?pr_url=`): the
+    named one when it would be linked to this task, otherwise the task's latest keys-linked one,
+    as `policy_service.checked_pull_request` reads once the hand-off is recorded."""
+    from app.services import ingest
+
+    assert task.id is not None
+    link = await ingest.plan_pull_request_link(session, task, url)
+    if link.row is not None:
+        return link.answer, policy_service.pr_fact(link.row, basis=link.basis)
+    rows = await policy_service.linked_pull_requests(session, task.id)
+    keyed = [r for r in rows if r.link_basis != stage_policy.LINK_NAMED]
+    return link.answer, policy_service.pr_fact(policy_service.pick_pull_request(keyed))
+
+
+# --------------------------------------------------------------------------- #
+# A QA report's cases set their criteria (docs/LEARNING_SUITE.md §6.5)
+# --------------------------------------------------------------------------- #
+
+
+async def qa_criteria(session: AsyncSession, task: Task) -> dict[int, SpecCriterion]:
+    """The criteria a QA report on `task` may set. Where its spec has stories: the story's own
+    and the spec's feature-wide ones (on no story). Where it has none: every criterion of the
+    spec, each of them the task's own (the review of C4, Q5)."""
+    if task.spec_id is None:
+        return {}
+    own = await specs.criteria_for_task(session, task)
+    if not await specs.stories_of(session, [task.spec_id]):
+        return {int(c.id): c for c in own if c.id is not None}
+    feature_wide = [c for c in await specs.criteria_of(session, task.spec_id)
+                    if c.story_id is None]
+    return {int(c.id): c for c in (*own, *feature_wide) if c.id is not None}
+
+
+def _criterion_cases(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [c for c in data.get("cases") or []
+            if isinstance(c, dict) and c.get("criterion_id") is not None]
+
+
+async def check_qa_cases(session: AsyncSession, task: Task, data: dict[str, Any]) -> None:
+    """A QA report's cases name criteria of its task — by `criterion_id`, or by
+    `criterion_ref` (`AC-1.2`) within the task's spec, which canopy resolves into the case's
+    `criterion_id` — or it is refused (422 `invalid_criterion`) before anything is saved: a
+    criterion the task doesn't have, a reference its spec doesn't hold, or both named and
+    not the same criterion."""
+    cases = [c for c in data.get("cases") or [] if isinstance(c, dict)]
+    if not any(c.get("criterion_id") is not None or str(c.get("criterion_ref") or "").strip()
+               for c in cases):
+        return
+    allowed = await qa_criteria(session, task)
+    by_ref = {str(c.ref).upper(): c for c in allowed.values() if c.ref}
+    unknown_refs: list[str] = []
+    disagree: list[str] = []
+    for case in cases:
+        ref = str(case.get("criterion_ref") or "").strip()
+        if not ref:
+            continue
+        found = by_ref.get(ref.upper())
+        if found is None:
+            unknown_refs.append(ref)
+        elif case.get("criterion_id") is not None and int(case["criterion_id"]) != found.id:
+            disagree.append(ref)
+        else:
+            case["criterion_id"] = found.id
+            case["criterion_ref"] = found.ref
+    if disagree:
+        raise WorkError(
+            "invalid_criterion",
+            "A QA case named a criterion_id and a criterion_ref that are not the same criterion: "
+            "name one of them.",
+            422, criterion_refs=disagree,
+        )
+    if unknown_refs:
+        raise WorkError(
+            "invalid_criterion",
+            "A QA case's criterion_ref names one of this task's criteria (the brief lists them, "
+            "with their references).",
+            422, criterion_refs=unknown_refs,
+        )
+    named = {int(c["criterion_id"]) for c in _criterion_cases(data)}
+    unknown = sorted(named - set(allowed))
+    if unknown:
+        raise WorkError(
+            "invalid_criterion",
+            "A QA case names one of this task's criteria: its story's and the spec's "
+            "feature-wide ones, or every criterion of a spec without stories (the brief lists "
+            "them).",
+            422, criterion_ids=unknown,
+        )
+
+
+def _qa_note(revision: int, verdict: str, cases: list[dict[str, Any]],
+             key: str | None = None) -> str:
+    """The evidence a criterion keeps from the QA cases that decided it: the QA report (its
+    task and revision) and the cases. Pure."""
+    lines = [f"QA report r{revision}{f' on {key}' if key else ''}: {verdict}"]
+    for case in cases:
+        parts = [f"{label}: {str(case.get(key) or '').strip()}"
+                 for key, label in (("ref", "Case"), ("steps", "Steps"),
+                                    ("expected", "Expected"), ("actual", "Actual"))
+                 if str(case.get(key) or "").strip()]
+        if parts:
+            lines.append(" · ".join(parts))
+    note = "\n".join(lines)
+    return note if len(note) <= EVIDENCE_NOTE_LIMIT else note[: EVIDENCE_NOTE_LIMIT - 1] + "…"
+
+
+def _case_refs(cases: list[dict[str, Any]]) -> list[str]:
+    refs: list[str] = []
+    for case in cases:
+        ref = str(case.get("ref") or "").strip()
+        if ref and ref not in refs:
+            refs.append(ref)
+    return refs[:CASE_REFS_LIMIT]
+
+
+async def _unmet_by_another_task(
+    session: AsyncSession, criterion: SpecCriterion, task: Task
+) -> Task | None:
+    """The task whose QA report left `criterion` unmet, when that is another task than `task`
+    (its last event: source `qa_report`, under a claim on another task)."""
+    last = (
+        await session.execute(
+            select(CriterionEvent)
+            .where(CriterionEvent.criterion_id == criterion.id)
+            .order_by(col(CriterionEvent.id).desc())
+            .limit(1)
+        )
+    ).scalars().first()
+    if (last is None or last.source != CriterionSource.qa_report.value
+            or last.to_status != CriterionStatus.unmet.value or last.claim_id is None):
+        return None
+    claim = await session.get(WorkClaim, last.claim_id)
+    if claim is None or claim.task_id == task.id:
+        return None
+    return await session.get(Task, claim.task_id)
+
+
+async def criteria_from_qa(
+    session: AsyncSession, task: Task, artifact: TaskArtifact, *, claim: WorkClaim,
+    caller: Caller,
+) -> dict[str, Any]:
+    """Set each criterion a QA report's cases name, through `specs.set_criterion_status` (the
+    one writer): a failed case makes it unmet, else a passed one met; skipped cases leave it as
+    it was. The QA report is the evidence: its note names the report (task and revision) and
+    the cases, and an earlier evidence link goes (the history keeps it). The claim goes into the
+    history (source `qa_report`). A criterion a person waived stays as they waived it, and a
+    pass never overturns an unmet another task's QA report found (`unmet_by_another_task`).
+    Answers what was updated and skipped, `kept` true; a refused hand-off answers it with
+    `kept` false (`criteria_not_kept`)."""
+    cases = _criterion_cases(artifact.data or {})
+    if not cases:
+        return {"updated": [], "skipped": [], "kept": True}
+    allowed = await qa_criteria(session, task)
+    by = specs.Verdictor(kind=caller.actor_kind, user_id=caller.user_id,
+                         agent_token_id=caller.token_id, claim_id=claim.id)
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for case in cases:
+        grouped.setdefault(int(case["criterion_id"]), []).append(case)
+    updated: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for criterion_id, its in grouped.items():
+        criterion = allowed[criterion_id]
+        before = str(criterion.status.value if hasattr(criterion.status, "value")
+                     else criterion.status)
+        results = [str(c.get("result") or "pass") for c in its]
+        if "fail" in results:
+            verdict = CriterionStatus.unmet
+            deciding = [c for c, r in zip(its, results, strict=True) if r == "fail"]
+        elif "pass" in results:
+            verdict = CriterionStatus.met
+            deciding = [c for c, r in zip(its, results, strict=True) if r == "pass"]
+        else:
+            skipped.append({"criterion_id": criterion_id, "ref": criterion.ref,
+                            "reason": "skipped",
+                            "message": "Its cases were skipped: it stays as it was."})
+            continue
+        if before == CriterionStatus.waived.value:
+            skipped.append({"criterion_id": criterion_id, "ref": criterion.ref,
+                            "reason": "waived",
+                            "message": "A person waived it: it stays as they waived it."})
+            continue
+        if verdict == CriterionStatus.met and before == CriterionStatus.unmet.value:
+            other = await _unmet_by_another_task(session, criterion, task)
+            if other is not None:
+                skipped.append({
+                    "criterion_id": criterion_id, "ref": criterion.ref,
+                    "reason": "unmet_by_another_task", "task_key": other.key,
+                    "message": f"{other.key or 'Another task'}'s QA report found it unmet: a "
+                               "pass here doesn't overturn it. That task's next QA report, "
+                               "or a person, does."})
+                continue
+        # The QA report's evidence replaces the note, the cases and the link; the history keeps
+        # what they were.
+        refs = _case_refs(deciding)
+        try:
+            event = await specs.set_criterion_status(
+                session, criterion, verdict, by=by, source=CriterionSource.qa_report,
+                evidence_url=None,
+                evidence_note=_qa_note(artifact.revision, verdict.value, deciding, task.key),
+                case_refs=refs,
+            )
+        except specs.SpecError as exc:
+            raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
+        updated.append({"criterion_id": criterion_id, "ref": criterion.ref,
+                        "from_status": before, "to_status": verdict.value,
+                        "changed": event is not None, "kept": True})
+    return {"updated": updated, "skipped": skipped, "kept": True}
+
+
+def criteria_not_kept(criteria: dict[str, Any]) -> dict[str, Any]:
+    """What a refused QA report's cases would have set: nothing was kept, so each criterion
+    stays as it was — the answer says so (`kept` false), as a hand-off's `pr_link` does.
+    Pure."""
+    return {
+        **criteria, "kept": False,
+        "updated": [{**u, "kept": False} for u in criteria.get("updated") or []],
+        "message": "Nothing was kept: the hand-off was refused, so every criterion stays as it "
+                   "was. `updated` is what a QA report that passes would set.",
+    }
 
 
 async def submit_work(
@@ -1201,6 +1651,8 @@ async def submit_work(
     ):
         return SubmitResult(claim=claim, task=task, evaluation={"replayed": True})
     ensure_holder(claim, caller)
+    if kind == ArtifactKind.handoff:
+        check_branch(data.get("branch"))
     await renew(session, claim)
     project = await session.get(Project, task.project_id)
     assert project is not None
@@ -1228,19 +1680,37 @@ async def submit_work(
         raise WorkError("plan_missing",
                         f"{stage.status_name} requires a plan before the hand-off — "
                         "submit_plan first", 409)
-    from app.services import gates
+    if kind == ArtifactKind.qa_report:
+        await check_qa_cases(session, task, data)
+    from app.services import gates, ingest
 
-    pr = await policy_service.latest_pull_request(session, task.id)
+    # The hand-off names its pull request (§6.4): linked before the checks read it, and undone
+    # with everything else when they refuse.
+    pr_link: dict[str, Any] | None = None
+    named_url: str | None = None
+    if kind == ArtifactKind.handoff:
+        if str(data.get("pr_url") or "").strip():
+            named_url = str(data["pr_url"])
+            pr_link = await ingest.link_pull_request(session, task, named_url)
+            claim.pr_url = str(pr_link["url"])
+        if data.get("branch"):
+            claim.branch = str(data["branch"])
+    pr = await policy_service.checked_pull_request(session, task.id, pr_url=named_url)
     head = data.get("head_sha") or (pr.head_sha if pr is not None else None)
     artifact = await add_artifact(session, task, kind, body=body, data=data, caller=caller,
                                   claim=claim, verdict=verdict, head_sha=head)
+    # QA's cases set their criteria before the checks read them (§6.5), whatever the verdict;
+    # a refusal undoes them with everything else.
+    criteria = (await criteria_from_qa(session, task, artifact, claim=claim, caller=caller)
+                if kind == ArtifactKind.qa_report else None)
     returning = kind in (ArtifactKind.review, ArtifactKind.qa_report) and verdict == "fail"
     evaluation: dict[str, Any]
     if returning:
         target = pipeline.rework_target(stage)
         if target is None:
             raise WorkError("no_rework_target", "There is no earlier column to send this back to",
-                            409)
+                            409, **({"criteria": criteria_not_kept(criteria)}
+                                    if criteria is not None else {}))
         evaluation = {"target": target.status_name, "allowed": True, "failures": [],
                       "warnings": [], "results": []}
     else:
@@ -1263,7 +1733,11 @@ async def submit_work(
         evaluation = result.to_dict()
         if not result.allowed:
             raise WorkError("checks_failed", "The hand-off doesn't meet the next column's checks",
-                            409, evaluation=evaluation)
+                            409, evaluation=evaluation,
+                            **({"pr_link": ingest.link_not_kept(pr_link)}
+                               if pr_link is not None else {}),
+                            **({"criteria": criteria_not_kept(criteria)}
+                               if criteria is not None else {}))
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
             reasons, waived, cls = await gates.checkpoint_decision(
@@ -1289,7 +1763,8 @@ async def submit_work(
                 await end_claim(session, claim, state=ClaimState.completed,
                                 outcome=ClaimOutcome.gated, reason="handoff_approval",
                                 caller=caller, usage=usage)
-                return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate)
+                return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate,
+                                    pr_link=pr_link, criteria=criteria)
     record_event(session, kind=WorkEventKind.checks_evaluated, project_id=task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id, data=evaluation)
     rework_exhausted = False
@@ -1322,7 +1797,8 @@ async def submit_work(
     out = SubmitResult(claim=claim, task=task, evaluation=evaluation,
                        moved_to=None if mirrored else target.status_name,
                        cleared_to=target.status_name if mirrored else None,
-                       warnings=[w["check"] for w in evaluation.get("warnings", [])])
+                       warnings=[w["check"] for w in evaluation.get("warnings", [])],
+                       pr_link=pr_link, criteria=criteria)
     if rework_exhausted:
         out.gate = await gates.open_gate(
             session, task, kind=GateKind.escalation, origin="system", stage=target.status_name,

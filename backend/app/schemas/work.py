@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.entities import TaskRead
 
@@ -43,6 +43,8 @@ class ClaimRead(BaseModel):
     agent_label: str | None = None
     runner: str | None = None
     session_ref: str | None = None
+    # Every other session that worked under the claim (docs/LEARNING_SUITE.md §6.2).
+    session_refs: list[str] | None = None
     claimed_at: datetime
     heartbeat_at: datetime
     lease_minutes: int
@@ -52,6 +54,9 @@ class ClaimRead(BaseModel):
     branch: str | None = None
     pr_url: str | None = None
     usage: dict[str, Any] | None = None
+    # The profile the claim was made under (docs/LEARNING_SUITE.md §6.6): shown only while the
+    # learning suite is connected.
+    profile: dict[str, Any] | None = None
 
 
 class ClaimResponse(BaseModel):
@@ -73,6 +78,9 @@ class HeartbeatRequest(BaseModel):
     steps: list[PlanStep] | None = None
     branch: str | None = Field(default=None, max_length=255)
     pr_url: str | None = Field(default=None, max_length=2000)
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class HeartbeatResponse(BaseModel):
@@ -100,6 +108,9 @@ class PlanData(BaseModel):
     open_questions: list[str] = []
     confidence: Literal["high", "medium", "low"] = "medium"
     criteria_map: dict[str, str] = {}
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3): kept only while it is connected.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class ArtifactCreate(BaseModel):
@@ -107,6 +118,23 @@ class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     body: str = Field(default="", max_length=20000)
     data: dict[str, Any] = {}
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
+
+
+class DistinctnessRead(BaseModel):
+    """How distinct a review's or a QA report's session was from the hand-off's before it
+    (docs/LEARNING_SUITE.md §6.2): a different person, a different token, the same person in a
+    separate session, or the same."""
+
+    level: Literal["person", "token", "session", "same"]
+    label: str
+    compared_with: str = "handoff"
+    handoff_id: int | None = None
+    role: str | None = None  # the role that built it (the hand-off's claim)
+    kind: str | None = None  # on a gate: the artifact's kind (review | qa_report)
+    artifact_id: int | None = None  # on a gate: the artifact compared
 
 
 class ArtifactRead(BaseModel):
@@ -124,6 +152,8 @@ class ArtifactRead(BaseModel):
     author_user_id: int | None = None
     work_claim_id: int | None = None
     created_at: datetime
+    # A review or a QA report: how distinct its session was from the hand-off's (§6.2).
+    distinct: DistinctnessRead | None = None
 
 
 class DecisionRead(BaseModel):
@@ -150,6 +180,8 @@ class PlanResponse(BaseModel):
     fitness_rules: list[dict[str, Any]] = []
     unsettled: list[DecisionRead]
     approval: PlanApproval
+    # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
+    provenance_dropped: list[str] = []
 
 
 class QuestionOption(BaseModel):
@@ -163,6 +195,9 @@ class AskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     options: list[QuestionOption] = []
     allow_text: bool = True
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class VerificationRun(BaseModel):
@@ -193,6 +228,11 @@ class HandoffIn(BaseModel):
     criteria_audit: list[CriterionAudit] = []
     known_gaps: list[str] = []
     follow_ups: list[str] = []
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3): the suite's version, the profile used,
+    # what was skipped and waived, the reasoning effort, the cross-validation counts and the
+    # distinctness; and the references the work cites. Kept only while it is connected.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class Finding(BaseModel):
@@ -203,7 +243,15 @@ class Finding(BaseModel):
 
 
 class QACase(BaseModel):
+    """One QA case. A case naming one of the task's criteria sets it (docs/LEARNING_SUITE.md
+    §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. It names
+    the criterion by `criterion_id` or by `criterion_ref` (`AC-1.2`, within the task's spec);
+    both, only when they are the same criterion. `ref` is the case's own reference, kept in the
+    criterion's evidence."""
+
     criterion_id: int | None = None
+    criterion_ref: str | None = Field(default=None, max_length=32)
+    ref: str | None = Field(default=None, max_length=128)
     steps: str = Field(default="", max_length=4000)
     expected: str = Field(default="", max_length=2000)
     actual: str = Field(default="", max_length=2000)
@@ -216,8 +264,16 @@ class ReviewIn(BaseModel):
     body: str = Field(default="", max_length=20000)
     findings: list[Finding] = []
     cases: list[QACase] = []
-    checked: list[str] = []
+    # What the review checked the work against — paths, decisions (ADR-12), criteria: at most
+    # 100, each of 1 to 300 characters, as the suite's citations are. The traceability ledger
+    # reads it for the decisions it names.
+    checked: list[Annotated[str, StringConstraints(min_length=1, max_length=300)]] = Field(
+        default=[], max_length=100)
     head_sha: str | None = Field(default=None, max_length=64)
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected, in
+    # their own fields; the traceability ledger reads the citations only while connected.
+    provenance: dict[str, Any] | None = None
+    citations: list[str] | None = None
 
 
 class SubmitRequest(BaseModel):
@@ -225,6 +281,9 @@ class SubmitRequest(BaseModel):
     review: ReviewIn | None = None
     to_status: str | None = None
     usage: dict[str, Any] | None = None
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class ReleaseRequest(BaseModel):
@@ -232,6 +291,9 @@ class ReleaseRequest(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
     needs_human: bool = False
     usage: dict[str, Any] | None = None  # what the session cost, when the runner knows
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class UsageReport(BaseModel):
@@ -295,6 +357,9 @@ class GateRead(BaseModel):
     waiting_for_evidence: bool = False
     # A mirrored task this gate cleared to move: make the move in its tracker (§17).
     tracker_transition: dict[str, Any] | None = None
+    # The task's latest review and QA report, each with how distinct its session was from the
+    # hand-off's (docs/LEARNING_SUITE.md §6.2).
+    distinct: list[DistinctnessRead] = []
 
 
 class WorkEventRead(BaseModel):
@@ -321,6 +386,9 @@ class GateDetail(BaseModel):
     handoff: ArtifactRead | None = None
     reviews: list[ArtifactRead] = []
     trail: list[WorkEventRead] = []
+    # The claim the gate holds — the one that asked, else the one that made what is under
+    # review — with the profile it was made under while the learning suite is connected (§6.6).
+    claim: ClaimRead | None = None
 
 
 class GateDecideRequest(BaseModel):
@@ -335,6 +403,88 @@ class GateReassignRequest(BaseModel):
     approver_engineer_ids: list[int] = Field(min_length=1)
 
 
+class PullRequestLinkRead(BaseModel):
+    """What a hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4): the cached pull request
+    for its address, or a row made from it whose state is `unknown` until the sync sees it.
+    Nothing is linked for an address that is not a pull request's, for one in a repository
+    that is not the project's, or for one another task has or whose keys name another task
+    (`reason`). `link_basis` says why it is the task's: `keys`, the sync's own match by the
+    task's key, or `named`, the hand-off's word — which satisfies a bare `pr_linked` and no
+    check that reads the pull request's state. `kept` says whether the link stands: false in
+    the dry run and in a refused hand-off, whose answer says what a hand-off that passes would
+    link."""
+
+    url: str
+    linked: bool
+    reason: Literal[
+        "not_a_pull_request", "repository_not_in_project", "linked_elsewhere"
+    ] | None = None
+    repo: str | None = None
+    number: int | None = None
+    pull_request_id: int | None = None
+    state: str | None = None  # open | closed | merged | unknown
+    link_basis: Literal["keys", "named"] | None = None
+    created: bool = False  # the row is (or would be) made from the address
+    kept: bool = False
+    message: str
+
+
+class PolicyCheckRead(BaseModel):
+    """One entry check as the policy evaluation found it (`stage_policy.CheckResult`)."""
+
+    check: str
+    label: str
+    enforcement: str  # off | warn | block
+    fact: str  # observed | attested
+    passed: bool
+    message: str
+    applies_to: str = "agents"
+
+
+class AdvanceCheckRead(BaseModel):
+    """`GET /tasks/{id}/advance-check`: could the task enter `target` now — the evaluation a
+    hand-off or a move runs, written nowhere — and, for a `pr_url`, what linking it would do
+    (`pr_link`, never `kept`)."""
+
+    target: str
+    allowed: bool
+    failures: list[PolicyCheckRead]
+    warnings: list[PolicyCheckRead]
+    results: list[PolicyCheckRead]
+    pr_link: PullRequestLinkRead | None = None
+
+
+class CriterionVerdictRead(BaseModel):
+    criterion_id: int
+    ref: str | None = None
+    from_status: str
+    to_status: str
+    changed: bool  # False: it already said so, with the same evidence
+    kept: bool = True  # False in a refused hand-off's answer: nothing was kept
+
+
+class CriterionSkipRead(BaseModel):
+    criterion_id: int
+    ref: str | None = None
+    reason: Literal["skipped", "waived", "unmet_by_another_task"]
+    task_key: str | None = None  # unmet_by_another_task: the task whose QA report found it
+    message: str
+
+
+class QACriteriaRead(BaseModel):
+    """What a QA report's cases did to the criteria they name (docs/LEARNING_SUITE.md §6.5),
+    each through the criterion's one writer, with the cases' evidence and the claim in its
+    history: those `updated`, and those left as they were (`skipped`: only skipped cases, a
+    person's waiver, or an unmet another task's QA report found, which a pass doesn't
+    overturn). `kept` says whether it stands: false in a refused hand-off's answer, where
+    `updated` is what a QA report that passes would set."""
+
+    updated: list[CriterionVerdictRead] = []
+    skipped: list[CriterionSkipRead] = []
+    kept: bool = True
+    message: str | None = None
+
+
 class SubmitResponse(BaseModel):
     claim: ClaimRead
     task: TaskRead
@@ -346,6 +496,10 @@ class SubmitResponse(BaseModel):
     gate: GateRead | None = None
     evaluation: dict[str, Any] = {}
     warnings: list[str] = []
+    pr_link: PullRequestLinkRead | None = None
+    criteria: QACriteriaRead | None = None
+    # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
+    provenance_dropped: list[str] = []
 
 
 class QueueItemRead(BaseModel):

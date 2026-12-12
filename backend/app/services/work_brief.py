@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
-from app.models.base import ArtifactKind, DocScope, GateStatus
+from app.models.base import ArtifactKind, DocScope, GateStatus, WorkEventKind
 from app.models.doc import DocReference
 from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
@@ -38,7 +38,7 @@ from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARG
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
-from app.models.work import TaskArtifact, WorkClaim
+from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
 from app.services.stage_policy import Pipeline, StageDef
 from app.services.workflow import category_of_task
@@ -59,6 +59,15 @@ def sanitize(text: str | None) -> str:
     if not text:
         return ""
     return _INVISIBLE.sub("", _HTML_COMMENT.sub("", text))
+
+
+def _clean_value(value: Any) -> Any:
+    """A session's value as content: its text sanitised, a list's text items too."""
+    if isinstance(value, str):
+        return sanitize(value)
+    if isinstance(value, list):
+        return [sanitize(v) if isinstance(v, str) else v for v in value]
+    return value
 
 
 def cut(text: str | None, limit: int) -> tuple[str, bool]:
@@ -405,7 +414,7 @@ async def build_brief(
         other = await session.get(Task, dep.predecessor_id)
         if other is None:
             continue
-        pr = await policy_service.latest_pull_request(session, other.id or 0)
+        pr = await policy_service.checked_pull_request(session, other.id or 0)
         pred_rows.append({"key": other.key, "name": sanitize(other.name),
                           "category": category_of_task(other),
                           "type": str(dep.type.value if hasattr(dep.type, "value") else dep.type),
@@ -467,6 +476,18 @@ async def build_brief(
             .order_by(col(PullRequest.id))
         )
     ).scalars().all()
+    # Pull requests a hand-off named here that the sync moved to the task their keys name.
+    moved = [
+        e for e in (
+            await session.execute(
+                select(WorkEvent)
+                .where(WorkEvent.task_id == task.id,
+                       WorkEvent.kind == WorkEventKind.pull_request_moved.value)
+                .order_by(col(WorkEvent.id))
+            )
+        ).scalars().all()
+        if (e.data or {}).get("lost")
+    ]
     brief["history"] = {
         "trust": CONTENT,
         "plan": (
@@ -478,8 +499,8 @@ async def build_brief(
         ),
         "handoff": (
             {"revision": handoff.revision, "body": cut(handoff.body, 2000)[0],
-             "data": {k: handoff.data.get(k) for k in ("summary", "pr_url", "branch",
-                                                       "known_gaps", "follow_ups")
+             "data": {k: _clean_value(handoff.data.get(k))
+                      for k in ("summary", "pr_url", "branch", "known_gaps", "follow_ups")
                       if handoff.data and handoff.data.get(k)}}
             if handoff is not None else None
         ),
@@ -511,15 +532,27 @@ async def build_brief(
                    "at": n.created_at.isoformat()} for n in notes[-CAPS["notes"]:]],
         "pull_requests": [
             {"repo": p.repo, "number": p.number, "url": p.url, "state": p.state,
-             "merged": p.merged, "head_branch": p.head_branch,
-             "checks_state": p.checks_state, "review_decision": p.review_decision}
+             "merged": p.merged, "head_branch": sanitize(p.head_branch) or None,
+             "checks_state": p.checks_state, "review_decision": p.review_decision,
+             "link_basis": policy_service.link_basis(p)}
             for p in prs
+        ],
+        "pull_requests_moved": [
+            {"repo": (e.data or {}).get("repo"), "number": (e.data or {}).get("number"),
+             "to": (e.data or {}).get("to_key"), "at": e.at.isoformat(),
+             "note": "The sync found the other task's key in its title or branch, and the key "
+                     "wins: name this task's own pull request."}
+            for e in moved[-CAPS["notes"]:]
         ],
     }
 
     # --- conventions + more -----------------------------------------------------------------
     key = task.key or f"T{task.id}"
-    existing_branch = next((p.head_branch for p in reversed(prs) if p.head_branch), None)
+    # Policy takes a branch only as the sync (or a planner's ingest) saw it on a pull request —
+    # never one a session named (the review of C4, A3) — and only a git ref name.
+    existing_branch = next((p.head_branch for p in reversed(prs)
+                            if p.head_branch and work_service.is_branch_name(p.head_branch)),
+                           None)
     initiative = await session.get(Initiative, project.initiative_id) if (
         project.initiative_id) else None
     brief["conventions"] = {
@@ -711,3 +744,56 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         description["truncated"] = True
         mark("task.description")
     return brief
+
+
+# A claim's record of the profile it was made under (docs/LEARNING_SUITE.md §6.6).
+CLAIM_PROFILE_LIMIT = 2 * 1024  # bytes
+
+
+async def claim_profile(session: AsyncSession, task: Task, role: str) -> dict[str, Any] | None:
+    """The development profile a claim is made under (§6.6), which the claim keeps for the
+    measures: the lifecycle stage its role works (`stage`, none for a team's own role), the
+    effort that stage has, the effective profile and what falls below a floor — tokens only,
+    as the learning block, and at most 2 KB, leaving out the long lists first and naming what
+    it left out in `omitted`. None unless the link is connected."""
+    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+
+    if task.id is None or not await learning_suite.is_connected(session):
+        return None
+    target = await dev_profile_service.target_for(session, "task", task.id)
+    resolved = await dev_profile_service.effective(session, target)
+    effective: dict[str, Any] = {}
+    omitted: list[str] = []
+    for key, value in resolved["effective"].items():
+        if value is None or (key != "kits" and value in ([], {})):
+            continue
+        if _tokens_only(value):
+            effective[key] = value
+        else:
+            omitted.append(key)
+    stage = suite_vocabulary.ROLE_STAGES.get(role)
+    stages = effective.get("stages")
+    effort = (stages.get(stage) if stage is not None and isinstance(stages, dict) else None) or (
+        effective.get("effort")
+    )
+    record: dict[str, Any] = {
+        "stage": stage,
+        "effort": effort,
+        "effective": effective,
+        "violations": [
+            v for v in resolved["violations"]
+            if all(x is None or _token(x) for x in v.values())
+        ][:5],
+    }
+    for part in (*_LEARNING_TRIM, *list(effective)):
+        if _learning_size({**record, "omitted": omitted}) <= CLAIM_PROFILE_LIMIT:
+            break
+        if part in effective:
+            effective.pop(part)
+            omitted.append(part)
+        elif part == "violations" and record["violations"]:
+            record["violations"] = []
+            omitted.append(part)
+    if omitted:
+        record["omitted"] = omitted
+    return record

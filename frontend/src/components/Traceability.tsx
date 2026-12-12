@@ -8,6 +8,7 @@ import { api } from "../api/client";
 import type { DecisionTrace, Task, TraceLedgerRow, TracedTask } from "../api/types";
 import {
   attentionCount,
+  citedBy,
   fitnessSentence,
   httpUrl,
   ledgerFacts,
@@ -230,6 +231,7 @@ export function TraceabilityPanel({
     const task = t.tasks.find((x) => x.task_id === taskId);
     return task ? taskLabel(task) : null;
   };
+  const cited = citedBy(t, labelOf);
 
   return (
     <div className="space-y-2 border-t border-slate-100 pt-2">
@@ -290,6 +292,12 @@ export function TraceabilityPanel({
           {checked
             .map((r) => `${labelOf(r.task_id) ?? `#${r.task_id}`} ${r.verdict ?? "no verdict"}`)
             .join(" · ")}
+        </div>
+      )}
+      {cited.length > 0 && (
+        <div className="text-xs text-slate-600">
+          <span className="text-slate-400">Cited by the learning suite in: </span>
+          {cited.join(" · ")}
         </div>
       )}
       {t.fitness.length > 0 && (

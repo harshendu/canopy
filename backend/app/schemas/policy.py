@@ -45,7 +45,9 @@ class PolicyUpdate(BaseModel):
 
 
 class TemplateApplyRequest(BaseModel):
-    template: Literal["agentic-delivery"] = "agentic-delivery"
+    # The agentic-delivery template (Appendix A), or the story template a feature's stories move
+    # through when the learning suite works them (docs/LEARNING_SUITE.md §6.1).
+    template: Literal["agentic-delivery", "feature-stories"] = "agentic-delivery"
     dry_run: bool = True
     # Where cards in columns the template doesn't have go — {"Old": "New"}; suggested by the
     # preview, and anything not named falls back to the suggestion.

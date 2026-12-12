@@ -10,6 +10,7 @@ import {
   gateLabel,
   heartbeatPhrase,
   isParked,
+  namedPullRequestNote,
   reasonText,
   refusalText,
   trackerMoveText,
@@ -158,5 +159,22 @@ describe("development profiles", () => {
     expect(eventText({ kind: "profile_waived", data: { reason: "spike" } })).toBe(
       "Ran below the development profile's floor, waived in the session: spike",
     );
+  });
+
+  it("says where a named pull request went when the sync's key match moved it", () => {
+    const data = { repo: "acme/payments", number: 42, from_key: "PAY-1", to_key: "PAY-2" };
+    expect(eventText({ kind: "pull_request_moved", data: { ...data, lost: true } })).toBe(
+      "acme/payments#42 moved to PAY-2: the sync found that task's key in its title or branch",
+    );
+    expect(eventText({ kind: "pull_request_moved", data: { ...data, lost: false } })).toBe(
+      "acme/payments#42 linked here by its key (PAY-1's hand-off had named it)",
+    );
+  });
+
+  it("marks a pull request a hand-off only named", () => {
+    expect(namedPullRequestNote("named")).toMatch(/state counts once the GitHub sync/);
+    expect(namedPullRequestNote("keys")).toBeNull();
+    expect(namedPullRequestNote(null)).toBeNull();
+    expect(namedPullRequestNote(undefined)).toBeNull();
   });
 });
