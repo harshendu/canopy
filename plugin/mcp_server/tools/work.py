@@ -528,8 +528,11 @@ def register(mcp, client) -> None:
         answer's `criteria` lists what was updated and skipped, `kept: true`; a refused
         report answers it with `kept: false` — nothing was kept, every criterion stays as it
         was. A criterion the task doesn't have, or a criterion_ref its spec doesn't hold, is
-        refused (`invalid_criterion`). `provenance` / `citations`:
-        the learning suite's, as for submit_work; citations also join `checked`."""
+        refused (`invalid_criterion`). `checked`: what the review checked the work against
+        (paths, decisions as ADR-12, criteria), at most 100 items of 1 to 300 characters; the
+        traceability ledger counts a decision it names. `provenance` / `citations`: the
+        learning suite's, as for submit_work, kept in their own fields; the ledger reads the
+        citations only while canopy is connected."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],
             "cases": cases or [], "checked": checked or [], "head_sha": head_sha,

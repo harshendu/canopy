@@ -518,10 +518,13 @@ they read claims and tokens, nothing of the suite.
 
 `TaskArtifact.data` carries a `provenance` object and a `citations` list (the umbrella's Appendix A.4: the suite's
 version, the profile used, what was skipped and waived, the subagents' reasoning effort, the cross-validation counts,
-the distinctness). canopy checks their shape when the link is connected and shows them on the artifact. A review's
-citations go into its `checked` list, so the traceability ledger (USER_FLOWS §G8) counts a cited ADR. The ledger
-matches a decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`); it now accepts the
-number unpadded too (`ADR-12`), so a citation typed by hand counts as well.
+the distinctness). canopy checks their shape when the link is connected and shows them on the artifact. The
+citations stay in their own field (a review's `checked` is the session's own list). While connected, the
+traceability ledger (USER_FLOWS §G8) reads the citations of every artifact of the work — plan, hand-off, review, QA
+report: a review that cites an ADR counts as having checked against it, and every citing artifact is listed
+(`cited_by`). Standalone it reads `checked` alone, so nothing of the suite's shows or counts. The ledger matches a
+decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`) and unpadded (`ADR-12`), at most
+nine digits, so a citation typed by hand counts as well and no stored text can make it fail.
 
 ### 6.4 A hand-off's pull request
 
@@ -1770,9 +1773,11 @@ does the work; a person's acts stay a person's. Each part below says whether it 
   provenance forward.
 - Standalone, nothing is kept, and `hide_artifact_fields` hides what was kept while connected from every read until
   the link is on again.
-- A review's or QA report's citations join its `checked`. The traceability ledger reads `ADR-12` as well as
-  `ADR-0012` and never reads `ADR-120` as `ADR-12` (`traceability_service._mentions` compares the number whole). It
-  counts reviews, as before.
+- Citations stay in their own field; a review's `checked` is the session's own list, at most 100 items of 1 to 300
+  characters. While connected, the traceability ledger reads the citations of every artifact of the work (a citing
+  review counts as checked; each citing artifact is listed in `cited_by`, counted as `cited`); standalone it reads
+  `checked` alone. It reads `ADR-12` as well as `ADR-0012`, at most nine digits, and never reads `ADR-120` as
+  `ADR-12` (`traceability_service._mentions` compares the number whole). (As fixed after the review, §16.9.)
 
 **A hand-off's pull request (§6.4).**
 - `ingest.parse_pull_request_url` reads `https://<host>/<owner>/<repo>/pull/<number>`. Whatever follows the number is
@@ -1878,7 +1883,7 @@ shift the schedule.
 3. A held claim is returned by role, not by session reference.
 4. The story template adds Build's checks, the plan checkpoint and Review's `plan_approved` to §6.1's table.
 5. Provenance and citations are kept only while connected, only under a claim, with the shape checked and unknown
-   keys dropped. Citations join `checked`.
+   keys dropped. Citations stay in their own field, and the ledger reads them only while connected (§16.9).
 6. A hand-off's pull request is the session's word for which, the sync's for its state, and never another task's.
    Standalone too.
 7. QA's cases set verdicts on any verdict: fail before pass, skipped leaves it, a waiver stays, and feature-wide

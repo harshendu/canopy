@@ -94,6 +94,9 @@ export function ledgerFacts(row: TraceLedgerRow): string[] {
   if (row.reviews_checked > 0) {
     out.push(`${row.reviews_checked} review${row.reviews_checked === 1 ? "" : "s"} checked it`);
   }
+  if (row.cited > 0) {
+    out.push(`cited by ${row.cited} artifact${row.cited === 1 ? "" : "s"}`);
+  }
   if (row.open_drift > 0) out.push(`${row.open_drift} open drift`);
   return out;
 }
@@ -135,4 +138,22 @@ export function httpUrl(url: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+const CITING_KIND: Record<string, string> = {
+  plan: "plan",
+  handoff: "hand-off",
+  review: "review",
+  qa_report: "QA report",
+};
+
+/** The artifacts whose learning-suite citations name the decision, as "PAY-1 plan · PAY-1
+ * review": one entry per task and kind, in the order canopy lists them. */
+export function citedBy(trace: DecisionTrace, labelOf: (taskId: number) => string | null): string[] {
+  const out: string[] = [];
+  for (const c of trace.cited_by ?? []) {
+    const entry = `${labelOf(c.task_id) ?? `#${c.task_id}`} ${CITING_KIND[c.kind] ?? c.kind}`;
+    if (!out.includes(entry)) out.push(entry);
+  }
+  return out;
 }

@@ -1029,7 +1029,7 @@ async def add_artifact(
 
     suite_raw = {name: data.pop(name) for name in learning_suite.ARTIFACT_FIELDS if name in data}
     if claim is not None and suite_raw:
-        data.update(await _suite_fields(session, kind, data, suite_raw))
+        data.update(await _suite_fields(session, suite_raw))
     previous = await latest_artifact(session, task.id, kind)
     artifact = TaskArtifact(
         task_id=task.id,
@@ -1062,23 +1062,17 @@ async def add_artifact(
 _JUDGED = (ArtifactKind.review.value, ArtifactKind.qa_report.value)
 
 
-async def _suite_fields(
-    session: AsyncSession, kind: ArtifactKind, data: dict[str, Any], raw: dict[str, Any]
-) -> dict[str, Any]:
+async def _suite_fields(session: AsyncSession, raw: dict[str, Any]) -> dict[str, Any]:
     """What a session's artifact keeps of the suite's `provenance` and `citations`: nothing
-    standalone; connected, their checked shape — and a review's or a QA report's citations
-    join its `checked` list, which the traceability ledger reads (§6.3)."""
+    standalone; connected, their checked shape. They stay in their own fields — the citations
+    never join `checked`, which is the session's own list — so a read while standalone hides
+    them whole and the traceability ledger reads them only while connected (§6.3)."""
     from app.services import learning_suite
 
     try:
-        kept = await learning_suite.artifact_fields(session, raw)
+        return await learning_suite.artifact_fields(session, raw)
     except learning_suite.SuiteError as exc:
         raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
-    citations = [str(c) for c in kept.get("citations") or []]
-    if citations and kind.value in _JUDGED:
-        checked = [str(c) for c in data.get("checked") or []]
-        kept["checked"] = checked + [c for c in citations if c not in checked]
-    return kept
 
 
 def distinctness_of(

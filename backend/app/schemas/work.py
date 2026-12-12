@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.entities import TaskRead
 
@@ -262,10 +262,14 @@ class ReviewIn(BaseModel):
     body: str = Field(default="", max_length=20000)
     findings: list[Finding] = []
     cases: list[QACase] = []
-    checked: list[str] = []
+    # What the review checked the work against — paths, decisions (ADR-12), criteria: at most
+    # 100, each of 1 to 300 characters, as the suite's citations are. The traceability ledger
+    # reads it for the decisions it names.
+    checked: list[Annotated[str, StringConstraints(min_length=1, max_length=300)]] = Field(
+        default=[], max_length=100)
     head_sha: str | None = Field(default=None, max_length=64)
-    # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected; the
-    # citations also join `checked`, which the traceability ledger reads.
+    # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected, in
+    # their own fields; the traceability ledger reads the citations only while connected.
     provenance: dict[str, Any] | None = None
     citations: list[str] | None = None
 

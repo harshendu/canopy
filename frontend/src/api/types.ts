@@ -461,6 +461,14 @@ export interface TracedReview {
   checked: boolean;
 }
 
+/** An artifact of the work whose learning-suite citations name the decision — listed only
+ * while canopy is connected to the suite. */
+export interface TracedCitation {
+  task_id: number;
+  artifact_id: number;
+  kind: string;
+}
+
 export interface TracedFitness {
   fitness_id: number;
   kind: string;
@@ -488,6 +496,7 @@ export interface DecisionTrace {
   tasks: TracedTask[];
   pull_requests: TracedPullRequest[];
   reviews: TracedReview[];
+  cited_by: TracedCitation[];
   fitness: TracedFitness[];
   drift: TracedDrift[];
 }
@@ -507,6 +516,7 @@ export interface TraceLedgerRow {
   fitness: number;
   violated: number;
   reviews_checked: number;
+  cited: number;
   open_drift: number;
 }
 

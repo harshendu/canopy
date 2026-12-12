@@ -1451,8 +1451,10 @@ review it, alternatives, reversibility, and a discussion thread.
   or **touches what it governs** (tasks tied to its components — a session's plan resolves the
   components its paths touch, §AE3), the **pull requests** behind that work, the **reviews** that
   checked the work against it (a review whose `checked` list names it, e.g. `ADR-0001` or
-  `ADR-1` — the number padded or not, and `ADR-120` is never `ADR-12`; a connected review's
-  citations join its `checked`, §LS5a), its
+  `ADR-1` — the number padded or not, at most nine digits, and `ADR-120` is never `ADR-12`;
+  while canopy is connected to the learning suite, a review whose citations name it too, §LS5a),
+  the artifacts whose suite **citations** name it (plan, hand-off, review, QA report — connected
+  only: standalone nothing of the suite's shows or counts), its
   **fitness rules** (§G7) and the **open drift** on what it governs (§N). A **verdict** is computed
   from those facts, never stored — the first that holds, worst first: **violated** (a fitness rule
   is broken in the code), **unimplemented** (the scan finds no code implementing it), **at risk**
@@ -1461,13 +1463,16 @@ review it, alternatives, reversibility, and a discussion thread.
   **honored**, **retired** (superseded, deprecated or rejected).
 - **UI:** project → **Architecture → Decisions** → the **Traceability ledger** panel: one row per
   decision, worst first, with the reason and the counts (tasks done, PRs merged, rules broken,
-  reviews that checked it, open drift); a row opens the decision. Expand a decision →
-  **Traceability**: the verdict and why, what it governs, the tasks that implement it and those
-  that touch what it governs, their PRs (merged / open / closed, checks), the reviews that checked
-  it, each fitness rule (**Broken** / **No open violation**) and the open drift. Planners **link**
+  reviews that checked it, artifacts that cite it — connected only —, open drift); a row opens
+  the decision. Expand a decision → **Traceability**: the verdict and why, what it governs, the
+  tasks that implement it and those that touch what it governs, their PRs (merged / open /
+  closed, checks), the reviews that checked it, **Cited by the learning suite in** (each task's
+  plan, hand-off, review or QA report that cites it; connected only), each fitness rule
+  (**Broken** / **No open violation**) and the open drift. Planners **link**
   the task that implements it, or **unlink** one.
 - **API:** `GET /api/v1/architecture/adrs/{id}/traceability` (one decision, with its facts) ·
-  `GET /api/v1/architecture/traceability?project_id=` (the ledger) · the link is
+  `GET /api/v1/architecture/traceability?project_id=` (the ledger; a row's `cited`, a
+  decision's `cited_by`) · the link is
   `PATCH /api/v1/tasks/{id}` `{implements_adr_id}` — a decision of the task's own project
   (`422 adr_not_in_project`; `null` unlinks). Reads are open. **MCP:**
   `get_decision_traceability(adr_id | project_id)` (read), `link_task_to_decision`.
@@ -1476,8 +1481,9 @@ review it, alternatives, reversibility, and a discussion thread.
   decision's components decide what work it governs, so a decision without components traces only
   the tasks linked to it. Decision latency (how long decisions take) is not on the ledger.
 - **Where:** pure `app/services/traceability.py` (facts → verdict, ledger row) +
-  `traceability_service.py` (loads the facts; the ledger reads the project's plans and open drift
-  once); `tests/test_traceability.py`. The demo links implementing tasks and seeds drift with the
+  `traceability_service.py` (loads the facts; the ledger reads the project's plans, open drift
+  and whether the suite is connected once; no stored text can make it fail);
+  `tests/test_traceability.py`, `tests/test_c4_review.py` §5. The demo links implementing tasks and seeds drift with the
   scan's own keys, so the decisions show each verdict (`tests/test_demo_seed.py`).
 
 ---
@@ -3492,9 +3498,12 @@ criteria (§AE3, §AE6); two are kept only while connected:
   1 to 300 printable characters, repeats kept once). Tokens and numbers only: canopy checks the
   shape, drops keys it does not know, and refuses a bad shape (`422 invalid_provenance`, with
   `problems`) before anything is saved; a provenance over 4 KB is refused whole. They are kept
-  only on an artifact made under a claim (a person's plan edit carries none). A review's or QA
-  report's citations join its `checked`, so the traceability ledger counts a cited decision
-  (§G8).
+  only on an artifact made under a claim (a person's plan edit carries none). The citations
+  stay in their own field — a review's `checked` is the session's own list (at most 100 items of
+  1 to 300 characters) — and, while connected, the traceability ledger reads the citations of
+  every artifact of the work: a review that cites a decision counts as having checked against
+  it, and each citing artifact shows as `cited_by` (§G8). Standalone they are hidden and count
+  for nothing.
 - **The claim's profile** — `claim.profile`: the stage the claim's role works (implementer
   build, reviewer review, qa verify), that stage's effort, the effective profile (tokens) and up
   to five choices below a floor; at most 2 KB, leaving the long lists out first and naming them

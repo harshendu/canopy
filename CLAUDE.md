@@ -279,9 +279,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`WorkClaim.profile`, `work_brief.claim_profile`: stage, effort, effective tokens, violations,
   ≤ 2 KB), and a plan, hand-off, review or QA report keeps the suite's `provenance` and
   `citations` (`learning_suite.artifact_fields`, shape-checked by pure
-  `suite_vocabulary.check_provenance`/`check_citations`, 422 `invalid_provenance`; a review's
-  citations join its `checked`); standalone neither is stored, and stored ones are hidden
-  (`hide_artifact_fields`, `claim_read`). The contract's copy stays 2.1; what 2.2 adds for the
+  `suite_vocabulary.check_provenance`/`check_citations`, 422 `invalid_provenance`; the
+  citations stay in their own field, never in `checked`, and the traceability ledger reads them
+  on every artifact only while connected — `traceability_service`, `ProjectContext.connected`);
+  standalone neither is stored, and stored ones are hidden (`hide_artifact_fields`,
+  `claim_read`). The contract's copy stays 2.1; what 2.2 adds for the
   suite's L-8 is listed in `docs/LEARNING_SUITE.md` §16.7. Features are C2 (below); stories
   are C3; the knowledge index and the measures are C5–C6 in the design.
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;

@@ -12,12 +12,23 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import select
 
-from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
+from app.models.architecture import (
+    ArchitectureComponent,
+    ArchitectureDecision,
+    ComponentCodeBinding,
+)
+from app.models.base import ADRStatus
 from app.models.integration import PullRequest
 from app.models.learning import ProjectRepository
 from app.models.project import Project, Task
-from app.models.work import WorkEvent
-from app.services import ingest, lifecycle_service, stage_policy, work_service
+from app.models.work import TaskArtifact, WorkEvent
+from app.services import (
+    ingest,
+    lifecycle_service,
+    stage_policy,
+    traceability_service,
+    work_service,
+)
 from app.services.stage_policy import ActorFact, CheckSpec, EvalContext, PullRequestFact, StageDef
 from tests.test_claim_race import race_engine  # noqa: F401 — two hand-offs on two connections
 from tests.test_work_queue_connected import (
@@ -26,10 +37,12 @@ from tests.test_work_queue_connected import (
     _built,
     _claim_qa,
     _claim_review,
+    _connect,
     _delegated,
     _hand_off,
     _in_review,
     _mint,
+    _mode,
     _pr,
     _qa,
     _qa_columns,
@@ -800,3 +813,123 @@ async def _to_verify(client: Any, w: Any, tid: int, key: str) -> int:
         "role": "qa", "task_id": tid, "agent": {"session_ref": "sess-verify"}})
     assert qa.status_code == 200, qa.text
     return int(qa.json()["claim"]["id"])
+
+
+# --------------------------------------------------------------------------- #
+# §5 Citations stay the suite's (A7, A8, B10; review A's decision 4)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_decision_named_with_a_long_number_is_no_decision() -> None:
+    """A7 (C2): `_mentions` read the whole number with `int`, which refuses past 4300 digits,
+    so one stored item could 500 the ledger. It reads at most nine digits now, and whatever a
+    row holds — a long text, a number, a mapping — it answers without raising."""
+    adr = ArchitectureDecision(id=3, project_id=1, number=12, title="Vault")
+    mentions = traceability_service._mentions
+    assert mentions(["ADR-" + "1" * 5000], adr) is False
+    assert mentions(["ADR-" + "0" * 5000 + "12"], adr) is False  # read up to 300 characters
+    assert mentions(["ADR-000000012", "x"], adr) is True
+    assert mentions(["ADR-1234567890"], adr) is False
+    assert mentions([{"ADR": 12}, None, True, 3.5, ["ADR-12"]], adr) is False
+    assert mentions([3], adr) is True and mentions("ADR-12", adr) is False
+    assert traceability_service._ids([1, "2", "x", True, None, {"a": 1}, "9" * 40, 3.0]) == {1, 2}
+
+
+@pytest.mark.parametrize("checked", [
+    ["ADR-" + "9" * 4400], ["x" * 301], [""], [f"path/{i}.py" for i in range(101)]])
+@pytest.mark.asyncio
+async def test_a_reviews_checked_list_is_bounded_as_citations_are(
+    client: Any, db_session: Any, checked: list[str]
+) -> None:
+    """C2: `checked` had no bound; it takes at most 100 items of 1 to 300 characters now, and
+    a review beyond that is 422 with nothing saved — A7's review is refused at the door."""
+    w = await _world(client, db_session)
+    await _review_by(client, w, "session")
+    tid = await _built(client, w)
+    rid = (await _claim_review(client, w, tid, "sess-review")).json()["claim"]["id"]
+    refused = await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass", "checked": checked}})
+    assert refused.status_code == 422, refused.text
+    assert "review" not in await _artifacts(client, w, tid)
+    ok = await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass",
+                   "checked": ["x" * 300] + [f"path/{i}.py" for i in range(99)]}})
+    assert ok.status_code == 200, ok.text
+
+
+@pytest.mark.asyncio
+async def test_no_stored_artifact_makes_the_ledger_fail(client: Any, db_session: Any) -> None:
+    """A7 (C2): rows stored before the bound — a 4400-digit decision number in `checked` or the
+    citations, a plan's components that are not ids — leave both ledger routes answering."""
+    w = await _world(client, db_session)
+    adr = ArchitectureDecision(project_id=w.project_id, number=12, title="Card data stays out",
+                               status=ADRStatus.accepted)
+    db_session.add(adr)
+    await db_session.commit()
+    tid = await _delegated(client, w)
+    await client.patch(f"{API}/tasks/{tid}", json={"implements_adr_id": adr.id}, headers=w.arch)
+    long = "ADR-" + "9" * 4400
+    db_session.add_all([
+        TaskArtifact(task_id=tid, kind="review", revision=1, verdict="pass",
+                     data={"checked": [long, {"a": 1}, None], "citations": [long, 7]}),
+        TaskArtifact(task_id=tid, kind="plan", revision=1,
+                     data={"resolved_component_ids": ["x", {"a": 1}, None, "9" * 40],
+                           "citations": "ADR-12"}),
+    ])
+    await db_session.commit()
+    await _connect(client, db_session)
+    trace = await client.get(f"{API}/architecture/adrs/{adr.id}/traceability", headers=w.arch)
+    assert trace.status_code == 200, trace.text
+    assert [r["checked"] for r in trace.json()["reviews"]] == [False]
+    ledger = await client.get(f"{API}/architecture/traceability",
+                              params={"project_id": w.project_id}, headers=w.arch)
+    assert ledger.status_code == 200, ledger.text
+
+
+@pytest.mark.asyncio
+async def test_citations_stay_the_suites_and_count_only_while_connected(
+    client: Any, db_session: Any
+) -> None:
+    """A8, B10 (C1): a review's citations joined its `checked`, so they still showed and still
+    counted in the ledger once canopy was standalone. They stay in `citations` now, hidden
+    standalone with the provenance, and the ledger reads them — on every artifact of the work —
+    only while connected."""
+    w = await _world(client, db_session)
+    admin = await _connect(client, db_session)
+    await _review_by(client, w, "session")
+    adr = ArchitectureDecision(project_id=w.project_id, number=12, title="Card data stays out",
+                               status=ADRStatus.accepted)
+    db_session.add(adr)
+    await db_session.commit()
+    tid = await _delegated(client, w)
+    await client.patch(f"{API}/tasks/{tid}", json={"implements_adr_id": adr.id}, headers=w.arch)
+    await _hand_off(client, w, tid, {"summary": "Built the export",
+                                     "citations": ["ADR-0012", "CTX:services/refunds/x.py"]})
+    rid = (await _claim_review(client, w, tid, "sess-review")).json()["claim"]["id"]
+    reviewed = await client.post(f"{API}/work/claims/{rid}/submit", headers=w.agent, json={
+        "review": {"kind": "review", "verdict": "pass", "checked": ["services/refunds/x.py"],
+                   "citations": ["ADR-12", "[ORG:a1b2]"]}})
+    assert reviewed.status_code == 200, reviewed.text
+    arts = await _artifacts(client, w, tid)
+    assert arts["review"]["data"]["checked"] == ["services/refunds/x.py"]
+    assert arts["review"]["data"]["citations"] == ["ADR-12", "[ORG:a1b2]"]
+
+    async def ledger() -> tuple[dict[str, Any], dict[str, Any]]:
+        trace = (await client.get(f"{API}/architecture/adrs/{adr.id}/traceability",
+                                  headers=w.arch)).json()
+        [row] = (await client.get(f"{API}/architecture/traceability",
+                                  params={"project_id": w.project_id}, headers=w.arch)).json()
+        return trace, row
+
+    trace, row = await ledger()
+    assert [r["checked"] for r in trace["reviews"]] == [True]
+    assert [c["kind"] for c in trace["cited_by"]] == ["handoff", "review"]
+    assert (row["reviews_checked"], row["cited"]) == (1, 2)
+
+    await _mode(client, admin, "standalone")
+    review = (await _artifacts(client, w, tid))["review"]
+    assert "citations" not in review["data"]
+    assert review["data"]["checked"] == ["services/refunds/x.py"]
+    trace, row = await ledger()
+    assert [r["checked"] for r in trace["reviews"]] == [False] and trace["cited_by"] == []
+    assert (row["reviews_checked"], row["cited"]) == (0, 0)

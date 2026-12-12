@@ -624,12 +624,15 @@ async def test_a_connected_session_records_provenance_and_citations(
     assert handoff["data"]["provenance"] == {k: v for k, v in _PROVENANCE.items() if k != "mood"}
     assert handoff["data"]["citations"] == ["ADR-0012", "CTX:services/refunds/x.py"]
     assert review["data"]["provenance"] == {"suite": "0.23.0", "distinct": "session"}
-    # A review's citations join what it checked, so the ledger counts the decision it cites.
-    assert review["data"]["checked"] == ["services/refunds/x.py", "ADR-12",
-                                         "DR:migrations-reversible"]
+    # The citations stay the suite's: `checked` is the session's own list, and the ledger
+    # reads the citations while connected, so the review counts the decision it cites.
+    assert review["data"]["checked"] == ["services/refunds/x.py"]
+    assert review["data"]["citations"] == ["ADR-12", "DR:migrations-reversible"]
     trace = (await client.get(f"{API}/architecture/adrs/{adr.id}/traceability",
                               headers=w.arch)).json()
     assert [(r["artifact_id"], r["checked"]) for r in trace["reviews"]] == [(review["id"], True)]
+    assert [(c["kind"], c["artifact_id"]) for c in trace["cited_by"]] == [
+        ("handoff", handoff["id"]), ("review", review["id"])]
 
 
 @pytest.mark.asyncio

@@ -63,6 +63,7 @@ from app.schemas.entities import (
 from app.schemas.traceability import (
     DecisionTraceRead,
     LedgerRow,
+    TracedCitation,
     TracedDrift,
     TracedFitness,
     TracedPullRequest,
@@ -799,6 +800,7 @@ def _trace_read(facts: traceability.DecisionFacts) -> DecisionTraceRead:
         tasks=[TracedTask(**vars(t)) for t in facts.tasks],
         pull_requests=[TracedPullRequest(**vars(p)) for p in facts.prs],
         reviews=[TracedReview(**vars(r)) for r in facts.reviews],
+        cited_by=[TracedCitation(**vars(c)) for c in facts.citations],
         fitness=[TracedFitness(**vars(f)) for f in facts.fitness],
         drift=[TracedDrift(**vars(d)) for d in facts.drift],
     )
