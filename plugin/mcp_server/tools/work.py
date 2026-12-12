@@ -449,7 +449,8 @@ def register(mcp, client) -> None:
         - `pr_url`: the pull request's address. canopy links it to the task before the checks
           run (`pr_link`: linked, or why not — not a pull request's address, another task's),
           so the column's pull-request checks read it; its state and checks stay GitHub's,
-          from the sync. check_advance(pr_url=…) shows what it would do.
+          from the sync. A refused hand-off keeps nothing (`kept: false`, "would be linked").
+          check_advance(pr_url=…) shows what it would do.
         - `verification`: [{command, result}] — what you ran and what it showed.
         - `attestations`: [{rule_key, status: done | n/a | not_done, evidence}] for the
           Definition-of-Done rules the brief lists.
@@ -582,9 +583,9 @@ def register(mcp, client) -> None:
         """A task's agent-work timeline: every claim (who, which role, how it ended, its last
         progress note), the plan / hand-off / review artifacts with their revisions, the gates
         and their decisions, the event log — plus, for a delegated task, why it is or isn't
-        ready for each role. Connected to the learning suite, each review, QA report and gate
-        says how distinct its session was from the hand-off's (`distinct`), artifacts carry
-        the suite's provenance and citations, and each claim the profile it was made under."""
+        ready for each role. Each review, QA report and gate says how distinct its session was
+        from the hand-off's (`distinct`). Connected to the learning suite, artifacts carry the
+        suite's provenance and citations, and each claim the profile it was made under."""
         return await _call(client.get(f"/tasks/{task_id}/execution"))
 
     @mcp.tool
@@ -598,7 +599,7 @@ def register(mcp, client) -> None:
         attaches it before the checks run), so what's left is what you still need — a linked
         PR, passing checks, criteria. `with_handoff=False` evaluates the task exactly as it is.
         `pr_url` counts the pull request your hand-off would name as linked, and answers
-        `pr_link`: what linking it would do (nothing is written)."""
+        `pr_link`: what linking it would do (`kept: false` — nothing is written)."""
         params: dict = {"with_handoff": "true" if with_handoff else "false"}
         if to_status:
             params["to_status"] = to_status

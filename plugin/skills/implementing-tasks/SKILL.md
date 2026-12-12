@@ -74,7 +74,8 @@ attestations=[{rule_key, status, evidence}], known_gaps=[…], follow_ups=[…])
   a pull request's address, or another task's), so the task's key need not be in its title or
   branch; its state and checks stay GitHub's, from the sync.
 - `check_advance(task_id, pr_url=…)` first shows what the next column still needs (a linked PR,
-  passing checks, an approved plan…), counting the PR you will name.
+  passing checks, an approved plan…), counting the PR you will name; its `pr_link` says what
+  would be linked (`kept: false`: nothing is written until the hand-off passes).
 - `checks_failed` → nothing was saved, the claim is still yours: fix what the evaluation lists
   (a missing PR link, an unmet criterion…) and submit again.
 - A gate in the response → a person decides next; give the user the `review_url`.

@@ -1450,7 +1450,9 @@ review it, alternatives, reversibility, and a discussion thread.
 - **What:** each decision joined to the work that **implements** it (`Task.implements_adr_id`)
   or **touches what it governs** (tasks tied to its components — a session's plan resolves the
   components its paths touch, §AE3), the **pull requests** behind that work, the **reviews** that
-  checked the work against it (a review whose `checked` list names it, e.g. `ADR-0001`), its
+  checked the work against it (a review whose `checked` list names it, e.g. `ADR-0001` or
+  `ADR-1` — the number padded or not, and `ADR-120` is never `ADR-12`; a connected review's
+  citations join its `checked`, §LS5a), its
   **fitness rules** (§G7) and the **open drift** on what it governs (§N). A **verdict** is computed
   from those facts, never stored — the first that holds, worst first: **violated** (a fitness rule
   is broken in the code), **unimplemented** (the scan finds no code implementing it), **at risk**
@@ -2497,7 +2499,8 @@ owners and no team keeps the plain role rules.
   naming the field otherwise; evidence a call leaves out stays as it was, and a resend that
   changes nothing records nothing (`event: null`). `GET /api/v1/criteria/{id}/history` lists each
   change, oldest first: from and to, the evidence, who set it (a person, a person's agent with its
-  claim, or canopy) and from where (`update`, `evidence`, `seed`); `GET /api/v1/specs/{id}/history`
+  claim, or canopy) and from where (`update`, `evidence`, `qa_report` — a QA report's cases,
+  §AE3 — or `seed`); `GET /api/v1/specs/{id}/history`
   lists every criterion's changes on the spec, each naming its criterion. Both answer a page
   (`{events, next_cursor}`; `limit` 200 by default, up to 1000; pass `next_cursor` as `cursor` for
   the next). The criterion keeps who verified it and when · **MCP:** `record_criterion_evidence`
@@ -2512,7 +2515,8 @@ owners and no team keeps the plain role rules.
   above keep the whole events.
 - **One writer:** `specs.set_criterion_status` is the only writer of `SpecCriterion.status`; it
   appends a `CriterionEvent` whenever the verdict or its evidence changes
-  (`tests/test_criterion_single_writer.py`). The PATCH route and the evidence route both end there.
+  (`tests/test_criterion_single_writer.py`). The PATCH route, the evidence route and a QA
+  report's cases (§AE3) all end there.
 - **A waiver is a person's:** `waived` takes a criterion out of readiness and passes
   `criteria_met`, so an agent token that sets it, or changes a criterion a person waived (its
   verdict, or the evidence behind the waiver), answers `403 human_only` (`field: status`, with
@@ -2528,7 +2532,7 @@ owners and no team keeps the plain role rules.
   story or a spec that holds none, stay a session's to delete, as the suite does while it drafts
   requirements. A resend that changes nothing passes. A session records `unmet` with a note on
   why the criterion might be waived, and tells the person, who waives it in canopy. A hand-off's
-  `criteria_audit` sets no verdict.
+  `criteria_audit` sets no verdict; a QA report's cases do (§AE3), and leave a waiver as it is.
 - **The tools' own refusals:** an `update_spec_criterion` or `update_spec_story` with nothing to
   change, or a `clear` of a field it cannot empty, answers without calling canopy, in canopy's
   refusal form: `ok: false`, `status_code` 422, an `error` with its code (`nothing_to_change`,
@@ -2944,11 +2948,15 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   waiting on its dependencies, its column's checks or WIP limit (`block`) refuse it, it is
   **parked**, outside the active sprint (sprint teams), the token's role or project scope
   excludes it, it is someone else's (an engineer's token), or nobody would be accountable.
-- **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=` (ready tasks, best first —
-  work already in the stage before work to pull — plus counts by reason) ·
+- **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
+  best first — work already in the stage before work to pull — plus counts by reason;
+  `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review
+  to the same person's other session, §AE6) ·
   `GET /api/v1/tasks/{id}/execution` (the task's readiness per role, claims, artifacts, gates,
-  events, exit contract) · `GET /api/v1/tasks/{id}/advance-check?to_status=` (the same policy
-  evaluation a hand-off gets, as a dry run) · **MCP:** `find_work`, `get_task_execution`,
+  events, exit contract) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
+  (the same policy evaluation a hand-off gets, as a dry run; `pr_url` counts the pull request
+  the hand-off would name as linked and answers `pr_link`, what linking it would do — `kept:
+  false`, "would be linked", nothing written, §AE3) · **MCP:** `find_work`, `get_task_execution`,
   `check_advance`.
 
 ### AE3. Claim → brief → plan → hand off (a session's side)
@@ -2971,8 +2979,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   claim whose lease lapses is expired by the next claim or the reaper (`reap_work_claims`, every
   `WORK_REAPER_MINUTES`) and the task returns to the queue. Every claim-bound write first renews
   the lease with a conditional update — a session whose claim was lost gets `409 claim_lost` and
-  changes nothing (**fencing**). A token holds **one** claim at a time by default (a retried
-  claim returns the one it holds; `409 claim_limit` for another task). Claiming is a
+  changes nothing (**fencing**). A token holds **one** claim at a time by default: a retried
+  claim in the same role returns the one it holds; another task, or a claim in another role —
+  another session's work under the same token, such as one person's build and review sessions —
+  answers `409 claim_limit` with `claim_ids` and `held_roles`. Claiming is a
   compare-and-swap that holds on PostgreSQL, MySQL/MariaDB and SQLite — two sessions never hold
   one task (pinned by the claim-race test on all three servers in CI).
 - **The brief** marks each section `trust: "policy"` (canopy's instructions: the stage, the exit
@@ -2994,18 +3004,52 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   capped at 1 KB (past that it names what it left out, `omitted`, and points at
   `get_dev_profile`). Beside it, `learning_content` (`trust: "content"`) carries each level's
   note and the rulebook's link. The budget never cuts either; standalone, there are none.
+- **A plan a person must approve ends the claim** (`outcome: gated`, `end_reason:
+  plan_approval`): the session stops, and once the plan is approved the task is offered again —
+  the next claim builds on the approved plan (`plan_approved` passes), with no new plan.
 - **Handing off:** canopy saves the hand-off, evaluates the next column's entry checks and moves
   the card (`record_transition`, attributed `actor_kind=agent` with the claim id) — or refuses
   with `409 checks_failed` and the list of what's missing (nothing saved; the claim stays the
   session's). A retried hand-off replays the stored result.
+- **A hand-off names its pull request** (`submit_work(pr_url=…, branch=…)`): canopy links it to
+  the task before the checks run, so `pr_linked` reads it — the cached pull request for that
+  repository and number (found case-insensitively), else a row made from the address with its
+  state `unknown` until the GitHub sync sees it (the sync then keeps that row, in GitHub's
+  spelling of the repository). canopy takes the session's word for which pull request it is,
+  never for its state: `pr_linked` without a state passes, `open` or `merged` wait for the sync.
+  It never takes a pull request another task has (`reason: linked_elsewhere`) and links nothing
+  for an address that is not a pull request's (`not_a_pull_request`). The answer's `pr_link`
+  says what happened (`linked`, `kept`, `created`, `state`, `message`), and the claim keeps the
+  address and the branch. A refused hand-off keeps nothing: its `pr_link` says what a hand-off
+  that passes would link (`kept: false`), as the dry run does (§AE2). Standalone too.
 - **Each role hands off what its column says** (§AE6): an implementer a `handoff`
   (`submit_work`), a reviewer a `review` and QA a `qa_report` (`submit_review`, with a verdict
   `pass` · `concerns` · `fail` and findings) — anything else is `409 wrong_artifact` naming the
   expected kind. A column whose plan checkpoint is required refuses a hand-off with no plan on
-  the task (`409 plan_missing`); a column that needs a different session or person than the
-  implementer refuses the claim (`409 same_actor`). A `fail` verdict sends the task back to the
+  the task (`409 plan_missing`); a column that needs another actor than the implementer
+  (`distinct_actor`, §AE6) refuses the claim (`409 not_ready`, reason `same_actor`, with the
+  check's message in `detail_text`) and leaves the task out of that session's queue. Each review
+  and QA report says how distinct its session was from the hand-off's (`distinct`: "a different
+  person", "a different token", "the same person, a separate session", "the same session"). A
+  `fail` verdict sends the task back to the
   column the work came from (**rework**, with the review in the next brief); past the column's
   `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
+- **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id,
+  ref, steps, expected, actual, result: pass|fail|skipped}])`). A case may name the task's own
+  criteria (its story's) and the spec's feature-wide ones; any other is `422 invalid_criterion`
+  (with `criterion_ids`), before anything is saved. For each criterion named: a failed case
+  makes it unmet, else a passed one met, and skipped ones leave it as it was; a person's waiver
+  stays (`skipped`, `reason: waived`). Each verdict goes through the criterion's one writer
+  (`source: qa_report`, the QA session as the actor, with its claim) with an evidence note from
+  the cases that decided it ("QA report r1: met", then each case's ref, steps, expected and
+  actual) and their `ref`s, so the criterion's history shows the report (§W2). It runs on any
+  verdict, before the checks, so the Sign-off column's `criteria_met` reads what QA found: a
+  `pass` whose case failed is refused there (`409 checks_failed`), and a refusal undoes the
+  verdicts with everything else.
+  The answer's `criteria` lists `updated` (from, to, `changed`) and `skipped`. Standalone too.
+- **Connected to the learning suite** (§LS5a), a claim keeps the development profile it was made
+  under (`claim.profile`), and a plan, a hand-off, a review and a QA report carry the suite's
+  `provenance` and `citations`.
 - **Unfinished attempts park the task.** After three attempts in one column ended unfinished
   (expired, released, failed) canopy stops offering it and opens an **escalation** gate with
   each attempt's last progress note (shown as **parked**).
@@ -3020,12 +3064,18 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   **stated** — verdicts, criteria, attestations — so a reviewer knows what to spot-check), the
   trail — and **the decision**: approve · request
   changes · reject · answer (with the agent's suggested options) · retry with guidance · take it
-  over, each saying what it does; request changes / reject / retry need a note. Stage policy
+  over, each saying what it does; request changes / reject / retry need a note. Each review and
+  QA report on the page says how distinct its session was from the hand-off's ("Compared with
+  the implementer's hand-off: the same person, a separate session"; "the same session" is
+  marked), a QA report lists its cases with the criterion each one set, and — connected (§LS5a)
+  — **Recorded by the learning suite** shows the suite's record (its version, the profile, the
+  reasoning effort, the cross-validation counts) and what the work cites. Stage policy
   adds three kinds (§AE6): **plan approval** and **hand-off approval** (a checkpoint's
   conditions held) and **sign-off** (a decision column). Gates also show
   on board cards (a link), in the task panel, on `/me` and `/me/today`, and in the Agents view.
 - **API:** `GET /api/v1/gates?status=&mine=&project_id=&task_id=&kind=` ·
-  `GET /api/v1/gates/{id}` (with the subject, previous revision, hand-off, reviews, trail) ·
+  `GET /api/v1/gates/{id}` (with the subject, previous revision, hand-off, reviews, trail, and
+  `distinct`: the task's latest review and QA report, each against the hand-off) ·
   `POST /api/v1/gates/{id}/decide` `{decision, note?, option?, subject_revision}` (**human-only**)
   · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
   `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner)
@@ -3058,23 +3108,32 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   entry checks as a checklist with an enforcement each (`off` · `warn` · `block`, applying to
   agents or everyone), the **plan** / **hand-off** checkpoints and when they need a person, the
   **decision** settings (who approves, not the requester, whether a PR approval or merge counts),
-  `max_rework` and the instructions sessions read in their brief. **Start from the agentic
-  delivery template** previews the Appendix A columns — Backlog → Ready → In Progress
-  (implementer) → In Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and
-  where today's cards go, before saving them as the project's own (WIP enforcement `block`).
+  `max_rework` and the instructions sessions read in their brief. **Start from a template…**
+  (**Reset to a template…** once the project has policies) offers two: **Agentic delivery**,
+  the Appendix A columns — Backlog → Ready → In Progress (implementer) → In Review (reviewer)
+  → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories** (§LS5a) —
+  Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
+  Sign-off (people) → Done, + Cancelled — where the reviewer and QA may be the same person's
+  separate sessions. It previews where today's cards go (by what each column was for), before saving
+  them as the project's own (WIP enforcement `block`). A team's columns take a template through
+  the API alone.
 - **API:** `GET|PUT /api/v1/projects/{id}/workflow/policy` · `GET|PUT /api/v1/teams/{id}/workflow/policy`
   · `GET|PUT /api/v1/workflows/template/policy` (`{policies: {column: document | null}}` replaces
   every policy at that scope; `{}` returns it to the built-in default; `422 policy_invalid` names
   the column) · `POST /api/v1/projects/{id}/workflow/apply-template` ·
-  `POST /api/v1/teams/{id}/workflow/apply-template` (`{dry_run, move_tasks_to}`; the preview lists
-  the moves). Reads are open; every write is **human-only**. **MCP:** `get_stage_policy` (read).
+  `POST /api/v1/teams/{id}/workflow/apply-template` (`{template, dry_run, move_tasks_to}`;
+  `template` is `agentic-delivery`, the default, or `feature-stories`, anything else `422`; the
+  preview lists the moves). Reads are open; every write is **human-only**. **MCP:**
+  `get_stage_policy` (read).
 - **Checks** a column can require — each **observed** (canopy saw it) or **attested** (a session
   stated it): predecessors done · no open blockers · spec approved · an artifact this round · the
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
   by someone other than the requester / under a size · a review or QA verdict · acceptance
-  criteria met · the Definition of Done attested (§AE7) · a different session or person than the
-  implementer (claim-time). A person moving a card hits the checks that apply to **everyone**
-  (`block` refuses, with a planner override).
+  criteria met · the Definition of Done attested (§AE7) · another actor than the implementer
+  (claim-time, `distinct_actor`: `by: token`, the default — another token or person — or `by:
+  session` — the same person's separate session counts too; with no session reference on either
+  claim, `session` falls back to the token rule and says so). A person moving a card hits the
+  checks that apply to **everyone** (`block` refuses, with a planner override).
 - **When a person looks:** a **plan checkpoint** (required; a person approves when the work
   touches a one-way-door decision, a high-criticality component or an unsettled decision, has no
   approved spec, the plan's confidence is low, it is larger than the small-batch limits, or the
@@ -3247,6 +3306,16 @@ with a note when a session stops without handing off.
   apply through `proposals.py`. `tests/test_work_policy.py` (floor, suggestions, themes),
   `tests/test_stage_policy.py` (pre-approved classes through the API; recurring notes → a rule
   proposal → applied), `tests/test_retro.py`.
+- The queue, connected (C4, §LS5a): pure `stage_policy.distinctness` labels how distinct two
+  actors were and `distinct_actor` reads it by token or by session; `work_service`
+  (`distinctness_of`, `artifact_distinctness`, `gate_distinctness`) reads it for artifacts and
+  gates; the story template is `stage_policy.feature_stories_template` in `TEMPLATES`, applied by
+  `policy_template.apply_template(template=)`, with `suggest_moves` mapping cards by each
+  template's slots; `ingest.parse_pull_request_url` / `plan_pull_request_link` /
+  `link_pull_request` link a hand-off's pull request (`work_service.handoff_pull_request` for the
+  dry run); `work_service.qa_criteria` / `check_qa_cases` / `criteria_from_qa` set criteria
+  through `specs.set_criterion_status`. `tests/test_work_queue_connected.py`; the plugin's
+  `tests/test_work_tools_connected.py`.
 
 ### AE13. Not built yet
 - Graduated autonomy tunes one column per project (the implementer's, else the first agent column
@@ -3377,6 +3446,47 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **Retrospective** (§P1): the agent-work section counts the runs below a profile's floor waived
   in the session (last eight weeks); the task's timeline shows each one with its reason.
 
+### LS5a. The queue, connected *(C4)*
+What the agent work queue (§AE) keeps so that the suite can work it
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §6, as built §16.7). Four parts work standalone too
+— the story template, distinctness by session, a hand-off's pull request and QA's cases setting
+criteria (§AE3, §AE6); two are kept only while connected:
+- **Provenance and citations** — `submit_plan`, `submit_work` and `submit_review` take
+  `provenance` (the suite's and the contract's versions; the profile used — `effort`, `stages`,
+  `kits`, `skipped`, `waived`; `reasoning`, a subagent's name to its effort; `cross_validation`
+  — `blind_second_review`, `verified`, `refuted`; the `distinct` the suite saw) and `citations`
+  (references such as `ADR-12`, `DR:<rule>`, `PAY-F3:AC-1.2`, `CTX:<path>`: at most 100, each
+  1 to 300 printable characters, repeats kept once). Tokens and numbers only: canopy checks the
+  shape, drops keys it does not know, and refuses a bad shape (`422 invalid_provenance`, with
+  `problems`) before anything is saved; a provenance over 4 KB is refused whole. They are kept
+  only on an artifact made under a claim (a person's plan edit carries none). A review's or QA
+  report's citations join its `checked`, so the traceability ledger counts a cited decision
+  (§G8).
+- **The claim's profile** — `claim.profile`: the stage the claim's role works (implementer
+  build, reviewer review, qa verify), that stage's effort, the effective profile (tokens) and up
+  to five choices below a floor; at most 2 KB, leaving the long lists out first and naming them
+  in `omitted`. It is set once, when the claim is made, so the measures can say what effort each
+  piece of work had, and every read of a claim carries it (`claim_work`, the claims list, the
+  hand-off's answer, `get_task_execution`, the Agents view).
+- **Standalone**, neither is stored, and what was stored while connected is hidden until the
+  link is on again (`tests/test_learning_suite_isolation.py`).
+- **UI:** task panel → **Agent work**: each claim's "Profile: build · heavy effort · kits …",
+  each review and QA report with its verdict, findings, cases and how distinct its session was,
+  and under each artifact the suite's record and what it cites; the gate page shows the same
+  (§AE4). The Pipeline's **Start from a template…** offers the story template (§AE6).
+- **MCP:** `find_work` (sends the session's reference), `claim_work` (`claim.profile`; a claim
+  per role, `claim_limit` with `held_roles`), `submit_plan`, `submit_work` (`pr_url`, answering
+  `pr_link`) and `submit_review` (`cases` with `criterion_id` and `ref`, answering `criteria`),
+  each with `provenance` and `citations`; `check_advance(pr_url)`; `get_task_execution`
+  (`distinct`, the provenance, the profile); `get_gate` and `wait_for_gate` (`distinct`).
+  Refusals in the plugin's form with hints:
+  `invalid_provenance`, `invalid_criterion`, `claim_limit`. Plugin 0.6.0.
+- **The skills hand the step to the suite** (§L21): connected, each overlapping skill says in
+  one line to make only the canopy calls the suite prints.
+- **The contract** stays 2.1 in canopy's copy and its pin: the additions are optional, so they
+  break nothing. What contract 2.2 should add for the suite's L-8 is listed in
+  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7.
+
 ### LS6. Where it's enforced / wired
 - `learning_suite.set_mode` is the **only writer** of the link's mode and `record_handshake` of
   the handshake's fields (`tests/test_learning_suite_link.py`); with the link or the gate off,
@@ -3386,17 +3496,27 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `dev_profile_service.py`; routes `api/v1/learning_suite.py` (gated) and
   `api/v1/repositories.py` (core); deletes through `cascade.py`. Plugin:
   `mcp_server/tools/learning_suite.py`, the skill **`working-with-the-learning-suite`** (and one
-  line in `implementing-tasks`, `reviewing-changes`, `verifying-changes`, `working-the-queue`).
+  connected line in each of the eight overlapping skills, §L21).
   Frontend: `components/learning/`, `lib/devProfile.ts`, `lib/useLearningSuite.ts`.
-- The demo seed connects the link with one handshake, maps the checkout monorepo and sets four
-  profiles (§Z1); `tests/test_demo_seed.py` pins them.
+- The queue, connected (§LS5a): `learning_suite.artifact_fields` keeps an artifact's provenance
+  and citations (connected, through the pure `suite_vocabulary.check_provenance` /
+  `check_citations`) and `hide_artifact_fields` hides them from reads while standalone;
+  `work_brief.claim_profile` makes a claim's profile (`WorkClaim.profile`, migration
+  `8d5e021fef9a`), read when the claim is won; `api/v1/work.py`'s `claim_read` hides it while
+  standalone. Frontend: `lib/provenance.ts`, the task panel's `ExecutionSection` and the gate
+  page.
+- The demo seed connects the link with one handshake, maps the checkout monorepo, sets four
+  profiles and runs a Payments task through the connected queue (§Z1); `tests/test_demo_seed.py`
+  pins them.
 
 ### LS7. Not built yet
 - The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
   profiles, C2, are built: §FL; stories, criteria evidence, draft dependencies and profiles,
-  finalise and delegate, and client references, C3, are built: §W, §C10): the queue's connected
-  additions — distinctness by session, provenance, QA's cases setting criteria, the claim's
-  profile (C4) — the knowledge index (C5) and the measures (C6).
+  finalise and delegate, and client references, C3, are built: §W, §C10; the queue's connected
+  additions, C4, are built: §LS5a): the knowledge index (C5) and the measures (C6).
+- Contract 2.2: canopy takes every argument the suite's L-8 will send, but its copy of the
+  contract and the pin stay at 2.1 until the suite releases 2.2 (the list is in
+  `LEARNING_SUITE.md` §16.7).
 - The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
   speaks contract 2.1 from a constant until then, and the plugin's test pins the calls' arguments.
 - SessionStart's line about the features waiting on the session's person (§FL8);
@@ -3860,6 +3980,18 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   `get_stage_policy`, `list_rules`, `get_agent_flow`, `get_autonomy_suggestions`. When the same
   finding keeps coming back, a reviewer checks `suggest_rules` and stages the rule it would have
   wanted as a `rule` proposal item (§AE7) — a person accepts it.
+- **What a hand-off and a QA report carry** (§AE3): `implementing-tasks` hands off with the pull
+  request's address (`submit_work(pr_url=…)`, which links it; `check_advance(pr_url=…)` shows
+  what it would link first), and `verifying-changes` names each case's criterion
+  (`criterion_id`) and its own reference (`ref`), since canopy sets the criteria from the cases.
+- **Connected to the learning suite** (§LS5a), each overlapping skill hands its step to the
+  suite in one line: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
+  `working-the-queue` run the command the brief's `learning.run` names and make only the canopy
+  calls it prints; `spec-driven-development`, `drafting-tickets`, `writing-adrs` and
+  `updating-canopy` make only the calls `canopy_feature.py next --feature <KEY>` prints for a
+  feature's step; `working-a-feature` opens the feature with `/review-context:feature <KEY>`
+  and then does the same (its stage-by-stage runbook is for standalone).
+  `working-with-the-learning-suite` says what canopy keeps of the suite's work.
 - **Mirrored tickets** (§AE9): the contract adds one step — when a response carries
   `tracker_transition`, make exactly that move in the tracker; never move the ticket anywhere
   canopy didn't clear.
@@ -3968,7 +4100,13 @@ Jira-owned ticket is delegated too, held back by its open blocker (§AE9); two e
 from Rahul's session, the checkout monorepo **mapped** by path prefix to One-Page Checkout,
 Payments and the waiting room (Search has a repository of its own), and four **development
 profiles** — Payments with a floor (medium, and security always runs), its tokenization API
-heavier, the checkout's kits, and a lighter flagged experiment — **rules** at every scope
+heavier, the checkout's kits, and a lighter flagged experiment — and, connected, Payments' "3-D
+Secure challenge flow" run through the **connected queue** (§LS5a) by three sessions under tokens
+of their own (build, review, QA): its plan gated and approved by Arjun Mehta, its hand-off
+linking pull request 421 by its address (the title names no task), a review passing with one
+minor finding, a QA report passing — `AC-2` met by its case `QA-3DS-1`, `AC-3` skipped and still
+open — each with the suite's provenance and citations (a code path and the vault decision), and
+its Sign-off gate waiting on a person — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
 Search switched off) — nine **features** (§FL) over One-Page Checkout, Payments and Search,
@@ -4037,6 +4175,9 @@ backlog:
   revision in one step) isn't offered on the gate page — add a note or request changes instead;
   the per-claim **artifact history** (every plan revision) reads through `GET
   /tasks/{id}/artifacts`, while the panel shows the latest of each.
+- The queue, connected (§LS5a): the board's cards don't show an artifact's provenance or how
+  distinct its session was — the task panel and the gate page do; a **team's** columns take a
+  template through the API alone (the Pipeline's **Start from a template…** is a project's).
 - Feature lifecycle (§FL): the features that wait on a person reach a session through
   `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
   cards, the initiative strip and the alerts show the waits; where an idea came from
@@ -4071,10 +4212,10 @@ backlog:
   quality-risk family is fed by §J8 events instead.
 - **Agent execution** — the work queue, stage policy, human gates and rules — is **built**
   (§AE); what it still leaves out is in §AE13.
-- **The learning suite's later steps** (§LS7): the queue's connected additions, the knowledge
-  index and the lifecycle's measures ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C4 to
-  C6). The feature lifecycle (C2) is built (§FL); what it leaves out is in §FL8. Requirements
-  as records (C3) are built (§W, §C10).
+- **The learning suite's later steps** (§LS7): the knowledge index and the lifecycle's measures
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C5 and C6). The feature lifecycle (C2) is
+  built (§FL); what it leaves out is in §FL8. Requirements as records (C3) are built (§W,
+  §C10), and so is the queue, connected (C4, §LS5a).
 - Smaller follow-ups: Slack/email **alert delivery** (I) + **decision SLA notifications** (G3);
   hard-enforced decision **approval gates** (G3, `can_accept` is advisory); connector **RBAC**;
   resource **leveling**; drift **suppression-management UI** + non-Python analysis. *(Nightly
