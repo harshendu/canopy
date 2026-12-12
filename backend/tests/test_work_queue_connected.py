@@ -730,7 +730,10 @@ async def test_a_hand_off_links_the_pull_request_it_names(client: Any, db_sessio
     assert (link["linked"], link["created"], link["state"], link["repo"], link["number"]) == (
         True, True, "unknown", "Acme/Payments", 41)
     assert link["url"] == "https://github.com/Acme/Payments/pull/41"
-    assert "unknown until the GitHub sync sees it" in link["message"]
+    assert link["kept"] is True
+    assert link["message"] == (
+        "Acme/Payments#41 is linked to the task; its state is unknown until the GitHub sync "
+        "sees it.")
     assert body["claim"]["pr_url"] == link["url"] and body["claim"]["branch"] == "refund-export"
     [row] = await _rows(db_session)
     assert (row.repo, row.number, row.state, row.task_id, row.head_branch) == (
@@ -758,8 +761,8 @@ async def test_a_hand_off_never_takes_another_tasks_pull_request(
     assert taken.status_code == 409
     detail = taken.json()["detail"]
     assert detail["code"] == "checks_failed"
-    assert (detail["pr_link"]["linked"], detail["pr_link"]["reason"]) == (
-        False, "linked_elsewhere")
+    assert (detail["pr_link"]["linked"], detail["pr_link"]["reason"],
+            detail["pr_link"]["kept"]) == (False, "linked_elsewhere", False)
     nowhere = await _submit(client, w, second, {
         "summary": "Built the import", "pr_url": "https://github.com/acme/payments/issues/7"})
     assert nowhere.json()["detail"]["pr_link"]["reason"] == "not_a_pull_request"
@@ -783,12 +786,19 @@ async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: 
     assert dry["allowed"] is False
     assert [f["check"] for f in dry["failures"]] == ["pr_linked"]
     assert dry["failures"][0]["message"] == "The linked PR isn't open"
-    assert (dry["pr_link"]["linked"], dry["pr_link"]["created"]) == (True, True)
+    # It says what would be linked, never that anything is.
+    assert (dry["pr_link"]["linked"], dry["pr_link"]["created"], dry["pr_link"]["kept"]) == (
+        True, True, False)
+    would = ("acme/payments#9 would be linked to the task; its state is unknown until the "
+             "GitHub sync sees it.")
+    assert dry["pr_link"]["message"] == would
     assert await _rows(db_session) == []
-    # The hand-off is refused alike, and the link it made is undone with everything else.
+    # The hand-off is refused alike, and the link it made is undone with everything else: its
+    # answer says so.
     refused = await _submit(client, w, tid, {"summary": "Built", "pr_url": url})
     assert refused.status_code == 409
-    assert refused.json()["detail"]["pr_link"]["state"] == "unknown"
+    undone = refused.json()["detail"]["pr_link"]
+    assert (undone["state"], undone["kept"], undone["message"]) == ("unknown", False, would)
     assert await _rows(db_session) == []
     # Once the sync has seen it open, the dry run and the hand-off pass.
     await _pr(client, w, number=9, title="Refund export", state="open")
@@ -799,7 +809,9 @@ async def test_an_open_pull_request_waits_for_the_sync(client: Any, db_session: 
         False, "open")
     moved = await _submit(client, w, tid, {"summary": "Built", "pr_url": url})
     assert moved.status_code == 200, moved.text
-    assert moved.json()["pr_link"]["created"] is False
+    assert (moved.json()["pr_link"]["created"], moved.json()["pr_link"]["kept"]) == (
+        False, True)
+    assert moved.json()["pr_link"]["message"] == "acme/payments#9 is linked to the task."
     [row] = await _rows(db_session)
     assert (row.number, row.task_id) == (9, tid)
 

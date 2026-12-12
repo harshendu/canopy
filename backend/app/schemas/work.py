@@ -378,7 +378,8 @@ class PullRequestLinkRead(BaseModel):
     """What a hand-off's `pr_url` linked (docs/LEARNING_SUITE.md §6.4): the cached pull request
     for its address, or a row made from it whose state is `unknown` until the sync sees it.
     Nothing is linked for an address that is not a pull request's, or for one another task
-    has (`reason`)."""
+    has (`reason`). `kept` says whether the link stands: false in the dry run and in a refused
+    hand-off, whose answer says what a hand-off that passes would link."""
 
     url: str
     linked: bool
@@ -387,7 +388,8 @@ class PullRequestLinkRead(BaseModel):
     number: int | None = None
     pull_request_id: int | None = None
     state: str | None = None  # open | closed | merged | unknown
-    created: bool = False
+    created: bool = False  # the row is (or would be) made from the address
+    kept: bool = False
     message: str
 
 

@@ -561,23 +561,39 @@ class PullRequestLink:
     created: bool = False
 
 
+def _linked_message(repo: str, number: int, state: str | None, *, kept: bool) -> str:
+    message = f"{repo}#{number} {'is' if kept else 'would be'} linked to the task"
+    return (f"{message}; its state is unknown until the GitHub sync sees it."
+            if state == UNKNOWN_STATE else f"{message}.")
+
+
+def link_not_kept(answer: dict[str, Any]) -> dict[str, Any]:
+    """A link's answer once it is undone (a refused hand-off undoes everything it wrote): what
+    a hand-off that passes would link. Pure."""
+    if not answer.get("linked"):
+        return {**answer, "kept": False}
+    return {**answer, "kept": False, "message": _linked_message(
+        str(answer["repo"]), int(answer["number"]), answer.get("state"), kept=False)}
+
+
 async def plan_pull_request_link(
     session: AsyncSession, task: Task, url: str, *, branch: str | None = None
 ) -> PullRequestLink:
     """What `link_pull_request` would do, without writing: the dry run of a hand-off reads it
-    too, so the two answer alike."""
+    too, so the two answer alike — `kept` false, and a message that says what would be linked."""
     address = parse_pull_request_url(url)
     if address is None:
         return PullRequestLink({
             "url": url.strip()[:PR_URL_LIMIT], "linked": False, "reason": "not_a_pull_request",
+            "kept": False,
             "message": "Not a pull request's address (https://<host>/<owner>/<repo>/pull/"
-                       "<number>): nothing was linked.",
+                       "<number>): nothing is linked.",
         })
     row = await find_pull_request(session, address.repo, address.number)
     if row is not None and row.task_id is not None and row.task_id != task.id:
         return PullRequestLink({
             "url": address.url, "linked": False, "reason": "linked_elsewhere",
-            "repo": row.repo, "number": row.number, "pull_request_id": row.id,
+            "repo": row.repo, "number": row.number, "pull_request_id": row.id, "kept": False,
             "message": f"{row.repo}#{row.number} is linked to another task, and canopy leaves "
                        "it there: name this task's own pull request.",
         })
@@ -588,12 +604,10 @@ async def plan_pull_request_link(
                           url=address.url, head_branch=(branch or "").strip()[:255] or None,
                           task_id=task.id)
     state = "merged" if row.merged else row.state
-    message = f"{row.repo}#{row.number} is linked to the task"
     return PullRequestLink({
         "url": address.url, "linked": True, "repo": row.repo, "number": row.number,
-        "pull_request_id": row.id, "state": state, "created": created,
-        "message": (f"{message}; its state is unknown until the GitHub sync sees it."
-                    if state == UNKNOWN_STATE else f"{message}."),
+        "pull_request_id": row.id, "state": state, "created": created, "kept": False,
+        "message": _linked_message(row.repo, row.number, state, kept=False),
     }, row, created)
 
 
@@ -619,4 +633,5 @@ async def link_pull_request(
     # The task's latest pull request now (`policy_service.linked_pull_requests`).
     row.updated_at = utcnow()
     await session.flush()
-    return {**link.answer, "pull_request_id": row.id}
+    return {**link.answer, "pull_request_id": row.id, "kept": True,
+            "message": _linked_message(row.repo, row.number, link.answer["state"], kept=True)}

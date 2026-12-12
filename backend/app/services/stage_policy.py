@@ -1190,8 +1190,12 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
             "artifact": "qa_report",
             "instructions": (
                 "Verify each of the story's acceptance criteria against the running change: one "
-                "case per criterion, naming its criterion_id, with what you did and saw. canopy "
-                "sets each criterion from its case. A failed case is a fail verdict."
+                "case per criterion, naming its criterion_id, with what you did and saw; a "
+                "feature-wide criterion may have a case too. canopy sets each criterion from its "
+                "case: a pass meets it, a fail leaves it unmet, a skipped case leaves it as it "
+                "was. A failed case is a fail verdict. A feature-wide criterion you could not "
+                "run is a skipped case, not a concern: it stays open for the feature, and the "
+                "story's pass goes on to Sign-off."
             ),
             "on_changes": "Build",
             "enter": {"checks": [

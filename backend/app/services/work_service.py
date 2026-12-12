@@ -1545,7 +1545,8 @@ async def submit_work(
         if not result.allowed:
             raise WorkError("checks_failed", "The hand-off doesn't meet the next column's checks",
                             409, evaluation=evaluation,
-                            **({"pr_link": pr_link} if pr_link is not None else {}),
+                            **({"pr_link": ingest.link_not_kept(pr_link)}
+                               if pr_link is not None else {}),
                             **({"criteria": criteria} if criteria is not None else {}))
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
