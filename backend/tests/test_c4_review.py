@@ -1003,3 +1003,41 @@ async def test_a_hand_off_records_the_profile_its_claim_was_made_under(
         "handoff": {"summary": "Built", "provenance": {"suite": "0.23.0", "mood": "fine"}}})
     assert alone.status_code == 200, alone.text
     assert alone.json()["provenance_dropped"] == []
+
+
+# --------------------------------------------------------------------------- #
+# §9 A claim's profile on the task panel and the gate page (B7)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_a_gate_shows_the_claim_it_holds_with_its_profile_while_connected(
+    client: Any, db_session: Any
+) -> None:
+    """B7: the gate page reads the claim the gate holds (the one that asked, else the one that
+    made what is under review), with the profile it was made under; standalone, the claim is
+    still shown and its profile is not."""
+    w = await _world(client, db_session)
+    admin = await _connect(client, db_session)
+    put = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.arch, json={
+        "effort": "heavy", "kits": ["backend"]})
+    assert put.status_code == 200, put.text
+    tid = await _delegated(client, w)
+    claim = await client.post(CLAIMS, headers=w.agent, json={
+        "role": "implementer", "task_id": tid, "agent": {"session_ref": "sess-build"}})
+    assert claim.status_code == 200, claim.text
+    cid = claim.json()["claim"]["id"]
+    asked = await client.post(f"{CLAIMS}/{cid}/gates", headers=w.agent, json={
+        "kind": "question", "title": "Which format?", "prompt": "CSV or JSON?",
+        "options": [{"value": "csv"}, {"value": "json"}], "allow_text": False})
+    assert asked.status_code == 200, asked.text
+    gate_id = asked.json()["id"]
+
+    detail = (await client.get(f"{API}/gates/{gate_id}", headers=w.arch)).json()
+    assert detail["claim"]["id"] == cid
+    assert detail["claim"]["profile"]["effort"] == "heavy"
+    assert detail["claim"]["profile"]["effective"]["kits"] == ["backend"]
+
+    await _mode(client, admin, "standalone")
+    alone = (await client.get(f"{API}/gates/{gate_id}", headers=w.arch)).json()
+    assert alone["claim"]["id"] == cid and alone["claim"]["profile"] is None

@@ -5,6 +5,7 @@ import {
   citationKind,
   citationsOf,
   claimProfileText,
+  claimRows,
   distinctText,
   distinctWarns,
   provenanceLines,
@@ -102,6 +103,24 @@ describe("a claim's profile", () => {
     expect(claimProfileText({ ...profile, stage: null, violations: [], effective: {} })).toBe("heavy effort");
     expect(claimProfileText(null)).toBeNull();
     expect(claimProfileText(undefined)).toBeNull();
+  });
+
+  it("is shown for every claim a task has had, oldest first, not only the active one", () => {
+    const claims = [
+      { id: 7, claimed_at: "2026-03-02T10:00:00", profile: null, role: "reviewer" },
+      { id: 3, claimed_at: "2026-03-01T09:00:00", profile, role: "implementer" },
+      { id: 5, claimed_at: "2026-03-01T09:00:00", profile: { ...profile, stage: "verify" }, role: "qa" },
+    ];
+    const rows = claimRows(claims, (c) => c.role);
+    expect(rows.map((r) => r.id)).toEqual([3, 5, 7]);
+    expect(rows[0]).toEqual({
+      id: 3,
+      summary: "implementer",
+      profile: "review · heavy effort · kits backend, ux · 1 choice below a floor",
+    });
+    expect(rows[1].profile).toMatch(/^verify · /);
+    expect(rows[2].profile).toBeNull();
+    expect(claims[0].id).toBe(7); // the list it was given is left as it was
   });
 });
 

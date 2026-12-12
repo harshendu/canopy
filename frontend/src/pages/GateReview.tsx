@@ -8,6 +8,7 @@ import {
   DECISION_EFFECT,
   DECISION_LABEL,
   artifactLabel,
+  claimSummary,
   decisionNeedsNote,
   decisionsFor,
   decisionTone,
@@ -22,6 +23,7 @@ import { evidenceChecks, type EvidenceCheck } from "../lib/policy";
 import {
   citationKind,
   citationsOf,
+  claimProfileText,
   distinctText,
   distinctWarns,
   provenanceLines,
@@ -60,7 +62,8 @@ export default function GateReview() {
       </div>
     );
   }
-  const { gate, task, subject, previous, handoff, reviews, trail } = detail.data;
+  const { gate, task, subject, previous, handoff, reviews, trail, claim } = detail.data;
+  const claimProfile = claimProfileText(claim?.profile);
   const pr = (gate.evidence?.pull_request ?? null) as Record<string, unknown> | null;
   const checks = evidenceChecks(gate.evidence);
 
@@ -119,6 +122,15 @@ export default function GateReview() {
                   <li key={r}>{r}</li>
                 ))}
               </ul>
+            </section>
+          )}
+          {claim && (
+            <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
+              <h2 className="font-semibold text-slate-700">The session's claim</h2>
+              <p className="mt-1 text-slate-600">
+                {claim.agent_label ?? "An agent session"} · {claimSummary(claim)}
+              </p>
+              {claimProfile && <p className="mt-1 text-xs text-slate-500">Profile: {claimProfile}</p>}
             </section>
           )}
           {subject && <ArtifactPanel title="Under review" artifact={subject} previous={previous} />}

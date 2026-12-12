@@ -386,6 +386,9 @@ class GateDetail(BaseModel):
     handoff: ArtifactRead | None = None
     reviews: list[ArtifactRead] = []
     trail: list[WorkEventRead] = []
+    # The claim the gate holds — the one that asked, else the one that made what is under
+    # review — with the profile it was made under while the learning suite is connected (§6.6).
+    claim: ClaimRead | None = None
 
 
 class GateDecideRequest(BaseModel):

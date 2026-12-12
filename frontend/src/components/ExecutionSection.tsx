@@ -19,6 +19,7 @@ import {
   citationKind,
   citationsOf,
   claimProfileText,
+  claimRows,
   distinctText,
   distinctWarns,
   provenanceLines,
@@ -93,6 +94,8 @@ export default function ExecutionSection({
   const review = latest(data?.artifacts ?? [], "review");
   const qaReport = latest(data?.artifacts ?? [], "qa_report");
   const claimProfile = claimProfileText(data?.active_claim?.profile);
+  // Every claim the task has had, each with the profile it was made under (connected, §6.6).
+  const claims = claimRows(data?.claims ?? [], claimSummary);
   const openGates = (data?.gates ?? []).filter((g) => g.status === "open");
   const events = data?.events ?? [];
   const shown = showAll ? events : events.slice(-6);
@@ -210,6 +213,20 @@ export default function ExecutionSection({
       {handoff && <ArtifactCard artifact={handoff} />}
       {review && <ArtifactCard artifact={review} />}
       {qaReport && <ArtifactCard artifact={qaReport} />}
+
+      {claims.length > 0 && (
+        <div>
+          <h4 className="text-xs font-medium uppercase tracking-wide text-slate-400">Claims</h4>
+          <ol className="mt-1 space-y-1 text-xs text-slate-600">
+            {claims.map((c) => (
+              <li key={c.id}>
+                {c.summary}
+                {c.profile && <span className="block text-slate-500">Profile: {c.profile}</span>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {events.length > 0 && (
         <div>

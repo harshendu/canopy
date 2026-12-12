@@ -1627,6 +1627,8 @@ async def _build_one_suite_run(
         "approach": run.plan, "affected_paths": list(run.affected_paths),
         "steps": [{"content": step, "status": "pending"} for step in run.steps],
         "confidence": "high",
+        "provenance": _suite_provenance(link, claim),
+        "citations": [*cited, *run.cites],
     })
     if planned.gate is not None:
         signer = await work_service.caller_for(session, approver, None, is_agent=False)
@@ -1687,7 +1689,7 @@ async def _build_one_suite_run(
             "kind": "qa_report", "verdict": "pass", "body": run.qa_report, "cases": cases,
             "checked": [case.ref for case in run.cases], "head_sha": head,
             "provenance": _suite_provenance(link, claim, distinct="token"),
-            "citations": list(run.cites),
+            "citations": [*cited, *run.cites],
         })
 
 

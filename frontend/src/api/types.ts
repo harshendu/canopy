@@ -2679,6 +2679,8 @@ export interface GateDetail {
   handoff: TaskArtifact | null;
   reviews: TaskArtifact[];
   trail: WorkEvent[];
+  /** The claim the gate holds, with the profile it was made under (connected). */
+  claim?: WorkClaim | null;
 }
 
 export interface GateDecideRequest {

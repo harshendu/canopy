@@ -175,9 +175,11 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 @pytest.mark.asyncio
 async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_session):
     """Work taken through the queue while the learning suite is connected (docs/
-    LEARNING_SUITE.md §6): each claim keeps its profile, the hand-off linked the pull request
-    the sync had cached without the task's key, every artifact carries the suite's provenance
-    and citations, and QA's cases set the spec's criteria. It waits on a person's sign-off."""
+    LEARNING_SUITE.md §6): each claim keeps its profile, the pull request is the task's by the
+    sync's key match (its branch starts with the task's key) and the hand-off names it, every
+    artifact — the plan too — carries the suite's provenance and citations, each citing the
+    decision the work follows, and QA's cases set the spec's criteria. It waits on a person's
+    sign-off."""
     from app.models.gate import Gate
     from app.models.integration import PullRequest
     from app.models.learning import SuiteLink
@@ -214,19 +216,17 @@ async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_se
 
     pr = (await db_session.execute(select(PullRequest).where(
         PullRequest.number == run.pr_number))).scalars().one()
-    assert pr.task_id == task.id and pr.state == "open"
-    assert task.key is not None and task.key not in pr.title and task.key not in (
-        pr.head_branch or "")
+    assert pr.task_id == task.id and pr.state == "open" and pr.link_basis == "keys"
+    assert task.key is not None and (pr.head_branch or "").upper().startswith(task.key)
 
     arts = {a.kind: a for a in (await db_session.execute(select(TaskArtifact).where(
         TaskArtifact.task_id == task.id))).scalars().all()}
     assert set(arts) == {"plan", "handoff", "review", "qa_report"}
-    for kind in ("handoff", "review", "qa_report"):
+    for kind in ("plan", "handoff", "review", "qa_report"):
         provenance = arts[kind].data["provenance"]
         assert provenance["suite"] == link.suite_version, kind
         assert provenance["contract"] == link.contract_version, kind
-        assert arts[kind].data["citations"], kind
-    assert arts["handoff"].data["citations"][0].startswith("ADR-")
+        assert arts[kind].data["citations"][0].startswith("ADR-"), kind
     assert arts["review"].data["provenance"]["profile"]["effort"] == "heavy"
     distinct = await work_service.artifact_distinctness(
         db_session, [arts["review"], arts["qa_report"]])

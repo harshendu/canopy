@@ -4,7 +4,7 @@
 // build's (§6.2) — in plain words for the task drawer and the gate page. Pure: the backend
 // already checked the shapes, so anything unexpected is simply left out.
 
-import type { ClaimProfile, Distinctness } from "../api/types";
+import type { ClaimProfile, Distinctness, WorkClaim } from "../api/types";
 
 export interface Provenance {
   suite?: string;
@@ -139,6 +139,25 @@ export function claimProfileText(profile: ClaimProfile | null | undefined): stri
   const below = profile.violations.length;
   if (below) parts.push(`${below} choice${below === 1 ? "" : "s"} below a floor`);
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+export interface ClaimRow {
+  id: number;
+  /** "reviewer · attempt 1 · handed off", as claimSummary says it. */
+  summary: string;
+  /** The profile it was made under, or null when it keeps none (standalone). */
+  profile: string | null;
+}
+
+/** Every claim on a task, oldest first, each with the profile it was made under — not only the
+ *  active one's. `summary` says the claim in a line (`claimSummary`). */
+export function claimRows<C extends Pick<WorkClaim, "id" | "claimed_at" | "profile">>(
+  claims: C[],
+  summary: (claim: C) => string,
+): ClaimRow[] {
+  return [...claims]
+    .sort((a, b) => a.claimed_at.localeCompare(b.claimed_at) || a.id - b.id)
+    .map((c) => ({ id: c.id, summary: summary(c), profile: claimProfileText(c.profile) }));
 }
 
 export interface QACase {

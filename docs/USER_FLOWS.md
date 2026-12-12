@@ -3101,15 +3101,18 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   over, each saying what it does; request changes / reject / retry need a note. Each review and
   QA report on the page says how distinct its session was from the hand-off's ("Compared with
   the implementer's hand-off: the same person, a separate session"; "the same session" is
-  marked), a QA report lists its cases with the criterion each one set, and — connected (§LS5a)
-  — **Recorded by the learning suite** shows the suite's record (its version, the profile, the
-  reasoning effort, the cross-validation counts) and what the work cites. Stage policy
+  marked), a QA report lists its cases with the criterion each one set, **The session's claim**
+  names the claim the gate holds (the one that asked, else the one that made what is under
+  review), and — connected (§LS5a) — the profile that claim was made under, and **Recorded by
+  the learning suite** shows the suite's record (its version, the profile, the reasoning effort,
+  the cross-validation counts) and what the work cites. Stage policy
   adds three kinds (§AE6): **plan approval** and **hand-off approval** (a checkpoint's
   conditions held) and **sign-off** (a decision column). Gates also show
   on board cards (a link), in the task panel, on `/me` and `/me/today`, and in the Agents view.
 - **API:** `GET /api/v1/gates?status=&mine=&project_id=&task_id=&kind=` ·
-  `GET /api/v1/gates/{id}` (with the subject, previous revision, hand-off, reviews, trail, and
-  `distinct`: the task's latest review and QA report, each against the hand-off) ·
+  `GET /api/v1/gates/{id}` (with the subject, previous revision, hand-off, reviews, trail,
+  `distinct`: the task's latest review and QA report, each against the hand-off, and `claim`:
+  the claim it holds, its `profile` only while connected) ·
   `POST /api/v1/gates/{id}/decide` `{decision, note?, option?, subject_revision}` (**human-only**)
   · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
   `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner)
@@ -3517,10 +3520,12 @@ criteria (§AE3, §AE6); two are kept only while connected:
   hand-off's answer, `get_task_execution`, the Agents view).
 - **Standalone**, neither is stored, and what was stored while connected is hidden until the
   link is on again (`tests/test_learning_suite_isolation.py`).
-- **UI:** task panel → **Agent work**: each claim's "Profile: build · heavy effort · kits …",
-  each review and QA report with its verdict, findings, cases and how distinct its session was,
-  and under each artifact the suite's record and what it cites; the gate page shows the same
-  (§AE4). The Pipeline's **Start from a template…** offers the story template (§AE6).
+- **UI:** task panel → **Agent work**: the working claim's profile, and under **Claims** every
+  claim the task has had, oldest first, each with "Profile: build · heavy effort · kits …"; each
+  review and QA report with its verdict, findings, cases and how distinct its session was, and
+  under each artifact the suite's record and what it cites. The gate page shows the same, and
+  the claim it holds with its profile (§AE4). The Pipeline's **Start from a template…** offers
+  the story template (§AE6).
 - **MCP:** `find_work` (sends the session's reference), `claim_work` (`claim.profile`; a claim
   per role, `claim_limit` with `held_roles`), `submit_plan`, `submit_work` (`pr_url`, answering
   `pr_link`) and `submit_review` (`cases` with `criterion_id` or `criterion_ref` and `ref`,
@@ -3554,8 +3559,9 @@ criteria (§AE3, §AE6); two are kept only while connected:
   standalone. Frontend: `lib/provenance.ts`, the task panel's `ExecutionSection` and the gate
   page.
 - The demo seed connects the link with one handshake, maps the checkout monorepo, sets four
-  profiles and runs a Payments task through the connected queue (§Z1); `tests/test_demo_seed.py`
-  pins them.
+  profiles and runs a Payments task through the connected queue (§Z1): its plan, hand-off,
+  review and QA report each carry the suite's provenance and cite the vault decision;
+  `tests/test_demo_seed.py` pins them.
 
 ### LS7. Not built yet
 - The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
@@ -4154,9 +4160,10 @@ profiles** — Payments with a floor (medium, and security always runs), its tok
 heavier, the checkout's kits, and a lighter flagged experiment — and, connected, Payments' "3-D
 Secure challenge flow" run through the **connected queue** (§LS5a) by three sessions under tokens
 of their own (build, review, QA): its plan gated and approved by Arjun Mehta, its hand-off
-linking pull request 421 by its address (the title names no task), a review passing with one
-minor finding, a QA report passing — `AC-2` met by its case `QA-3DS-1`, `AC-3` skipped and still
-open — each with the suite's provenance and citations (a code path and the vault decision), and
+naming pull request 421, which the sync had matched to the task by its branch (it starts with
+the task's key; the title names no task), a review passing with one minor finding, a QA report
+passing — `AC-2` met by its case `QA-3DS-1`, `AC-3` skipped and still open — each, the plan
+too, with the suite's provenance and citations (the vault decision and a code path), and
 its Sign-off gate waiting on a person — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
