@@ -10,10 +10,8 @@ decision made, the alternatives weighed, and its consequences. In canopy the dec
 (not the task) is the unit of work — an ADR carries an owner, stakeholders who review
 it, a discussion thread, and a review lifecycle.
 
-If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
-(`get_feature`), the learning suite does this step: run its `feature` command for the feature
-(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
-without that command leaves the step to this skill.
+**Connected** (`get_workspace_context.learning_suite.mode`), a feature's decisions are the
+suite's: make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's decisions.** A decision a feature's design makes names the feature
 (`propose_adr(..., feature="PAY-F3")`, or `feature_id` on create/update): a **one-way**

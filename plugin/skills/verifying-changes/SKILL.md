@@ -8,10 +8,9 @@ description: The QA runbook for a claimed canopy QA stage — execute each accep
 You hold a **qa** claim: the change passed review; your job is to check it **does what the spec
 says**, by running it — not by reading it again. You don't fix what you find.
 
-If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does this
-step: run the command in the brief's learning block, and follow
-`working-with-the-learning-suite`. Until the suite's verify ships the block names no command for
-QA: verify as below.
+**Connected** (`get_workspace_context.learning_suite.mode`): run the command the brief's
+`learning.run` names (`working-with-the-learning-suite` §2) and, where it prints canopy calls,
+make only those; with none named (QA, until the suite's verify ships), verify as below.
 
 ## 1. Build the test plan from the spec
 
@@ -32,12 +31,17 @@ QA: verify as below.
 
 ## 3. File the report — `submit_review(kind="qa_report")`
 
-`submit_review(claim_id, kind="qa_report", verdict=…, cases=[{criterion_id, steps, expected,
-actual, result: pass|fail|skipped}], findings=[…], head_sha=…, body=…)`
+`submit_review(claim_id, kind="qa_report", verdict=…, cases=[{criterion_id, ref, steps,
+expected, actual, result: pass|fail|skipped}], findings=[…], head_sha=…, body=…)`
 
 - **pass** — every criterion met. **concerns** — met, with issues worth a person's eye at
   sign-off. **fail** — a criterion isn't met: back to the implementer with your cases.
 - A criterion you couldn't exercise is `skipped` with the reason — never a silent pass.
+- A case naming one of the task's criteria (`criterion_id`, from the brief) sets it: a failed
+  case makes it unmet, a passed one met; skipped ones leave it as it was, and a person's waiver
+  stays. `ref` is the case's own reference (`QA-3DS-1`), kept with the criterion's evidence. The
+  answer's `criteria` lists what was set; a criterion the task doesn't have is refused
+  (`invalid_criterion`) and nothing is saved.
 - `head_sha`: the commit you tested.
 
 ## Don'ts

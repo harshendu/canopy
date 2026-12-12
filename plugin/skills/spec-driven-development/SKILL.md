@@ -12,10 +12,8 @@ working from a weak spec. A canopy `Spec` captures the *problem* and explicit, c
 is **self-audited** (met / unmet) against the implementation. Waiving a criterion is a person's
 call. See `docs/AI_NATIVE_EXECUTION.md`.
 
-If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
-(`get_feature`), the learning suite does this step: run its `feature` command for the feature
-(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
-without that command leaves the step to this skill.
+**Connected** (`get_workspace_context.learning_suite.mode`), a feature's requirements are the
+suite's: make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's requirements.** When the spec states a feature's requirements (skill
 `working-a-feature`), create it with `feature="PAY-F3"` (or `feature_id`): the feature's

@@ -20,6 +20,12 @@ The rules every worker follows (the `working-the-queue` skill has the full runbo
 Deciding a gate, delegating, switching intake and editing policy are deliberately absent:
 they are human-only (§13).
 
+Connected to the learning suite (docs/LEARNING_SUITE.md §6), a claim keeps the development
+profile it was made under (`claim.profile`), a plan, hand-off or review takes the suite's
+`provenance` and `citations` (kept only while connected), a hand-off's `pr_url` links the pull
+request, and a QA report's cases set the criteria they name. Standalone, the same calls work
+and canopy keeps none of the suite's fields.
+
 The last three tools (`session_context`, `heartbeat`, `handoff_check`) exist for the plugin's
 hooks (`plugin/hooks/hooks.json`); their results are hook output JSON. Every session a person
 runs shares their token, so a claim is this session's only when it carries one of the session
@@ -47,8 +53,11 @@ HINTS: dict[str, str] = {
     "still active. Fix what `evaluation.failures` lists, then submit again.",
     "already_claimed": "Another session holds this task. Call claim_work without task_id for "
     "the next ready one.",
-    "claim_limit": "You already hold a claim. Finish it (submit_work / submit_review / "
-    "ask_human / release_work) before claiming another — or resume it (get_work_brief).",
+    "claim_limit": "Your token holds as many claims as it allows (`claim_ids`, "
+    "`held_roles`). If one is this session's, finish it (submit_work / submit_review / "
+    "ask_human / release_work) or resume it (get_work_brief). A claim in another role is "
+    "another session's under the same token: leave it to that session and claim once it "
+    "hands off.",
     "not_ready": "The task isn't ready for this role; `reasons` says why. find_work lists "
     "what is.",
     "not_delegated": "Nobody delegated this task to agents. Ask the user whether they want to "
@@ -64,6 +73,14 @@ HINTS: dict[str, str] = {
     "wrong_artifact": "This claim's stage hands off something else: an implementer submits "
     "submit_work, a reviewer or QA session submit_review (see `expected`).",
     "plan_missing": "This stage requires a plan first: submit_plan, then hand off.",
+    "invalid_criterion": "A QA case named a criterion this task doesn't have "
+    "(`criterion_ids`): name only the criteria the brief lists (its story's, or the spec's "
+    "feature-wide ones), or leave criterion_id out of that case. Nothing was saved and your "
+    "claim is still active.",
+    "invalid_provenance": "canopy refused the provenance or citations (`problems` says "
+    "which): provenance holds tokens and numbers only (suite, contract, profile, reasoning, "
+    "cross_validation, distinct; at most 4 KB), citations at most 100 references. Nothing was "
+    "saved and your claim is still active: fix them or leave them out, and submit again.",
 }
 
 
@@ -269,9 +286,11 @@ def register(mcp, client) -> None:
         wip_limit, parked, checks_failed, intake_paused …). Roles come from the board's stage
         policy (`roles` lists them; the built-in default has `implementer`). `repo`
         (owner/name) narrows to projects whose components are bound to that repository —
-        pass the current repository when working in a checkout."""
+        pass the current repository when working in a checkout. This session's ref goes
+        with it, so a column that tells sessions apart (`distinct_actor` by session) can
+        offer a review to the same person's other session."""
         params = _clean({"role": role, "project_id": project_id, "team_id": team_id,
-                         "repo": repo})
+                         "repo": repo, "session_ref": session_ref(client)})
         return await _call(client.get("/work/queue", params=params))
 
     @mcp.tool
@@ -287,9 +306,12 @@ def register(mcp, client) -> None:
         in the same call. The claim is a lease: keep it alive with report_progress (every
         `brief.claim.heartbeat_interval_s`), and end it with submit_work / submit_review /
         ask_human / release_work. Nothing ready: `claim` is null with `retry_after_s` and the
-        reasons; `wait_s` (≤ 25) long-polls first. A token holds one claim at a time — calling
-        again returns the claim you already hold. On a mirrored project the answer may carry
-        `tracker_transition`: move that ticket to that status in its tracker yourself."""
+        reasons; `wait_s` (≤ 25) long-polls first. A token holds one claim at a time: calling
+        again in the same role returns the claim you already hold, and a claim held in
+        another role is another session's (`claim_limit`). Connected to the learning suite,
+        `claim.profile` is the development profile the claim was made under — {stage, effort,
+        effective, violations} — kept for the measures. On a mirrored project the answer may
+        carry `tracker_transition`: move that ticket to that status in its tracker yourself."""
         body = _clean({
             "role": role, "task_id": task_id, "project_id": project_id, "team_id": team_id,
             "repo": repo, "wait_s": max(0, min(int(wait_s or 0), 25)),
@@ -338,6 +360,8 @@ def register(mcp, client) -> None:
         criteria_map: dict[str, str] | None = None,
         title: str | None = None,
         body: str | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Record your plan before you change code. canopy answers with the accepted decisions
         that govern the paths and components it touches (`governing_decisions`, with their
@@ -347,7 +371,9 @@ def register(mcp, client) -> None:
 
         `change_classes`: schema_migration | public_api | security_boundary | data_deletion |
         infrastructure | dependency_upgrade. `confidence`: high | medium | low (low asks for
-        review). `criteria_map`: acceptance criterion id → how the plan meets it."""
+        review). `criteria_map`: acceptance criterion id → how the plan meets it.
+        `provenance` / `citations`: the learning suite's record of how the plan was made and
+        what it cites (`ADR-12`, a path, a case) — kept only while the suite is connected."""
         data = _clean({
             "approach": approach,
             "steps": [{"content": s.strip()[:300], "status": "pending"}
@@ -361,6 +387,8 @@ def register(mcp, client) -> None:
             "open_questions": open_questions or [],
             "confidence": confidence,
             "criteria_map": criteria_map or {},
+            "provenance": provenance or None,
+            "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/artifacts",
@@ -410,24 +438,35 @@ def register(mcp, client) -> None:
         body: str = "",
         to_status: str | None = None,
         usage: dict | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Hand off the stage's work. canopy evaluates the next column's entry checks, then
         advances the card, opens a gate for a person, or refuses (`checks_failed`: nothing was
         saved, your claim stays active — fix and resubmit). On a mirrored project canopy
         *clears* the move instead (`cleared_to` + `tracker_transition`): make it in the tracker.
 
+        - `pr_url`: the pull request's address. canopy links it to the task before the checks
+          run (`pr_link`: linked, or why not — not a pull request's address, another task's),
+          so the column's pull-request checks read it; its state and checks stay GitHub's,
+          from the sync. check_advance(pr_url=…) shows what it would do.
         - `verification`: [{command, result}] — what you ran and what it showed.
         - `attestations`: [{rule_key, status: done | n/a | not_done, evidence}] for the
           Definition-of-Done rules the brief lists.
         - `criteria_audit`: [{criterion_id, status: met | unmet | waived, evidence}].
         - `known_gaps` / `follow_ups`: what is left — say it, don't hide it. Follow-up work
           goes to the user as a proposal (propose_changes), not as silent scope.
-        - `usage`: what you can report about cost (turns, cost_usd, duration_s)."""
+        - `usage`: what you can report about cost (turns, cost_usd, duration_s).
+        - `provenance` / `citations`: the learning suite's (the suite's and the contract's
+          versions, the profile used, what was skipped and waived, the reasoning effort, the
+          cross-validation counts; the references the work cites) — kept only while the suite
+          is connected (422 `invalid_provenance` on a bad shape)."""
         handoff = _clean({
             "summary": summary, "body": body, "pr_url": pr_url, "branch": branch,
             "head_sha": head_sha, "verification": verification or [],
             "attestations": attestations or [], "criteria_audit": criteria_audit or [],
             "known_gaps": known_gaps or [], "follow_ups": follow_ups or [],
+            "provenance": provenance or None, "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
@@ -449,17 +488,27 @@ def register(mcp, client) -> None:
         head_sha: str | None = None,
         to_status: str | None = None,
         usage: dict | None = None,
+        provenance: dict | None = None,
+        citations: list[str] | None = None,
     ) -> dict:
         """Record a review (`kind="review"`) or a QA report (`kind="qa_report"`) for the task you
         claimed in a review / QA stage. `verdict`: pass (canopy moves it on) | concerns (moves
         on, findings attached) | fail (back to the work column for rework, with your findings
         in the next brief). `findings`: [{severity: blocker|major|minor|nit, path, line,
-        note}]; `cases` (QA): [{criterion_id, steps, expected, actual, result: pass|fail|
+        note}]; `cases` (QA): [{criterion_id, ref, steps, expected, actual, result: pass|fail|
         skipped}]; `checked`: what you looked at. Review against the brief — spec, plan,
-        binding decisions, rules — and don't fix what you find: the author's session does."""
+        binding decisions, rules — and don't fix what you find: the author's session does.
+
+        A QA case naming one of the task's criteria (the brief lists them) sets it: a failed
+        case makes it unmet, a passed one met, skipped ones leave it as it was, and a
+        person's waiver stays. `ref` is the case's own reference, kept with the criterion's
+        evidence. The answer's `criteria` lists what was updated and skipped; a criterion
+        the task doesn't have is refused (`invalid_criterion`). `provenance` / `citations`:
+        the learning suite's, as for submit_work; citations also join `checked`."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],
             "cases": cases or [], "checked": checked or [], "head_sha": head_sha,
+            "provenance": provenance or None, "citations": citations or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
@@ -533,21 +582,28 @@ def register(mcp, client) -> None:
         """A task's agent-work timeline: every claim (who, which role, how it ended, its last
         progress note), the plan / hand-off / review artifacts with their revisions, the gates
         and their decisions, the event log — plus, for a delegated task, why it is or isn't
-        ready for each role."""
+        ready for each role. Connected to the learning suite, each review, QA report and gate
+        says how distinct its session was from the hand-off's (`distinct`), artifacts carry
+        the suite's provenance and citations, and each claim the profile it was made under."""
         return await _call(client.get(f"/tasks/{task_id}/execution"))
 
     @mcp.tool
     async def check_advance(
-        task_id: int, to_status: str | None = None, with_handoff: bool = True
+        task_id: int, to_status: str | None = None, with_handoff: bool = True,
+        pr_url: str | None = None,
     ) -> dict:
         """Dry run: would this task pass the entry checks of `to_status` (default: the next
         column) right now? Returns each check with its result — the same evaluation a hand-off
         gets. By default it counts the hand-off you're about to submit as present (submit_work
         attaches it before the checks run), so what's left is what you still need — a linked
-        PR, passing checks, criteria. `with_handoff=False` evaluates the task exactly as it is."""
+        PR, passing checks, criteria. `with_handoff=False` evaluates the task exactly as it is.
+        `pr_url` counts the pull request your hand-off would name as linked, and answers
+        `pr_link`: what linking it would do (nothing is written)."""
         params: dict = {"with_handoff": "true" if with_handoff else "false"}
         if to_status:
             params["to_status"] = to_status
+        if pr_url and pr_url.strip():
+            params["pr_url"] = pr_url.strip()
         return await _call(client.get(f"/tasks/{task_id}/advance-check", params=params))
 
     @mcp.tool

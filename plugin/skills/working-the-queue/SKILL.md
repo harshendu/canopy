@@ -10,9 +10,9 @@ the state machine and the keeper of the rules: it offers ready work, holds the c
 every hand-off against the next column's policy, and moves the card. You do the stage's work.
 Everything you do lands on the task's **execution timeline** for people to read.
 
-If `get_workspace_context.learning_suite.mode` is `connected`, the learning suite does each
-stage's work: run the command in the brief's learning block, and follow
-`working-with-the-learning-suite`. The contract below is unchanged.
+**Connected** (`get_workspace_context.learning_suite.mode`): each stage's work is the command the
+brief's `learning.run` names (`working-with-the-learning-suite` §2) — where it prints canopy
+calls, make only those; the contract below still holds.
 
 ## The contract
 
@@ -75,14 +75,16 @@ as `moved_without_clearance`, ends your claim and alerts the team.
 | `claim: null` + `reasons` | nothing is ready for that role | say why; don't work around it |
 | `not_ready` (+ `reasons`) | that task can't be worked now | pick other work |
 | `already_claimed` | another session has it | leave it |
-| `claim_limit` | you already hold a claim | finish or resume that one |
+| `claim_limit` (+ `held_roles`) | your token holds a claim already: this session's, or another session's in another role | finish or resume yours (`get_work_brief`); leave another session's to it |
 | `claim_lost` (409) | your lease ended and the task moved on | **stop**; push nothing more for it |
 | heartbeat `directive: "stop"` | taken over, undelegated, cancelled, or intake off | stop; say what state the branch is in |
 | `checks_failed` | the hand-off doesn't meet the exit contract | fix what's listed, resubmit |
 | `use_work_claim` | you tried `move_task` on a delegated card | use the worker verbs |
 | `wrong_artifact` | your stage hands off something else | an implementer `submit_work`s, a reviewer / QA session `submit_review`s |
 | `plan_missing` | the stage requires a plan first | `submit_plan`, then hand off |
-| `same_actor` (claim refused) | this session did the earlier stage — reviews need another | leave it for another session |
+| `invalid_criterion` | a QA case names a criterion the task doesn't have | name the brief's criteria, resubmit |
+| `invalid_provenance` (connected) | the suite's provenance or citations have a bad shape (`problems`) | fix them or leave them out, resubmit |
+| `same_actor` (claim refused) | this token (or, where the column reads sessions, this session) did the earlier stage | leave it for another session |
 | `role_not_allowed` | this token can't work that role | use a role it has (`roles`) |
 | `approval.required: true` (plan) | a person must approve the plan | stop; the claim has ended |
 | `tracker_transition` in a response | a mirrored ticket: canopy cleared a move it doesn't make | make that move in the tracker, nothing else |

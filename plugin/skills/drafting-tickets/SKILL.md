@@ -17,10 +17,8 @@ that will become tasks/tickets; finalising is the human-approved commit. A **cha
 (`propose_changes`, see `updating-canopy`) stages changes to *existing canopy data*, committed
 from the Reviews queue. Don't route one through the other.
 
-If `get_workspace_context.learning_suite.mode` is `connected` and this work is a feature's
-(`get_feature`), the learning suite does this step: run its `feature` command for the feature
-(`/review-context:feature next <KEY>`), and follow `working-with-the-learning-suite`. A suite
-without that command leaves the step to this skill.
+**Connected** (`get_workspace_context.learning_suite.mode`), a feature's plan is the suite's:
+make only the canopy calls `canopy_feature.py next --feature <KEY>` prints.
 
 **A feature's plan.** When the plan delivers a feature (skill `working-a-feature`), create it
 with `feature="PAY-F3"` (or `feature_id`): finalising it is the feature's plan check, and every
