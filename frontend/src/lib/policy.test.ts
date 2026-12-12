@@ -5,6 +5,7 @@ import {
   addableScopes,
   classEvidenceText,
   checkDef,
+  factOf,
   checksSummary,
   decisionText,
   draftFrom,
@@ -50,6 +51,16 @@ describe("policy wording", () => {
     expect(checkDef("pr_checks")?.fact).toBe("observed");
     expect(checkDef("verdict")?.fact).toBe("attested");
     expect(checkDef("nope")).toBeUndefined();
+  });
+
+  it("calls a by-session distinctness the sessions' word, by token canopy's own", () => {
+    // canopy sees tokens, not sessions: a separate session is what the sessions say.
+    expect(factOf("distinct_actor", { role: "implementer", by: "session" })).toBe("attested");
+    expect(factOf("distinct_actor", { role: "implementer", by: "token" })).toBe("observed");
+    expect(factOf("distinct_actor", { role: "implementer" })).toBe("observed");
+    expect(factOf("distinct_actor")).toBe("observed");
+    expect(factOf("verdict")).toBe("attested");
+    expect(factOf("nope")).toBe("observed");
   });
 
   it("says who works a column", () => {

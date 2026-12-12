@@ -52,6 +52,11 @@ class WorkClaim(TimestampMixin, table=True):
     # (docs/LEARNING_SUITE.md §6.6): the stage its role works, that stage's effort, the
     # effective profile and what fell below a floor — tokens only, at most 2 KB.
     profile: dict | None = Field(default=None, sa_column=Column(JSON))
+    # Every session that worked under this claim, beside `session_ref` (the one that made it):
+    # a claim handed back to another session, or acted on by one, gains its reference
+    # (docs/LEARNING_SUITE.md §6.2), so `distinct_actor` by session sees each of them. At most
+    # 20 references of 200 characters; written only by `app/services/work_service.py`.
+    session_refs: list | None = Field(default=None, sa_column=Column(JSON))
 
 
 class TaskArtifact(TimestampMixin, table=True):

@@ -126,27 +126,41 @@ async def round_started_at(session: AsyncSession, task_id: int) -> Any:
 async def stage_actors(
     session: AsyncSession, task_id: int, pipeline: Pipeline
 ) -> dict[str, ActorFact]:
-    """Per role, the session that last finished that role's work on this task."""
+    """Per role, the session that last finished that role's work on this task — with every
+    session that worked any of that role's claims in the current round (one that released its
+    claim, or another session that was handed it), so `distinct_actor` by session counts each
+    of them as the role's (docs/LEARNING_SUITE.md §6.2)."""
     claims = (
         await session.execute(
-            select(WorkClaim)
-            .where(
-                WorkClaim.task_id == task_id,
-                WorkClaim.outcome == ClaimOutcome.advanced.value,
-            )
-            .order_by(col(WorkClaim.id))
+            select(WorkClaim).where(WorkClaim.task_id == task_id).order_by(col(WorkClaim.id))
         )
     ).scalars().all()
+    started = await round_started_at(session, task_id)
     out: dict[str, ActorFact] = {}
-    for claim in claims:
-        out[claim.role] = claim_actor(claim)
+    for claim in claims:  # the last advanced claim of each role: its token and its person
+        if claim.outcome == ClaimOutcome.advanced.value:
+            out[claim.role] = claim_actor(claim)
+    for claim in claims:  # and every session of that role's claims in this round
+        actor = out.get(claim.role)
+        if actor is not None and (started is None or claim.claimed_at >= started):
+            actor.session_refs = actor.session_refs | claim_refs(claim)
     return out
 
 
+def claim_refs(claim: WorkClaim) -> frozenset[str]:
+    """The references of every session that worked under a claim: the one that made it and
+    those it was handed to. Pure."""
+    refs = {str(r).strip() for r in (claim.session_refs or []) if str(r or "").strip()}
+    if claim.session_ref and claim.session_ref.strip():
+        refs.add(claim.session_ref.strip())
+    return frozenset(refs)
+
+
 def claim_actor(claim: WorkClaim) -> ActorFact:
-    """Who worked under a claim: its token, the token's issuer and the session's reference."""
+    """Who worked under a claim: its token, the token's issuer, the session that made it and
+    every session it passed through."""
     return ActorFact(agent_token_id=claim.agent_token_id, user_id=claim.user_id,
-                     session_ref=claim.session_ref)
+                     session_ref=claim.session_ref, session_refs=claim_refs(claim))
 
 
 async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:

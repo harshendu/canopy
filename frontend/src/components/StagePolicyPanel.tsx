@@ -21,6 +21,7 @@ import {
   SCOPE_LABEL,
   TEMPLATES,
   checksSummary,
+  factOf,
   gateSummary,
   policyPath,
   templateLabel,
@@ -359,7 +360,9 @@ function PolicyDrawer({
                     </select>
                     <span className="min-w-0 flex-1 text-xs">
                       {def.label}{" "}
-                      <span className="text-slate-400">({def.fact === "observed" ? "canopy sees it" : "someone states it"})</span>
+                      <span className="text-slate-400">
+                        ({factOf(def.check, current?.params) === "observed" ? "canopy sees it" : "someone states it"})
+                      </span>
                     </span>
                     {current &&
                       def.params?.map((p) => (

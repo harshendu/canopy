@@ -589,11 +589,14 @@ class PullRequestFact:
 @dataclass
 class ActorFact:
     """Who completed a stage (or holds the current claim): their token, its issuer, and the
-    session's reference (`WorkClaim.session_ref`; None when the session sent none)."""
+    session's reference (`WorkClaim.session_ref`; None when the session sent none) — with every
+    other session that worked under the same claims (`session_refs`: a claim handed between
+    sessions, docs/LEARNING_SUITE.md §6.2)."""
 
     agent_token_id: int | None
     user_id: int | None
     session_ref: str | None = None
+    session_refs: frozenset[str] = frozenset()
 
 
 # How distinct two actors were (docs/LEARNING_SUITE.md §6.2), from the most to the least.
@@ -604,7 +607,7 @@ DISTINCT_SAME = "same"
 DISTINCT_LABELS = {
     DISTINCT_PERSON: "a different person",
     DISTINCT_TOKEN: "a different token",
-    DISTINCT_SESSION: "the same person, a separate session",
+    DISTINCT_SESSION: "the same person, a separate session (as the sessions say)",
 }
 
 
@@ -616,21 +619,27 @@ def same_token(a: ActorFact, b: ActorFact) -> bool:
     return a.user_id == b.user_id
 
 
-def _ref(actor: ActorFact) -> str:
-    return (actor.session_ref or "").strip()
+def refs_of(actor: ActorFact) -> frozenset[str]:
+    """Every session reference an actor worked under: its own and those of the sessions its
+    claims passed through. Pure."""
+    refs = {r.strip() for r in actor.session_refs if r and r.strip()}
+    if actor.session_ref and actor.session_ref.strip():
+        refs.add(actor.session_ref.strip())
+    return frozenset(refs)
 
 
 def distinctness(before: ActorFact, now: ActorFact) -> tuple[str, str]:
     """How distinct `now` was from `before`, and the words for it: a different person, a
-    different token, the same person in a separate session (both sessions named a reference,
-    and they differ), or the same — one session, or one token with no reference to tell its
-    sessions apart. Pure."""
+    different token, the same person in a separate session (both named references and no
+    session worked as both), or the same — one session, or one token with no reference to tell
+    its sessions apart. A separate session is the sessions' own word: canopy sees tokens, not
+    sessions. Pure."""
     if before.user_id != now.user_id:
         return DISTINCT_PERSON, DISTINCT_LABELS[DISTINCT_PERSON]
     if not same_token(before, now):
         return DISTINCT_TOKEN, DISTINCT_LABELS[DISTINCT_TOKEN]
-    first, second = _ref(before), _ref(now)
-    if first and second and first != second:
+    first, second = refs_of(before), refs_of(now)
+    if first and second and not first & second:
         return DISTINCT_SESSION, DISTINCT_LABELS[DISTINCT_SESSION]
     if first and second:
         return DISTINCT_SAME, "the same session"
@@ -803,6 +812,15 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
     return True, "Unknown check"  # pragma: no cover - validated on save
 
 
+def fact_of(spec: CheckSpec) -> str:
+    """Who vouches for a check's result: canopy (observed) or someone's word (attested).
+    `distinct_actor` by session rests on the session references the sessions sent, so it is
+    attested; by token it is canopy's own observation. Pure."""
+    if spec.check == "distinct_actor" and str((spec.params or {}).get("by") or "") == "session":
+        return ATTESTED
+    return CHECKS[spec.check][0]
+
+
 def _distinct_actor(
     before: ActorFact, now: ActorFact, role: str, *, by: str
 ) -> tuple[bool, str]:
@@ -817,8 +835,8 @@ def _distinct_actor(
     if by != "session":
         return False, f"The same token that did the {role} work"
     if level == DISTINCT_SESSION:
-        return True, f"The same person as the {role}, in a separate session"
-    if _ref(before) and _ref(now):
+        return True, f"The same person as the {role}, in a separate session (as the sessions say)"
+    if refs_of(before) and refs_of(now):
         return False, f"The same session that did the {role} work"
     return False, (f"The same token that did the {role} work, and no session reference to tell "
                    "the sessions apart: the token rule decides")
@@ -839,7 +857,7 @@ def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Eva
         passed, message = _check(spec, ctx)
         result = CheckResult(
             check=spec.check, label=spec.label(), enforcement=spec.enforcement,
-            fact=CHECKS[spec.check][0], passed=passed, message=message,
+            fact=fact_of(spec), passed=passed, message=message,
             applies_to=spec.applies_to,
         )
         results.append(result)

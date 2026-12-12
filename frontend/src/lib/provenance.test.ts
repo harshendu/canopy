@@ -71,7 +71,7 @@ describe("an artifact's provenance", () => {
 describe("how distinct a review's session was", () => {
   const d: Distinctness = {
     level: "session",
-    label: "the same person, a separate session",
+    label: "the same person, a separate session (as the sessions say)",
     compared_with: "handoff",
     handoff_id: 7,
     role: "implementer",
@@ -79,10 +79,10 @@ describe("how distinct a review's session was", () => {
 
   it("says it against the build's hand-off, and warns only when it was the same", () => {
     expect(distinctText(d)).toBe(
-      "Compared with the implementer’s hand-off: the same person, a separate session",
+      "Compared with the implementer’s hand-off: the same person, a separate session (as the sessions say)",
     );
     expect(distinctText({ ...d, role: null })).toBe(
-      "Compared with the hand-off: the same person, a separate session",
+      "Compared with the hand-off: the same person, a separate session (as the sessions say)",
     );
     expect(distinctWarns(d)).toBe(false);
     expect(distinctWarns({ ...d, level: "same", label: "the same session" })).toBe(true);

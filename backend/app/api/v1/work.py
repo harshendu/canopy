@@ -358,6 +358,7 @@ async def heartbeat(
     intake off, cancelled, claim no longer active)."""
     try:
         claim = await work_service.get_claim(session, claim_id)
+        work_service.note_session(claim, caller, payload.session_ref)
         directive = await work_service.heartbeat(
             session, claim, caller, note=payload.note,
             steps=[s.model_dump() for s in payload.steps] if payload.steps is not None else None,
@@ -386,6 +387,7 @@ async def add_claim_artifact(
     person must approve it) or a `note` under a claim."""
     try:
         claim = await work_service.get_claim(session, claim_id)
+        work_service.note_session(claim, caller, payload.session_ref)
         if payload.kind == "plan":
             data = PlanData.model_validate(payload.data).model_dump()
             result = await work_service.submit_plan(
@@ -437,6 +439,7 @@ async def ask_human(
     Ends the claim; the task is held until a person responds in the Reviews inbox."""
     try:
         claim = await work_service.get_claim(session, claim_id)
+        work_service.note_session(claim, caller, payload.session_ref)
         gate = await work_service.ask_human(
             session, claim, caller, kind=GateKind(payload.kind), title=payload.title,
             prompt=payload.prompt,
@@ -462,6 +465,7 @@ async def submit(
             "code": "bad_submit", "message": "Send exactly one of handoff or review"})
     try:
         claim = await work_service.get_claim(session, claim_id)
+        work_service.note_session(claim, caller, payload.session_ref)
         if payload.handoff is not None:
             data: dict[str, Any] = payload.handoff.model_dump()
             result = await work_service.submit_work(
@@ -490,6 +494,7 @@ async def submit(
             if held is not None and refused is not None:
                 with contextlib.suppress(WorkError):
                     await work_service.renew(session, held)
+                work_service.note_session(held, caller, payload.session_ref)
                 work_service.record_event(
                     session, kind=WorkEventKind.checks_evaluated,
                     project_id=refused.project_id, task_id=refused.id, caller=caller,
@@ -521,6 +526,7 @@ async def release(
     (`needs_human`: an escalation gate opens). A planner may release anyone's claim."""
     try:
         claim = await work_service.get_claim(session, claim_id)
+        work_service.note_session(claim, caller, payload.session_ref)
         task = await _task(session, claim.task_id)
         holder = claim.user_id == caller.user_id and claim.agent_token_id == caller.token_id
         as_planner = not holder and not caller.is_agent and await _may_plan(session, caller, task)

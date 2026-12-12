@@ -116,7 +116,7 @@ export function citationKind(ref: string): CitationKind {
   return "other";
 }
 
-/** "Compared with the implementer's hand-off: the same person, a separate session". */
+/** "Compared with the implementer's hand-off: the same person, a separate session (as the sessions say)". */
 export function distinctText(d: Distinctness): string {
   const whose = d.role ? `the ${d.role}’s hand-off` : "the hand-off";
   return `Compared with ${whose}: ${d.label}`;

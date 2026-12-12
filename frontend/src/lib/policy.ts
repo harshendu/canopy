@@ -97,6 +97,14 @@ export function checkDef(name: string): CheckDef | undefined {
   return CHECK_BY_NAME.get(name);
 }
 
+/** Who vouches for a check as configured: canopy (observed) or someone's word (attested).
+ *  `distinct_actor` by session rests on the session references the sessions send — canopy sees
+ *  tokens, not sessions — so it is attested; by token it is observed (`stage_policy.fact_of`). */
+export function factOf(check: string, params?: Record<string, unknown> | null): FactKind {
+  if (check === "distinct_actor" && params?.by === "session") return "attested";
+  return checkDef(check)?.fact ?? "observed";
+}
+
 /** The conditions that make a person approve a plan / hand-off / sign-off (§9.3). */
 export const CONDITIONS: { value: string; label: string }[] = [
   { value: "one_way_door", label: "It touches a one-way-door decision or declares a risky change" },
@@ -403,7 +411,7 @@ function asCheck(raw: unknown): EvidenceCheck | null {
     check: r.check,
     label: checkDef(r.check)?.label ?? (typeof r.label === "string" ? r.label : r.check),
     enforcement,
-    fact: r.fact === "attested" ? "attested" : r.fact === "observed" ? "observed" : (checkDef(r.check)?.fact ?? "observed"),
+    fact: r.fact === "attested" ? "attested" : r.fact === "observed" ? "observed" : factOf(r.check),
     passed: r.passed,
     message: typeof r.message === "string" ? r.message : "",
   };

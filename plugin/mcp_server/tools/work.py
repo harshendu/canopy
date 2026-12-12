@@ -85,7 +85,8 @@ HINTS: dict[str, str] = {
 
 
 # The session's id, as the SessionStart hook last passed it after a compaction or a clear (a
-# clear starts a new id while this server keeps running). None until then.
+# clear starts a new id while this server keeps running). None until then. Used only to tell
+# this session's own claims apart (own_session_refs); never stamped on a claim.
 _hook_session_id: str | None = None
 # Every id the SessionStart hook has passed in this server's life (see own_session_refs).
 _hook_session_ids: set[str] = set()
@@ -99,13 +100,15 @@ def _cut_ref(value: str | None) -> str:
 
 def session_ref(client) -> str | None:
     """Which session this server serves, for a claim's `session_ref` and the handshake
-    (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first; else the id the
-    SessionStart hook last passed; else `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in
-    the environment of the server it starts for a session. At most 200 characters. A
+    (docs/LEARNING_SUITE.md §6.2): a runner's `CANOPY_SESSION_REF` first, else
+    `CLAUDE_CODE_SESSION_ID` — both from this server's own environment, which Claude Code sets
+    when it starts the server for a session. Never a value a tool call passed (the hook's
+    `session_context` included): a session can't name itself someone else, and a clear stays
+    the same session — a clear is not a fresh pair of eyes. At most 200 characters. A
     per-caller server serves many sessions, so it sends none."""
     if getattr(client, "per_caller", False):
         return None
-    for value in (os.environ.get("CANOPY_SESSION_REF"), _hook_session_id,
+    for value in (os.environ.get("CANOPY_SESSION_REF"),
                   os.environ.get("CLAUDE_CODE_SESSION_ID")):
         value = _cut_ref(value)
         if value:
@@ -114,11 +117,11 @@ def session_ref(client) -> str | None:
 
 
 def own_session_refs(client) -> set[str]:
-    """Every session ref this server has used in its life — `CANOPY_SESSION_REF` and
-    `CLAUDE_CODE_SESSION_ID` from its environment, and each id the SessionStart hook passed
-    after a compaction or a clear — so every ref it has stamped on a claim: a claim carrying
-    one is this session's. A per-caller server serves many sessions and stamps none, so it
-    has none and cannot tell them apart."""
+    """Every session ref that marks a claim as this session's — `CANOPY_SESSION_REF` and
+    `CLAUDE_CODE_SESSION_ID` from its environment (the refs it stamps), and each id the
+    SessionStart hook passed after a compaction or a clear (an older plugin stamped those). A
+    per-caller server serves many sessions and stamps none, so it has none and cannot tell
+    them apart."""
     if getattr(client, "per_caller", False):
         return set()
     refs = {_cut_ref(os.environ.get(name))
@@ -307,8 +310,12 @@ def register(mcp, client) -> None:
         `brief.claim.heartbeat_interval_s`), and end it with submit_work / submit_review /
         ask_human / release_work. Nothing ready: `claim` is null with `retry_after_s` and the
         reasons; `wait_s` (≤ 25) long-polls first. A token holds one claim at a time: calling
-        again in the same role returns the claim you already hold, and a claim held in
-        another role is another session's (`claim_limit`). Connected to the learning suite,
+        again in the same role returns the claim you already hold — the one on `task_id`
+        whatever the limit (how you resume after a clear) — once the column's checks pass for
+        this session (a session that built the work is never handed its review: 409
+        `not_ready`, `same_actor`); a claim held in another role is another session's
+        (`claim_limit`). canopy keeps every session that works under a claim, so the review
+        must come from one that never did. Connected to the learning suite,
         `claim.profile` is the development profile the claim was made under — {stage, effort,
         effective, violations} — kept for the measures. On a mirrored project the answer may
         carry `tracker_transition`: move that ticket to that status in its tracker yourself."""
@@ -341,7 +348,8 @@ def register(mcp, client) -> None:
         ([{content, status: pending|in_progress|completed|canceled}]); `branch` / `pr_url`
         record where the work lives. Returns `directive`: `continue`, or `stop` with a reason
         (taken over, undelegated, intake off, cancelled) — on `stop`, stop work on the task."""
-        body = _clean({"note": note, "steps": steps, "branch": branch, "pr_url": pr_url})
+        body = _clean({"note": note, "steps": steps, "branch": branch, "pr_url": pr_url,
+                       "session_ref": session_ref(client)})
         return await _call(client.post(f"/work/claims/{claim_id}/heartbeat", body))
 
     @mcp.tool
@@ -392,7 +400,8 @@ def register(mcp, client) -> None:
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/artifacts",
-            _clean({"kind": "plan", "title": title, "body": body or approach, "data": data}),
+            _clean({"kind": "plan", "title": title, "body": body or approach, "data": data,
+                    "session_ref": session_ref(client)}),
         ))
         approval = result.get("approval") if isinstance(result, dict) else None
         if isinstance(approval, dict) and approval.get("required"):
@@ -417,6 +426,7 @@ def register(mcp, client) -> None:
         body = {
             "kind": kind, "title": title, "prompt": prompt, "allow_text": allow_text,
             "options": [{"value": o, "label": o} for o in (options or [])],
+            **_clean({"session_ref": session_ref(client)}),
         }
         gate = await _call(client.post(f"/work/claims/{claim_id}/gates", body))
         if isinstance(gate, dict) and gate.get("id") and gate.get("ok") is not False:
@@ -471,7 +481,8 @@ def register(mcp, client) -> None:
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
-            _clean({"handoff": handoff, "to_status": to_status, "usage": usage}),
+            _clean({"handoff": handoff, "to_status": to_status, "usage": usage,
+                    "session_ref": session_ref(client)}),
         ))
         if isinstance(result, dict) and isinstance(result.get("gate"), dict):
             result.update(_gate_next(result["gate"]))
@@ -513,7 +524,8 @@ def register(mcp, client) -> None:
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
-            _clean({"review": review, "to_status": to_status, "usage": usage}),
+            _clean({"review": review, "to_status": to_status, "usage": usage,
+                    "session_ref": session_ref(client)}),
         ))
         if isinstance(result, dict) and isinstance(result.get("gate"), dict):
             result.update(_gate_next(result["gate"]))
@@ -530,7 +542,8 @@ def register(mcp, client) -> None:
         for a person."""
         result = await _call(client.post(
             f"/work/claims/{claim_id}/release",
-            _clean({"reason": reason, "note": note, "needs_human": needs_human}),
+            _clean({"reason": reason, "note": note, "needs_human": needs_human,
+                    "session_ref": session_ref(client)}),
         ))
         return result
 
@@ -684,8 +697,10 @@ def register(mcp, client) -> None:
     @mcp.tool
     async def session_context(session_id: str | None = None) -> dict:
         """(For the plugin's SessionStart hook, after a compaction or a clear.) Learns the
-        session's current id (a clear starts a new one while this server keeps running) and, if
-        this session's token holds an active claim, reminds it to resume. Hook output JSON."""
+        session's current id (a clear starts a new one while this server keeps running), only to
+        recognise this session's own claims — what canopy is told about the session is the
+        server's own environment's, never this argument — and, if this session's token holds
+        an active claim, reminds it to resume. Hook output JSON."""
         global _hook_session_id
         if session_id and session_id.strip() and not session_id.startswith("${"):
             _hook_session_id = _cut_ref(session_id)
@@ -724,7 +739,8 @@ def register(mcp, client) -> None:
                 continue
             _last_beat[claim_id] = now
             try:
-                beat = await client.post(f"/work/claims/{claim_id}/heartbeat", {})
+                beat = await client.post(f"/work/claims/{claim_id}/heartbeat",
+                                         _clean({"session_ref": session_ref(client)}))
             except (httpx.HTTPError, RuntimeError):
                 continue
             if isinstance(beat, dict) and beat.get("directive") == "stop":

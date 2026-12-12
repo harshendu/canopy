@@ -56,7 +56,7 @@ def test_distinct_actor_by_session_tells_one_persons_sessions_apart() -> None:
     # The same person and token, another session: distinct by session, not by token.
     other = ActorFact(agent_token_id=7, user_id=1, session_ref="sess-review")
     assert _claim_check(by_session, built, other) == (
-        True, "The same person as the implementer, in a separate session")
+        True, "The same person as the implementer, in a separate session (as the sessions say)")
     assert _claim_check(_stage(), built, other) == (
         False, "The same token that did the implementer work")
     assert _claim_check(_stage(by="token"), built, other)[0] is False
@@ -84,7 +84,7 @@ def test_distinctness_says_how_distinct_two_actors_were() -> None:
     # A person's own session (no token) against their token is a different token too.
     assert label(ActorFact(None, 1), ActorFact(2, 1))[0] == "token"
     assert label(ActorFact(1, 1, "a"), ActorFact(1, 1, "b")) == (
-        "session", "the same person, a separate session")
+        "session", "the same person, a separate session (as the sessions say)")
     assert label(ActorFact(1, 1, "a"), ActorFact(1, 1, "a")) == ("same", "the same session")
     assert label(ActorFact(1, 1), ActorFact(1, 1, "b"))[0] == "same"
 
@@ -236,7 +236,8 @@ async def test_one_person_reviews_their_build_in_a_separate_session(
     execution = (await client.get(f"{API}/tasks/{tid}/execution", headers=w.arch)).json()
     review = next(a for a in execution["artifacts"] if a["kind"] == "review")
     assert review["distinct"]["level"] == "session"
-    assert review["distinct"]["label"] == "the same person, a separate session"
+    assert review["distinct"]["label"] == (
+        "the same person, a separate session (as the sessions say)")
     assert review["distinct"]["role"] == "implementer"
     handoff = next(a for a in execution["artifacts"] if a["kind"] == "handoff")
     assert handoff["distinct"] is None and review["distinct"]["handoff_id"] == handoff["id"]
@@ -244,7 +245,8 @@ async def test_one_person_reviews_their_build_in_a_separate_session(
                                headers=w.arch)).json()
     assert listed[0]["distinct"]["level"] == "session"
     one = (await client.get(f"{API}/artifacts/{review['id']}", headers=w.arch)).json()
-    assert one["distinct"]["label"] == "the same person, a separate session"
+    assert one["distinct"]["label"] == (
+        "the same person, a separate session (as the sessions say)")
 
 
 @pytest.mark.asyncio

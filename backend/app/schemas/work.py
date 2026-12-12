@@ -43,6 +43,8 @@ class ClaimRead(BaseModel):
     agent_label: str | None = None
     runner: str | None = None
     session_ref: str | None = None
+    # Every other session that worked under the claim (docs/LEARNING_SUITE.md §6.2).
+    session_refs: list[str] | None = None
     claimed_at: datetime
     heartbeat_at: datetime
     lease_minutes: int
@@ -76,6 +78,9 @@ class HeartbeatRequest(BaseModel):
     steps: list[PlanStep] | None = None
     branch: str | None = Field(default=None, max_length=255)
     pr_url: str | None = Field(default=None, max_length=2000)
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class HeartbeatResponse(BaseModel):
@@ -113,6 +118,9 @@ class ArtifactCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     body: str = Field(default="", max_length=20000)
     data: dict[str, Any] = {}
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class DistinctnessRead(BaseModel):
@@ -185,6 +193,9 @@ class AskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     options: list[QuestionOption] = []
     allow_text: bool = True
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class VerificationRun(BaseModel):
@@ -261,6 +272,9 @@ class SubmitRequest(BaseModel):
     review: ReviewIn | None = None
     to_status: str | None = None
     usage: dict[str, Any] | None = None
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class ReleaseRequest(BaseModel):
@@ -268,6 +282,9 @@ class ReleaseRequest(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
     needs_human: bool = False
     usage: dict[str, Any] | None = None  # what the session cost, when the runner knows
+    # The session acting under the claim (docs/LEARNING_SUITE.md §6.2): canopy keeps it with the
+    # claim's sessions, so `distinct_actor` by session counts it as the claim's role.
+    session_ref: str | None = Field(default=None, max_length=2000)
 
 
 class UsageReport(BaseModel):

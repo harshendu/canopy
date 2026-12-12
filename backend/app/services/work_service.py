@@ -686,22 +686,29 @@ async def claim_work(
                                 409)
             return existing
     held = await active_claims_of(session, caller)
-    if len(held) >= claim_limit(caller):
-        # A retried claim gets back the claim it already holds — the same role's (and the task
-        # it names). Another role's claim is another session's work under the same token (one
-        # person's build and review sessions, docs/LEARNING_SUITE.md §6.2), never this one's.
-        mine = next((c for c in held if (task_id is None or c.task_id == task_id)
-                     and c.role == role), None)
-        if mine is not None:
-            return mine
-        raise WorkError(
-            "claim_limit",
-            "This token already holds as many claims as it allows — hand off, ask or release "
-            "first, or let the session that holds it finish",
-            409,
-            claim_ids=[c.id for c in held],
-            held_roles=sorted({c.role for c in held}),
-        )
+    # A retried claim gets back the claim the token already holds in this role: the one on the
+    # task it names, whatever the limit (how a session resumes after a clear), or — at the
+    # limit, naming no task — the role's. Another role's claim is another session's work under
+    # the same token (one person's build and review sessions, docs/LEARNING_SUITE.md §6.2),
+    # never this one's. Either goes back only once the stage's claim-time checks pass for the
+    # session asking, as a fresh claim would (§16.9: a build session is never handed a review).
+    mine = next((c for c in held if task_id is not None and c.task_id == task_id
+                 and c.role == role), None)
+    if mine is None and len(held) >= claim_limit(caller):
+        mine = next((c for c in held if task_id is None and c.role == role), None)
+        if mine is None:
+            raise WorkError(
+                "claim_limit",
+                "This token already holds as many claims as it allows — hand off, ask or "
+                "release first, or let the session that holds it finish",
+                409,
+                claim_ids=[c.id for c in held],
+                held_roles=sorted({c.role for c in held}),
+            )
+    if mine is not None:
+        await check_held_claim(session, mine, caller, agent.session_ref)
+        note_session(mine, caller, agent.session_ref)
+        return mine
     key = (idempotency_key or uuid.uuid4().hex)[:64]
     if task_id is not None:
         task = await session.get(Task, task_id)
@@ -777,6 +784,53 @@ def ensure_holder(claim: WorkClaim, caller: Caller) -> None:
     """Only the session that made a claim (same person, same token) may act under it."""
     if claim.user_id != caller.user_id or claim.agent_token_id != caller.token_id:
         raise WorkError("not_claim_holder", "This claim belongs to another session", 403)
+
+
+# What a claim keeps of the sessions that worked under it (docs/LEARNING_SUITE.md §6.2).
+SESSION_REFS_MAX = 20
+SESSION_REF_LIMIT = 200
+
+
+def note_session(claim: WorkClaim, caller: Caller, session_ref: str | None) -> None:
+    """A session acting under a claim — handed it back, or calling under it — joins the claim's
+    sessions, so `distinct_actor` by session counts it as the claim's role. Only the holder's
+    token's sessions; a reference the claim has already changes nothing; at most 20."""
+    ref = (session_ref or "").strip()[:SESSION_REF_LIMIT]
+    if not ref or claim.user_id != caller.user_id or claim.agent_token_id != caller.token_id:
+        return
+    if ref == (claim.session_ref or "").strip()[:SESSION_REF_LIMIT]:
+        return
+    refs = [str(r) for r in (claim.session_refs or [])]
+    if ref in refs or len(refs) >= SESSION_REFS_MAX:
+        return
+    claim.session_refs = [*refs, ref]
+
+
+async def check_held_claim(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, session_ref: str | None
+) -> None:
+    """Before a held claim goes back to a session asking for it: the claim's stage's claim-time
+    checks (`distinct_actor`, `distinct_issuer`) for that session, refused as a fresh claim
+    would be (409 `not_ready`, `same_actor`)."""
+    task = await session.get(Task, claim.task_id)
+    project = await session.get(Project, task.project_id) if task is not None else None
+    if task is None or project is None:
+        return
+    pipeline = await policy_service.resolve_pipeline(session, project)
+    stage = pipeline.stage(claim.stage)
+    if stage is None:
+        return
+    ctx = await policy_service.evaluation_context(
+        session, task, pipeline, actor="agent", current=caller.actor_fact(session_ref)
+    )
+    failures = [r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures]
+    if failures:
+        detail = ", ".join(failures)
+        raise WorkError(
+            "not_ready",
+            f"Task isn't ready for {claim.role}: {work_queue.REASON_SAME_ACTOR}",
+            409, reasons=[work_queue.REASON_SAME_ACTOR], detail_text=detail,
+        )
 
 
 async def renew(session: AsyncSession, claim: WorkClaim, now: datetime | None = None) -> None:
