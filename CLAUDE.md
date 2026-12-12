@@ -205,9 +205,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   policies. Two templates (`stage_policy.TEMPLATES`: Appendix A's `agentic-delivery` and
   `feature-stories`, a feature's stories: Build with a plan first, Review, Verify, Sign-off) are
   applied by `policy_template.py` (`apply-template {template}`, API + demo seed).
-  `distinct_actor` compares claims `by` token (default) or session — one person's separate
-  sessions are distinct; pure `stage_policy.distinctness` labels how distinct two actors were,
-  shown on reviews, QA reports and gates. A hand-off's `pr_url` links its `PullRequest`
+  `distinct_actor` compares claims `by` token (default, observed) or session — one person's
+  separate sessions are distinct, on the sessions' word (attested; the plugin stamps a claim from
+  its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
+  compared); a held claim goes back to a session only once its stage's claim-time checks pass;
+  pure `stage_policy.distinctness` labels how distinct two actors were, shown on reviews, QA
+  reports and gates (the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
   (`ingest.link_pull_request`: the cached row by repository and number, else one from the
   address, state `unknown` until the sync; only in one of the project's repositories; never
   another task's; `kept` false in the dry run and in a refusal) with `link_basis` `named` — the
@@ -285,7 +288,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   standalone neither is stored, and stored ones are hidden (`hide_artifact_fields`,
   `claim_read`). The contract's copy stays 2.1 (all 48 calls pinned
   by `plugin/mcp_server/tests/test_contract_pin.py`); what 2.2 adds for the suite's L-8 is
-  listed in `docs/LEARNING_SUITE.md` §16.7. Features are C2 (below); stories
+  listed in `docs/LEARNING_SUITE.md` §16.7; the review of C4 and its fixes are §16.9. Features are C2 (below); stories
   are C3; the knowledge index and the measures are C5–C6 in the design.
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a

@@ -2988,9 +2988,14 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `WORK_REAPER_MINUTES`) and the task returns to the queue. Every claim-bound write first renews
   the lease with a conditional update — a session whose claim was lost gets `409 claim_lost` and
   changes nothing (**fencing**). A token holds **one** claim at a time by default: a retried
-  claim in the same role returns the one it holds; another task, or a claim in another role —
-  another session's work under the same token, such as one person's build and review sessions —
-  answers `409 claim_limit` with `claim_ids` and `held_roles`. Claiming is a
+  claim in the same role returns the one it holds (and one named by `task_id` in the same role
+  comes back whatever the limit — how a session resumes after a clear), but only once the
+  column's claim-time checks pass for the session asking, as a fresh claim's would; another
+  task, or a claim in another role — another session's work under the same token, such as one
+  person's build and review sessions — answers `409 claim_limit` with `claim_ids` and
+  `held_roles`. A claim keeps every session that worked under it (`session_refs`, at most 20):
+  the plugin stamps each claim-bound call with its own environment's session reference, never a
+  tool argument, so a clear stays the same session. Claiming is a
   compare-and-swap that holds on PostgreSQL, MySQL/MariaDB and SQLite — two sessions never hold
   one task (pinned by the claim-race test on all three servers in CI).
 - **The brief** marks each section `trust: "policy"` (canopy's instructions: the stage, the exit
@@ -3057,7 +3062,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (`distinct_actor`, §AE6) refuses the claim (`409 not_ready`, reason `same_actor`, with the
   check's message in `detail_text`) and leaves the task out of that session's queue. Each review
   and QA report says how distinct its session was from the hand-off's (`distinct`: "a different
-  person", "a different token", "the same person, a separate session", "the same session"). A
+  person", "a different token", "the same person, a separate session (as the sessions say)",
+  "the same session"). A
   `fail` verdict sends the task back to the
   column the work came from (**rework**, with the review in the next brief); past the column's
   `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
@@ -3101,7 +3107,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   changes · reject · answer (with the agent's suggested options) · retry with guidance · take it
   over, each saying what it does; request changes / reject / retry need a note. Each review and
   QA report on the page says how distinct its session was from the hand-off's ("Compared with
-  the implementer's hand-off: the same person, a separate session"; "the same session" is
+  the implementer's hand-off: the same person, a separate session (as the sessions say)"; "the
+  same session" is
   marked), a QA report lists its cases with the criterion each one set, **The session's claim**
   names the claim the gate holds (the one that asked, else the one that made what is under
   review), and — connected (§LS5a) — the profile that claim was made under, and **Recorded by
@@ -3173,9 +3180,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
   by someone other than the requester / under a size · a review or QA verdict · acceptance
   criteria met · the Definition of Done attested (§AE7) · another actor than the implementer
-  (claim-time, `distinct_actor`: `by: token`, the default — another token or person — or `by:
-  session` — the same person's separate session counts too; with no session reference on either
-  claim, `session` falls back to the token rule and says so). A person moving a card hits the
+  (claim-time, `distinct_actor`: `by: token`, the default and observed — another token or
+  person — or `by: session` — the same person's separate session counts too, on the sessions'
+  word, so the result is **attested** and shows under what a session stated; the asking session
+  is compared with every session of every claim of the compared role this round; with no session
+  reference on either claim, `session` falls back to the token rule and says so; a team that
+  wants canopy's own observation sets `by: token` and gives each role its own token). A person
+  moving a card hits the
   checks that apply to **everyone** (`block` refuses, with a planner override).
 - **When a person looks:** a **plan checkpoint** (required; a person approves when the work
   touches a one-way-door decision, a high-criticality component or an unsettled decision, has no
@@ -3491,8 +3502,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
 
 ### LS5a. The queue, connected *(C4)*
 What the agent work queue (§AE) keeps so that the suite can work it
-([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §6, as built §16.7). Four parts work standalone too
-— the story template, distinctness by session, a hand-off's pull request and QA's cases setting
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §6, as built §16.7, its review's fixes §16.9). Four
+parts work standalone too — the story template, distinctness by session (the sessions' word,
+attested), a hand-off's pull request (named, then corroborated by the sync) and QA's cases setting
 criteria (§AE3, §AE6); two are kept only while connected:
 - **Provenance and citations** — `submit_plan`, `submit_work` and `submit_review` take
   `provenance` (the suite's and the contract's versions; the profile used — `effort`, `stages`
