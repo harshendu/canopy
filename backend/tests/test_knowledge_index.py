@@ -35,11 +35,13 @@ async def _world(client, session) -> dict[str, Any]:
     session.add_all(users.values())
     await session.flush()
     owner = Engineer(name="Arch", user_id=users["arch"].id)
-    session.add(owner)
+    other_owner = Engineer(name="Other", user_id=users["other"].id)
+    session.add_all([owner, other_owner])
     await session.flush()
     pay = Project(key="PAY", name="Payments", owner_engineer_id=owner.id)
     ops = Project(key="OPS", name="Operations", owner_engineer_id=owner.id)
-    session.add_all([pay, ops])
+    web = Project(key="WEB", name="Storefront", owner_engineer_id=other_owner.id)
+    session.add_all([pay, ops, web])
     await session.flush()
     refunds = ArchitectureComponent(project_id=pay.id, name="Refunds")
     ledger = ArchitectureComponent(project_id=pay.id, name="Ledger")
@@ -53,8 +55,11 @@ async def _world(client, session) -> dict[str, Any]:
     private_in_claude = DocReference(url="https://claude.ai/artifact/Kn0PrivateRegister01",
                                      kind="other", title="Unshared register",
                                      provider=DocProvider.claude.value, visibility="owner")
+    # a register filed under another owner's project: only its planners write it
+    theirs = DocReference(url="https://docs.example.com/web/register", kind="other",
+                          title="Storefront register", scope_level="project", scope_id=web.id)
     session.add_all([refunds, ledger, elsewhere, adr, other_adr, shared, personal,
-                     private_in_claude,
+                     private_in_claude, theirs,
                      ProjectRepository(project_id=pay.id or 0, repo="acme/pay")])
     await session.commit()
     headers: dict[str, dict[str, str]] = {}
@@ -69,7 +74,7 @@ async def _world(client, session) -> dict[str, Any]:
         "h": headers, "users": {k: v.id for k, v in users.items()}, "pay": pay.id,
         "ops": ops.id, "refunds": refunds.id, "ledger": ledger.id, "pager": elsewhere.id,
         "adr": adr.id, "other_adr": other_adr.id, "shared": shared.id, "personal": personal.id,
-        "unshared": private_in_claude.id,
+        "unshared": private_in_claude.id, "theirs": theirs.id, "web": web.id,
     }
 
 
@@ -195,16 +200,23 @@ async def test_an_entry_is_stale_while_its_scope_has_a_newer_version(
 @pytest.mark.asyncio
 async def test_a_personal_rulebook_is_its_pusher_alone(client, db_session) -> None:
     w = await _world(client, db_session)
-    # No home document, a personal one, or a Claude one not shared in Claude: all personal.
-    for home in (None, w["personal"], w["unshared"]):
+    # No home document, or a personal one: personal, and anyone's to push.
+    for home in (None, w["personal"]):
         over = {} if home is None else {"home_doc_id": home}
         resp = await _push(client, w, "eng", [_rule(f"[ORG:p{home}]")], **over)
         assert resp.status_code == 200, resp.text
         assert resp.json()["visibility"] == "personal"
-    mine = _refs(await _list(client, w, "eng"))
-    assert len(mine) == 3
+    mine = await _list(client, w, "eng")
+    assert len(mine["entries"]) == 2 and all(e["personal"] for e in mine["entries"])
     for who in ("arch", "admin"):
         assert _refs(await _list(client, w, who)) == []
+    # A Claude register not yet shared in Claude: its writers push, and only the pusher sees
+    # the entries while it stays unshared (they are shared once it is).
+    unshared = await _push(client, w, "arch", [_rule("[ORG:u]")], home_doc_id=w["unshared"])
+    assert unshared.status_code == 200, unshared.text
+    assert unshared.json()["visibility"] == "personal"
+    assert _refs(await _list(client, w, "arch")) == ["[ORG:u]"]
+    assert _refs(await _list(client, w, "admin")) == []
     # Not under impersonation either: neither read nor written.
     imp = await client.post(f"{API}/auth/impersonate/{w['users']['eng']}",
                             headers=w["h"]["admin"])
@@ -219,6 +231,49 @@ async def test_a_personal_rulebook_is_its_pusher_alone(client, db_session) -> No
     theirs = await _push(client, w, "arch", [_rule("[ORG:x]")], home_doc_id=w["personal"])
     assert theirs.status_code == 404
     assert theirs.json()["detail"]["code"] == "home_doc_not_found"
+
+
+@pytest.mark.asyncio
+async def test_visibility_follows_the_home_document_on_each_read(client, db_session) -> None:
+    """A register shared in Claude makes shared entries; unshared later (the organization
+    sync), they leave everyone's view but the pusher's, and the owner's next push from it
+    updates the same entries; shared again, everyone sees them again (review A6)."""
+    from datetime import datetime
+
+    from app.models.base import DocVisibility
+    from app.services import design_docs
+
+    w = await _world(client, db_session)
+    doc = await db_session.get(DocReference, w["unshared"])
+    assert doc is not None
+    doc.visibility = DocVisibility.org.value
+    await db_session.commit()
+    first = await _push(client, w, "arch", [_rule("[ORG:a1]"), _rule("[ORG:a2]")],
+                        home_doc_id=w["unshared"], source_version="r1")
+    assert first.json()["visibility"] == "shared"
+    assert _refs(await _list(client, w, "eng")) == ["[ORG:a1]", "[ORG:a2]"]
+
+    await design_docs.apply_source_metadata(db_session, doc, version=None,
+                                            visibility=DocVisibility.owner,
+                                            source_updated_at=datetime(2026, 12, 1))
+    await db_session.commit()
+    assert _refs(await _list(client, w, "eng")) == []
+    listing = await _list(client, w, "arch")
+    assert _refs(listing) == ["[ORG:a1]", "[ORG:a2]"]
+    assert all(e["personal"] for e in listing["entries"])
+    again = await _push(client, w, "arch", [_rule("[ORG:a1]", "Amounts are integers")],
+                        home_doc_id=w["unshared"], source_version="r2", complete=True)
+    assert again.status_code == 200, again.text
+    assert (again.json()["updated"], again.json()["retired"]) == (1, 1)
+    assert again.json()["visibility"] == "personal"
+    rows = (await db_session.execute(select(KnowledgeEntry))).scalars().all()
+    assert len(rows) == 2  # the same entries, not copies
+
+    await design_docs.apply_source_metadata(db_session, doc, version=None,
+                                            visibility=DocVisibility.org,
+                                            source_updated_at=datetime(2026, 12, 2))
+    await db_session.commit()
+    assert _refs(await _list(client, w, "eng")) == ["[ORG:a1]"]
 
 
 @pytest.mark.asyncio
@@ -238,6 +293,11 @@ async def test_who_may_push_what(client, db_session) -> None:
     listed = await _list(client, w, "eng", kind="house_rule")
     workspace = [e for e in listed["entries"] if e["scope_level"] == "workspace"]
     assert [(e["ref"], e["scope_label"]) for e in workspace] == [("[ORG:g-other]", "Global")]
+    # A shared home is written by its writers only: a planner of PAY who may not write a
+    # register filed under another owner's project.
+    not_writer = await _push(client, w, "arch", [_rule("[ORG:w]")], home_doc_id=w["theirs"])
+    assert not_writer.status_code == 403, not_writer.text
+    assert not_writer.json()["detail"]["code"] == "home_not_writable"
     # An agent token pushes as its issuer.
     full = w["h"]["arch"]
     token = (await client.post(f"{API}/auth/agent-token", json={}, headers=full)).json()
@@ -248,27 +308,165 @@ async def test_who_may_push_what(client, db_session) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_reference_held_elsewhere_is_not_taken(client, db_session) -> None:
+async def test_an_index_belongs_to_its_scope_and_its_home(client, db_session) -> None:
+    """One entry per (source, scope, home, reference), the reference case-folded (review A1-A4,
+    A12, A13, B2, B3, B6): a personal entry never blocks or becomes a shared one, two people
+    keep their own `me:1`, two repositories their own `profile:api`, and `retired` and
+    `complete` reach only the push's own scope and home."""
     w = await _world(client, db_session)
-    assert (await _push(client, w, "eng", [_rule("[ORG:mine]")])).status_code == 200
-    assert (await _push(client, w, "arch", [_rule("[ORG:ours]")],
-                        home_doc_id=w["shared"])).status_code == 200
-    # Someone else's personal entry, by a shared push or theirs.
-    for who, over in (("arch", {"home_doc_id": w["shared"]}), ("arch", {})):
-        resp = await _push(client, w, who, [_rule("[ORG:mine]")], **over)
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["detail"]["code"] == "knowledge_ref_taken"
-    # A shared entry is never made personal by a personal push, even its pusher's.
-    for who in ("eng", "arch"):
-        resp = await _push(client, w, who, [_rule("[ORG:ours]")])
-        assert resp.status_code == 409, resp.text
-        resp = await _push(client, w, who, [], retired=["[ORG:ours]"])
-        assert resp.status_code == 409, resp.text
-    # Nothing of a refused push is written.
-    mixed = await _push(client, w, "eng", [_rule("[ORG:new]"), _rule("[ORG:ours]")])
-    assert mixed.status_code == 409
-    rows = (await db_session.execute(select(KnowledgeEntry.ref))).scalars().all()
-    assert sorted(rows) == ["[ORG:mine]", "[ORG:ours]"]
+    # Two people's personal `me:1`, and a personal copy of a shared reference.
+    for who in ("eng", "other"):
+        resp = await _push(client, w, who, [_rule("me:1", f"{who}'s lesson")])
+        assert resp.status_code == 200, resp.text
+    assert (await _push(client, w, "eng", [_rule("[ORG:ours]", "mine")])).status_code == 200
+    shared = await _push(client, w, "arch", [_rule("[ORG:ours]")], home_doc_id=w["shared"])
+    assert shared.status_code == 200 and shared.json()["added"] == 1, shared.text
+    eng = {e["ref"]: e for e in (await _list(client, w, "eng"))["entries"]
+           if e["personal"]}
+    assert eng["me:1"]["title"] == "eng's lesson" and eng["[ORG:ours]"]["title"] == "mine"
+    titles = sorted(e["title"] for e in (await _list(client, w, "other"))["entries"])
+    assert titles == ["Refund amounts are integers in minor units", "other's lesson"]
+    # A personal push's `retired` reaches only its own index; another's is not found.
+    gone = await _push(client, w, "eng", [], retired=["[ORG:ours]", "[ORG:nope]"])
+    assert gone.json()["retired"] == 1 and gone.json()["not_found"] == ["[ORG:nope]"]
+    assert "[ORG:ours]" in _refs(await _list(client, w, "admin"))  # the shared one stands
+
+    # Two repositories' scopes each keep their own profile of a component called `api`.
+    profile = {"ref": "profile:api", "kind": "component_profile", "title": "api"}
+    for project, label in (("pay", "acme/pay"), ("ops", "acme/ops")):
+        resp = await _push(client, w, "admin", [profile], project_id=w[project],
+                           scope_label=label, home_doc_id=w["shared"])
+        assert resp.status_code == 200 and resp.json()["added"] == 1, resp.text
+    for project in ("pay", "ops"):
+        listing = await client.get(f"{API}/knowledge", params={"project_id": w[project]},
+                                   headers=w["h"]["eng"])
+        assert "profile:api" in _refs(listing.json())
+    # OPS's `retired` reaches nothing of PAY's scope.
+    ops = await _push(client, w, "admin", [], project_id=w["ops"], scope_label="acme/ops",
+                      home_doc_id=w["shared"], retired=["[ORG:ours]"])
+    assert ops.json()["not_found"] == ["[ORG:ours]"] and ops.json()["retired"] == 0
+
+    # A reference and a scope label compare case-folded: the same entry, updated.
+    upper = await _push(client, w, "arch", [_rule("[org:OURS]", "Ours, renamed")],
+                        home_doc_id=w["shared"], scope_label="ACME/Pay")
+    assert (upper.json()["added"], upper.json()["updated"]) == (0, 1), upper.text
+    twice = await _push(client, w, "arch", [_rule("les-1"), _rule("LES-1")],
+                        home_doc_id=w["shared"])
+    assert twice.status_code == 422 and twice.json()["detail"]["code"] == "duplicate_ref"
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_entry_links_in_each_project_by_name(client, db_session) -> None:
+    """The Global rulebook pushed from any repository's session links nothing at push: its
+    components and decision are names each project matches when it reads them (review B1,
+    A5). `unmatched` is empty, ids are refused, and the same push again changes nothing."""
+    w = await _world(client, db_session)
+    db_session.add(ArchitectureDecision(project_id=w["ops"], number=12, title="Retries"))
+    await db_session.commit()
+    rule = _rule("[ORG:w]", components=["refunds", "Pager", "Nowhere"], adr="ADR-0012")
+    first = await _push(client, w, "admin", [rule], scope_level="workspace", scope_label=None,
+                        home_doc_id=w["shared"], source_version="r1")
+    assert first.status_code == 200, first.text
+    assert first.json()["unmatched"] == {"components": [], "adrs": []}
+    again = await _push(client, w, "admin", [rule], scope_level="workspace", scope_label=None,
+                        home_doc_id=w["shared"], source_version="r1", project_id=w["ops"])
+    assert (again.json()["added"], again.json()["unchanged"]) == (0, 1), again.json()
+    assert (await db_session.execute(select(KnowledgeComponentLink))).scalars().all() == []
+    for component in ("refunds", "pager"):
+        panel = await client.get(f"{API}/architecture/components/{w[component]}/knowledge",
+                                 headers=w["h"]["eng"])
+        assert [e["ref"] for e in panel.json()["house_rules"]] == ["[ORG:w]"], component
+    pay = {e["ref"]: e for e in (await _list(client, w, "eng"))["entries"]}
+    assert pay["[ORG:w]"]["component_ids"] == [w["refunds"]]
+    assert pay["[ORG:w]"]["adr_id"] == w["adr"]
+    assert _refs(await _list(client, w, "eng", adr_id=w["adr"])) == ["[ORG:w]"]
+    ops_adr = (await db_session.execute(select(ArchitectureDecision).where(
+        ArchitectureDecision.project_id == w["ops"],
+        ArchitectureDecision.number == 12))).scalars().one()
+    by_decision = await client.get(f"{API}/knowledge", params={"adr_id": ops_adr.id},
+                                   headers=w["h"]["eng"])
+    assert [e["adr_id"] for e in by_decision.json()["entries"]] == [ops_adr.id]
+    # Ids belong to one project.
+    for over in ({"component_ids": [w["refunds"]]}, {"adr_id": w["adr"]}):
+        refused = await _push(client, w, "admin", [_rule("[ORG:ids]", **over)],
+                              scope_level="workspace", home_doc_id=w["shared"])
+        assert refused.status_code == 422
+        assert refused.json()["detail"]["code"] == "workspace_by_name"
+
+
+@pytest.mark.asyncio
+async def test_a_component_alone_reads_its_project_with_retired_ones(client, db_session) -> None:
+    w = await _world(client, db_session)
+    await _push(client, w, "arch", [_rule("[ORG:c]", components=["Refunds"]), _rule("[ORG:d]")],
+                home_doc_id=w["shared"], source_version="r1")
+    await _push(client, w, "arch", [], home_doc_id=w["shared"], retired=["[ORG:c]"])
+    resp = await client.get(f"{API}/knowledge", headers=w["h"]["eng"],
+                            params={"component_id": w["refunds"], "include_retired": True})
+    assert resp.status_code == 200, resp.text
+    assert [(e["ref"], e["state"]) for e in resp.json()["entries"]] == [("[ORG:c]", "retired")]
+    assert resp.json()["summary"] is None
+    missing = await client.get(f"{API}/knowledge", headers=w["h"]["eng"],
+                               params={"component_id": 999999})
+    assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_home_documents_index_goes_with_it(client, db_session) -> None:
+    """Deleting the register deletes its entries; promoting a personal register drops its
+    personal entries, so its owner's next push is checked as a shared push."""
+    w = await _world(client, db_session)
+    await _push(client, w, "arch", [_rule("[ORG:r]", components=["Refunds"])],
+                home_doc_id=w["shared"])
+    await _push(client, w, "eng", [_rule("[ORG:p]")], home_doc_id=w["personal"])
+    await _push(client, w, "eng", [_rule("[ORG:mine]")])
+    gone = await client.delete(f"{API}/docs/{w['shared']}", headers=w["h"]["admin"])
+    assert gone.status_code in (200, 204), gone.text
+    promoted = await client.post(f"{API}/docs/{w['personal']}/promote", headers=w["h"]["eng"],
+                                 json={"scope_level": "project", "scope_id": w["pay"]})
+    assert promoted.status_code == 200, promoted.text
+    db_session.expire_all()
+    rows = (await db_session.execute(select(KnowledgeEntry))).scalars().all()
+    assert [r.ref for r in rows] == ["[ORG:mine]"]
+    assert (await db_session.execute(select(KnowledgeComponentLink))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_no_agent_token_is_minted_while_impersonating(client, db_session) -> None:
+    """An agent token carries no `act` claim: minted under impersonation it would read the
+    person's personal index and documents as them (review A14)."""
+    w = await _world(client, db_session)
+    await _push(client, w, "eng", [_rule("me:eng-1", "My private lesson")])
+    imp = await client.post(f"{API}/auth/impersonate/{w['users']['eng']}",
+                            headers=w["h"]["admin"])
+    as_eng = {"Authorization": f"Bearer {imp.json()['access_token']}"}
+    minted = await client.post(f"{API}/auth/agent-token", json={}, headers=as_eng)
+    assert minted.status_code == 403, minted.text
+    assert minted.json()["detail"]["code"] == "impersonating"
+    # Nor, while impersonating, does the person's personal document or index show.
+    doc = await client.get(f"{API}/docs/{w['personal']}", headers=as_eng)
+    assert doc.status_code == 404
+    seen = await client.get(f"{API}/knowledge", params={"project_id": w["pay"]},
+                            headers=as_eng)
+    assert seen.json()["entries"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_personal_push_publishes_no_project_event(client, db_session) -> None:
+    """A personal index is its owner's alone: no project-wide event announces it (A17)."""
+    import asyncio
+
+    from app.core import events
+
+    w = await _world(client, db_session)
+    published: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
+    events._subscribers.add(published)
+    try:
+        await _push(client, w, "eng", [_rule("me:1")])
+        assert published.empty()
+        await _push(client, w, "arch", [_rule("[ORG:s]")], home_doc_id=w["shared"])
+        assert published.get_nowait() == {"type": "knowledge", "project_id": w["pay"]}
+    finally:
+        events._subscribers.discard(published)
 
 
 @pytest.mark.asyncio
@@ -445,5 +643,6 @@ def test_the_index_is_written_only_by_apply_push_and_the_cascade() -> None:
                 and t.value.id == "row" for t in node.targets)
             if builds or assigns:
                 writers.add(func.name)
-    assert writers == {"apply_push", "_set_links", "drop_for_project"}, writers
+    assert writers == {"apply_push", "_set_links", "drop_for_project", "drop_for_doc"}, (
+        writers)
 

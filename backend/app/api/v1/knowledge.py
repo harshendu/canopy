@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import CurrentUser, Impersonator, SessionDep
 from app.core.events import publish
-from app.models.architecture import ArchitectureComponent
+from app.models.architecture import ArchitectureComponent, ArchitectureDecision
 from app.models.base import KnowledgeKind
 from app.schemas.knowledge import (
     ComponentKnowledge,
@@ -49,11 +49,11 @@ def _read(item: Shown) -> KnowledgeEntryRead:
         id=entry.id, source=entry.source, ref=entry.ref, kind=entry.kind, title=entry.title,
         level=entry.level, state=entry.state, shown_state=item.shown_state,
         scope_level=entry.scope_level, scope_id=entry.scope_id, scope_label=entry.scope_label,
-        adr_id=entry.adr_id, home_url=entry.home_url,
+        adr_id=item.adr_id, home_url=entry.home_url,
         home_provider=knowledge_index.home_provider(entry.home_url),
         home_doc_id=entry.home_doc_id, source_version=entry.source_version,
         counts={k: v for k, v in (entry.counts or {}).items() if isinstance(v, int)},
-        personal=entry.private_to_user_id is not None, component_ids=item.component_ids,
+        personal=item.personal, component_ids=item.component_ids,
         pushed_at=entry.pushed_at,
     )
 
@@ -82,7 +82,9 @@ async def push_knowledge(
         await session.rollback()
         raise _http(exc) from exc
     await session.commit()
-    if result["added"] or result["updated"] or result["retired"]:
+    # A personal index is its owner's alone: no project-wide event announces it.
+    changed = result["added"] or result["updated"] or result["retired"]
+    if changed and result["visibility"] == "shared":
         await publish({"type": "knowledge", "project_id": payload.project_id})
     return result
 
@@ -100,9 +102,21 @@ async def list_knowledge(
     include_retired: Annotated[bool, Query()] = False,
 ) -> KnowledgeList:
     """The entries you may see — a project's (its own scope and the workspace's) with the
-    Knowledge tab's summary, or filtered by kind, component or decision."""
+    Knowledge tab's summary, or filtered by kind, component or decision. A component or a
+    decision alone reads its project's (a workspace entry matched by name)."""
+    scope_project = project_id
+    if scope_project is None and component_id is not None:
+        component = await session.get(ArchitectureComponent, component_id)
+        if component is None:
+            raise HTTPException(status_code=404, detail="Component not found")
+        scope_project = component.project_id
+    if scope_project is None and adr_id is not None:
+        decision = await session.get(ArchitectureDecision, adr_id)
+        if decision is None:
+            raise HTTPException(status_code=404, detail="Decision not found")
+        scope_project = decision.project_id
     shown = await knowledge_index.list_entries(
-        session, user, impersonator, project_id=project_id,
+        session, user, impersonator, project_id=scope_project,
         kind=kind.value if kind is not None else None, component_id=component_id,
         adr_id=adr_id, include_retired=include_retired)
     summary = None

@@ -222,8 +222,9 @@ async def _orphaned_learning_rows(session: AsyncSession) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_cascades_clear_the_knowledge_index(fk_session: AsyncSession) -> None:
-    """A project's scoped entries go with their component links, every link to its components
-    goes, and an entry elsewhere that names one of its decisions loses it (§9.4, C5)."""
+    """A project's scoped entries go with their component links, and every link to its
+    components goes (§9.4, C5). A workspace entry names its components and decision, matched
+    per project at read, so it links nothing and keeps its names (§16.12)."""
     from app.models.architecture import ArchitectureComponent, ArchitectureDecision
     from app.models.base import UserRole
     from app.models.doc import DocReference
@@ -256,13 +257,16 @@ async def test_cascades_clear_the_knowledge_index(fk_session: AsyncSession) -> N
     await push(doomed.id, "workspace", "[ORG:g]", "Refunds", "ADR-1")
     await push(kept.id, "project", "[ORG:k]", "Search", None)
     await fk_session.commit()
-    assert await _count(fk_session, KnowledgeComponentLink) == 3
+    assert await _count(fk_session, KnowledgeComponentLink) == 2  # the project entries'
 
     await delete_project_cascade(fk_session, doomed.id)
     await fk_session.commit()
     rows = {e.ref: e.adr_id for e in (await fk_session.execute(
         select(KnowledgeEntry))).scalars().all()}
     assert rows == {"[ORG:g]": None, "[ORG:k]": None}
+    workspace = (await fk_session.execute(select(KnowledgeEntry).where(
+        KnowledgeEntry.ref == "[ORG:g]"))).scalars().one()
+    assert workspace.targets == {"components": ["Refunds"], "adr": "ADR-1"}
     assert await _count(fk_session, KnowledgeComponentLink) == 1  # the kept project's
     assert await _orphaned_learning_rows(fk_session) == []
 

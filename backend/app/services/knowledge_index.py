@@ -1,47 +1,72 @@
-"""The knowledge index — docs/LEARNING_SUITE.md §7 (C5).
+"""The knowledge index — docs/LEARNING_SUITE.md §7 (C5), as built §16.10, reviewed §16.12.
 
 canopy indexes what the learning suite knows (house rules, decision checks, components' profiles,
 lessons and run recipes) so that a component, a decision or a project shows it and links to it:
 titles and links, never content, and never one row per fact.
 
 **`apply_push` is the only writer of `KnowledgeEntry` rows** (and of their component links),
-pinned by `tests/test_knowledge_index.py`. A push upserts by reference (`source`, `ref`); a push
-that says it is complete for its scope retires the scope's entries it does not list, as
-`mark_source_missing` does for a complete artifact listing; `retired` retires the references it
-names. Nothing else writes an entry: the project's cascade deletes them with the project.
+pinned by `tests/test_knowledge_index.py`; the project's cascade (`drop_for_project`) and a home
+document's deletion (`drop_for_doc`) delete them.
 
-**Visibility follows the home document.** A push names its register or knowledge sheet as a
-canopy document (`home_doc_id`). Shared only when that document is shared (not personal, and
-shared in Claude for a Claude document) and the caller may see it; otherwise the push is
-personal: its entries are seen only by the person who pushed them, under
-`design_docs.visible_clause`'s rule — not by admins, and not under impersonation.
+**An index belongs to its scope and its home.** An entry is one per (source, scope, home,
+reference), the reference compared case-folded (`entry_key`). The scope is the workspace (the
+Global rulebook) or a project's repository scope (its label, case-folded); the home is the
+push's home document — the rulebook's register or the knowledge sheet — or, with none, the
+person who pushed it (a personal rulebook). So two people's `me:1`, two repositories'
+`profile:api` and a personal copy of a shared rule are separate entries, and a push touches
+only its own scope and home: `retired` and `complete` reach nothing else, and a reference they
+name that the scope and home lack is reported in `not_found`, whoever else holds one.
 
-**Who pushes what** (§15): a shared push for a project's scope needs a planner of the project;
-for the workspace's scope, a planner or an admin; a personal push is anyone's (an agent token
-as its issuer). An entry keeps its scope and its owner: a push naming a reference that someone
-else's personal index holds, or one a scope the caller may not write holds, answers 409
-`knowledge_ref_taken`.
+**Visibility is worked out on each read from the home document** (`visible_clause`): while it
+is shared (not personal, and shared in Claude for a Claude document) its entries are seen by
+whoever may see it — everyone, as `design_docs.visible_clause` shows a shared document;
+otherwise, and for an entry with no home document, only the person who last pushed it sees it,
+never an admin and never under impersonation. A register unshared later takes its entries out
+of view; its owner's next push from it updates the same entries.
 
-**Stale.** An active or proposed entry is shown as stale while its scope's latest push carried
-another version than the entry's (`shown_state`), so a partial push at a new version leaves
-the entries it did not list marked as behind.
+**Who pushes what** (§15): with a home document that is not personal, the caller must be a
+writer of it (`design_docs.ensure_doc_writable`) and, for a project's scope, a planner of the
+project — for the workspace's, a planner or an admin — since its entries are shared once it
+is; a personal document's owner, or a push with no home, writes a personal index, anyone's (an
+agent token as its issuer). Under impersonation only a push that is shared when made is taken.
+
+**A workspace entry links nothing at push.** It keeps its components' names and its
+decision's key (`targets`), and each project matches them to its own components and decisions
+when it reads them, so pushing the Global rulebook from any repository's session leaves every
+project's links as they are. A project entry links its components and its decision at push,
+and reports in `unmatched` the names and keys the project lacks.
+
+**Stale.** An active or proposed entry is shown as stale while its scope and home's latest push
+carried another version than the entry's (`shown_states`), so a partial push at a new version
+leaves the entries it did not list marked as behind.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import col, select
 
 from app.models.architecture import ArchitectureComponent, ArchitectureDecision
-from app.models.base import KnowledgeKind, KnowledgeScope, KnowledgeState, UserRole, utcnow
+from app.models.base import (
+    SHARED_VISIBILITIES,
+    DocProvider,
+    KnowledgeKind,
+    KnowledgeScope,
+    KnowledgeState,
+    UserRole,
+    utcnow,
+)
+from app.models.doc import DocReference
 from app.models.learning import KnowledgeComponentLink, KnowledgeEntry, ProjectRepository
 from app.models.project import Project
 from app.models.user import User
@@ -52,8 +77,10 @@ SOURCE = "learning-suite"
 PUSH_LIMIT = 500  # entries in one push (§15)
 TITLE_LIMIT = 300
 HOME_URL_LIMIT = 2048
+SCOPE_KEY_LIMIT = 255
 OFTEN_WAIVED = 3  # a house rule waived at least this often is listed as often waived
 GLOBAL_LABEL = "Global"
+WORKSPACE_KEY = "workspace"
 LEVELS = ("must-fix", "should-fix", "fix-when-touching", "note")
 
 
@@ -79,10 +106,10 @@ class EntryIn:
     level: str | None = None
     state: str = KnowledgeState.active.value
     home_url: str | None = None
-    adr: str | None = None  # a decision's key in the push's project, e.g. ADR-0012
-    adr_id: int | None = None
-    components: list[str] = field(default_factory=list)  # components' names in the project
-    component_ids: list[int] = field(default_factory=list)
+    adr: str | None = None  # a decision's key, e.g. ADR-0012
+    adr_id: int | None = None  # a project push only
+    components: list[str] = field(default_factory=list)  # components' names
+    component_ids: list[int] = field(default_factory=list)  # a project push only
     counts: dict[str, int] = field(default_factory=dict)
 
 
@@ -100,11 +127,41 @@ class PushIn:
 
 @dataclass
 class Shown:
-    """An entry as a read shows it: the row, its components and its shown state."""
+    """An entry as a read shows it: the row, its components and decision (a workspace entry's
+    as the project reading it matches them), its shown state, and whether it is personal."""
 
     entry: KnowledgeEntry
     component_ids: list[int]
     shown_state: str
+    adr_id: int | None = None
+    personal: bool = False
+
+
+# --------------------------------------------------------------------------- #
+# Keys: an entry is one per (source, scope, home, reference)
+# --------------------------------------------------------------------------- #
+
+
+def fold(text: str | None) -> str:
+    """How references and scope labels compare: stripped and case-folded, the same on every
+    dialect (MariaDB's collation is case-blind, PostgreSQL's and SQLite's are not)."""
+    return (text or "").strip().casefold()
+
+
+def scope_key_for(scope_level: str, project_id: int | None, label: str | None) -> str:
+    if scope_level == KnowledgeScope.workspace.value:
+        return WORKSPACE_KEY
+    return f"project:{project_id}:{fold(label)}"
+
+
+def home_key_for(home_doc_id: int | None, user_id: int | None) -> str:
+    return f"doc:{home_doc_id}" if home_doc_id is not None else f"user:{user_id}"
+
+
+def entry_key_for(source: str, scope_key: str, home_key: str, ref: str) -> str:
+    """The unique key: a SHA-256 of the four, so the comparison is bytewise everywhere."""
+    raw = "\x1f".join((source, scope_key, home_key, fold(ref)))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 # --------------------------------------------------------------------------- #
@@ -112,36 +169,45 @@ class Shown:
 # --------------------------------------------------------------------------- #
 
 
+def _shared_doc_clause() -> ColumnElement[bool]:
+    """A document whose entries are shared: not personal and, for a Claude document, shared
+    in Claude (`design_docs.shared_at_source`)."""
+    shared_values = [v.value for v in SHARED_VISIBILITIES]
+    return col(DocReference.private_to_user_id).is_(None) & or_(
+        col(DocReference.provider) != DocProvider.claude.value,
+        col(DocReference.visibility).in_(shared_values),
+    )
+
+
+def is_shared_home(doc: DocReference | None) -> bool:
+    return doc is not None and not design_docs.is_personal(doc) and (
+        design_docs.shared_at_source(doc))
+
+
 def visible_clause(user: User, impersonator: User | None = None) -> ColumnElement[bool]:
-    """Shared entries, plus the user's own personal ones (none while impersonated) — the rule
-    `design_docs.visible_clause` applies to personal documents."""
-    shared = col(KnowledgeEntry.private_to_user_id).is_(None)
+    """Entries whose home document is shared, plus the ones the user last pushed while their
+    home is personal (none while impersonated) — the rule `design_docs.visible_clause` applies
+    to personal documents, worked out on each read."""
+    shared = col(KnowledgeEntry.home_doc_id).in_(
+        select(col(DocReference.id)).where(_shared_doc_clause()))
     if impersonator is not None or user.id is None:
         return shared
-    return or_(shared, col(KnowledgeEntry.private_to_user_id) == user.id)
+    return or_(shared, col(KnowledgeEntry.pushed_by_user_id) == user.id)
 
 
-def _scope_key(entry: KnowledgeEntry) -> tuple[str, str, int | None, str | None, int | None]:
-    return (entry.source, entry.scope_level, entry.scope_id, entry.scope_label,
-            entry.private_to_user_id)
+async def _shared_doc_ids(session: AsyncSession, doc_ids: Iterable[int | None]) -> set[int]:
+    ids = sorted({d for d in doc_ids if d is not None})
+    if not ids:
+        return set()
+    rows = (await session.execute(
+        select(col(DocReference.id)).where(col(DocReference.id).in_(ids), _shared_doc_clause())
+    )).scalars().all()
+    return {doc_id for doc_id in rows if doc_id is not None}
 
 
 def _planner_or_admin(user: User) -> bool:
     role = UserRole(user.role)
     return role == UserRole.admin or role in design_docs.PLANNER_ROLES
-
-
-async def _may_write_scope(
-    session: AsyncSession, user: User, scope_level: str, scope_id: int | None, *, shared: bool
-) -> bool:
-    if not shared:
-        return True
-    if scope_level == KnowledgeScope.workspace.value:
-        return _planner_or_admin(user)
-    project = await session.get(Project, scope_id) if scope_id is not None else None
-    if project is None:
-        return False
-    return await access.project_can_edit(session, user, project)
 
 
 # --------------------------------------------------------------------------- #
@@ -158,10 +224,10 @@ def _check_entries(push: PushIn) -> None:
     states = {s.value for s in KnowledgeState}
     seen: set[str] = set()
     for entry in push.entries:
-        if entry.ref in seen:
-            raise KnowledgeError("duplicate_ref", f"{entry.ref} is listed twice in this push.",
-                                 422, ref=entry.ref)
-        seen.add(entry.ref)
+        if fold(entry.ref) in seen:
+            raise KnowledgeError("duplicate_ref", f"{entry.ref} is listed twice in this push "
+                                 "(references compare case-folded).", 422, ref=entry.ref)
+        seen.add(fold(entry.ref))
         if entry.kind not in kinds:
             raise KnowledgeError("invalid_kind", f"{entry.ref}: kind {entry.kind!r} is not one "
                                  f"of {', '.join(sorted(kinds))}.", 422, ref=entry.ref)
@@ -174,58 +240,110 @@ def _check_entries(push: PushIn) -> None:
     if push.complete and push.retired:
         raise KnowledgeError("complete_and_retired", "A complete push retires what it does not "
                              "list; leave `retired` out of it.", 422)
+    if push.scope_level == KnowledgeScope.workspace.value:
+        for entry in push.entries:
+            if entry.component_ids or entry.adr_id is not None:
+                raise KnowledgeError(
+                    "workspace_by_name", f"{entry.ref}: a workspace entry names its components "
+                    "(`components`) and its decision (`adr`), which each project matches to "
+                    "its own when it reads them; ids belong to one project.", 422,
+                    ref=entry.ref)
 
 
 _ADR_KEY = re.compile(r"^ADR-?0*(\d{1,6})$", re.IGNORECASE)
 
 
+def adr_number(key: str | None) -> int | None:
+    match = _ADR_KEY.match((key or "").strip())
+    return int(match.group(1)) if match else None
+
+
+@dataclass
+class _ProjectMap:
+    """A project's components by id and by folded name, and its decisions by id and number."""
+
+    component_ids: set[int]
+    by_name: dict[str, int]
+    adr_ids: set[int]
+    adr_by_number: dict[int, int]
+
+    def components(self, names: Iterable[str]) -> list[int]:
+        return sorted({self.by_name[fold(n)] for n in names if fold(n) in self.by_name})
+
+    def adr(self, key: str | None) -> int | None:
+        number = adr_number(key)
+        return self.adr_by_number.get(number) if number is not None else None
+
+
+async def _project_map(session: AsyncSession, project_id: int) -> _ProjectMap:
+    components = (await session.execute(
+        select(ArchitectureComponent).where(ArchitectureComponent.project_id == project_id)
+    )).scalars().all()
+    by_name: dict[str, int] = {}
+    for comp in sorted(components, key=lambda c: c.id or 0):
+        assert comp.id is not None
+        by_name.setdefault(fold(comp.name), comp.id)
+    decisions = (await session.execute(
+        select(ArchitectureDecision).where(ArchitectureDecision.project_id == project_id)
+    )).scalars().all()
+    return _ProjectMap(
+        component_ids={c.id for c in components if c.id is not None}, by_name=by_name,
+        adr_ids={d.id for d in decisions if d.id is not None},
+        adr_by_number={d.number: d.id for d in decisions if d.id is not None})
+
+
 @dataclass
 class _Targets:
-    adr_ids: dict[str, int | None]  # ref -> the decision its check comes from
-    component_ids: dict[str, list[int]]  # ref -> its components
+    adr_ids: dict[str, int | None]  # ref -> the decision its check comes from (a project push)
+    component_ids: dict[str, list[int]]  # ref -> its components (a project push)
+    names: dict[str, dict[str, Any] | None]  # ref -> what a workspace entry names
     unmatched_components: list[str]
     unmatched_adrs: list[str]
 
 
-async def _resolve_targets(session: AsyncSession, push: PushIn) -> _Targets:
-    """Each entry's decision and components, in the push's project. Ids must be the project's
-    (422); names and keys the project lacks are reported, not refused — the suite names
-    components as its context file does, which canopy's map may not match yet."""
-    components = (await session.execute(
-        select(ArchitectureComponent).where(ArchitectureComponent.project_id == push.project_id)
-    )).scalars().all()
-    by_id = {c.id for c in components}
-    by_name: dict[str, int] = {}
-    for comp in components:
-        assert comp.id is not None
-        by_name.setdefault(comp.name.strip().casefold(), comp.id)
-    decisions = (await session.execute(
-        select(ArchitectureDecision).where(ArchitectureDecision.project_id == push.project_id)
-    )).scalars().all()
-    adr_by_id = {d.id for d in decisions}
-    adr_by_number = {d.number: d.id for d in decisions}
+def _names(entry: EntryIn) -> dict[str, Any]:
+    """A workspace entry's components and decision as given, each name once (folded)."""
+    seen: set[str] = set()
+    components: list[str] = []
+    for name in entry.components:
+        if name.strip() and fold(name) not in seen:
+            seen.add(fold(name))
+            components.append(name.strip())
+    return {"components": components, "adr": (entry.adr or "").strip() or None}
 
-    out = _Targets({}, {}, [], [])
+
+async def _resolve_targets(session: AsyncSession, push: PushIn) -> _Targets:
+    """Each entry's decision and components. A project push resolves them in its project: ids
+    must be the project's (422), names and keys the project lacks are reported, not refused —
+    the suite names components as its context file does, which canopy's map may not match yet.
+    A workspace push keeps the names, matched per project at read."""
+    out = _Targets({}, {}, {}, [], [])
+    if push.scope_level == KnowledgeScope.workspace.value:
+        for entry in push.entries:
+            out.adr_ids[entry.ref], out.component_ids[entry.ref] = None, []
+            out.names[entry.ref] = _names(entry)
+        return out
+    pmap = await _project_map(session, push.project_id)
     for entry in push.entries:
+        out.names[entry.ref] = None
         adr_id = entry.adr_id
-        if adr_id is not None and adr_id not in adr_by_id:
+        if adr_id is not None and adr_id not in pmap.adr_ids:
             raise KnowledgeError("invalid_adr", f"{entry.ref}: decision {adr_id} is not one of "
                                  "this project's decisions.", 422, ref=entry.ref, adr_id=adr_id)
         if adr_id is None and entry.adr:
-            match = _ADR_KEY.match(entry.adr.strip())
-            adr_id = adr_by_number.get(int(match.group(1))) if match else None
+            adr_id = pmap.adr(entry.adr)
             if adr_id is None and entry.adr not in out.unmatched_adrs:
                 out.unmatched_adrs.append(entry.adr)
         out.adr_ids[entry.ref] = adr_id
         ids: list[int] = []
         for component_id in entry.component_ids:
-            if component_id not in by_id:
+            if component_id not in pmap.component_ids:
                 raise KnowledgeError("invalid_component", f"{entry.ref}: component "
                                      f"{component_id} is not one of this project's components.",
                                      422, ref=entry.ref, component_id=component_id)
             ids.append(component_id)
         for name in entry.components:
-            found = by_name.get(name.strip().casefold())
+            found = pmap.by_name.get(fold(name))
             if found is None:
                 if name not in out.unmatched_components:
                     out.unmatched_components.append(name)
@@ -259,25 +377,48 @@ def home_provider(url: str | None) -> str | None:
         return None
 
 
-async def _visibility(
-    session: AsyncSession, user: User, impersonator: User | None, home_doc_id: int | None
+async def _check_push_rights(
+    session: AsyncSession, user: User, impersonator: User | None, push: PushIn, project: Project
 ) -> bool:
-    """Whether the push is shared: its home document is a shared one the caller may see."""
-    if home_doc_id is None:
-        return False
+    """Whether the push is shared, once the caller may make it (raises otherwise)."""
+    doc: DocReference | None = None
+    if push.home_doc_id is not None:
+        try:
+            doc = await design_docs.get_visible_doc(session, user, push.home_doc_id,
+                                                    impersonator)
+        except design_docs.DocError as exc:
+            raise KnowledgeError("home_doc_not_found", "The push's home document is not one "
+                                 "you can see in canopy: register it first "
+                                 "(register_design_doc).", 404,
+                                 home_doc_id=push.home_doc_id) from exc
+    shared = is_shared_home(doc)
+    if not shared and impersonator is not None:
+        raise KnowledgeError("impersonating", "A personal index is its owner's alone: it is "
+                             "neither read nor written while you act as someone else.", 403)
+    if doc is None or design_docs.is_personal(doc):
+        return shared  # a personal rulebook: anyone's
+    workspace = push.scope_level == KnowledgeScope.workspace.value
+    may = (_planner_or_admin(user) if workspace
+           else await access.project_can_edit(session, user, project))
+    if not may:
+        who = "a planner or an admin" if workspace else "a planner who may edit this project"
+        raise KnowledgeError("not_planner", f"A push from a shared home document for this "
+                             f"scope needs {who}; a push from a personal rulebook (no home "
+                             "document, or a personal one) is anyone's.", 403)
     try:
-        doc = await design_docs.get_visible_doc(session, user, home_doc_id, impersonator)
-    except design_docs.DocError as exc:
-        raise KnowledgeError("home_doc_not_found", "The push's home document is not one you "
-                             "can see in canopy: register it first (register_design_doc).",
-                             404, home_doc_id=home_doc_id) from exc
-    return not design_docs.is_personal(doc) and design_docs.shared_at_source(doc)
+        await design_docs.ensure_doc_writable(session, user, doc)
+    except (design_docs.DocError, HTTPException) as exc:  # the ownership checks raise the latter
+        raise KnowledgeError("home_not_writable", "Only a writer of the home document (a "
+                             "planner on its home, or who registered it) pushes its index.",
+                             403, home_doc_id=push.home_doc_id) from exc
+    return shared
 
 
-def _fields(entry: EntryIn, home_url: str | None, adr_id: int | None) -> dict[str, Any]:
+def _fields(entry: EntryIn, home_url: str | None, adr_id: int | None,
+            names: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "kind": entry.kind, "title": entry.title.strip()[:TITLE_LIMIT], "level": entry.level,
-        "state": entry.state, "home_url": home_url, "adr_id": adr_id,
+        "state": entry.state, "home_url": home_url, "adr_id": adr_id, "targets": names,
         "counts": dict(entry.counts),
     }
 
@@ -311,66 +452,50 @@ async def _set_links(
 async def apply_push(
     session: AsyncSession, *, user: User, impersonator: User | None, push: PushIn
 ) -> dict[str, Any]:
-    """Upsert a push's entries (the only writer of `KnowledgeEntry` rows). Checks everything
-    before it writes anything, so a refused push leaves the index as it was."""
+    """Upsert a push's entries in its scope and home (the only writer of `KnowledgeEntry`
+    rows). Checks everything before it writes anything, so a refused push leaves the index as
+    it was."""
     project = await session.get(Project, push.project_id)
     if project is None:
         raise KnowledgeError("not_found", "Project not found", 404)
     _check_entries(push)
     homes = {entry.ref: _home_url(entry) for entry in push.entries}
     targets = await _resolve_targets(session, push)
-    shared = await _visibility(session, user, impersonator, push.home_doc_id)
-    if not shared and impersonator is not None:
-        raise KnowledgeError("impersonating", "A personal index is its owner's alone: it is "
-                             "neither read nor written while you act as someone else.", 403)
+    shared = await _check_push_rights(session, user, impersonator, push, project)
     workspace = push.scope_level == KnowledgeScope.workspace.value
     scope_id = None if workspace else push.project_id
     scope_label = (push.scope_label or (GLOBAL_LABEL if workspace else None))
-    if not await _may_write_scope(session, user, push.scope_level, scope_id, shared=shared):
-        who = ("a planner or an admin" if workspace
-               else "a planner who may edit this project")
-        raise KnowledgeError("not_planner", f"A shared push for this scope needs {who}; a "
-                             "push from a personal rulebook (no shared home document) is "
-                             "anyone's.", 403)
-    owner = None if shared else user.id
+    scope_key = scope_key_for(push.scope_level, scope_id, scope_label)
+    if len(scope_key) > SCOPE_KEY_LIMIT:
+        raise KnowledgeError("invalid_scope_label", "The scope's label is too long once "
+                             "case-folded.", 422)
+    home_key = home_key_for(push.home_doc_id, user.id)
 
-    refs = [e.ref for e in push.entries] + list(push.retired)
+    def key(ref: str) -> str:
+        return entry_key_for(SOURCE, scope_key, home_key, ref)
+
+    keys = [key(e.ref) for e in push.entries] + [key(r) for r in push.retired]
     existing = {
-        e.ref: e for e in (await session.execute(
-            select(KnowledgeEntry).where(KnowledgeEntry.source == SOURCE,
-                                         col(KnowledgeEntry.ref).in_(refs or [""]))
+        e.entry_key: e for e in (await session.execute(
+            select(KnowledgeEntry).where(col(KnowledgeEntry.entry_key).in_(keys or [""]))
         )).scalars().all()
     }
-    # Every entry the push would change must be the caller's to change: check them all first.
-    for ref in refs:
-        held = existing.get(ref)
-        if held is None:
-            continue
-        theirs = held.private_to_user_id is not None and held.private_to_user_id != user.id
-        same_scope = (held.scope_level, held.scope_id) == (push.scope_level, scope_id)
-        if theirs or (held.private_to_user_id is None and owner is not None) or (
-            not same_scope and not await _may_write_scope(
-                session, user, held.scope_level, held.scope_id,
-                shared=held.private_to_user_id is None)
-        ):
-            raise KnowledgeError("knowledge_ref_taken", f"{ref} is held by another index "
-                                 "(someone else's, a shared one this push would make personal, "
-                                 "or a scope you may not write).", 409, ref=ref)
-
     links = await _links(session, [e.id for e in existing.values() if e.id is not None])
     now = utcnow()
     added = updated = unchanged = retired = 0
     listed: set[str] = set()
     for entry_in in push.entries:
-        listed.add(entry_in.ref)
-        wanted = _fields(entry_in, homes[entry_in.ref], targets.adr_ids[entry_in.ref]) | {
-            "scope_level": push.scope_level, "scope_id": scope_id, "scope_label": scope_label,
-            "home_doc_id": push.home_doc_id, "source_version": push.source_version,
-            "private_to_user_id": owner,
+        listed.add(key(entry_in.ref))
+        wanted = _fields(entry_in, homes[entry_in.ref], targets.adr_ids[entry_in.ref],
+                         targets.names[entry_in.ref]) | {
+            "ref": entry_in.ref, "scope_level": push.scope_level, "scope_id": scope_id,
+            "scope_label": scope_label, "home_doc_id": push.home_doc_id,
+            "source_version": push.source_version,
         }
-        row = existing.get(entry_in.ref)
+        row = existing.get(key(entry_in.ref))
         if row is None:
-            row = KnowledgeEntry(source=SOURCE, ref=entry_in.ref, pushed_at=now,
+            row = KnowledgeEntry(source=SOURCE, scope_key=scope_key, home_key=home_key,
+                                 entry_key=key(entry_in.ref), pushed_at=now,
                                  pushed_by_user_id=user.id, **wanted)
             session.add(row)
             await session.flush()
@@ -379,9 +504,9 @@ async def apply_push(
             added += 1
             continue
         assert row.id is not None
-        changed = any(getattr(row, key) != value for key, value in wanted.items())
-        for key, value in wanted.items():
-            setattr(row, key, value)
+        changed = any(getattr(row, name) != value for name, value in wanted.items())
+        for name, value in wanted.items():
+            setattr(row, name, value)
         changed = await _set_links(session, row.id, targets.component_ids[entry_in.ref],
                                    links.get(row.id, [])) or changed
         # A resend of the same entry at the same version changes nothing, its push time included.
@@ -394,7 +519,7 @@ async def apply_push(
 
     not_found: list[str] = []
     for ref in push.retired:
-        row = existing.get(ref)
+        row = existing.get(key(ref))
         if row is None:
             not_found.append(ref)
         elif row.state != KnowledgeState.retired.value:
@@ -405,17 +530,11 @@ async def apply_push(
     if push.complete:
         for row in (await session.execute(
             select(KnowledgeEntry).where(
+                KnowledgeEntry.scope_key == scope_key, KnowledgeEntry.home_key == home_key,
                 KnowledgeEntry.source == SOURCE,
-                KnowledgeEntry.scope_level == push.scope_level,
-                col(KnowledgeEntry.scope_id).is_(None) if scope_id is None
-                else col(KnowledgeEntry.scope_id) == scope_id,
-                col(KnowledgeEntry.scope_label).is_(None) if scope_label is None
-                else col(KnowledgeEntry.scope_label) == scope_label,
-                col(KnowledgeEntry.private_to_user_id).is_(None) if owner is None
-                else col(KnowledgeEntry.private_to_user_id) == owner,
                 col(KnowledgeEntry.state) != KnowledgeState.retired.value)
         )).scalars().all():
-            if row.ref not in listed:
+            if row.entry_key not in listed:
                 row.state = KnowledgeState.retired.value
                 row.pushed_at = now
                 row.pushed_by_user_id = user.id
@@ -437,20 +556,20 @@ async def apply_push(
 
 
 def shown_states(entries: Sequence[KnowledgeEntry]) -> dict[int, str]:
-    """Each entry's shown state: as pushed, except an active or proposed entry whose scope's
-    latest push carried another version, which shows as stale."""
-    latest: dict[tuple[Any, ...], KnowledgeEntry] = {}
+    """Each entry's shown state: as pushed, except an active or proposed entry whose scope and
+    home's latest push carried another version, which shows as stale."""
+    latest: dict[tuple[str, str, str], KnowledgeEntry] = {}
     for entry in entries:
         if entry.state == KnowledgeState.retired.value:
             continue  # retiring stamps a push time, not a version
-        key = _scope_key(entry)
-        best = latest.get(key)
+        group = (entry.source, entry.scope_key, entry.home_key)
+        best = latest.get(group)
         if best is None or (entry.pushed_at or utcnow()) > (best.pushed_at or utcnow()):
-            latest[key] = entry
+            latest[group] = entry
     out: dict[int, str] = {}
     for entry in entries:
         assert entry.id is not None
-        newest = latest.get(_scope_key(entry))
+        newest = latest.get((entry.source, entry.scope_key, entry.home_key))
         behind = (newest is not None and newest.source_version is not None
                   and entry.source_version != newest.source_version)
         live = entry.state in (KnowledgeState.active.value, KnowledgeState.proposed.value)
@@ -485,10 +604,13 @@ async def list_entries(
     include_retired: bool = False,
 ) -> list[Shown]:
     """The entries the caller may see, shown as §7 shows them (retired ones left out unless
-    asked for), ordered by kind and title."""
+    asked for), ordered by kind and title. With a project, a workspace entry's components and
+    decision are the project's that it names."""
     pool = await _scope_entries(session, user, impersonator, project_id)
     states = shown_states(pool)
     links = await _links(session, [e.id for e in pool if e.id is not None])
+    shared = await _shared_doc_ids(session, (e.home_doc_id for e in pool))
+    pmap = await _project_map(session, project_id) if project_id is not None else None
     out: list[Shown] = []
     for entry in pool:
         assert entry.id is not None
@@ -496,12 +618,17 @@ async def list_entries(
             continue
         if kind is not None and entry.kind != kind:
             continue
-        if adr_id is not None and entry.adr_id != adr_id:
+        components, shown_adr = links.get(entry.id, []), entry.adr_id
+        if entry.scope_level == KnowledgeScope.workspace.value:
+            names = entry.targets or {}
+            components = pmap.components(names.get("components") or []) if pmap else []
+            shown_adr = pmap.adr(names.get("adr")) if pmap else None
+        if adr_id is not None and shown_adr != adr_id:
             continue
-        components = links.get(entry.id, [])
         if component_id is not None and component_id not in components:
             continue
-        out.append(Shown(entry, components, states[entry.id]))
+        out.append(Shown(entry, components, states[entry.id], adr_id=shown_adr,
+                         personal=entry.home_doc_id not in shared))
     order = {k.value: i for i, k in enumerate(KnowledgeKind)}
     out.sort(key=lambda s: (order.get(s.entry.kind, 99), s.entry.title.lower(), s.entry.ref))
     return out
@@ -572,7 +699,8 @@ async def component_knowledge(
 
 async def drop_for_project(session: AsyncSession, project_id: int) -> None:
     """The project's cascade: its scoped entries with their component links, every link to its
-    components, and decision checks that name its decisions lose them (docs §9.4)."""
+    components, and entries that name its decisions lose them (docs §9.4). A workspace entry
+    names its components and decision by name, so nothing of it is the project's."""
     scoped = (col(KnowledgeEntry.scope_level) == KnowledgeScope.project.value) & (
         col(KnowledgeEntry.scope_id) == project_id)
     entry_ids = select(col(KnowledgeEntry.id)).where(scoped)
@@ -586,3 +714,13 @@ async def drop_for_project(session: AsyncSession, project_id: int) -> None:
     await session.execute(delete(KnowledgeEntry).where(scoped))
     await session.execute(update(KnowledgeEntry).where(
         col(KnowledgeEntry.adr_id).in_(adr_ids)).values(adr_id=None))
+
+
+async def drop_for_doc(session: AsyncSession, doc_id: int) -> None:
+    """A home document's index goes with it: deleted, or folded into a shared copy or promoted
+    by `design_docs.promote` (its owner's next push from the shared register is checked as a
+    shared push)."""
+    homed = col(KnowledgeEntry.home_doc_id) == doc_id
+    await session.execute(delete(KnowledgeComponentLink).where(
+        col(KnowledgeComponentLink.entry_id).in_(select(col(KnowledgeEntry.id)).where(homed))))
+    await session.execute(delete(KnowledgeEntry).where(homed))

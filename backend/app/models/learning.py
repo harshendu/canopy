@@ -137,12 +137,21 @@ class KnowledgeEntry(TimestampMixin, table=True):
     and its link, never its content, and never one row per fact. Written only by
     `knowledge_index.apply_push` (`tests/test_knowledge_index.py`).
 
-    `scope_id` (a project's, NULL for the workspace), `home_doc_id` (the register or knowledge
-    sheet as a canopy document), `private_to_user_id` and `pushed_by_user_id` are plain ids, so
-    none of them blocks deleting what they name; `adr_id` is a foreign key that the project's
-    cascade clears."""
+    An entry belongs to its **scope** and its **home**, and is one per (source, scope, home,
+    reference), the reference compared case-folded: `scope_key` is `workspace` or
+    `project:<id>:<scope label, case-folded>`, `home_key` is `doc:<home_doc_id>` (the rulebook's
+    register or the knowledge sheet) or `user:<pusher's id>` (a personal rulebook). `entry_key`
+    is the SHA-256 of the four, so the unique compares bytes on every dialect, whatever its
+    collation (MariaDB's ignore case and accents). Visibility is not stored: a read works it
+    out from the home document (`knowledge_index.visible_clause`).
 
-    __table_args__ = (UniqueConstraint("source", "ref", name="uq_knowledgeentry_ref"),)
+    A workspace entry links nothing: it keeps its components' names and its decision's key in
+    `targets`, which each project matches at read. A project entry links its components
+    (`KnowledgeComponentLink`) and its decision (`adr_id`, a foreign key the project's cascade
+    clears). `scope_id`, `home_doc_id` and `pushed_by_user_id` are plain ids, so none of them
+    blocks deleting what they name; a deleted home document's entries go with it."""
+
+    __table_args__ = (UniqueConstraint("entry_key", name="uq_knowledgeentry_key"),)
 
     id: int | None = Field(default=None, primary_key=True)
     source: str = Field(default="learning-suite", max_length=32)
@@ -154,12 +163,15 @@ class KnowledgeEntry(TimestampMixin, table=True):
     scope_level: str = Field(default="project", max_length=16)  # KnowledgeScope
     scope_id: int | None = Field(default=None, index=True)
     scope_label: str | None = Field(default=None, max_length=200)  # Global, acme/pay
+    scope_key: str = Field(max_length=255, index=True)  # workspace | project:<id>:<label>
+    home_key: str = Field(max_length=40, index=True)  # doc:<id> | user:<id>
+    entry_key: str = Field(max_length=64)  # sha256(source, scope_key, home_key, ref folded)
     adr_id: int | None = Field(default=None, foreign_key="architecturedecision.id", index=True)
+    targets: dict | None = Field(default=None, sa_column=Column(JSON))  # a workspace entry's names
     home_url: str | None = Field(default=None, sa_column=Column(Text))  # shown, never fetched
-    home_doc_id: int | None = None
+    home_doc_id: int | None = Field(default=None, index=True)
     source_version: str | None = Field(default=None, max_length=64)
     counts: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    private_to_user_id: int | None = Field(default=None, index=True)
     pushed_at: datetime | None = None
     pushed_by_user_id: int | None = None
 

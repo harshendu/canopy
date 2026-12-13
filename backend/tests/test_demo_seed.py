@@ -202,7 +202,7 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     assert "me:priya-1" not in states
     mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
     assert "me:priya-1" in {s.entry.ref for s in mine}
-    assert all(not s.entry.private_to_user_id for s in shown)
+    assert all(not s.personal for s in shown)
 
     live = await knowledge_index.list_entries(db_session, rahul, project_id=pid)
     tab = await knowledge_index.summary(db_session, pid, live)
