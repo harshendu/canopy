@@ -20,8 +20,8 @@ are final).
 | build | built as specified? | `working-the-queue`, `implementing-tasks` | every story has a pull request linked and a hand-off |
 | review | right, and meeting its criteria? | `reviewing-changes` | every story's latest review passes or has concerns |
 | verify | works end to end? | `verifying-changes` (a criterion's waiver is a person's) | QA reported; every criterion met or waived with a reason; QA signed off (approval) |
-| release | in its users' hands, safely? | the deploy recorded (`record_activity`), release notes registered | deployed after the stories' merges; the release notes; at heavy, a runbook for the way back |
-| learn | what did we learn? | the feature record registered; a retrospective (`create_retrospective`); the outcome's target date (`update_outcome`) | the record kept; a retrospective held (or skipped with a reason); the outcome's date set |
+| release | in its users' hands, safely? | before it, `get_feature_traceability` (each story's verdict: what is proven, what is not); the deploy recorded (`record_activity`), release notes registered | deployed after the stories' merges; the release notes; at heavy, a runbook for the way back |
+| learn | what did we learn? | the feature record registered; a retrospective (`create_retrospective`, with the team's `get_lifecycle_metrics`); the outcome's target date and when to check it (`update_outcome`, `check_at`) | the record kept; a retrospective held (or skipped with a reason); the outcome's date set |
 
 A document counts for a feature once it is linked to it (or to its spec or a decision):
 register it (`register_design_doc`, skill `tracking-design-docs`) and

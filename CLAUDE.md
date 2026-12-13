@@ -311,10 +311,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   is a planning write on its scope. canopy speaks contract 2.2 (`suite_vocabulary.CONTRACT_VERSION`;
   a suite at 2.0 or 2.1 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
   all 58 calls of 2.2 against the tools beside 2.1's 48 (`tests/data/contract-<v>-calls.json`,
-  from the suite's `tools/canopy/contract.json`); what 2.2 adds for the suite's L-8 is
+  from the suite's `tools/canopy/contract.json`), and `backend/tests/test_learning_suite_contract.py`
+  holds the version equal to the newest pin, the profile cases' major, the handshake tool and
+  this line — raising it means a new pin and each of these in one change; what 2.2 adds for the suite's L-8 is
   `docs/LEARNING_SUITE.md` §16.7, §16.10 and §16.13; the review of C4 and
-  its fixes are §16.9. Features are C2 (below); stories are C3; the measures are C6 in the
-  design.
+  its fixes are §16.9. Features are C2 (below); stories are C3; the measures and a feature's
+  traceability are C6 (as built §16.14, with what contract 2.3 should list).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
@@ -344,7 +346,17 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `feature.waiting` notice. API `app/api/v1/lifecycle.py`; MCP `create_feature`/`list_features`/
   `get_feature`/`update_feature`/`advance_feature`/`reopen_feature`/`set_feature_state` (and
   `feature` on `create_spec`/`create_draft_plan`/`propose_adr`/the dev-profile tools); skill
-  `working-a-feature`.
+  `working-a-feature`. **Measures and traceability** (C6, USER_FLOWS §X3/§FL6a, as built
+  §16.14), computed per read, never stored: pure `lifecycle_metrics.py` over `lifecycle.stays`
+  (time per stage P50 from 3 stays/P85 from 5, paused time out; waits from an approval asked to
+  answered — a document's, a gate's; reopens and stories sent back; waivers by check; the
+  weekly trend) — `/projects|initiatives|teams/{id}/lifecycle/metrics`, **team-level only,
+  never a person**; pure `lifecycle_trace.py` (each story's verdict, its PRs, reviews, QA cases'
+  refs and results — never a case's text — and criteria; the decisions' ledger verdict; the
+  suite's citations and decision checks only while connected) — `/lifecycle/features/{ref}/
+  traceability`; MCP `get_lifecycle_metrics`/`get_feature_traceability`. The retro seeds a
+  "Feature lifecycle" section (`retro.lifecycle_lines`) and the initiative digest lists the
+  waiting and stalled features.
 - **Kanban board + native tracking:** a project is `tracking_mode` native|mirrored. Board columns
   are a **workflow** (`app/models/workflow.py`: ordered statuses, each with a **category**
   todo|in_progress|done|cancelled + optional WIP limit, enforcement off|warn|block), resolved
@@ -516,14 +528,18 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   pipeline). The verdict (`status`) is a person's: an agent token that sets or changes it gets
   403 `human_only`; the numbers, statement, metric and target stay a planner's, a session's
   too. `progress_ratio` is computed (pure `app/services/outcomes.py`); the retro seeder opens
-  with an outcomes section so retros evaluate the bet. MCP: `list_outcomes`/`add_outcome`/
+  with an outcomes section so retros evaluate the bet. A **check date** (`check_at`, a session
+  may set it) raises `outcome_check_due` (pure `alerts.outcome_alerts`) once it has come while
+  the verdict is unsettled — in the project's alerts (its own outcomes) and the initiative
+  digest (the initiative's and its projects'). MCP: `list_outcomes`/`add_outcome`/
   `update_outcome`. USER_FLOWS §Y; roadmap gap #2 in AI_NATIVE_EXECUTION.md.
 - **Cross-functional persona + initiative digest:** `User.function` (engineering | product |
   design | architecture | management | leadership) is **orthogonal to `role`** — it makes
   PM/UX/staff/director/exec first-class and drives the **default landing** (`frontend/src/lib/persona.ts`),
   not CRUD (reads stay open; writes gated by `role`). `GET /initiatives/{id}/digest` synthesizes a
   **manage-by-exception** weekly roll-up (pure `app/services/digest.py`, reusing the rollup +
-  forecast + blockers + outcomes; leads with the `attention` exception list) — MCP
+  forecast + blockers + outcomes + the feature and outcome-check alerts; leads with the
+  `attention` exception list) — MCP
   `get_initiative_digest`, skill `daily-standup`. Slack/email **delivery is a hook** over the digest
   (not built, like the alerts digest §I). USER_FLOWS §A7/§R5; roadmap gap #6 in AI_NATIVE_EXECUTION.md.
 - **Bounded agency (scoped tokens):** access tokens carry a `scope` claim — `full` (human) or
@@ -664,7 +680,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
-  REST routes (~198 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
+  REST routes (~200 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
   scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
   `link_tracker_item`, `ingest_work_items`, `finalize_draft_plan`, `*_project_tracking`). Skills
   are runbooks (`updating-canopy` — the

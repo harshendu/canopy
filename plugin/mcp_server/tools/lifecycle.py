@@ -149,6 +149,13 @@ def _waivers(waive: dict | None) -> list[dict]:
             for check, reason in (waive or {}).items()]
 
 
+# The measures' scope is a project, an initiative or a team, never a feature.
+METRICS_HINTS: dict[str, str] = {
+    "not_found": ("No such project, initiative or team: list_projects and list_initiatives "
+                  "show their ids, and an initiative its team_id."),
+}
+
+
 def register(mcp, client) -> None:
     async def _call(coro) -> dict | list:
         return await answer(coro)
@@ -335,11 +342,14 @@ def register(mcp, client) -> None:
         read a percentile from: say so rather than draw a conclusion."""
         params = {"weeks": weeks}
         if team_id is not None:
-            return await _call(client.get(f"/teams/{team_id}/lifecycle/metrics", params=params))
-        if initiative_id is not None:
-            return await _call(client.get(f"/initiatives/{initiative_id}/lifecycle/metrics",
-                                          params=params))
-        if project_id is not None:
-            return await _call(client.get(f"/projects/{project_id}/lifecycle/metrics",
-                                          params=params))
+            path = f"/teams/{team_id}/lifecycle/metrics"
+        elif initiative_id is not None:
+            path = f"/initiatives/{initiative_id}/lifecycle/metrics"
+        elif project_id is not None:
+            path = f"/projects/{project_id}/lifecycle/metrics"
+        else:
+            path = ""
+        if path:
+            return await answer(client.get(path, params=params), METRICS_HINTS,
+                                fallback="`weeks` is 1 to 52 (12 by default).")
         return {"ok": False, "error": "Name a project_id, an initiative_id or a team_id."}

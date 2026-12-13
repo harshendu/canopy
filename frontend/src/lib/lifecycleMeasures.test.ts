@@ -7,6 +7,7 @@ import {
   hoursShort,
   reopensText,
   shareText,
+  slowestHint,
   slowestStage,
   stageRows,
   trendColumns,
@@ -59,6 +60,12 @@ describe("the lifecycle measures' wording", () => {
       stage({ stage: "plan" }),
     ]);
     expect(slow?.stage).toBe("idea");
+  });
+
+  it("names the percentile the slowest stage was found by", () => {
+    expect(slowestHint(null)).toBe("No stage left in the window");
+    expect(slowestHint(stage({ stage: "build", p50_days: 3, p85_days: 8 }))).toBe("P85 8 d");
+    expect(slowestHint(stage({ stage: "idea", p50_days: 6 }))).toBe("median 6 d");
   });
 
   it("stacks each week's stages in order and scales by the fullest week", () => {

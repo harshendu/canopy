@@ -4,11 +4,11 @@ import { api } from "../../api/client";
 import type { LifecycleMetrics, LifecycleStage } from "../../api/types";
 import { STAGES, STAGE_LABEL } from "../../lib/lifecycle";
 import {
-  daysShort,
   hasFeatures,
   hoursShort,
   reopensText,
   shareText,
+  slowestHint,
   slowestStage,
   stageRows,
   trendColumns,
@@ -96,7 +96,7 @@ function Measures({ m }: { m: LifecycleMetrics }) {
         <Card
           label="Slowest stage"
           value={slowest ? STAGE_LABEL[slowest.stage] : "—"}
-          hint={slowest ? `P85 ${daysShort(slowest.p85_days ?? slowest.p50_days)}` : "No stage left in the window"}
+          hint={slowestHint(slowest)}
         />
         <Card
           label="Waiting on a person"

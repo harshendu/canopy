@@ -72,6 +72,14 @@ export function slowestStage(stages: StageTime[]): StageTime | null {
   return best;
 }
 
+/** The slowest stage's line: the percentile it was found by — the P85 once five stays give
+ *  one, else the median — never a median labelled P85. */
+export function slowestHint(s: StageTime | null): string {
+  if (!s) return "No stage left in the window";
+  if (s.p85_days != null) return `P85 ${daysShort(s.p85_days)}`;
+  return `median ${daysShort(s.p50_days)}`;
+}
+
 export interface TrendColumn {
   week: string;
   total: number;

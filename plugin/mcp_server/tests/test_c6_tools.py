@@ -30,6 +30,17 @@ def test_the_measures_name_their_scope() -> None:
     refused: Any = run(_tools(off, lifecycle)["get_lifecycle_metrics"](project_id=3))
     assert refused["ok"] is False and refused["status_code"] == 403
     assert "planning.lifecycle" in refused["what_to_do"]
+    # An unknown scope is a project, initiative or team, never a feature (§16.15's run).
+    missing = FakeClient({("GET", "/teams/99/lifecycle/metrics"):
+                          _status(404, {"code": "not_found", "message": "Team not found"})})
+    lost: Any = run(_tools(missing, lifecycle)["get_lifecycle_metrics"](team_id=99))
+    assert lost["ok"] is False and lost["status_code"] == 404
+    assert "feature" not in lost["what_to_do"]
+    assert "list_projects" in lost["what_to_do"] and "team_id" in lost["what_to_do"]
+    wide = FakeClient({("GET", "/projects/3/lifecycle/metrics"):
+                       _status(422, [{"loc": ["query", "weeks"], "msg": "≤ 52"}])})
+    too_wide: Any = run(_tools(wide, lifecycle)["get_lifecycle_metrics"](project_id=3, weeks=99))
+    assert too_wide["status_code"] == 422 and "1 to 52" in too_wide["what_to_do"]
 
 
 def test_a_features_trace_by_its_key() -> None:
