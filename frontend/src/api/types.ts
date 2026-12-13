@@ -2161,7 +2161,8 @@ export type ProposalEntityType =
   | "doc_link"
   | "rule"
   | "dev_profile"
-  | "feature";
+  | "feature"
+  | "code_binding";
 export type ProposalActionType = "create" | "update" | "resolve";
 
 export interface ProposalItem {
@@ -2244,7 +2245,7 @@ export interface ProposalSourceDoc {
 /** Display names for the ids a proposal's items mention: `{kind: {"<id>": name}}`. */
 export type ProposalLookups = Partial<
   Record<
-    "task" | "engineer" | "project" | "initiative" | "spec" | "doc" | "outcome",
+    "task" | "engineer" | "project" | "initiative" | "spec" | "doc" | "outcome" | "component",
     Record<string, string>
   >
 >;
@@ -2337,6 +2338,8 @@ export interface PreviewCounts {
   /** Ideas added to, or features changed on, the lifecycle board (no schedule effect). */
   features_added?: number;
   features_edited?: number;
+  /** Where components live in code (the learning suite's knowledge; no schedule effect). */
+  code_bindings_added?: number;
 }
 
 export interface ProposalPreview {

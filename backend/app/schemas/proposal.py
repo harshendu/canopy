@@ -272,6 +272,7 @@ class PreviewCounts(BaseModel):
     profiles_changed: int = 0  # development profiles (the learning-suite link)
     features_added: int = 0  # ideas on the lifecycle board (docs/LEARNING_SUITE.md §4)
     features_edited: int = 0
+    code_bindings_added: int = 0  # where a component lives in code (docs/LEARNING_SUITE.md §7)
 
 
 class ProposalPreview(BaseModel):

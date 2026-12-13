@@ -717,3 +717,41 @@ describe("a feature item (an idea on the lifecycle board)", () => {
     expect(scheduleUntouched(counts)).toBe(true);
   });
 });
+
+describe("a code binding item (where a component lives in code)", () => {
+  const binding = item({
+    entity_type: "code_binding",
+    action: "create",
+    payload: { component_id: 4, repo: "acme/pay", path_glob: "services/refunds/**" },
+  });
+  const lookups = buildContext({ items: [binding], lookups: { component: { "4": "Refunds" } } });
+
+  it("reads as the component and where it lives, in its own group", () => {
+    expect(itemKindLabel(binding)).toBe("Bind component to code");
+    expect(itemTitle(binding, lookups)).toBe("Refunds → acme/pay: services/refunds/**");
+    expect(groupItems([binding]).map((g) => g.group.label)).toEqual(["Where components live"]);
+    expect(displayValue("code_binding", "component_id", 4, lookups)).toBe("Refunds");
+  });
+
+  it("counts in the impact strip with no schedule effect", () => {
+    const counts: PreviewCounts = {
+      tasks_added: 0,
+      tasks_edited: 0,
+      tasks_shifted: 0,
+      dependencies_added: 0,
+      milestones_added: 0,
+      milestones_edited: 0,
+      blockers_raised: 0,
+      blockers_resolved: 0,
+      risks_added: 0,
+      risks_edited: 0,
+      outcomes_added: 0,
+      outcomes_edited: 0,
+      decisions_added: 0,
+      docs_added: 0,
+      code_bindings_added: 1,
+    };
+    expect(impactChips(counts).map((c) => c.label)).toEqual(["1 code binding"]);
+    expect(scheduleUntouched(counts)).toBe(true);
+  });
+});

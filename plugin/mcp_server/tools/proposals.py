@@ -182,8 +182,12 @@ def register(mcp, client) -> None:
         `source_label`, `source_url`.
 
         - `entity_type`: task | dependency | milestone | blocker | risk | outcome |
-          decision | doc_reference | doc_link | rule | dev_profile. `action`: create | update |
-          resolve (blockers only).
+          decision | doc_reference | doc_link | rule | dev_profile | feature | code_binding.
+          `action`: create | update | resolve (blockers only).
+        - `code_binding` (create only): where a component lives in code, as the learning
+          suite learnt it — `{"component_id": 4, "repo": "acme/pay" (or "connection_id"),
+          "path_glob": "services/refunds/**", "module_prefix": "app.refunds" (optional)}`; a
+          person applies it, and a component already bound there is refused.
         - `dev_profile` (update only; the learning suite connected): a project's or a task's
           development profile — `entity_id` is the project's or the task's id, and the payload
           `{"scope_level": "project" | "task", <the fields to set: effort, stages, kits,

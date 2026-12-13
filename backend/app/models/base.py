@@ -770,6 +770,7 @@ class ProposalEntity(StrEnum):
     rule = "rule"  # a delivery rule a session suggests from recurring review notes (Phase 4)
     dev_profile = "dev_profile"  # a project's or task's development profile (LEARNING_SUITE §10.3)
     feature = "feature"  # a new idea, or a change to one (LEARNING_SUITE §4.5, §10.3)
+    code_binding = "code_binding"  # where a component lives in code (LEARNING_SUITE §7, §10.3)
 
 
 # `proposalitem.entity_type` is VARCHAR (not a native DB enum) since the design-doc lifecycle

@@ -35,13 +35,17 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.events import publish
-from app.models.architecture import ArchitectureDecision
+from app.models.architecture import (
+    ArchitectureComponent,
+    ArchitectureDecision,
+    ComponentCodeBinding,
+)
 from app.models.base import (
     CANOPY_OWNER,
     ActorKind,
@@ -205,6 +209,26 @@ class _RulePayload(BaseModel):
     paths: list[str] = []
 
 
+class _CodeBindingPayload(BaseModel):
+    """Where a component lives in code (docs/LEARNING_SUITE.md §7, §10.3): the paths the suite
+    learns for a component reach canopy for a person to apply. A component of the proposal's
+    projects, a repository or a connection, and a path glob; checked and applied by
+    `code_bindings`, the path behind `POST /architecture/code-bindings`."""
+
+    model_config = ConfigDict(extra="forbid")
+    component_id: int
+    path_glob: str = Field(min_length=1, max_length=300)
+    repo: str | None = Field(default=None, max_length=300)
+    connection_id: int | None = None
+    module_prefix: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _where(self) -> _CodeBindingPayload:
+        if not (self.repo or "").strip() and self.connection_id is None:
+            raise ValueError("name the repository (repo) or the connection (connection_id)")
+        return self
+
+
 class _FeaturePayload(BaseModel):
     """A new idea, or a change to one (docs/LEARNING_SUITE.md §10.3): the idea's fields, its
     owner, its outcome and where it came from — never its stage or state, which only the
@@ -329,6 +353,9 @@ _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
         {"project_id", "title", "idea", "for_whom", "why_now", "size", "owner_engineer_id",
          "outcome_id", "no_outcome", "source_kind", "source_label", "source_url"}
     ),
+    (ProposalEntity.code_binding, ProposalAction.create): frozenset(
+        {"component_id", "path_glob", "repo", "connection_id", "module_prefix"}
+    ),
     (ProposalEntity.feature, ProposalAction.update): frozenset(
         {"title", "idea", "for_whom", "why_now", "size", "owner_engineer_id", "outcome_id",
          "no_outcome", "source_kind", "source_label", "source_url"}
@@ -375,6 +402,7 @@ _LABEL_FIELDS: dict[ProposalEntity, str] = {
     ProposalEntity.rule: "title",
     ProposalEntity.doc_link: "relation",
     ProposalEntity.feature: "title",
+    ProposalEntity.code_binding: "path_glob",
 }
 
 _RISK_TERMINAL = {RiskStatus.resolved, RiskStatus.accepted, RiskStatus.occurred}
@@ -386,7 +414,7 @@ _NOT_ADDABLE: frozenset[str] = frozenset(
     {
         "project_id", "scope_level", "scope_id", "task_id", "parent_id", "predecessor_id",
         "successor_id", "blocking_task_id", "type", "start", "spec_id", "tags",
-        "alternatives", "percent_complete",
+        "alternatives", "percent_complete", "component_id", "connection_id",
     }
 )
 
@@ -411,6 +439,7 @@ _ID_FIELD_KINDS: dict[str, str] = {
     "spec_id": "spec",
     "doc_id": "doc",
     "outcome_id": "outcome",
+    "component_id": "component",
 }
 
 _M = TypeVar("_M")
@@ -440,6 +469,7 @@ def _entity_model(entity: ProposalEntity) -> type[Any]:
         ProposalEntity.rule: DeliveryRule,
         ProposalEntity.doc_link: DocLink,
         ProposalEntity.feature: ProductFeature,
+        ProposalEntity.code_binding: ComponentCodeBinding,
     }[entity]
 
 
@@ -627,6 +657,8 @@ def _shape_validate(
         return _DevProfilePayload.model_validate(concrete).model_dump(exclude_unset=True)
     if entity == ProposalEntity.feature:
         return _FeaturePayload.model_validate(concrete).model_dump(exclude_unset=True)
+    if entity == ProposalEntity.code_binding:
+        return _CodeBindingPayload.model_validate(concrete).model_dump()
     return DocReferenceCreate.model_validate(concrete).model_dump()
 
 
@@ -786,6 +818,28 @@ async def _check_create(
         )
     elif entity == ProposalEntity.feature:
         await _check_feature(session, fields, projects, None)
+    elif entity == ProposalEntity.code_binding:
+        await _check_code_binding(session, fields, projects)
+
+
+async def _check_code_binding(
+    session: AsyncSession, fields: dict[str, Any], projects: set[int]
+) -> None:
+    """A staged binding: its component is one of the proposal's projects', its values pass
+    `code_bindings.checked`, and the component is not bound there already."""
+    from app.services import code_bindings
+
+    try:
+        component, cleaned = await code_bindings.checked(
+            session, component_id=int(fields["component_id"]),
+            path_glob=str(fields["path_glob"]), repo=fields.get("repo"),
+            connection_id=fields.get("connection_id"), module_prefix=fields.get("module_prefix"))
+    except code_bindings.CodeBindingError as exc:
+        raise ValueError(exc.message) from exc
+    if component.project_id not in projects:
+        raise ValueError(f"component {component.id} is outside this proposal's scope")
+    if await code_bindings.find(session, cleaned) is not None:
+        raise ValueError(f"{component.name} is already bound to {cleaned['path_glob']}")
 
 
 async def _check_feature(
@@ -1344,6 +1398,20 @@ async def _apply_item(
     if entity == ProposalEntity.feature:
         return await _apply_feature(session, item, fields, reviewer_id)
 
+    if entity == ProposalEntity.code_binding:
+        from app.services import code_bindings
+
+        try:
+            binding, _existing = await code_bindings.add_binding(
+                session, component_id=int(fields["component_id"]),
+                path_glob=str(fields["path_glob"]), repo=fields.get("repo"),
+                connection_id=fields.get("connection_id"),
+                module_prefix=fields.get("module_prefix"))
+        except code_bindings.CodeBindingError as exc:
+            raise ValueError(exc.message) from exc
+        assert binding.id is not None
+        return binding.id
+
     if entity == ProposalEntity.doc_link:
         doc = await _require(session, DocReference, int(fields["doc_id"]))
         try:
@@ -1608,6 +1676,7 @@ async def collect_lookups(
     await names("engineer", Engineer, "name")
     await names("spec", Spec, "title")
     await names("outcome", Outcome, "statement")
+    await names("component", ArchitectureComponent, "name")
     if wanted.get("doc"):
         docs = await session.execute(
             select(DocReference).where(

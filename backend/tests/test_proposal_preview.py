@@ -538,6 +538,46 @@ async def test_a_feature_item_previews_and_applies_without_moving_the_plan(
     assert feature.source_label == "Weekly sync"
 
 
+@pytest.mark.asyncio
+async def test_a_code_binding_item_previews_and_applies_without_moving_the_plan(
+    client, db_session
+) -> None:
+    """A `code_binding` item (docs/LEARNING_SUITE.md §7, C5) says where a component lives in
+    code: no schedule effect, so preview == apply holds beside a duration change, and applying
+    it binds the component through the direct route's path."""
+    from sqlmodel import select
+
+    from app.models.architecture import ComponentCodeBinding
+
+    headers = await _admin_headers(client, db_session)
+    project_id, ids = await _seed_plan(client, headers)
+    component = (await client.post("/api/v1/architecture/components", headers=headers,
+                                   json={"project_id": project_id, "name": "Checkout"})).json()
+    items = [
+        {"entity_type": "task", "action": "update", "entity_id": ids["Build"],
+         "payload": {"duration": 4}},
+        {"entity_type": "code_binding", "action": "create",
+         "payload": {"component_id": component["id"], "repo": "acme/shop",
+                     "path_glob": "web/checkout/**"}},
+    ]
+    staged = await client.post("/api/v1/proposals", headers=headers, json={
+        "scope_level": "project", "scope_id": project_id, "title": "Where checkout lives",
+        "items": items})
+    assert staged.status_code == 201, staged.text
+    pid = staged.json()["id"]
+    preview = (await client.get(f"/api/v1/proposals/{pid}/preview", headers=headers)).json()
+    assert preview["can_apply"] is True and preview["counts"]["code_bindings_added"] == 1
+    assert preview["counts"]["tasks_edited"] == 1
+    predicted = {t["text"]: (t["start_date"], t["end_date"])
+                 for t in preview["projects"][0]["proposed"]["tasks"]}
+
+    applied = await client.post(f"/api/v1/proposals/{pid}/apply", headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert await _gantt_dates(client, headers, project_id) == predicted
+    binding = (await db_session.execute(select(ComponentCodeBinding))).scalars().one()
+    assert (binding.repo, binding.path_glob) == ("acme/shop", "web/checkout/**")
+
+
 # --------------------------------------------------------------------------- #
 # Profile items that interact (docs/LEARNING_SUITE.md §16.1): checked one after another
 # --------------------------------------------------------------------------- #

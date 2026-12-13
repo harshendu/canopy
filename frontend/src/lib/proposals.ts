@@ -34,6 +34,7 @@ export type FieldKind =
   | "spec"
   | "doc"
   | "outcome"
+  | "component"
   /** yes or no (a feature's "serves no outcome"); shown, never edited inline */
   | "flag"
   | "list"
@@ -187,6 +188,14 @@ const ENTITY_FIELDS: Partial<Record<ProposalEntityType, Record<string, FieldMeta
     source_label: { label: "Source", kind: "text" },
     source_url: { label: "Source link", kind: "text" },
   },
+  code_binding: {
+    // Where a component lives in code (docs/LEARNING_SUITE.md §7): what the suite learnt.
+    component_id: { label: "Component", kind: "component" },
+    repo: { label: "Repository", kind: "text" },
+    path_glob: { label: "Paths", kind: "text" },
+    module_prefix: { label: "Module prefix", kind: "text" },
+    connection_id: { label: "Connection", kind: "number" },
+  },
   rule: {
     kind: { label: "Kind", kind: "enum", options: ["guidance", "attestation"] },
     enforcement: { label: "A hand-off without it", kind: "enum", options: ["off", "warn", "block"] },
@@ -306,6 +315,7 @@ const LABEL_KEYS: Partial<Record<ProposalEntityType, string>> = {
   doc_reference: "url",
   rule: "title",
   feature: "title",
+  code_binding: "path_glob",
   // The stage-time snapshot names the profile's scope ("project PAY", "task PAY-43").
   dev_profile: "label",
 };
@@ -382,6 +392,7 @@ export function displayValue(
     case "spec":
     case "doc":
     case "outcome":
+    case "component":
       return lookupName(ctx, meta.kind, value);
     case "flag":
       return value === true ? "Yes" : value === false ? "No" : formatValue(value);
@@ -428,6 +439,8 @@ export function itemKindLabel(item: ProposalItem): string {
       return "Change development profile";
     case "feature":
       return create ? "New idea" : "Update feature";
+    case "code_binding":
+      return "Bind component to code";
   }
 }
 
@@ -465,6 +478,12 @@ function docLinkTitle(item: ProposalItem, ctx: ItemContext): string {
  *  two ends for a dependency. */
 export function itemTitle(item: ProposalItem, ctx: ItemContext = EMPTY_CONTEXT): string {
   if (item.entity_type === "doc_link") return docLinkTitle(item, ctx);
+  if (item.entity_type === "code_binding") {
+    // "Refunds → acme/pay: services/refunds/**": the component and where it lives.
+    const p = effectivePayload(item);
+    const where = [p.repo, p.path_glob].filter((v) => typeof v === "string" && v).join(": ");
+    return `${lookupName(ctx, "component", p.component_id)} → ${where || "?"}`;
+  }
   if (item.entity_type === "dependency") {
     const p = effectivePayload(item);
     const end = (refKey: string, idKey: string) =>
@@ -705,6 +724,7 @@ export const CHANGE_GROUPS: readonly ChangeGroup[] = [
   { key: "docs", label: "Docs", entities: ["doc_reference", "doc_link"] },
   { key: "rules", label: "Rules", entities: ["rule"] },
   { key: "profiles", label: "Development profiles", entities: ["dev_profile"] },
+  { key: "code", label: "Where components live", entities: ["code_binding"] },
 ];
 
 export function groupItems(
@@ -972,6 +992,11 @@ export function impactChips(counts: PreviewCounts): ImpactChip[] {
       key: "profiles_changed",
       label: `${count(counts.profiles_changed ?? 0, "development profile")} changed`,
       tone: "edit",
+    },
+    (counts.code_bindings_added ?? 0) > 0 && {
+      key: "code_bindings_added",
+      label: count(counts.code_bindings_added ?? 0, "code binding"),
+      tone: "add",
     },
   ];
   return chips.filter((c): c is ImpactChip => c !== false);

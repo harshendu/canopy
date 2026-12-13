@@ -189,8 +189,17 @@ async def list_code_bindings(
 async def create_code_binding(
     session: SessionDep, _: PlannerWriter, payload: CodeBindingCreate
 ) -> ComponentCodeBinding:
-    binding = ComponentCodeBinding(**payload.model_dump())
-    session.add(binding)
+    """Bind a component to a path in code. The one path a `code_binding` proposal's apply
+    takes too (`code_bindings.add_binding`): checked, and the same binding twice answers the
+    one already there."""
+    from app.services import code_bindings
+
+    try:
+        binding, _existing = await code_bindings.add_binding(session, **payload.model_dump())
+    except code_bindings.CodeBindingError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=exc.status_code,
+                            detail={"code": exc.code, "message": exc.message}) from exc
     await session.commit()
     await session.refresh(binding)
     return binding
