@@ -38,8 +38,10 @@ and a Claude Code plugin (FastMCP server + skills + subagents).
   `comments` capability; queued in the outbox) — content only, never status, and only a person's
   decision in canopy triggers it (with `write_strategy=mcp` the session posts it instead).
 - **The learning suite** owns its kits, lenses, commands and rulebook. canopy keeps only the names
-  its last handshake brought (to check profiles against) and a link to the rulebook it never
-  reads; canopy owns the repository map and the development profiles the suite reads.
+  its last handshake brought (to check profiles against), a link to the rulebook it never
+  reads, and the suite's knowledge index: the titles, levels, states, counts and links the suite
+  pushes, never a rule's text. canopy owns the repository map and the development profiles the
+  suite reads.
 - **Claude** (claude.ai) owns the Claude Docs and artifacts a session publishes. canopy keeps one
   record per document (link, identity, kind, version, summary, review state, links to the work)
   and **never receives the content** — only an optional SHA-256 the MCP server computes locally.
@@ -287,19 +289,26 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   citations stay in their own field, never in `checked`, and the traceability ledger reads them
   on every artifact only while connected — `traceability_service`, `ProjectContext.connected`);
   standalone neither is stored, and stored ones are hidden (`hide_artifact_fields`,
-  `claim_read`). **The knowledge index** (C5, USER_FLOWS §LS5b, as built §16.10): what the
-  suite knows as titles and links, never content — `KnowledgeEntry` (house rules, decision
-  checks, component profiles, lessons, run recipes; unique `source`+`ref`) and
-  `KnowledgeComponentLink`; `knowledge_index.apply_push` is the only writer and
-  `knowledge_index.py` the only module in `app/` naming the two tables (pinned in
-  `tests/test_knowledge_index.py`); visibility follows the push's home document (a shared doc
-  → shared, else personal to the pusher, never under impersonation); stale is computed per
-  read; a project's delete goes through `knowledge_index.drop_for_project`. Routes
+  `claim_read`). **The knowledge index** (C5, USER_FLOWS §LS5b, as built §16.10, reviewed
+  §16.12): what the suite knows as titles and links, never content — `KnowledgeEntry` (house
+  rules, decision checks, component profiles, lessons, run recipes with their targets) and
+  `KnowledgeComponentLink`; an index belongs to its scope and its home, so an entry is one per
+  (source, scope, home, reference), the reference case-folded (`entry_key`, a SHA-256, unique);
+  `knowledge_index.apply_push` is the only writer and `knowledge_index.py` the only module in
+  `app/` naming the two tables (pinned in `tests/test_knowledge_index.py`); visibility is
+  worked out on each read from the home document (shared while it is, else personal to the
+  pusher, never under impersonation), and pushing from a shared home needs a writer of it and a
+  planner; a workspace entry keeps names, matched per project on read; `complete` needs a
+  `source_version` and retires only what no push at it listed; every bound answers with its
+  own code; stale is computed per read; a project's delete goes through
+  `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. Routes
   `api/v1/knowledge.py` (gates `governance.docs` + `integrations.learning_suite`, link
   connected); MCP `push_knowledge_index`/`list_knowledge`. Connected, rule suggestions leave
-  out notes citing a house rule and class each theme `code` (the suite's Inbox) or `process`;
-  a `code_binding` proposal item brings learned paths (`services/code_bindings.py`, shared
-  with the direct route). The contract's copy stays 2.1 (all 48 calls pinned
+  out notes citing a house rule and class each theme `code` (the suite's Inbox; only a theme
+  naming the suite's kits or lenses) or `process`; a `code_binding` proposal item brings
+  learned paths (`services/code_bindings.py`, shared with the direct route: compared in
+  Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal
+  is a planning write on its scope. The contract's copy stays 2.1 (all 48 calls pinned
   by `plugin/mcp_server/tests/test_contract_pin.py`); what 2.2 adds for the suite's L-8 is
   listed in `docs/LEARNING_SUITE.md` §16.7 (and `list_knowledge` §16.10); the review of C4 and
   its fixes are §16.9. Features are C2 (below); stories are C3; the measures are C6 in the
