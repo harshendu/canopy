@@ -58,3 +58,38 @@ def test_an_outcomes_check_date() -> None:
     assert "check_at" not in client.calls[1][2]
     assert [c[2] for c in client.calls[2:]] == [
         {"check_at": "2026-10-01"}, {"check_at": None}, {"current_value": 2.0}]
+
+
+def test_the_last_raising_tools_answer_a_refusal() -> None:
+    import tools.architecture as architecture
+    import tools.connectors as connectors
+    import tools.planning as planning
+
+    client = FakeClient({
+        ("POST", "/tasks/9/blockers"): _status(404, "Task not found"),
+        ("PATCH", "/tasks/9"): _status(422, {"code": "adr_not_in_project",
+                                             "message": "Another project's decision"}),
+        ("PATCH", "/tasks/8"): _status(403, "Not your task"),
+        ("POST", "/projects/9/activity"): _status(403, "Insufficient role"),
+    })
+    tools = _tools(client, planning, architecture, connectors)
+    blocker: Any = run(tools["raise_blocker"](task_id=9, reason="Waiting on payments"))
+    assert blocker == {"ok": False, "status_code": 404, "error": "Task not found",
+                       "what_to_do": planning.BLOCKER_FALLBACK}
+    linked: Any = run(tools["link_task_to_decision"](task_id=9, adr_id=4))
+    assert linked["status_code"] == 422
+    assert linked["what_to_do"] == architecture.LINK_HINTS["adr_not_in_project"]
+    other: Any = run(tools["link_task_to_decision"](task_id=8, adr_id=4))
+    assert other["what_to_do"] == architecture.LINK_FALLBACK
+    activity: Any = run(tools["record_activity"](project_id=9, kind="deploy", summary="v2"))
+    assert activity["ok"] is False and activity["what_to_do"] == connectors.ACTIVITY_FALLBACK
+
+
+def test_list_rules_names_a_missing_project() -> None:
+    import tools.work as work
+
+    client = FakeClient({("GET", "/rules/effective"):
+                         _status(404, {"code": "not_found", "message": "Project not found"})})
+    refused: Any = run(_tools(client, work)["list_rules"](project_id=99))
+    assert refused["ok"] is False and refused["status_code"] == 404
+    assert refused["what_to_do"] == work.HINTS["not_found"]

@@ -20,6 +20,19 @@ HINTS = {
 }
 
 
+# What to do when canopy refuses link_task_to_decision.
+LINK_HINTS: dict[str, str] = {
+    "adr_not_in_project": "A task implements a decision of its own project: pick one of the "
+    "task's project (list_adrs), or link nothing — the ledger still traces work that touches "
+    "a component the decision governs.",
+    "not_initiative_lead": "Only the owners and planners of the task's initiative edit its "
+    "tasks: tell the user who can link it.",
+}
+LINK_FALLBACK = (
+    "Check the task id; an engineer edits only the tasks assigned to them, a planner the tasks "
+    "of the projects they plan."
+)
+
 def register(mcp, client) -> None:
     @mcp.tool
     async def list_components(project_id: int) -> list[dict]:
@@ -124,7 +137,8 @@ def register(mcp, client) -> None:
         The decision must belong to the task's project (422 `adr_not_in_project`); pass
         `adr_id=None` to unlink. Work that only *touches* a component the decision governs is
         traced without a link."""
-        return await client.patch(f"/tasks/{task_id}", {"implements_adr_id": adr_id})
+        return await answer(client.patch(f"/tasks/{task_id}", {"implements_adr_id": adr_id}),
+                            LINK_HINTS, fallback=LINK_FALLBACK)
 
     @mcp.tool
     async def get_adr(adr_id: int) -> dict:

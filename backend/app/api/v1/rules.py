@@ -61,6 +61,12 @@ async def _ensure_may_edit(session: AsyncSession, user: User, level: str, scope_
         })
 
 
+def _not_found(what: str) -> HTTPException:
+    """A 404 a session can read: `not_found`, with what was missing."""
+    return HTTPException(status_code=404,
+                         detail={"code": "not_found", "message": f"{what} not found"})
+
+
 async def _ensure_scope(session: AsyncSession, level: str, scope_id: int) -> None:
     if level == RuleScope.workspace.value:
         if scope_id != 0:
@@ -69,7 +75,7 @@ async def _ensure_scope(session: AsyncSession, level: str, scope_id: int) -> Non
         return
     model = Team if level == RuleScope.team.value else Project
     if await session.get(model, scope_id) is None:
-        raise HTTPException(status_code=404, detail=f"{level.title()} not found")
+        raise _not_found(level.title())
 
 
 async def _ensure_adr(session: AsyncSession, adr_id: int | None) -> None:
@@ -110,7 +116,7 @@ async def effective_rules(
     whether its source decision moved on (stale)."""
     project = await session.get(Project, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise _not_found("Project")
     out: list[EffectiveRuleRead] = []
     for e in await rules_service.effective_rules(session, project):
         can_edit = scope != TokenScope.agent and await may_edit(
@@ -136,7 +142,7 @@ async def scopes_for(
     if project_id is not None:
         project = await session.get(Project, project_id)
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise _not_found("Project")
         team_id = await project_team_id(session, project)
     elif team_id is None:
         raise HTTPException(status_code=422, detail={
@@ -146,7 +152,7 @@ async def scopes_for(
         team = await session.get(Team, team_id)
         if team is None:
             if project is None:
-                raise HTTPException(status_code=404, detail="Team not found")
+                raise _not_found("Team")
         else:
             levels.append((RuleScope.team.value, team_id, team.name))
     if project is not None and project.id is not None:
@@ -203,7 +209,7 @@ async def create_rule(
 async def _rule(session: AsyncSession, rule_id: int) -> DeliveryRule:
     rule = await session.get(DeliveryRule, rule_id)
     if rule is None:
-        raise HTTPException(status_code=404, detail="Rule not found")
+        raise _not_found("Rule")
     return rule
 
 
@@ -264,7 +270,7 @@ async def rule_suggestions(
 
     project = await session.get(Project, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise _not_found("Project")
     since = utcnow() - timedelta(weeks=max(1, min(weeks, 52)))
     keys = {t.id: t.key for t in (await session.execute(
         select(Task).where(Task.project_id == project_id))).scalars().all()}

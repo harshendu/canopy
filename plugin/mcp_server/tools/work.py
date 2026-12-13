@@ -47,6 +47,8 @@ RUNNERS = frozenset({"interactive", "loop", "headless", "cloud", "sdk", "action"
 
 # What to do about each refusal — appended to the error the tool returns.
 HINTS: dict[str, str] = {
+    "not_found": "No such record: check the id (list_projects lists the projects, get_board "
+    "a project's tasks).",
     "claim_lost": "Stop work on this task now: your claim ended (a person took it over, it "
     "expired, or the task left the queue). Do not push more commits for it.",
     "checks_failed": "The next column's checks failed and nothing was saved — your claim is "

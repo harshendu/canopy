@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import httpx
 
+from tools.lifecycle import answer
+
+
+# What to do when canopy refuses a blocker (its 404 and 403 name no code).
+BLOCKER_FALLBACK = (
+    "Check the task id (get_board shows a project's tasks) and that you may contribute to its "
+    "project (a viewer raises no blocker); `category` is dependency, resource, decision, "
+    "external or technical, `severity` low, medium, high or critical, `needed_by` YYYY-MM-DD."
+)
+
 
 async def _refusal(exc: httpx.HTTPStatusError) -> dict:
     """A refused board write as data (owner, url, limit...) instead of an opaque failure."""
@@ -83,7 +93,7 @@ def register(mcp, client) -> None:
         is low|medium|high|critical (high/critical escalate the digest alert to an error);
         `owner_engineer_id` is who must clear it; `needed_by` is the YYYY-MM-DD date it's needed by.
         """
-        return await client.post(
+        return await answer(client.post(
             f"/tasks/{task_id}/blockers",
             {
                 "reason": reason,
@@ -94,7 +104,7 @@ def register(mcp, client) -> None:
                 "owner_engineer_id": owner_engineer_id,
                 "needed_by": needed_by,
             },
-        )
+        ), fallback=BLOCKER_FALLBACK)
 
     @mcp.tool
     async def list_blockers(project_id: int | None = None, open_only: bool = True) -> list[dict]:
