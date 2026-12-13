@@ -8,6 +8,7 @@ from sqlalchemy import delete as sa_delete
 from sqlmodel import col, select
 
 from app.api.deps import ArchitectWriter, CurrentUser, FeatureGate, SessionDep
+from app.api.v1.gantt import outcome_alert_facts
 from app.api.v1.projects import open_project_risk_counts, summarize_project
 from app.models.activity import ActivityEvent
 from app.models.architecture import ArchitectureDecision, DriftEvent
@@ -55,6 +56,7 @@ from app.services.access import (
     led_initiative_ids,
     owned_project_ids,
 )
+from app.services.alerts import outcome_alerts
 from app.services.board import completion_dates, history_points, leaves_of
 from app.services.capacity import AvailabilitySpan
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
@@ -480,6 +482,9 @@ async def initiative_digest(
         session, [p.id for p in rollup.projects]
     )
     features_waiting, features_stalled = await _features_attention(session, pids)
+    outcome_checks_due = [a.message for a in outcome_alerts(
+        await outcome_alert_facts(session, project_ids=pids, initiative_ids=[initiative_id]),
+        date.today())]
     inputs = digest_service.DigestInputs(
         name=rollup.initiative.name,
         generated_on=date.today(),
@@ -504,6 +509,7 @@ async def initiative_digest(
         ),
         features_waiting=features_waiting,
         features_stalled=features_stalled,
+        outcome_checks_due=outcome_checks_due,
     )
     attention = digest_service.attention_items(inputs)
     return InitiativeDigest(
@@ -521,6 +527,7 @@ async def initiative_digest(
         outcomes=inputs.outcomes,
         features_waiting=features_waiting,
         features_stalled=features_stalled,
+        outcome_checks_due=outcome_checks_due,
         markdown=digest_service.render_markdown(inputs, attention),
     )
 

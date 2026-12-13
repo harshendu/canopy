@@ -94,7 +94,8 @@ async def _seed_project_retro(session: SessionDep, project: Project) -> str:
         cur = "—" if o.current_value is None else f"{o.current_value:g}"
         tgt = "—" if o.target_value is None else f"{o.target_value:g}"
         unit = f" {o.unit}" if o.unit else ""
-        return f"{o.statement} — {cur}/{tgt}{unit} ({o.status})"
+        check = f", check by {o.check_at}" if o.check_at else ""
+        return f"{o.statement} — {cur}/{tgt}{unit} ({o.status}{check})"
 
     inputs = RetroInputs(
         project_name=project.name,

@@ -41,3 +41,20 @@ def test_a_features_trace_by_its_key() -> None:
                           _status(404, {"code": "not_found", "message": "No such feature"})})
     refused: Any = run(_tools(missing, lifecycle)["get_feature_traceability"](feature="PAY-F9"))
     assert refused["ok"] is False and "list_features" in refused["what_to_do"]
+
+
+def test_an_outcomes_check_date() -> None:
+    import tools.outcomes as outcomes
+
+    client = FakeClient()
+    tools = _tools(client, outcomes)
+    run(tools["add_outcome"](scope_level="project", scope_id=3, statement="Refunds in a day",
+                             check_at="2026-09-01"))
+    run(tools["add_outcome"](scope_level="project", scope_id=3, statement="No date"))
+    run(tools["update_outcome"](outcome_id=5, check_at="2026-10-01"))
+    run(tools["update_outcome"](outcome_id=5, check_at="none"))
+    run(tools["update_outcome"](outcome_id=5, current_value=2.0))
+    assert client.calls[0][2]["check_at"] == "2026-09-01"
+    assert "check_at" not in client.calls[1][2]
+    assert [c[2] for c in client.calls[2:]] == [
+        {"check_at": "2026-10-01"}, {"check_at": None}, {"current_value": 2.0}]

@@ -41,11 +41,14 @@ def register(mcp, client) -> None:
         target_value: float | None = None,
         target_date: str | None = None,
         owner_engineer_id: int | None = None,
+        check_at: str | None = None,
     ) -> dict:
         """Define an outcome — the *bet* a project/initiative is making. `statement` is the
         hypothesis ("we believe X will yield Y"); `metric` is how you'll know; set
         baseline/target (+ unit) so progress is measurable. scope_level: project | initiative.
-        It starts `pending`."""
+        `check_at` (YYYY-MM-DD) is when to measure the bet and decide its verdict: past it,
+        the project alerts and the initiative digest say the check is due. It starts
+        `pending`."""
         return await answer(client.post(
             "/outcomes",
             {
@@ -58,6 +61,7 @@ def register(mcp, client) -> None:
                 "target_value": target_value,
                 "target_date": target_date,
                 "owner_engineer_id": owner_engineer_id,
+                **({"check_at": check_at} if check_at else {}),
             },
         ), HINTS)
 
@@ -70,10 +74,13 @@ def register(mcp, client) -> None:
         statement: str | None = None,
         metric: str | None = None,
         target_date: str | None = None,
+        check_at: str | None = None,
     ) -> dict:
         """Record progress on an outcome — the observed `current_value`, and its target
         (`target_value`, `target_date` as YYYY-MM-DD), statement or metric when the bet itself
-        changes. `status` (pending | on_track | at_risk | validated | invalidated) is the
+        changes. `check_at` (YYYY-MM-DD) sets when to measure the bet again and decide its
+        verdict (a session may set it; "none" clears it): past it with no settled verdict,
+        canopy raises `outcome_check_due`. `status` (pending | on_track | at_risk | validated | invalidated) is the
         verdict on the bet, which a retro evaluates: a person's. A session (an agent token)
         that sets or changes it gets `human_only`: record the value and tell the user what it
         shows."""
@@ -88,4 +95,6 @@ def register(mcp, client) -> None:
         ):
             if value is not None:
                 payload[key] = value
+        if check_at is not None:
+            payload["check_at"] = None if check_at.strip().lower() in ("", "none") else check_at
         return await answer(client.patch(f"/outcomes/{outcome_id}", payload), HINTS)

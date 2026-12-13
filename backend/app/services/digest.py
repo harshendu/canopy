@@ -43,6 +43,9 @@ class DigestInputs:
     # them.
     features_waiting: list[str] = field(default_factory=list)
     features_stalled: list[str] = field(default_factory=list)
+    # Outcomes of the initiative and its projects whose check date has come
+    # (`outcome_check_due`, as `alerts.outcome_alerts` words them).
+    outcome_checks_due: list[str] = field(default_factory=list)
 
 
 def attention_items(inp: DigestInputs) -> list[str]:
@@ -72,6 +75,7 @@ def attention_items(inp: DigestInputs) -> list[str]:
     items.extend(inp.doc_attention)
     items.extend(f"{m}." for m in inp.features_waiting)
     items.extend(f"{m}." for m in inp.features_stalled)
+    items.extend(f"{m}." for m in inp.outcome_checks_due)
     return items
 
 

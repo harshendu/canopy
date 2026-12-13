@@ -329,12 +329,13 @@ _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
         {
             "scope_level", "scope_id", "statement", "metric", "unit", "baseline_value",
             "target_value", "current_value", "status", "target_date", "owner_engineer_id",
+            "check_at",
         }
     ),
     (ProposalEntity.outcome, ProposalAction.update): frozenset(
         {
             "statement", "metric", "unit", "baseline_value", "target_value",
-            "current_value", "status", "target_date", "owner_engineer_id",
+            "current_value", "status", "target_date", "owner_engineer_id", "check_at",
         }
     ),
     (ProposalEntity.decision, ProposalAction.create): frozenset(
