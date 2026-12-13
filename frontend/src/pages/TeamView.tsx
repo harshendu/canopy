@@ -22,13 +22,15 @@ const SprintsPanel = lazy(() => import("../components/sprints/SprintsPanel"));
 const SprintReportView = lazy(() => import("../components/sprints/SprintReportView"));
 const RulesView = lazy(() => import("../components/RulesView"));
 const WebhooksPanel = lazy(() => import("../components/WebhooksPanel"));
+const LifecycleMeasures = lazy(() => import("../components/lifecycle/LifecycleMeasures"));
 
-type TeamTab = "board" | "sprints" | "report" | "rules" | "notifications" | "settings";
+type TeamTab = "board" | "sprints" | "report" | "features" | "rules" | "notifications" | "settings";
 
 const TABS: { key: TeamTab; label: string; icon: IconName }[] = [
   { key: "board", label: "Board", icon: "board" },
   { key: "sprints", label: "Sprints", icon: "scenarios" },
   { key: "report", label: "Sprint report", icon: "burndown" },
+  { key: "features", label: "Feature flow", icon: "lifecycle" },
   { key: "rules", label: "Rules", icon: "specs" },
   { key: "notifications", label: "Notifications", icon: "alerts" },
   { key: "settings", label: "Settings", icon: "edit" },
@@ -36,7 +38,8 @@ const TABS: { key: TeamTab; label: string; icon: IconName }[] = [
 
 const loading = (what: string) => <p className="text-sm text-slate-500">Loading {what}…</p>;
 
-/** A team's page (USER_FLOWS §C11): one board over every project the team runs, and — when
+/** A team's page (USER_FLOWS §C11): one board over every project the team runs, how its
+ *  features move through the lifecycle (§X3, gate `planning.lifecycle`), and — when
  *  the team runs sprints — its sprints, sprint planning, the sprint report and velocity; plus
  *  how the team works (Kanban, sprints or both). */
 export default function TeamView() {
@@ -75,10 +78,12 @@ export default function TeamView() {
   const boardOn = featureOn(features, "tracking.board");
   const rulesOn = featureOn(features, "ai.stage_policy");
   const outboundOn = featureOn(features, "integrations.outbound");
+  const lifecycleOn = featureOn(features, "planning.lifecycle");
   const tabs = TABS.filter(
     (t) =>
       (t.key === "board" && boardOn) ||
       ((t.key === "sprints" || t.key === "report") && sprinting) ||
+      (t.key === "features" && lifecycleOn) ||
       (t.key === "rules" && rulesOn) ||
       (t.key === "notifications" && outboundOn) ||
       t.key === "settings",
@@ -201,6 +206,14 @@ export default function TeamView() {
             />
           </Suspense>
         ))}
+
+      {tab === "features" && (
+        <Suspense fallback={loading("the feature measures")}>
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <LifecycleMeasures scope="team" id={id} weeks={12} />
+          </div>
+        </Suspense>
+      )}
 
       {tab === "rules" && (
         <Suspense fallback={loading("rules")}>
