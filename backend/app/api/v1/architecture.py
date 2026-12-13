@@ -422,7 +422,9 @@ async def create_adr(
     await _set_component_links(session, adr.id, payload.component_ids)
     await _set_stakeholders(session, adr.id, payload.stakeholder_ids)
     client_refs.remember(session, ref_key, adr.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("project_id", payload.project_id),
+    )
     if winner is not None:
         refs.answered(response)
         return await _existing_adr(session, winner)
@@ -705,18 +707,28 @@ def _agent_author(caller: Caller, payload: ADRCommentCreate) -> tuple[int | None
 )
 async def add_adr_comment(
     session: SessionDep, _: ContributorWriter, caller: CallerDep, adr_id: int,
-    payload: ADRCommentCreate,
-) -> ADRComment:
+    payload: ADRCommentCreate, response: Response,
+) -> ADRCommentRead:
     """Post to an ADR's thread. A non-``comment`` kind is a formal review action
     (approve / request_changes / reject) that feeds the stakeholder-review summary, and so
     `can_accept`: a person's. An agent token posts plain comments, as its issuer (see
-    `_agent_author`); a person's posts are as they send them."""
+    `_agent_author`); a person's posts are as they send them. A post that names a
+    `client_ref` is posted once: sent again, it answers the first post (200, `existing`), and
+    a reference already used on another decision's thread is 409 `client_ref_taken`
+    (docs/LEARNING_SUITE.md §5.4; contract 2.2)."""
     adr = await session.get(ArchitectureDecision, adr_id)
     if adr is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ADR not found")
     engineer_id, author_name = payload.engineer_id, payload.author_name
     if caller.is_agent:
         engineer_id, author_name = _agent_author(caller, payload)
+    ref_key, found = await refs.lookup(
+        session, ClientRefEntity.adr_comment, payload.client_ref, payload.client_namespace,
+        caller.user_id, parent=("adr_id", adr_id),
+    )
+    if found is not None:
+        refs.answered(response)
+        return _existing_comment(found)
     comment = ADRComment(
         adr_id=adr_id,
         body=payload.body,
@@ -725,9 +737,23 @@ async def add_adr_comment(
         author_name=author_name,
     )
     session.add(comment)
-    await session.commit()
+    await session.flush()
+    client_refs.remember(session, ref_key, comment.id, caller.user_id, caller.token_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("adr_id", adr_id),
+    )
+    if winner is not None:
+        refs.answered(response)
+        return _existing_comment(winner)
     await session.refresh(comment)
-    return comment
+    return ADRCommentRead.model_validate(comment)
+
+
+def _existing_comment(comment: ADRComment) -> ADRCommentRead:
+    """A post a client reference already named: answered, not posted again."""
+    read = ADRCommentRead.model_validate(comment)
+    read.existing = True
+    return read
 
 
 @router.patch("/adrs/{adr_id}", response_model=ADRRead)

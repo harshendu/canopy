@@ -605,6 +605,7 @@ class ClientRefEntity(StrEnum):
     draft_task = "draft_task"
     draft_dependency = "draft_dependency"
     criterion_evidence = "criterion_evidence"  # a verdict with its evidence (a CriterionEvent)
+    adr_comment = "adr_comment"  # a post on a decision's thread (contract 2.2)
 
 
 class CriterionSource(StrEnum):

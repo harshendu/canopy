@@ -617,8 +617,11 @@ def register(mcp, client) -> None:
         and their decisions, the event log — plus, for a delegated task, why it is or isn't
         ready for each role. Each review, QA report and gate says how distinct its session was
         from the hand-off's (`distinct`). Connected to the learning suite, artifacts carry the
-        suite's provenance and citations, and each claim the profile it was made under."""
-        return await _call(client.get(f"/tasks/{task_id}/execution"))
+        suite's provenance and citations, and each claim the profile it was made under. This
+        session's ref goes with it, as find_work's does, so a column that tells sessions apart
+        (`distinct_actor` by session) answers its readiness for this session."""
+        params = _clean({"session_ref": session_ref(client)})
+        return await _call(client.get(f"/tasks/{task_id}/execution", params=params or None))
 
     @mcp.tool
     async def check_advance(
@@ -742,8 +745,11 @@ def register(mcp, client) -> None:
         once a minute — so liveness doesn't depend on remembering report_progress. When canopy
         says stop, returns that as context for the next model call. The first heartbeat also
         reminds a resumed session of the claims it holds (no hook can at start or resume).
-        Renewal covers every active claim of the token (a sibling session's lease too); a
-        stop is reported only for this session's own claims. Hook output JSON."""
+        Renewal covers every active claim of the token (a sibling session's lease too), but
+        only this session's own claims carry its session ref: canopy keeps a ref a heartbeat
+        brings as a session that worked under the claim, and a sibling's lease kept alive is
+        not work under it (`distinct_actor` by session would read the two sessions as one).
+        A stop is reported only for this session's own claims. Hook output JSON."""
         notes: list[str] = []
         now = time.monotonic()
         key = _caller_key(client)
@@ -762,9 +768,12 @@ def register(mcp, client) -> None:
             if last is not None and now - last < _HOOK_SECONDS:
                 continue
             _last_beat[claim_id] = now
+            own = known and claim in mine
             try:
-                beat = await client.post(f"/work/claims/{claim_id}/heartbeat",
-                                         _clean({"session_ref": session_ref(client)}))
+                beat = await client.post(
+                    f"/work/claims/{claim_id}/heartbeat",
+                    _clean({"session_ref": session_ref(client) if own else None}),
+                )
             except (httpx.HTTPError, RuntimeError):
                 continue
             if isinstance(beat, dict) and beat.get("directive") == "stop":

@@ -150,7 +150,9 @@ async def create_feature(
         await session.rollback()
         raise http(exc) from exc
     client_refs.remember(session, ref_key, feature.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("project_id", project_id),
+    )
     if winner is not None:
         refs.answered(response)
         return {**await _cockpit(session, winner, caller), "existing": True}

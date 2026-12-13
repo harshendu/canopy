@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.models.architecture import ArchitectureDecision
+from app.models.architecture import ADRComment, ArchitectureDecision
 from app.models.base import ClientRefEntity
 from app.models.client_ref import CLIENT_REF_LIMIT, NAMESPACE_LIMIT, ClientRef
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
@@ -45,6 +45,7 @@ MODELS: dict[str, Any] = {
     ClientRefEntity.draft_task.value: DraftTask,
     ClientRefEntity.draft_dependency.value: DraftDependency,
     ClientRefEntity.criterion_evidence.value: CriterionEvent,
+    ClientRefEntity.adr_comment.value: ADRComment,
 }
 
 

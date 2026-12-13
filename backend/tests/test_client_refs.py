@@ -93,6 +93,39 @@ async def test_a_lost_race_answers_the_winners_record(db_session: Any) -> None:
     assert titles == ["first"]
 
 
+async def test_a_race_lost_to_a_record_elsewhere_is_refused(db_session: Any) -> None:
+    """`refs.commit` checks the winner's record for the parent `refs.lookup` was given: a race
+    lost to the same reference somewhere else is 409 `client_ref_taken`, never that place's
+    record."""
+    from fastapi import HTTPException
+
+    from app.api import refs
+
+    ann_id = (await _user(db_session, "ann@example.com")).id or 0
+    projects = [Project(key=key, name=key) for key in ("PAY", "OPS")]
+    db_session.add_all(projects)
+    await db_session.flush()
+    pay, ops = (p.id or 0 for p in projects)
+    ref_key = client_refs.key(ClientRefEntity.spec, "r-1", None)
+    first = await _spec(db_session, pay, "first")
+    client_refs.remember(db_session, ref_key, first.id, ann_id, None)
+    await db_session.commit()
+
+    second = await _spec(db_session, ops, "second")
+    client_refs.remember(db_session, ref_key, second.id, ann_id, None)
+    with pytest.raises(HTTPException) as raised:
+        await refs.commit(db_session, ref_key, ann_id, parent=("project_id", ops))
+    assert raised.value.status_code == 409
+    assert raised.value.detail["code"] == "client_ref_taken"  # type: ignore[index]
+    # The same parent answers the winner, as before.
+    third = await _spec(db_session, pay, "third")
+    client_refs.remember(db_session, ref_key, third.id, ann_id, None)
+    winner = await refs.commit(db_session, ref_key, ann_id, parent=("project_id", pay))
+    assert winner is not None and winner.title == "first"
+    titles = (await db_session.execute(select(Spec.title))).scalars().all()
+    assert titles == ["first"]
+
+
 async def test_a_reference_whose_record_is_gone_is_dropped(db_session: Any) -> None:
     ann = await _user(db_session, "ann@example.com")
     project = Project(key="PAY", name="Payments")

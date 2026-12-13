@@ -1,9 +1,9 @@
-"""Every call of the learning suite's contract 2.1, pinned against canopy's tools
-(docs/LEARNING_SUITE.md §16.7, §16.9; B11): each call is a tool, each argument 2.1 names is still
-accepted, and every argument a tool adds is optional — so a suite at 2.1 makes every call it knows
-against a canopy that has moved on to 2.2. `tests/data/contract-2.1-calls.json` is the calls of
-the learning repository's tools/canopy/contract.json at 2.1; since C5 every one of them is
-built."""
+"""Every call of the learning suite's contract, pinned against canopy's tools
+(docs/LEARNING_SUITE.md §16.7, §16.9, §16.13; B11): each call is a tool, each argument the
+contract names is still accepted, and every argument a tool adds is optional. canopy speaks 2.2,
+and 2.1's pin stays beside it: a suite at 2.1 makes every call it knows against canopy at 2.2.
+`tests/data/contract-2.1-calls.json` and `contract-2.2-calls.json` are the calls of the learning
+repository's tools/canopy/contract.json at each version; every one of them is built."""
 
 from __future__ import annotations
 
@@ -33,8 +33,23 @@ import tools.team as team
 import tools.tracking as tracking
 import tools.work as work
 
-PIN = json.loads((Path(__file__).parent / "data" / "contract-2.1-calls.json").read_text())
+DATA = Path(__file__).parent / "data"
+PIN = json.loads((DATA / "contract-2.1-calls.json").read_text())
 CALLS: dict[str, dict] = PIN["calls"]
+PIN_2_2 = json.loads((DATA / "contract-2.2-calls.json").read_text())
+CALLS_2_2: dict[str, dict] = PIN_2_2["calls"]
+# What 2.2 adds (the umbrella's L-8; docs/LEARNING_SUITE.md §16.7 and §16.10): ten calls and
+# optional arguments on five calls of 2.1.
+NEW_IN_2_2 = {"find_work", "check_advance", "get_task_execution", "get_gate", "wait_for_gate",
+              "list_gates", "ask_human", "report_progress", "release_work", "list_knowledge"}
+ARGS_NEW_IN_2_2 = {
+    "submit_plan": {"provenance", "citations"},
+    "submit_work": {"provenance", "citations"},
+    "submit_review": {"provenance", "citations"},
+    "comment_adr": {"client_ref"},
+    "push_knowledge_index": {"scope_level", "scope_label", "source_version", "complete",
+                             "retired", "home_doc_id"},
+}
 MODULES = (projects, proposals, planning, connectors, team, architecture, drafts, scenarios,
            metadata, docs, specs, delivery, outcomes, sprints, tracking, work, learning_suite,
            lifecycle)
@@ -63,6 +78,35 @@ def test_every_call_of_2_1_is_built() -> None:
 @pytest.mark.parametrize("name", sorted(CALLS))
 def test_every_call_of_2_1_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
     call = CALLS[name]
+    parameters = inspect.signature(TOOLS[name]).parameters
+    accepted = set(parameters)
+    assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))
+    required = {p for p, spec in parameters.items() if spec.default is inspect.Parameter.empty}
+    assert required <= set(call["required"]), (name, sorted(required - set(call["required"])))
+
+
+def test_the_pin_of_2_2_is_2_1_and_what_2_2_adds() -> None:
+    """2.2 is a minor version: every call of 2.1 is in it with the same required arguments,
+    and what it adds is ten calls and optional arguments."""
+    assert PIN_2_2["contract"] == "2.2"
+    assert len(CALLS_2_2) == 58
+    assert set(CALLS_2_2) - set(CALLS) == NEW_IN_2_2
+    assert {name for name, call in CALLS_2_2.items() if call.get("added") == "2.2"} == NEW_IN_2_2
+    for name, call in CALLS.items():
+        assert set(call["args"]) <= set(CALLS_2_2[name]["args"]), name
+        assert set(call["required"]) == set(CALLS_2_2[name]["required"]), name
+    added = {name: set(CALLS_2_2[name]["args"]) - set(call["args"])
+             for name, call in CALLS.items()}
+    assert {name: args for name, args in added.items() if args} == ARGS_NEW_IN_2_2
+    for name, args in ARGS_NEW_IN_2_2.items():
+        assert set(CALLS_2_2[name]["args_added"]) == args, name
+        assert not args & set(CALLS_2_2[name]["required"]), name
+
+
+@pytest.mark.parametrize("name", sorted(CALLS_2_2))
+def test_every_call_of_2_2_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
+    assert name in TOOLS, name
+    call = CALLS_2_2[name]
     parameters = inspect.signature(TOOLS[name]).parameters
     accepted = set(parameters)
     assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))

@@ -196,7 +196,9 @@ async def create_spec(
     session.add(spec)
     await session.flush()
     client_refs.remember(session, ref_key, spec.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("project_id", payload.project_id),
+    )
     if winner is not None:
         refs.answered(response)
         return SpecRead.model_validate(winner).model_copy(update={"existing": True})
@@ -346,7 +348,9 @@ async def add_story(
     except spec_service.SpecError as exc:
         raise _http(exc) from exc
     client_refs.remember(session, ref_key, story.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("spec_id", spec_id),
+    )
     if winner is not None:
         refs.answered(response)
         return await _story_read(session, winner, existing=True)
@@ -429,7 +433,9 @@ async def add_criterion(
     except spec_service.SpecError as exc:
         raise _http(exc) from exc
     client_refs.remember(session, ref_key, criterion.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("spec_id", spec_id),
+    )
     if winner is not None:
         refs.answered(response)
         return await _criterion_read(session, winner, existing=True)
@@ -536,7 +542,10 @@ async def record_evidence(
         raise _http(exc) from exc
     if event is not None:
         client_refs.remember(session, ref_key, event.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key if event is not None else None, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key if event is not None else None, caller.user_id,
+        parent=("criterion_id", criterion_id),
+    )
     if winner is not None:
         await session.refresh(criterion)
         return CriterionEvidenceResult(

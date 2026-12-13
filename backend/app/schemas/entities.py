@@ -548,7 +548,7 @@ class ADRRead(BaseModel):
     existing: bool = False  # a create answered by its client reference
 
 
-class ADRCommentCreate(BaseModel):
+class ADRCommentCreate(ClientRefFields):
     body: str
     kind: ADRCommentKind = ADRCommentKind.comment
     engineer_id: int | None = None
@@ -564,6 +564,7 @@ class ADRCommentRead(BaseModel):
     body: str
     kind: ADRCommentKind
     created_at: datetime
+    existing: bool = False  # a post answered by its client reference: not posted again
 
 
 class ReviewSummaryRead(BaseModel):

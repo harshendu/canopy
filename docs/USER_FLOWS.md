@@ -1397,7 +1397,10 @@ review it, alternatives, reversibility, and a discussion thread.
   record, `author_name` "Name (agent: its label)". A review kind, another `engineer_id` or an
   `author_name` answers `403 human_only` (with the `field`); the MCP tool's refusal says to post
   a plain comment and tell the user what to approve or reject, and why. A person's posts are as
-  they send them, for a stakeholder too.
+  they send them, for a stakeholder too. A post may carry a `client_ref` (contract 2.2, the
+  learning suite's review comment): sent again, it answers the first post (200, `"existing":
+  true`) and the thread holds it once; the same reference on another decision's thread, or
+  another person's, is `409 client_ref_taken` (§W1).
 - **API:** `GET /api/v1/architecture/adrs/{id}` (detail: fields + comments + review summary),
   `POST /api/v1/architecture/adrs/{id}/comments`, `PATCH /api/v1/architecture/adrs/{id}`
   (status transitions, stakeholders, all fields) · **MCP:** `get_adr`, `comment_adr`,
@@ -2464,11 +2467,13 @@ owners and no team keeps the plain role rules.
   token, §W2) ·
   **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
 - **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
-  draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
+  draft task, draft dependency, feature and proposed-ADR creates, and a post on a decision's
+  thread (`comment_adr`, contract 2.2), take an optional `client_ref`
   (and `client_namespace`, `default` when unset; the plugin's tools send `learning-suite`). The
   same person's resend answers the first record with `"existing": true`; another person's
   reference answers `409 client_ref_taken`, as does a reference given for a record under another
-  parent. `ClientRef` keeps (namespace, kind, reference) unique; deleting a record deletes its
+  parent — also when the request loses a race to that record (the winner is checked for its
+  parent as the lookup is). `ClientRef` keeps (namespace, kind, reference) unique; deleting a record deletes its
   references (`app/services/client_refs.py`, `cascade.py`).
 
 ### W1a. Stories
@@ -2977,8 +2982,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   best first — work already in the stage before work to pull — plus counts by reason;
   `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review
   to the same person's other session, §AE6) ·
-  `GET /api/v1/tasks/{id}/execution` (the task's readiness per role, claims, artifacts, gates,
-  events, exit contract) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
+  `GET /api/v1/tasks/{id}/execution?session_ref=` (the task's readiness per role, claims,
+  artifacts, gates, events, exit contract; readiness is for the session `session_ref` names,
+  which `get_task_execution` sends as `find_work` does, so a column that tells sessions apart
+  answers for this session, not the token as a whole) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
   (`AdvanceCheckRead`: the same policy evaluation a hand-off gets, as a dry run — `target`,
   `allowed`, `failures`, `warnings`, `results`; `pr_url` counts the pull request the hand-off
   would name as linked and answers `pr_link`, what linking it would do — `kept: false`, "would
@@ -3466,6 +3473,16 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `record_design_doc_version`, `update_draft_task`, `delete_draft_task`, `list_components`,
   `list_rules` and `reopen_feature`. The plugin's `tests/test_requirements_tools.py` pins each
   call's arguments against the tools.
+- **Contract 2.2** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.13): canopy speaks 2.2 since
+  the suite's L-8, so a suite at 2.0 or 2.1 still connects. 2.2 adds the queue's calls
+  (`find_work`, `check_advance`, `get_task_execution`, `get_gate`, `wait_for_gate`,
+  `list_gates`, `ask_human`, `report_progress`, `release_work`) and `list_knowledge`, optional
+  `provenance`/`citations` on `submit_plan`/`submit_work`/`submit_review`,
+  `push_knowledge_index`'s scope and version arguments, and `client_ref` on `comment_adr`
+  (§G3). `tests/test_contract_pin.py` pins all 58 calls of 2.2 against the tools, beside 2.1's
+  48. Plugin 0.8.0. The review's fixes (§16.13): the execution read answers readiness for the
+  session asking, a heartbeat stamps only this session's own claims, and a client reference's
+  lost race is checked for its parent.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -3578,9 +3595,8 @@ criteria (§AE3, §AE6); two are kept only while connected:
   `invalid_provenance`, `invalid_criterion`, `claim_limit`. Plugin 0.6.0.
 - **The skills hand the step to the suite** (§L21): connected, each overlapping skill says in
   one line to make only the canopy calls the suite prints.
-- **The contract** stays 2.1 in canopy's copy and its pin: the additions are optional, so they
-  break nothing. What contract 2.2 should add for the suite's L-8 is listed in
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7.
+- **The contract:** the additions are optional, so they break nothing; they are contract 2.2's
+  (§LS2, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7 and §16.13).
 
 ### LS5b. The knowledge index *(C5)*
 What the suite knows, indexed in canopy so that a component, a decision or a project shows it
@@ -3651,9 +3667,9 @@ separate entries.
   (`code_binding` items, §AA1). Applying any proposal needs a planner who may edit its scope
   (403 as the other planning writes); a refused item with a code answers `422 {code, message,
   errors}`, and `propose_changes` hands the refusal's code and message to the session.
-- **The contract** stays 2.1 in canopy's copy; every call of it is now pinned. What 2.2 adds —
-  `list_knowledge`, and `push_knowledge_index`'s optional arguments — is in
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.10.
+- **The contract:** every call is pinned. `list_knowledge`, and `push_knowledge_index`'s
+  optional arguments, are contract 2.2's ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.10 and
+  §16.13).
 
 ### LS6. Where it's enforced / wired
 - `learning_suite.set_mode` is the **only writer** of the link's mode and `record_handshake` of
@@ -3707,11 +3723,6 @@ separate entries.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
-- Contract 2.2: canopy takes every argument the suite's L-8 will send, but its copy of the
-  contract and the pin stay at 2.1 until the suite releases 2.2 (the list is in
-  `LEARNING_SUITE.md` §16.7).
-- The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
-  speaks contract 2.1 from a constant until then, and the plugin's test pins the calls' arguments.
 - SessionStart's line about the features waiting on the session's person (§FL8);
   `get_workspace_context.lifecycle.waiting_for_you` carries them meanwhile.
 
@@ -4161,8 +4172,10 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   (`"input": {"session_id": "${session_id}"}`), so the server learns the new id after a clear; at
   launch and on `--resume` Claude Code runs no MCP hook, so the **first `heartbeat`** of the
   server's life adds the same reminder (after the session's first batch of tool calls), and the
-  skill's orientation step covers the rest; **PostToolBatch** renews the claim at most once a minute
-  (`heartbeat`) and relays a `stop`; **Stop** asks once to hand off, ask or release while a claim
+  skill's orientation step covers the rest; **PostToolBatch** renews the token's active claims at
+  most once a minute (`heartbeat`) and relays a `stop` for this session's own; only this session's
+  own claims carry its session ref (canopy keeps a ref a heartbeat brings as a session that worked
+  under the claim, so a sibling's lease is kept alive without it); **Stop** asks once to hand off, ask or release while a claim
   is held (`handoff_check`). Hooks raise the quality of hand-offs; the lease is the guarantee.
 - **Reviewer and QA roles** (§AE6): **`reviewing-changes`** — review a PR against the brief
   (spec, approved plan, binding decisions and their fitness rules, the team's rules and the

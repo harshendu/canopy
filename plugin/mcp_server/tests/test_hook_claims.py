@@ -33,6 +33,7 @@ class FakeClient:
         self.token = "the-person's-token"
         self.stop = stop
         self.beats: list[int] = []
+        self.bodies: dict[int, dict] = {}
 
     async def get(self, path: str, params: dict | None = None) -> list[dict]:
         if path == "/gates":
@@ -43,6 +44,7 @@ class FakeClient:
     async def post(self, path: str, body: dict) -> dict:
         claim_id = int(path.split("/")[3])
         self.beats.append(claim_id)
+        self.bodies[claim_id] = dict(body)
         if claim_id in self.stop:
             return {"directive": "stop", "reason": "a person took it over"}
         return {"directive": "continue"}
@@ -123,6 +125,26 @@ def test_a_stop_reaches_only_the_session_whose_claim_it_is() -> None:
                         stop=frozenset({1, 2}))
     text = _context(asyncio.run(_tools(client)["heartbeat"]()))
     assert "STOP on claim 1" in text and "STOP on claim 2" not in text
+
+
+def test_a_heartbeat_keeps_a_siblings_lease_without_joining_its_claim() -> None:
+    """The hook renews every active claim of the token, but only this session's own carry its
+    ref: canopy keeps a ref a heartbeat brings as a session that worked under the claim, so a
+    sibling's lease kept alive would make the two sessions one for `distinct_actor` by session
+    (the one-person preset's separate sessions — a review refused `same_actor`, or a review
+    labelled "the same session")."""
+    client = FakeClient([_claim(1, 10, "session-one"), _claim(2, 20, "session-two"),
+                         _claim(3, 30, None)])
+    asyncio.run(_tools(client)["heartbeat"]())
+    assert sorted(client.beats) == [1, 2, 3]
+    assert client.bodies[1] == {"session_ref": "session-one"}
+    assert client.bodies[2] == {} and client.bodies[3] == {}
+
+
+def test_a_per_caller_heartbeat_names_no_session() -> None:
+    client = FakeClient([_claim(1, 10, None)], per_caller=True)
+    asyncio.run(_tools(client)["heartbeat"]())
+    assert client.beats == [1] and client.bodies[1] == {}
 
 
 def test_the_first_heartbeat_beats_on_a_machine_just_booted(
