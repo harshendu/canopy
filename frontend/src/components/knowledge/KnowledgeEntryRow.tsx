@@ -1,5 +1,5 @@
 import type { KnowledgeEntry } from "../../api/types";
-import { countsText, scopeText, stateBadge } from "../../lib/knowledge";
+import { countsText, scopeText, stateBadge, targetText } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 
 /**
@@ -39,6 +39,9 @@ export default function KnowledgeEntryRow({
         </span>
       )}
       {counts && <span className="text-xs text-slate-500">{counts}</span>}
+      {entry.targets.length > 0 && (
+        <span className="text-xs text-slate-500">runs: {entry.targets.map(targetText).join(" · ")}</span>
+      )}
       {adrLabel && <span className="text-xs text-slate-500">from {adrLabel}</span>}
       {componentNames && componentNames.length > 0 && (
         <span className="text-xs text-slate-500">· {componentNames.join(", ")}</span>

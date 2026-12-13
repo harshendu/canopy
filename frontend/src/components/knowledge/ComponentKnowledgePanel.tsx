@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { Component, ComponentKnowledge, KnowledgeEntry } from "../../api/types";
 import { refusalText } from "../../lib/execution";
-import { countsText } from "../../lib/knowledge";
+import { countsText, stateBadge } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import KnowledgeEntryRow from "./KnowledgeEntryRow";
 
@@ -11,6 +11,7 @@ import KnowledgeEntryRow from "./KnowledgeEntryRow";
  * "What reviewers know" about a component (docs/LEARNING_SUITE.md §7): its house rules,
  * decision checks, profile (with its facts count), lessons and run recipes from the learning
  * suite's knowledge index. Pick a component on the map or in the list. Shown while connected.
+ * The profile shows its state (stale, proposed, retired) as every other row does.
  */
 export default function ComponentKnowledgePanel({
   components,
@@ -76,18 +77,26 @@ export default function ComponentKnowledgePanel({
             {k.profiles.length === 0 ? (
               <span className="text-amber-700">none yet</span>
             ) : (
-              k.profiles.map((p) => (
-                <span key={p.id} className="mr-2">
-                  {httpUrl(p.home_url) ? (
-                    <a href={httpUrl(p.home_url) ?? undefined} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
-                      {p.title}
-                    </a>
-                  ) : (
-                    p.title
-                  )}
-                  {countsText(p.counts) && <span className="text-xs text-slate-500"> · {countsText(p.counts)}</span>}
-                </span>
-              ))
+              k.profiles.map((p) => {
+                const badge = stateBadge(p);
+                return (
+                  <span key={p.id} className="mr-2">
+                    {httpUrl(p.home_url) ? (
+                      <a href={httpUrl(p.home_url) ?? undefined} target="_blank" rel="noreferrer" className="text-canopy-700 hover:underline">
+                        {p.title}
+                      </a>
+                    ) : (
+                      p.title
+                    )}
+                    {badge && (
+                      <span title={badge.title} className={`ml-1 rounded px-1.5 py-0.5 text-xs ${badge.tone}`}>
+                        {badge.label}
+                      </span>
+                    )}
+                    {countsText(p.counts) && <span className="text-xs text-slate-500"> · {countsText(p.counts)}</span>}
+                  </span>
+                );
+              })
             )}
           </div>
           {sections

@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import type { KnowledgeList, ProjectRepository } from "../../api/types";
 import { parseNames } from "../../lib/devProfile";
 import { refusalText } from "../../lib/execution";
-import { recipesFor } from "../../lib/knowledge";
+import { recipesFor, targetText } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import { featureOn, useFeatures } from "../../lib/useFeatures";
 import { useLearningSuite } from "../../lib/useLearningSuite";
@@ -34,12 +34,15 @@ export default function RepositoriesPanel({
     queryFn: () => api.get<ProjectRepository[]>(`/projects/${projectId}/repositories`),
   });
   const features = useFeatures();
+  const knowledgeOn = connected && featureOn(features, "governance.docs");
   const recipes = useQuery({
     queryKey: ["knowledge", projectId, "run_recipe"],
     queryFn: () => api.get<KnowledgeList>(`/knowledge?project_id=${projectId}&kind=run_recipe`),
-    enabled: connected && featureOn(features, "governance.docs"),
+    enabled: knowledgeOn,
   });
-  const runRecipes = recipes.data?.summary?.run_recipes;
+  // Guarded where it renders too: an answer cached while connected never shows once the link
+  // (or the gate) is off.
+  const runRecipes = knowledgeOn ? recipes.data?.summary?.run_recipes : undefined;
   const [repo, setRepo] = useState("");
   const [paths, setPaths] = useState("");
   const [primary, setPrimary] = useState(false);
@@ -93,6 +96,9 @@ export default function RepositoriesPanel({
                       </a>
                     ) : (
                       r.title
+                    )}
+                    {r.targets.length > 0 && (
+                      <span className="text-emerald-700"> — {r.targets.map(targetText).join(" · ")}</span>
                     )}
                   </span>
                 );

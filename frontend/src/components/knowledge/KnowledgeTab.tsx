@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { ADR, Component, KnowledgeBrief, KnowledgeKind, KnowledgeList } from "../../api/types";
 import { refusalText } from "../../lib/execution";
-import { KIND_LABELS, KIND_ORDER, countsText, groupByKind } from "../../lib/knowledge";
+import { KIND_LABELS, KIND_ORDER, countsText, groupByKind, targetText } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import { featureOn, useFeatures } from "../../lib/useFeatures";
 import KnowledgeEntryRow from "./KnowledgeEntryRow";
@@ -107,7 +107,7 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
                 empty="Every component has one."
                 items={summary.components_without_profile.map((c) => ({ key: String(c.id), text: c.name }))}
               />
-              <BriefCard title="House rules never cited" empty="None." items={summary.rules_never_cited} />
+              <BriefCard title="Rules never cited" empty="None." items={summary.rules_never_cited} />
               <BriefCard title="Rules often waived" empty="None." items={summary.rules_often_waived} />
             </section>
           )}
@@ -122,6 +122,9 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
                     <BriefLink brief={r} />
                     {!r.mapped && (
                       <span className="text-xs text-amber-700">not in this project's repositories</span>
+                    )}
+                    {r.targets.length > 0 && (
+                      <span className="text-xs text-slate-500">{r.targets.map(targetText).join(" · ")}</span>
                     )}
                   </li>
                 ))}
@@ -206,6 +209,7 @@ function BriefCard({ title, empty, items }: { title: string; empty: string; item
           {items.map((b) => (
             <li key={b.id}>
               <BriefLink brief={b} /> <code className="text-xs text-slate-400">{b.ref}</code>
+              {b.kind === "decision_check" && <span className="text-xs text-slate-500"> · decision check</span>}
               {countsText(b.counts) && <span className="text-xs text-slate-500"> · {countsText(b.counts)}</span>}
             </li>
           ))}

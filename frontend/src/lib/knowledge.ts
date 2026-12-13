@@ -4,6 +4,7 @@ import type {
   RuleScopeInfo,
   RuleSuggestion,
   RunRecipe,
+  RunTarget,
 } from "../api/types";
 import { emptyDraft, slugKey, type RuleDraft } from "./policy";
 
@@ -83,19 +84,20 @@ export function countsText(counts: Record<string, number> | null | undefined): s
   return keys.map((k) => `${COUNT_WORDS[k] ?? k.replace(/_/g, " ")} ${counts?.[k]}`).join(" · ");
 }
 
-/** "Acme/Pay.git" or "https://github.com/acme/pay" → "acme/pay" (as canopy matches repositories). */
-export function repoKey(repo: string | null | undefined): string {
-  let text = (repo ?? "").trim().toLowerCase();
-  text = text.replace(/^[a-z+]+:\/\/[^/]+\//, "").replace(/^git@[^:]+:/, "");
-  text = text.replace(/\.git$/, "").replace(/\/+$/, "");
-  const parts = text.split("/").filter(Boolean);
-  return parts.length >= 2 ? parts.slice(-2).join("/") : text;
+/**
+ * The run recipes for one of the map's repositories. canopy keys both sides with one
+ * normalisation (the server's `normalize_repo`): the map's rows are stored by it and each
+ * recipe carries its `repo_key`, so this screen and the verify stage agree.
+ */
+export function recipesFor(recipes: RunRecipe[] | undefined, repo: string): RunRecipe[] {
+  return (recipes ?? []).filter((r) => r.repo_key !== null && r.repo_key === repo);
 }
 
-/** The run recipes for one repository. */
-export function recipesFor(recipes: RunRecipe[] | undefined, repo: string): RunRecipe[] {
-  const key = repoKey(repo);
-  return (recipes ?? []).filter((r) => repoKey(r.repo) === key);
+/** One run target in a few words: "compose, on workstation, services/checkout". */
+export function targetText(target: RunTarget): string {
+  const where = target.on.startsWith("machine:") ? `on ${target.on.slice("machine:".length)}` : target.on;
+  const name = target.name === target.kind ? target.name : `${target.name} (${target.kind})`;
+  return [name, where, target.service].filter(Boolean).join(", ");
 }
 
 /** Where an entry's scope is, in a few words. */

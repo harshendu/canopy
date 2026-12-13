@@ -3451,21 +3451,38 @@ export interface KnowledgeEntry {
   /** from a personal rulebook: seen by its pusher alone */
   personal: boolean;
   component_ids: number[];
+  /** a run recipe's targets; empty for any other kind */
+  targets: RunTarget[];
   pushed_at: string | null;
+}
+
+/** Where a run recipe's verify can run (§7.6: configuration, tokens only). */
+export interface RunTarget {
+  name: string;
+  kind: "processes" | "compose" | "url" | "manual";
+  /** `anywhere`, or `machine:<name>` */
+  on: string;
+  service: string | null;
 }
 
 export interface KnowledgeBrief {
   id: number;
   ref: string;
+  /** a rule's list holds house rules and decision checks */
+  kind: KnowledgeKind;
   title: string;
   counts: Record<string, number>;
   home_url: string | null;
 }
 
 export interface RunRecipe extends KnowledgeBrief {
+  /** the scope's label, as pushed */
   repo: string | null;
-  /** the recipe's scope is one of the project's repositories */
+  /** owner/name as the repository map keys it (canopy's one normalisation) */
+  repo_key: string | null;
+  /** the recipe's repository is one of the project's */
   mapped: boolean;
+  targets: RunTarget[];
 }
 
 export interface KnowledgeSummary {

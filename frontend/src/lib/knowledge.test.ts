@@ -6,12 +6,12 @@ import {
   draftFromSuggestion,
   groupByKind,
   recipesFor,
-  repoKey,
   scopeText,
   splitSuggestions,
   stateBadge,
   suggestionBody,
   suggestionTitle,
+  targetText,
 } from "./knowledge";
 
 function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
@@ -35,6 +35,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
     counts: {},
     personal: false,
     component_ids: [],
+    targets: [],
     pushed_at: null,
     ...over,
   };
@@ -76,20 +77,24 @@ describe("countsText", () => {
 });
 
 describe("repositories", () => {
-  it("reads a repository as canopy matches it", () => {
-    expect(repoKey("Acme/Pay")).toBe("acme/pay");
-    expect(repoKey("https://github.com/acme/pay.git")).toBe("acme/pay");
-    expect(repoKey("git@github.com:acme/pay.git")).toBe("acme/pay");
-    expect(repoKey(null)).toBe("");
+  it("finds a repository's run recipes by canopy's own key", () => {
+    const recipe = { counts: {}, home_url: null, kind: "run_recipe" as const, targets: [] };
+    const recipes: RunRecipe[] = [
+      { ...recipe, id: 1, ref: "run:acme/pay", title: "workstation (compose)", repo: "https://github.com/Acme/Pay.git", repo_key: "acme/pay", mapped: true },
+      { ...recipe, id: 2, ref: "run:acme/web", title: "anywhere", repo: "acme/web", repo_key: "acme/web", mapped: false },
+      { ...recipe, id: 3, ref: "run:odd", title: "?", repo: "not a repository", repo_key: null, mapped: false },
+    ];
+    // the map's rows are stored by the same key, so a label pushed as a git URL still matches
+    expect(recipesFor(recipes, "acme/pay").map((r) => r.id)).toEqual([1]);
+    expect(recipesFor(recipes, "not a repository")).toEqual([]);
+    expect(recipesFor(undefined, "acme/pay")).toEqual([]);
   });
 
-  it("finds a repository's run recipes", () => {
-    const recipes: RunRecipe[] = [
-      { id: 1, ref: "run:acme/pay", title: "workstation (compose)", counts: {}, home_url: null, repo: "acme/pay", mapped: true },
-      { id: 2, ref: "run:acme/web", title: "anywhere", counts: {}, home_url: null, repo: "acme/web", mapped: false },
-    ];
-    expect(recipesFor(recipes, "Acme/Pay").map((r) => r.id)).toEqual([1]);
-    expect(recipesFor(undefined, "acme/pay")).toEqual([]);
+  it("says where a run target runs", () => {
+    expect(targetText({ name: "compose", kind: "compose", on: "machine:workstation", service: "services/checkout" })).toBe(
+      "compose, on workstation, services/checkout",
+    );
+    expect(targetText({ name: "api", kind: "processes", on: "anywhere", service: null })).toBe("api (processes), anywhere");
   });
 });
 
