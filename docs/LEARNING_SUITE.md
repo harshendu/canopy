@@ -1185,7 +1185,9 @@ to do next; nothing is rewritten behind a person's back.
   to that session, and marks each claim `this_session` in `get_workspace_context`, whose "resume first" the
   `working-the-queue` skill follows. A per-caller server has no refs of its own, so it says it cannot tell and asks
   the session to continue a claim only if its own conversation made it. The heartbeat still renews every active claim
-  of the token, as before: a sibling's lease stays alive while any of the person's sessions runs.
+  of the token, as before: a sibling's lease stays alive while any of the person's sessions runs. Only this
+  session's own claims carry its session ref, since canopy keeps a ref a heartbeat brings as a session that worked
+  under the claim (§16.13, the review's fixes).
 - The plugin's unit tests are in `plugin/mcp_server/tests/` (a fake canopy and a fake MCP, no network), and CI's
   plugin job runs them (`python -m pytest -q tests`).
 
@@ -2630,6 +2632,36 @@ with `ruff check .` and `mypy app` (226 files) clean. The plugin's 176 tests pas
 and its server imported with 198 tools. The new pin was seen to fail on `comment_adr` without its `client_ref`, and
 the API test of a post sent twice reads `existing`, which the route answered only after this change. No frontend
 file changed: the Learning suite card shows the version the handshake answers.
+
+**The review's fixes.** The suite's L-8 reads a task's readiness, claims its stages in separate sessions of one
+person's token, and retries its posts; the review of 2.2 on both sides found three places where canopy answered
+otherwise than the one-person preset needs.
+
+- **The execution read answers for the session asking.** `GET /tasks/{id}/execution` takes `session_ref` (as
+  `/work/queue` does, at most 2000 characters) and reads each role's readiness for that session
+  (`caller.actor_fact(session_ref)`); `get_task_execution` sends this session's ref, as `find_work` does, and a
+  per-caller server sends none. Before, the read answered for the token as a whole, so where a column's
+  `distinct_actor` reads sessions, every session of the token read `same_actor` for the review while a claim from
+  another session was given: the suite, trusting the read, never claimed it. The contract does not change: the
+  plugin stamps the ref from its own environment, never from an argument.
+- **A heartbeat joins only this session's own claims.** The plugin's `PostToolBatch` heartbeat renews every active
+  claim of the token, and canopy keeps a ref a heartbeat brings as a session that worked under the claim
+  (`note_session`). The plugin sent its ref with every claim's beat, so a session the person merely had open while
+  another built became one of the build's sessions, and its review was refused `same_actor` (or, the other way
+  round, a review read as "the same session"). Now only this session's own claims carry its ref; a sibling's lease
+  is kept alive without it. The API does not change: a heartbeat that names a session is that session saying it
+  works under the claim.
+- **A lost race on a client reference is checked for where it is.** `refs.commit` takes the `parent` `refs.lookup`
+  was given and refuses a winner whose record is elsewhere (409 `client_ref_taken`), as the lookup would have had
+  the winner committed first. Before, a race lost on the same reference on another decision's thread answered that
+  thread's post as `existing`. Every route that takes `client_ref` passes its parent to both.
+
+Tests: the execution read for the build's session, another session, a blank ref and none
+(`test_work_queue_connected.py`); the read and the heartbeat's bodies as the plugin sends them
+(`test_work_tools_connected.py`, `test_hook_claims.py`); a race lost to another thread and to the same one
+(`test_agent_person_only.py`, `test_client_refs.py`). Each new test was seen to fail on the code before the fix.
+The backend's 1013 tests passed (1 skipped), with `ruff check .` and `mypy app` (226 files) clean; the plugin's 179
+passed, its pyflakes check was clean, and its server imported with 198 tools.
 
 ---
 

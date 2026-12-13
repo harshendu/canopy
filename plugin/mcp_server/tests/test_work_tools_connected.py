@@ -57,6 +57,19 @@ def test_a_per_caller_server_names_no_session() -> None:
     assert client.calls[0][2] == {"role": "reviewer"}
 
 
+def test_the_execution_read_names_the_session_asking() -> None:
+    """A column that tells sessions apart (`distinct_actor` by session) answers a task's
+    readiness for the session asking: get_task_execution sends this session's ref as
+    find_work does, and a per-caller server, which serves many sessions, sends none."""
+    client = FakeClient()
+    run(_tools(client, work)["get_task_execution"](12))
+    assert client.calls == [("GET", "/tasks/12/execution", {"session_ref": "session-two"})]
+    shared = FakeClient()
+    shared.per_caller = True  # type: ignore[attr-defined]
+    run(_tools(shared, work)["get_task_execution"](12))
+    assert shared.calls == [("GET", "/tasks/12/execution", None)]
+
+
 def test_a_plan_carries_the_suites_provenance_and_citations_only_when_given() -> None:
     client = FakeClient()
     tools = _tools(client, work)

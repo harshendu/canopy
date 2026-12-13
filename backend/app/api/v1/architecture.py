@@ -422,7 +422,9 @@ async def create_adr(
     await _set_component_links(session, adr.id, payload.component_ids)
     await _set_stakeholders(session, adr.id, payload.stakeholder_ids)
     client_refs.remember(session, ref_key, adr.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("project_id", payload.project_id),
+    )
     if winner is not None:
         refs.answered(response)
         return await _existing_adr(session, winner)
@@ -737,7 +739,9 @@ async def add_adr_comment(
     session.add(comment)
     await session.flush()
     client_refs.remember(session, ref_key, comment.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("adr_id", adr_id),
+    )
     if winner is not None:
         refs.answered(response)
         return _existing_comment(winner)

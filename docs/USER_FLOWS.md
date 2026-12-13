@@ -2472,7 +2472,8 @@ owners and no team keeps the plain role rules.
   (and `client_namespace`, `default` when unset; the plugin's tools send `learning-suite`). The
   same person's resend answers the first record with `"existing": true`; another person's
   reference answers `409 client_ref_taken`, as does a reference given for a record under another
-  parent. `ClientRef` keeps (namespace, kind, reference) unique; deleting a record deletes its
+  parent — also when the request loses a race to that record (the winner is checked for its
+  parent as the lookup is). `ClientRef` keeps (namespace, kind, reference) unique; deleting a record deletes its
   references (`app/services/client_refs.py`, `cascade.py`).
 
 ### W1a. Stories
@@ -2981,8 +2982,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   best first — work already in the stage before work to pull — plus counts by reason;
   `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review
   to the same person's other session, §AE6) ·
-  `GET /api/v1/tasks/{id}/execution` (the task's readiness per role, claims, artifacts, gates,
-  events, exit contract) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
+  `GET /api/v1/tasks/{id}/execution?session_ref=` (the task's readiness per role, claims,
+  artifacts, gates, events, exit contract; readiness is for the session `session_ref` names,
+  which `get_task_execution` sends as `find_work` does, so a column that tells sessions apart
+  answers for this session, not the token as a whole) · `GET /api/v1/tasks/{id}/advance-check?to_status=&with_handoff=&pr_url=`
   (`AdvanceCheckRead`: the same policy evaluation a hand-off gets, as a dry run — `target`,
   `allowed`, `failures`, `warnings`, `results`; `pr_url` counts the pull request the hand-off
   would name as linked and answers `pr_link`, what linking it would do — `kept: false`, "would
@@ -3477,7 +3480,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `provenance`/`citations` on `submit_plan`/`submit_work`/`submit_review`,
   `push_knowledge_index`'s scope and version arguments, and `client_ref` on `comment_adr`
   (§G3). `tests/test_contract_pin.py` pins all 58 calls of 2.2 against the tools, beside 2.1's
-  48. Plugin 0.8.0.
+  48. Plugin 0.8.0. The review's fixes (§16.13): the execution read answers readiness for the
+  session asking, a heartbeat stamps only this session's own claims, and a client reference's
+  lost race is checked for its parent.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -4167,8 +4172,10 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   (`"input": {"session_id": "${session_id}"}`), so the server learns the new id after a clear; at
   launch and on `--resume` Claude Code runs no MCP hook, so the **first `heartbeat`** of the
   server's life adds the same reminder (after the session's first batch of tool calls), and the
-  skill's orientation step covers the rest; **PostToolBatch** renews the claim at most once a minute
-  (`heartbeat`) and relays a `stop`; **Stop** asks once to hand off, ask or release while a claim
+  skill's orientation step covers the rest; **PostToolBatch** renews the token's active claims at
+  most once a minute (`heartbeat`) and relays a `stop` for this session's own; only this session's
+  own claims carry its session ref (canopy keeps a ref a heartbeat brings as a session that worked
+  under the claim, so a sibling's lease is kept alive without it); **Stop** asks once to hand off, ask or release while a claim
   is held (`handoff_check`). Hooks raise the quality of hand-offs; the lease is the guarantee.
 - **Reviewer and QA roles** (§AE6): **`reviewing-changes`** — review a PR against the brief
   (spec, approved plan, binding decisions and their fitness rules, the team's rules and the

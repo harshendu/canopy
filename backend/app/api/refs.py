@@ -4,7 +4,9 @@ A create route that takes `client_ref` calls `lookup` before it creates anything
 the same person already used answers the record it made (the route then answers 200 with
 `"existing": true`); another person's, or one that names a record somewhere else, is 409
 `client_ref_taken`. After the create, `client_refs.remember` keeps the reference in the same
-transaction and `commit` turns a lost race on the unique key into the record the winner made.
+transaction and `commit` turns a lost race on the unique key into the record the winner made —
+checked for its `parent` as `lookup` checks it, so a race lost to the same reference somewhere
+else is 409 `client_ref_taken` too, never another place's record.
 """
 
 from __future__ import annotations
@@ -48,23 +50,38 @@ async def lookup(
     except ClientRefError as exc:
         raise http(exc) from exc
     if found is not None and _elsewhere(found, parent):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": "client_ref_taken",
-                "message": "This client reference already names a record somewhere else: "
-                "choose another.",
-            },
-        )
+        raise _taken_elsewhere()
     return ref_key, found
 
 
-async def commit(session: AsyncSession, ref_key: RefKey | None, user_id: int) -> Any | None:
-    """Commit a create; the record another request made when it won the race (None if not)."""
+def _taken_elsewhere() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "client_ref_taken",
+            "message": "This client reference already names a record somewhere else: "
+            "choose another.",
+        },
+    )
+
+
+async def commit(
+    session: AsyncSession,
+    ref_key: RefKey | None,
+    user_id: int,
+    *,
+    parent: tuple[str, int | None] | None = None,
+) -> Any | None:
+    """Commit a create; the record another request made when it won the race (None if not).
+    `parent` is the one `lookup` was given: a winner whose record is elsewhere is refused as
+    `lookup` would have refused it."""
     try:
-        return await client_refs.commit(session, ref_key, user_id)
+        winner = await client_refs.commit(session, ref_key, user_id)
     except ClientRefError as exc:
         raise http(exc) from exc
+    if winner is not None and _elsewhere(winner, parent):
+        raise _taken_elsewhere()
+    return winner
 
 
 def answered(response: Response) -> None:

@@ -255,6 +255,36 @@ async def test_one_person_reviews_their_build_in_a_separate_session(
 
 
 @pytest.mark.asyncio
+async def test_the_execution_read_answers_readiness_for_the_session_asking(
+    client: Any, db_session: Any
+) -> None:
+    """A task's execution read says why it is or isn't ready for each role; where a column
+    tells sessions apart, it says so for the session asking (`session_ref`, as the queue
+    takes it, and as canopy's plugin sends it from its own environment). Without one, the
+    token rule decides, as a claim naming no session is decided."""
+    w = await _world(client, db_session)
+    await _review_by(client, w, "session")
+    tid = await _built(client, w)
+    url = f"{API}/tasks/{tid}/execution"
+
+    def reviewer(read: Any) -> tuple[bool, str | None]:
+        assert read.status_code == 200, read.text
+        verdict = read.json()["readiness"]["by_role"]["reviewer"]
+        return verdict["ready"], verdict["reason"]
+
+    assert reviewer(await client.get(url, params={"session_ref": "sess-build"},
+                                     headers=w.agent)) == (False, "same_actor")
+    assert reviewer(await client.get(url, params={"session_ref": "sess-review"},
+                                     headers=w.agent))[0] is True
+    assert reviewer(await client.get(url, params={"session_ref": "  "},
+                                     headers=w.agent)) == (False, "same_actor")
+    assert reviewer(await client.get(url, headers=w.agent)) == (False, "same_actor")
+    # What the read says is what a claim from that session is answered.
+    assert (await _claim_review(client, w, tid, "sess-build")).status_code == 409
+    assert (await _claim_review(client, w, tid, "sess-review")).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_by_token_one_token_never_reviews_its_own_build(
     client: Any, db_session: Any
 ) -> None:

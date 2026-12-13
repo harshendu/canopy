@@ -631,10 +631,15 @@ async def advance_check(
 
 @router.get("/tasks/{task_id}/execution", response_model=ExecutionResponse)
 async def execution(
-    session: SessionDep, caller: CallerDep, task_id: int
+    session: SessionDep,
+    caller: CallerDep,
+    task_id: int,
+    session_ref: Annotated[str | None, Query(max_length=2000)] = None,
 ) -> ExecutionResponse:
     """The task's agent-work timeline: claims, artifacts, gates and events, plus its stage, the
-    exit contract and (for a delegated task) why it isn't moving."""
+    exit contract and (for a delegated task) why it isn't moving. `session_ref` names the
+    session asking, as the queue's does, so that a column whose `distinct_actor` reads
+    sessions answers its readiness for this session, not for the token as a whole."""
     task = await _task(session, task_id)
     project = await _project(session, task.project_id)
     pipeline = await policy_service.resolve_pipeline(session, project)
@@ -657,10 +662,11 @@ async def execution(
     if task.delegation:
         work = await work_service.load_project_work(session, project, task_ids=[task_id])
         facts = await work_service.caller_facts(session, caller, project)
+        asking = caller.actor_fact((session_ref or "").strip() or None)
         verdicts = {}
         for role in pipeline.roles():
             verdict = await work_service.readiness_of(
-                session, work, task, role, facts, caller.actor_fact(), utcnow()
+                session, work, task, role, facts, asking, utcnow()
             )
             verdicts[role] = {"ready": verdict.ready, "reason": verdict.reason,
                               "stage": verdict.stage, "detail": verdict.detail}

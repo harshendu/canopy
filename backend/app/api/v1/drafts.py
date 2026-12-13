@@ -136,7 +136,9 @@ async def create_draft_plan(
     session.add(plan)
     await session.flush()
     client_refs.remember(session, ref_key, plan.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("project_id", project_id),
+    )
     if winner is not None:
         refs.answered(response)
         return DraftPlanRead.model_validate(winner).model_copy(update={"existing": True})
@@ -261,7 +263,9 @@ async def add_draft_task(
     session.add(task)
     await session.flush()
     client_refs.remember(session, ref_key, task.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("plan_id", plan_id),
+    )
     if winner is not None:
         refs.answered(response)
         return await _task_read(session, winner, existing=True)
@@ -349,7 +353,9 @@ async def add_draft_dependency(
     except drafts.DraftError as exc:
         raise _http(exc) from exc
     client_refs.remember(session, ref_key, dependency.id, caller.user_id, caller.token_id)
-    winner = await refs.commit(session, ref_key, caller.user_id)
+    winner = await refs.commit(
+        session, ref_key, caller.user_id, parent=("plan_id", plan_id),
+    )
     if winner is not None:
         refs.answered(response)
         return DraftDependencyRead.model_validate(winner).model_copy(update={"existing": True})

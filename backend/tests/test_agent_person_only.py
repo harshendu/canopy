@@ -189,6 +189,47 @@ async def test_a_post_sent_twice_is_posted_once(client: Any, db_session: Any) ->
     assert len(ids) == 2
 
 
+async def test_a_post_that_loses_its_race_to_another_thread_is_refused(
+    client: Any, db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same reference sent on two threads at once: the one that loses the race on the
+    unique key is refused 409 `client_ref_taken`, as its lookup would have refused it had the
+    winner committed first — never answered with the other thread's post."""
+    s = await _setup(client, db_session)
+    adrs = [(await client.post(f"{API}/architecture/adrs", json={
+        "project_id": s["project"], "title": title}, headers=s["arch"])).json()["id"]
+        for title in ("Queue the refund export", "Keep refunds in one service")]
+    post = {"body": "Review of PAY-F1.", "client_ref": "PAY-F1:review-1:D-1",
+            "client_namespace": "learning-suite"}
+    first = await client.post(f"{API}/architecture/adrs/{adrs[0]}/comments", json=post,
+                              headers=s["agent"])
+    assert first.status_code == 201, first.text
+
+    # The second request read before the first committed: its lookup found nothing.
+    from app.api import refs
+
+    real_lookup = refs.lookup
+
+    async def checked_before_the_winner(*args: Any, **kwargs: Any) -> Any:
+        ref_key, _found = await real_lookup(*args, **{**kwargs, "parent": None})
+        return ref_key, None
+
+    monkeypatch.setattr(refs, "lookup", checked_before_the_winner)
+    lost = await client.post(f"{API}/architecture/adrs/{adrs[1]}/comments", json=post,
+                             headers=s["agent"])
+    assert (lost.status_code, lost.json()["detail"]["code"]) == (409, "client_ref_taken")
+    monkeypatch.setattr(refs, "lookup", real_lookup)
+    thread = (await client.get(f"{API}/architecture/adrs/{adrs[1]}",
+                               headers=s["arch"])).json()["comments"]
+    assert [c["body"] for c in thread].count(post["body"]) == 0
+    # On its own thread, the race lost answers the winner's post, as before.
+    monkeypatch.setattr(refs, "lookup", checked_before_the_winner)
+    same = await client.post(f"{API}/architecture/adrs/{adrs[0]}/comments", json=post,
+                             headers=s["agent"])
+    assert (same.status_code, same.json()["id"], same.json()["existing"]) == (
+        200, first.json()["id"], True)
+
+
 # --------------------------------------------------------------------------- #
 # The same fitness rule twice
 # --------------------------------------------------------------------------- #
