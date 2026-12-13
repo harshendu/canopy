@@ -1329,6 +1329,10 @@ class InitiativeDigest(BaseModel):
     open_decisions: int
     attention: list[str]  # the exception list
     outcomes: list[str]  # "statement (status)"
+    # The feature lifecycle's exceptions, also in `attention` (§8): features waiting on a
+    # person past their project's decision SLA, and features stalled past the team's P85.
+    features_waiting: list[str] = []
+    features_stalled: list[str] = []
     markdown: str
 
 

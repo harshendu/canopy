@@ -101,6 +101,7 @@ async def _seed_project_retro(session: SessionDep, project: Project) -> str:
         generated_on=date.today(),
         outcomes=[_fmt_outcome(o) for o in outcomes],
         agent_work=await _agent_work(session, project),
+        lifecycle=await _lifecycle(session, project),
         completed_milestones=[
             f"{m.name} ({m.target_date})" if m.target_date else m.name
             for m in milestones
@@ -153,6 +154,36 @@ async def _agent_work(session: SessionDep, project: Project) -> list[str]:
 
     return agent_work_lines(flow, await count(WorkEventKind.moved_without_clearance),
                             await count(WorkEventKind.profile_waived))
+
+
+async def _lifecycle(session: SessionDep, project: Project) -> list[str]:
+    """The feature-lifecycle section (docs/LEARNING_SUITE.md §8): the last 8 weeks of the
+    project's lifecycle measures and the features closed or abandoned in them — empty when the
+    lifecycle is off or the project has no features."""
+    from datetime import timedelta
+
+    from app.models.base import FeatureState, utcnow
+    from app.models.lifecycle import ProductFeature
+    from app.services import lifecycle_metrics_service
+    from app.services.features import feature_enabled
+    from app.services.retro import lifecycle_lines
+
+    assert project.id is not None
+    if not await feature_enabled(session, "planning.lifecycle"):
+        return []
+    metrics = await lifecycle_metrics_service.metrics_for(session, "project", project.id, 8)
+    since = utcnow() - timedelta(weeks=8)
+    ended = (await session.execute(
+        select(ProductFeature).where(ProductFeature.project_id == project.id,
+                                     col(ProductFeature.closed_at) >= since)
+        .order_by(col(ProductFeature.closed_at))
+    )).scalars().all()
+    return lifecycle_lines(
+        metrics,
+        closed=[f"{f.key} {f.title}" for f in ended if f.state == FeatureState.closed.value],
+        abandoned=[f"{f.key} {f.title}" for f in ended
+                   if f.state == FeatureState.abandoned.value],
+    )
 
 
 @router.get("/projects/{project_id}/retrospectives", response_model=list[RetrospectiveRead])

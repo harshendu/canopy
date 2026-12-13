@@ -403,6 +403,30 @@ async def _agent_work_waiting(session: SessionDep, project_ids: list[int]) -> tu
     return len(waiting), len(parked)
 
 
+async def _features_attention(
+    session: SessionDep, project_ids: list[int]
+) -> tuple[list[str], list[str]]:
+    """The projects' features waiting on a person past the decision SLA and those stalled
+    past the team's P85 — the `feature_waiting` / `feature_stalled` alerts themselves
+    (`lifecycle_service.alert_facts` + `alerts.feature_alerts`), so the digest and the project
+    alerts never disagree. Empty while `planning.lifecycle` is off."""
+    from app.services import lifecycle_service
+    from app.services.alerts import feature_alerts
+
+    waiting: list[str] = []
+    stalled: list[str] = []
+    projects = (await session.execute(
+        select(Project).where(col(Project.id).in_(project_ids)).order_by(col(Project.key))
+    )).scalars().all() if project_ids else []
+    for project in projects:
+        for alert in feature_alerts(await lifecycle_service.alert_facts(session, project)):
+            if alert.kind == "feature_waiting":
+                waiting.append(alert.message)
+            elif alert.kind == "feature_stalled":
+                stalled.append(alert.message)
+    return waiting, stalled
+
+
 @router.get("/{initiative_id}/digest", response_model=InitiativeDigest)
 async def initiative_digest(
     session: SessionDep, user: CurrentUser, initiative_id: int
@@ -455,6 +479,7 @@ async def initiative_digest(
     gates_waiting, parked_tasks = await _agent_work_waiting(
         session, [p.id for p in rollup.projects]
     )
+    features_waiting, features_stalled = await _features_attention(session, pids)
     inputs = digest_service.DigestInputs(
         name=rollup.initiative.name,
         generated_on=date.today(),
@@ -477,6 +502,8 @@ async def initiative_digest(
         doc_attention=await doc_graph.doc_attention_messages(
             session, DocScope.initiative, initiative_id
         ),
+        features_waiting=features_waiting,
+        features_stalled=features_stalled,
     )
     attention = digest_service.attention_items(inputs)
     return InitiativeDigest(
@@ -492,6 +519,8 @@ async def initiative_digest(
         open_decisions=rollup.open_decisions,
         attention=attention,
         outcomes=inputs.outcomes,
+        features_waiting=features_waiting,
+        features_stalled=features_stalled,
         markdown=digest_service.render_markdown(inputs, attention),
     )
 

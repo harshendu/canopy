@@ -38,6 +38,11 @@ class DigestInputs:
     gates_waiting: int = 0
     parked_tasks: int = 0
     doc_attention: list[str] = field(default_factory=list)  # design-doc exceptions (§V8)
+    # The feature lifecycle (docs/LEARNING_SUITE.md §8): the `feature_waiting` and
+    # `feature_stalled` alerts of the initiative's projects, as `alerts.feature_alerts` words
+    # them.
+    features_waiting: list[str] = field(default_factory=list)
+    features_stalled: list[str] = field(default_factory=list)
 
 
 def attention_items(inp: DigestInputs) -> list[str]:
@@ -65,6 +70,8 @@ def attention_items(inp: DigestInputs) -> list[str]:
     if inp.parked_tasks:
         items.append(f"{inp.parked_tasks} agent task(s) parked — sessions couldn't finish them.")
     items.extend(inp.doc_attention)
+    items.extend(f"{m}." for m in inp.features_waiting)
+    items.extend(f"{m}." for m in inp.features_stalled)
     return items
 
 
