@@ -396,3 +396,98 @@ class InitiativeFeatures(BaseModel):
     by_stage: dict[str, int]
     waiting_on_person: int
     features: list[FeatureCard]
+
+
+# --------------------------------------------------------------------------- #
+# The measures (§8): team-level, never a person
+# --------------------------------------------------------------------------- #
+
+
+class StageTime(BaseModel):
+    """The days features spent in a stage they left in the window (paused time left out)."""
+
+    stage: str
+    left: int
+    p50_days: float | None = None
+    p85_days: float | None = None
+    now: int  # live features in the stage now
+
+
+class ApprovalWait(BaseModel):
+    """Approvals answered in the window, from asked to answered: a document's by the lifecycle
+    stage its kind belongs to (`doc_approval`), a gate's by its kind."""
+
+    kind: str
+    stage: str | None = None
+    answered: int
+    median_hours: float | None = None
+    p85_hours: float | None = None
+
+
+class LifecycleWaits(BaseModel):
+    by_kind: list[ApprovalWait]
+    answered: int
+    open_now: int  # live features waiting on a person now
+    oldest_open_hours: float | None = None
+
+
+class ReopenCount(BaseModel):
+    from_stage: str
+    to_stage: str
+    count: int
+
+
+class LifecycleRework(BaseModel):
+    features_reopened: int
+    features_reopened_share: float | None = None
+    reopens: list[ReopenCount]
+    reviews_failed: int  # review → build
+    qa_failed: int  # verify → build
+    stories_sent_back: int
+    stories_sent_back_share: float | None = None
+
+
+class WaiverCount(BaseModel):
+    check: str
+    label: str
+    stage: str | None = None
+    waived: int
+    went_on: int  # gone on past an approval at medium (`go_on`)
+
+
+class LifecycleWaivers(BaseModel):
+    total: int
+    by_check: list[WaiverCount]
+
+
+class StageWeek(BaseModel):
+    week_ending: str
+    by_stage: dict[str, int]
+
+
+class FeatureCounts(BaseModel):
+    total: int
+    active: int
+    paused: int
+    closed: int
+    abandoned: int
+
+
+class LifecycleMetrics(BaseModel):
+    """How a project's, an initiative's or a team's features moved through the stages:
+    time per stage, waits on people, rework, waivers and the stages over time. Team-level only;
+    `sufficient` false (with the reason) when the times are thin."""
+
+    scope: Literal["project", "initiative", "team"]
+    scope_id: int
+    project_ids: list[int]
+    weeks: int
+    since: datetime
+    features: FeatureCounts
+    stages: list[StageTime]
+    waits: LifecycleWaits
+    rework: LifecycleRework
+    waivers: LifecycleWaivers
+    trend: list[StageWeek]
+    sufficient: bool
+    reason: str | None = None

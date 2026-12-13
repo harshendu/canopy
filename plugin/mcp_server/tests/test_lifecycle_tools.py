@@ -18,7 +18,7 @@ import tools.proposals as proposals
 import tools.specs as specs
 
 TOOLS = {"create_feature", "list_features", "get_feature", "update_feature", "advance_feature",
-         "reopen_feature", "set_feature_state"}
+         "reopen_feature", "set_feature_state", "get_lifecycle_metrics"}
 
 
 class FakeMCP:
@@ -78,7 +78,7 @@ def run(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-def test_the_seven_verbs_register() -> None:
+def test_the_lifecycle_verbs_register() -> None:
     assert set(_tools(FakeClient())) == TOOLS
 
 

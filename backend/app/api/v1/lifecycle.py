@@ -21,6 +21,7 @@ from app.api.deps import (
 from app.core.events import publish
 from app.models.base import ClientRefEntity, TokenScope
 from app.models.lifecycle import ProductFeature
+from app.models.org import Team
 from app.models.project import Initiative, Project
 from app.schemas.lifecycle import (
     FeatureAdvance,
@@ -34,9 +35,17 @@ from app.schemas.lifecycle import (
     FeatureStateChange,
     FeatureUpdate,
     InitiativeFeatures,
+    LifecycleMetrics,
     LifecycleSummary,
 )
-from app.services import client_refs, lifecycle, lifecycle_service, work_service
+from app.services import (
+    client_refs,
+    lifecycle,
+    lifecycle_metrics,
+    lifecycle_metrics_service,
+    lifecycle_service,
+    work_service,
+)
 from app.services.lifecycle_service import LifecycleError, MoveResult
 from app.services.work_service import Caller
 
@@ -335,3 +344,51 @@ async def lifecycle_summary(session: SessionDep, user: CurrentUser) -> dict[str,
         ],
         "waiting_for_you": await lifecycle_service.waiting_for(session, user, ids, limit=5),
     }
+
+
+# --------------------------------------------------------------------------- #
+# The measures (§8): team-level, never a person
+# --------------------------------------------------------------------------- #
+
+Weeks = Annotated[int, Query(ge=1, le=lifecycle_metrics.WEEKS_MAX)]
+
+
+async def _metrics(
+    session: SessionDep, scope: str, scope_id: int, weeks: int
+) -> LifecycleMetrics:
+    data = await lifecycle_metrics_service.metrics_for(session, scope, scope_id, weeks)
+    return LifecycleMetrics.model_validate(data)
+
+
+@router.get("/projects/{project_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def project_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, project_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    """How the project's features moved through the stages in the last `weeks` weeks: days
+    per stage (P50/P85, paused time left out), waits on people, rework, waivers by check and
+    the features per stage each week. Team-level only — never per person."""
+    await _project(session, project_id)
+    return await _metrics(session, "project", project_id, weeks)
+
+
+@router.get("/initiatives/{initiative_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def initiative_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, initiative_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    if await session.get(Initiative, initiative_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Initiative not found"})
+    return await _metrics(session, "initiative", initiative_id, weeks)
+
+
+@router.get("/teams/{team_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def team_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, team_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    if await session.get(Team, team_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Team not found"})
+    return await _metrics(session, "team", team_id, weeks)

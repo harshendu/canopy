@@ -302,3 +302,30 @@ def register(mcp, client) -> None:
         if reason:
             body["reason"] = reason
         return await _call(client.post(f"/lifecycle/features/{feature}/state", body))
+
+    @mcp.tool
+    async def get_lifecycle_metrics(
+        project_id: int | None = None,
+        initiative_id: int | None = None,
+        team_id: int | None = None,
+        weeks: int = 12,
+    ) -> dict:
+        """How a project's, an initiative's or a team's features moved through the stages in
+        the last `weeks` weeks (1 to 52) — team-level, never per person: `stages` (the days a
+        feature spent in each stage it left, P50 and P85, time paused left out; and how many
+        are in each now), `waits` (approvals answered, from asked to answered, by document
+        stage or gate kind; the features waiting on a person now), `rework` (features
+        reopened, and stories sent back by a failed review or QA report), `waivers` (the exit
+        checks waived or gone on past, by check) and `trend` (the live features per stage at
+        each week's end). `sufficient: false` with a `reason` means the times are too thin to
+        read a percentile from: say so rather than draw a conclusion."""
+        params = {"weeks": weeks}
+        if team_id is not None:
+            return await _call(client.get(f"/teams/{team_id}/lifecycle/metrics", params=params))
+        if initiative_id is not None:
+            return await _call(client.get(f"/initiatives/{initiative_id}/lifecycle/metrics",
+                                          params=params))
+        if project_id is not None:
+            return await _call(client.get(f"/projects/{project_id}/lifecycle/metrics",
+                                          params=params))
+        return {"ok": False, "error": "Name a project_id, an initiative_id or a team_id."}

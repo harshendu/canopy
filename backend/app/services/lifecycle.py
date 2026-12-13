@@ -1140,16 +1140,28 @@ class StageMove:
 STALL_MIN_FEATURES = 5  # features that must have left a stage before it has a P85
 
 
-def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
-    """Days each feature spent in each stage it left, by stage, less the time it was paused
-    there. A move within a stage (a pause, a resume) does not end the stay; a feature reopened
-    while paused starts its new stay paused."""
+@dataclass
+class Stay:
+    """One stay of a feature in a stage it left: when it entered and left, and the days it
+    spent there less the time it was paused."""
+
+    feature_id: int
+    stage: str
+    entered: datetime
+    left: datetime
+    days: float
+
+
+def stays(moves: Iterable[StageMove]) -> list[Stay]:
+    """Every stay a feature ended, oldest first per feature: the days less the time it was
+    paused there. A move within a stage (a pause, a resume) does not end the stay; a feature
+    reopened while paused starts its new stay paused."""
     paused_value = FeatureState.paused.value
     by_feature: dict[int, list[StageMove]] = {}
     for move in moves:
         by_feature.setdefault(move.feature_id, []).append(move)
-    out: dict[str, list[float]] = {}
-    for rows in by_feature.values():
+    out: list[Stay] = []
+    for feature_id, rows in by_feature.items():
         rows.sort(key=lambda m: m.at)
         current: str | None = None
         entered: datetime | None = None
@@ -1161,7 +1173,8 @@ def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
                     seconds = (move.at - entered).total_seconds() - paused
                     if paused_since is not None:
                         seconds -= (move.at - paused_since).total_seconds()
-                    out.setdefault(current, []).append(max(0.0, seconds / 86400))
+                    out.append(Stay(feature_id, current, entered, move.at,
+                                    max(0.0, seconds / 86400)))
                 current, entered, paused = move.to_stage, move.at, 0.0
                 if paused_since is not None:
                     paused_since = move.at
@@ -1171,6 +1184,15 @@ def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
             elif move.to_state is not None and paused_since is not None:
                 paused += (move.at - paused_since).total_seconds()
                 paused_since = None
+    return out
+
+
+def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
+    """Days each feature spent in each stage it left, by stage, less the time it was paused
+    there (`stays`)."""
+    out: dict[str, list[float]] = {}
+    for stay in stays(moves):
+        out.setdefault(stay.stage, []).append(stay.days)
     return out
 
 
