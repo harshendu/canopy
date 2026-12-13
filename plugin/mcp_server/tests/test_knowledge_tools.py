@@ -35,10 +35,13 @@ def test_list_knowledge_reads_a_project_a_component_or_a_decision() -> None:
     run(tools["list_knowledge"](project_id=7))
     run(tools["list_knowledge"](component_id=4))
     run(tools["list_knowledge"](project_id=7, adr_id=2, include_retired=True))
+    run(tools["list_knowledge"](component_id=4, include_retired=True))
     assert client.calls == [
         ("GET", "/knowledge", {"include_retired": False, "project_id": 7}),
         ("GET", "/architecture/components/4/knowledge", None),
         ("GET", "/knowledge", {"include_retired": True, "project_id": 7, "adr_id": 2}),
+        # the component's panel leaves retired entries out: the list keeps the flag
+        ("GET", "/knowledge", {"include_retired": True, "component_id": 4}),
     ]
 
 
@@ -73,3 +76,39 @@ def test_what_list_knowledge_reads_back_is_labelled_content() -> None:
         409, {"code": "learning_suite_off", "message": "off"})})
     out = run(_tools(refused, learning_suite)["list_knowledge"](project_id=7))
     assert out["ok"] is False and "trust" not in out
+
+
+def test_the_link_off_speaks_of_the_knowledge_index() -> None:
+    off = _status(409, {"code": "learning_suite_off", "message": "standalone"})
+    client = FakeClient({("POST", "/knowledge/push"): off, ("GET", "/knowledge"): off})
+    tools = _tools(client, learning_suite)
+    for out in (run(tools["push_knowledge_index"](project_id=7, entries=[])),
+                run(tools["list_knowledge"](project_id=7))):
+        assert "knowledge index" in out["what_to_do"] and "profile" not in out["what_to_do"]
+    # the profile tools keep their own wording
+    client = FakeClient({("GET", "/projects/7/dev-profile"): off})
+    out = run(_tools(client, learning_suite)["get_dev_profile"](project_id=7))
+    assert "profiles" in out["what_to_do"]
+
+
+def test_a_refused_stage_reaches_the_session_with_canopys_reason() -> None:
+    """`propose_changes` returns canopy's refusal (status, code, message, each item's error)
+    as the other tools do, with what to do: a component already bound, two items binding the
+    same code, and a plain item error."""
+    import tools.proposals as proposals
+
+    item = {"entity_type": "code_binding", "action": "create",
+            "payload": {"component_id": 4, "repo": "acme/pay", "path_glob": "services/refunds/**"}}
+    for status, detail in (
+        (422, {"code": "binding_exists", "message": "Item 1: Refunds is already bound to "
+               "services/refunds/**", "errors": [{"index": 0, "code": "binding_exists",
+                                                  "error": "already bound"}]}),
+        (422, {"code": "duplicate_binding", "message": "Item 2: an earlier item binds it",
+               "errors": [{"index": 1, "code": "duplicate_binding", "error": "twice"}]}),
+        (400, {"code": "invalid_items", "errors": [{"index": 0, "error": "unknown field"}]}),
+    ):
+        client = FakeClient({("POST", "/proposals"): _status(status, detail)})
+        out = run(_tools(client, proposals)["propose_changes"](
+            scope_level="project", scope_id=7, title="Where refunds live", items=[item]))
+        assert out["ok"] is False and out["status_code"] == status
+        assert out["error"] == detail and out["what_to_do"], detail["code"]
