@@ -3470,6 +3470,14 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `record_design_doc_version`, `update_draft_task`, `delete_draft_task`, `list_components`,
   `list_rules` and `reopen_feature`. The plugin's `tests/test_requirements_tools.py` pins each
   call's arguments against the tools.
+- **Contract 2.2** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.13): canopy speaks 2.2 since
+  the suite's L-8, so a suite at 2.0 or 2.1 still connects. 2.2 adds the queue's calls
+  (`find_work`, `check_advance`, `get_task_execution`, `get_gate`, `wait_for_gate`,
+  `list_gates`, `ask_human`, `report_progress`, `release_work`) and `list_knowledge`, optional
+  `provenance`/`citations` on `submit_plan`/`submit_work`/`submit_review`,
+  `push_knowledge_index`'s scope and version arguments, and `client_ref` on `comment_adr`
+  (§G3). `tests/test_contract_pin.py` pins all 58 calls of 2.2 against the tools, beside 2.1's
+  48. Plugin 0.8.0.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -3582,9 +3590,8 @@ criteria (§AE3, §AE6); two are kept only while connected:
   `invalid_provenance`, `invalid_criterion`, `claim_limit`. Plugin 0.6.0.
 - **The skills hand the step to the suite** (§L21): connected, each overlapping skill says in
   one line to make only the canopy calls the suite prints.
-- **The contract** stays 2.1 in canopy's copy and its pin: the additions are optional, so they
-  break nothing. What contract 2.2 should add for the suite's L-8 is listed in
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7.
+- **The contract:** the additions are optional, so they break nothing; they are contract 2.2's
+  (§LS2, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7 and §16.13).
 
 ### LS5b. The knowledge index *(C5)*
 What the suite knows, indexed in canopy so that a component, a decision or a project shows it
@@ -3655,9 +3662,9 @@ separate entries.
   (`code_binding` items, §AA1). Applying any proposal needs a planner who may edit its scope
   (403 as the other planning writes); a refused item with a code answers `422 {code, message,
   errors}`, and `propose_changes` hands the refusal's code and message to the session.
-- **The contract** stays 2.1 in canopy's copy; every call of it is now pinned. What 2.2 adds —
-  `list_knowledge`, and `push_knowledge_index`'s optional arguments — is in
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.10.
+- **The contract:** every call is pinned. `list_knowledge`, and `push_knowledge_index`'s
+  optional arguments, are contract 2.2's ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.10 and
+  §16.13).
 
 ### LS6. Where it's enforced / wired
 - `learning_suite.set_mode` is the **only writer** of the link's mode and `record_handshake` of
@@ -3711,11 +3718,6 @@ separate entries.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
-- Contract 2.2: canopy takes every argument the suite's L-8 will send, but its copy of the
-  contract and the pin stay at 2.1 until the suite releases 2.2 (the list is in
-  `LEARNING_SUITE.md` §16.7).
-- The contract's copy in the plugin (§12.4 there) waits for the suite's contract file; canopy
-  speaks contract 2.1 from a constant until then, and the plugin's test pins the calls' arguments.
 - SessionStart's line about the features waiting on the session's person (§FL8);
   `get_workspace_context.lifecycle.waiting_for_you` carries them meanwhile.
 

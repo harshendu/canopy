@@ -889,13 +889,18 @@ project that wait on this session's person ("PAY-F3: the PRD waits for your appr
 
 ### 12.4 The contract's copy
 
-`plugin/mcp_server/contract/learning_suite.json` is a copy of the learning repository's `tools/canopy/contract.json`
-at the contract version this canopy speaks (2.x): the calls with their arguments, the vocabularies, the profile's
-test cases and the forbidden calls. The handshake answers with the version in this file.
-`backend/tests/test_learning_suite_contract.py` (§8) checks the copy against the server. A new call is a minor
+As built, canopy keeps the contract's calls, not the whole file: `plugin/mcp_server/tests/data/contract-<version>-calls.json`
+holds each call of the learning repository's `tools/canopy/contract.json` at that version, with its arguments and
+those a session always sends. `plugin/mcp_server/tests/test_contract_pin.py` checks every call of each version
+against the tools: the call is a tool, its arguments are taken, and every argument the tool adds is optional. 2.1's
+pin stays beside 2.2's (§16.13), so a suite at an older minor still makes every call it knows. The handshake answers
+with `suite_vocabulary.CONTRACT_VERSION`, which `tests/test_requirements_tools.py` holds equal to the pin, and the
+shared profile cases (`backend/tests/data/profile_cases.json`) are the suite's own file. A new call is a minor
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
-that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5.
+that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5, 0.8.0 with contract 2.2. (The first draft of
+this section planned a whole copy of the file and a backend test of it against the server; neither was needed while
+the calls are pinned against the tools, and the test plan's `test_learning_suite_contract.py` stays C6's.)
 
 ### 12.5 Contract 2.1
 
@@ -2012,7 +2017,8 @@ template has no tool and stays a person's, in canopy's UI.
 - In the story template Sign-off now takes a QA report of `concerns` as well as a pass, its findings for the person
   who signs off (§16.9); `fail` sends the story back.
 - A refused hand-off keeps nothing, a QA report's evidence included; the session sends it again with the fix.
-- Contract 2.2 is not released. canopy's copy of the contract (§12.4) still waits for the suite's file.
+- Contract 2.2 is not released. canopy's copy of the contract (§12.4) still waits for the suite's file. (Released
+  since: §16.13.)
 
 ### 16.8 C4's local run
 
@@ -2426,7 +2432,7 @@ What stays open:
 - Linking a workspace entry through code bindings by `paths` (K2) is a later addition.
 - The downgrade of `d3e11eeda301` keeps one row per `(source, ref)` and drops workspace entries' names, as the old
   unique and the old links require.
-- Contract 2.2 is not released.
+- Contract 2.2 is not released. (Released since: §16.13.)
 
 ### 16.11 C5's local run
 
@@ -2580,6 +2586,50 @@ with `ruff check .` and `mypy app` (226 files) clean. On PostgreSQL 16 and Maria
 knowledge index, the review's repros (A13 among them), the code-binding proposals, rule suggestions, isolation, the
 cascade and the seed. The plugin's 116 tests passed, its pyflakes check was clean, and its server imported with 198
 tools. The frontend's lint, 405 tests (37 files) and build passed.
+
+### 16.13 Contract 2.2, for the suite's L-8
+
+canopy speaks contract 2.2: `suite_vocabulary.CONTRACT_VERSION` is "2.2", and the handshake answers with it. 2.2 is a
+minor version over 2.1, so a suite at 2.0 or 2.1 still connects (the handshake compares majors) and makes every call
+it knows unchanged. The suite's side is the learning repository's L-8 (its `tools/canopy/contract.json` at 2.2, its
+release 0.25.0), which works canopy's queue as three claims in three sessions.
+
+**What 2.2 adds** is the list of §16.7 and §16.10, as built in C4 and C5, and one argument more:
+
+- ten calls: `find_work`, `check_advance`, `get_task_execution`, `get_gate`, `wait_for_gate`, `list_gates`,
+  `ask_human`, `report_progress`, `release_work` and `list_knowledge`;
+- optional arguments on calls of 2.1: `provenance` and `citations` on `submit_plan`, `submit_work` and
+  `submit_review`; `scope_level`, `scope_label`, `source_version`, `complete`, `retired` and `home_doc_id` on
+  `push_knowledge_index`; and `client_ref` on `comment_adr` (below). `citations` is a list of strings, as
+  `suite_vocabulary.check_citations` reads it;
+- in the stage rows of the suite's contract: `register_design_doc` and `link_design_doc` in the review row,
+  `record_design_doc_version` and `request_design_doc_review` in the build row, `list_knowledge` in the review and
+  learn rows. These were calls of 2.1 already; the rows say which stage may make them.
+
+The forbidden list does not change: a gate's decision, an approval, a waiver and applying a template stay a person's,
+in canopy's UI.
+
+**The one change to canopy: a post on a decision's thread takes `client_ref`.** The suite's review posts a comment on
+a decision the change goes against, with the user's yes (the suite's L-6), and a retry must not post it twice.
+`POST /architecture/adrs/{id}/comments` and `comment_adr` take an optional `client_ref` (and `client_namespace`;
+the plugin sends `learning-suite`), as the creates of §5.4 do: `ClientRefEntity.adr_comment`. The same person's
+resend answers the first post (200, `existing: true`) and the thread holds it once; another person's reference, or
+the same one on another decision's thread, is `409 client_ref_taken`. A session's formal review is refused before
+the reference is read, as before (§14.2). Deleting a project forgets its comments' references (`cascade.py`); a
+comment has no delete of its own. No migration: `ClientRef.entity_type` is a string.
+
+**The pin.** `plugin/mcp_server/tests/data/contract-2.2-calls.json` holds the 58 calls of 2.2, each marked as the
+suite's file marks it (`added` 2.2 for a new call, `args_added` for a 2.1 call's new arguments), and
+`tests/test_contract_pin.py` pins every one against the tools beside 2.1's 48: every call of 2.1 is in 2.2 with
+the same required arguments, what 2.2 adds is the ten calls and the optional arguments above, and every call of
+2.2 is a tool that takes its arguments and adds only optional ones. None of the tools changed for the pin: C4 and
+C5 had built them, and only `comment_adr` gained an argument. Plugin 0.8.0.
+
+**Checks.** The backend's 1010 tests passed (1 skipped; its 2 warnings come from tests this change did not touch),
+with `ruff check .` and `mypy app` (226 files) clean. The plugin's 176 tests passed, its pyflakes check was clean,
+and its server imported with 198 tools. The new pin was seen to fail on `comment_adr` without its `client_ref`, and
+the API test of a post sent twice reads `existing`, which the route answered only after this change. No frontend
+file changed: the Learning suite card shows the version the handshake answers.
 
 ---
 

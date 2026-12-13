@@ -308,9 +308,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   naming the suite's kits or lenses) or `process`; a `code_binding` proposal item brings
   learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal
-  is a planning write on its scope. The contract's copy stays 2.1 (all 48 calls pinned
-  by `plugin/mcp_server/tests/test_contract_pin.py`); what 2.2 adds for the suite's L-8 is
-  listed in `docs/LEARNING_SUITE.md` §16.7 (and `list_knowledge` §16.10); the review of C4 and
+  is a planning write on its scope. canopy speaks contract 2.2 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0 or 2.1 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
+  all 58 calls of 2.2 against the tools beside 2.1's 48 (`tests/data/contract-<v>-calls.json`,
+  from the suite's `tools/canopy/contract.json`); what 2.2 adds for the suite's L-8 is
+  `docs/LEARNING_SUITE.md` §16.7, §16.10 and §16.13; the review of C4 and
   its fixes are §16.9. Features are C2 (below); stories are C3; the measures are C6 in the
   design.
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;

@@ -1,8 +1,8 @@
 """The work queue's tools, connected (docs/LEARNING_SUITE.md §6, C4): the session ref find_work
 sends, the suite's provenance and citations on a plan, a hand-off and a review, the pull request
 a hand-off names and the dry run that counts it, QA cases with their references, and the hints
-for the new refusals. These are the optional arguments contract 2.2 adds for the suite; the
-contract canopy speaks stays 2.1 until the suite's side ships (test_requirements_tools.py).
+for the new refusals. These are the optional arguments contract 2.2 adds for the suite; canopy
+speaks 2.2 since the suite's L-8, and test_contract_pin.py pins every call of it.
 A fake canopy; no network."""
 
 from __future__ import annotations
