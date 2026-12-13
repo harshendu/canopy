@@ -34,6 +34,8 @@ from app.services.seed.catalog import (
     FeatureMoveSpec,
     FeatureSpec,
     InitiativeSpec,
+    KnowledgeEntrySpec,
+    KnowledgePushSpec,
     LeadershipNoteSpec,
     LearningSuiteSpec,
     OutcomeSpec,
@@ -775,6 +777,79 @@ LEARNING_SUITE = LearningSuiteSpec(
 )
 
 
+# The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite knows, pushed by the
+# architect's sessions after the suite's learn step — titles and links, never the text. The
+# workspace's rulebook came twice: the second push (r41) carried only the rules that changed,
+# so the rule it left out shows as stale until the next. The payments knowledge sheet's second
+# push was complete and left out the fraud-screening profile, which retired it. Priya keeps a
+# personal lesson of her own, seen by her alone.
+_RULEBOOK = "https://docs.example.com/engineering/rulebook"
+_SHEET = "https://github.com/example-shop/checkout/blob/main/.claude/knowledge/payments.md"
+_RULE_MONEY = KnowledgeEntrySpec(
+    "[ORG:a1b2]", "house_rule", "Money is an integer number of minor units, never a float",
+    "must-fix", home_url=f"{_RULEBOOK}#org-a1b2",
+    components=("payments-service", "payments-ledger"), counts=(("citations", 14),))
+_RULE_TIMEOUTS = KnowledgeEntrySpec(
+    "[ORG:c3d4]", "house_rule", "Every call to a provider has a timeout and a bounded retry",
+    "should-fix", home_url=f"{_RULEBOOK}#org-c3d4", components=("payment-provider",),
+    counts=(("citations", 9), ("waivers", 4)))
+# In the suite's Inbox: proposed from a review, not yet accepted into the rulebook.
+_RULE_REFUNDS = KnowledgeEntrySpec(
+    "[ORG:g7h8]", "house_rule", "Refunds go through the ledger, never straight to the provider",
+    "should-fix", "proposed", home_url=f"{_RULEBOOK}#inbox-g7h8")
+_PAYMENTS_SHEET = (
+    KnowledgeEntrySpec("DC-0007", "decision_check",
+                       "Card numbers reach the provider vault and nothing else", "must-fix",
+                       home_url=f"{_SHEET}#dc-0007",
+                       adr="Tokenize cards through the provider vault",
+                       components=("payments-service", "token-vault")),
+    KnowledgeEntrySpec("profile:payments-service", "component_profile", "payments-service",
+                       home_url=f"{_SHEET}#payments-service", components=("payments-service",),
+                       counts=(("facts", 23),)),
+    KnowledgeEntrySpec("profile:payments-ledger", "component_profile", "payments-ledger",
+                       home_url=f"{_SHEET}#payments-ledger", components=("payments-ledger",),
+                       counts=(("facts", 11),)),
+    KnowledgeEntrySpec("LES-0003", "lesson",
+                       "An idempotency key has to outlive the provider's timeout",
+                       home_url=f"{_SHEET}#les-0003", components=("payments-service",)),
+    KnowledgeEntrySpec("run:example-shop/checkout", "run_recipe",
+                       "workstation (compose), or anywhere (processes)",
+                       home_url=f"{_SHEET}#run"),
+)
+KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
+    KnowledgePushSpec("PAYMENTS", _email("rahul"), (
+        KnowledgeEntrySpec("[ORG:a1b2]", "house_rule", "Money is an integer number of cents",
+                           "must-fix", home_url=f"{_RULEBOOK}#org-a1b2",
+                           counts=(("citations", 12),)),
+        KnowledgeEntrySpec("[ORG:c3d4]", "house_rule", "Every provider call has a timeout",
+                           "should-fix", home_url=f"{_RULEBOOK}#org-c3d4",
+                           counts=(("citations", 7), ("waivers", 3))),
+        KnowledgeEntrySpec("[ORG:e5f6]", "house_rule",
+                           "Log identifiers, never card or personal data", "must-fix",
+                           home_url=f"{_RULEBOOK}#org-e5f6", counts=(("citations", 0),)),
+        _RULE_REFUNDS,
+    ), scope_level="workspace", source_version="r40", home_doc="Engineering rulebook"),
+    KnowledgePushSpec("PAYMENTS", _email("rahul"), (_RULE_MONEY, _RULE_TIMEOUTS, _RULE_REFUNDS),
+                      scope_level="workspace", source_version="r41",
+                      home_doc="Engineering rulebook"),
+    KnowledgePushSpec("PAYMENTS", _email("rahul"), (
+        *_PAYMENTS_SHEET,
+        KnowledgeEntrySpec("profile:fraud-screening", "component_profile", "fraud-screening",
+                           home_url=f"{_SHEET}#fraud-screening",
+                           components=("fraud-screening",), counts=(("facts", 2),)),
+    ), scope_label="example-shop/checkout", source_version="b7e21c0",
+        home_doc="Payments knowledge sheet"),
+    KnowledgePushSpec("PAYMENTS", _email("rahul"), _PAYMENTS_SHEET,
+                      scope_label="example-shop/checkout", source_version="c91f4d2",
+                      complete=True, home_doc="Payments knowledge sheet"),
+    KnowledgePushSpec("PAYMENTS", _email("priya"), (
+        KnowledgeEntrySpec("me:priya-1", "lesson",
+                           "The provider's sandbox rate-limits: run its suite off-peak",
+                           components=("payment-provider",)),
+    ), scope_label="example-shop/checkout"),
+)
+
+
 # The feature lifecycle (docs/LEARNING_SUITE.md §4): features at most stages of the board, made
 # and moved through the lifecycle service by the people who did it — the exit checks assessed,
 # each waiver and "go on" recorded, canopy following the stories — then dated back. Two alerts
@@ -974,5 +1049,6 @@ ECOMMERCE = Dataset(
     rules=RULES,
     webhooks=WEBHOOKS,
     learning_suite=LEARNING_SUITE,
+    knowledge=KNOWLEDGE,
     features=FEATURES,
 )

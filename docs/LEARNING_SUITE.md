@@ -890,7 +890,7 @@ test cases and the forbidden calls. The handshake answers with the version in th
 `backend/tests/test_learning_suite_contract.py` (§8) checks the copy against the server. A new call is a minor
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
-that changes the plugin: 0.3.0 with C1, 0.6.0 with C4.
+that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5.
 
 ### 12.5 Contract 2.1
 

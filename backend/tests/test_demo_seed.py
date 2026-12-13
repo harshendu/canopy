@@ -173,6 +173,58 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 
 
 @pytest.mark.asyncio
+async def test_seed_knowledge_index_fills_its_surfaces(db_session):
+    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), every push taken through the
+    index's one writer: the workspace rulebook (one rule stale after a partial push, one in
+    the Inbox), the payments knowledge sheet (a complete push retired a profile), and a
+    personal lesson its pusher alone sees."""
+    from app.models.architecture import ArchitectureComponent
+    from app.models.project import Project
+    from app.models.user import User
+    from app.services import knowledge_index
+
+    ds = seed.get_dataset()
+    await seed.load_seed_data(db_session, set())
+    projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}
+    users = {u.email: u for u in (await db_session.execute(select(User))).scalars().all()}
+    pid = projects["PAYMENTS"].id
+    rahul = users[ds.agent_owner_email or ""]
+    priya = next(u for u in users.values() if u.full_name == "Priya Shah")
+
+    shown = await knowledge_index.list_entries(db_session, rahul, project_id=pid,
+                                               include_retired=True)
+    states = {s.entry.ref: s.shown_state for s in shown}
+    pushed = {e.ref for push in ds.knowledge if push.by == rahul.email for e in push.entries}
+    assert set(states) == pushed  # every entry of every push was taken
+    assert states["[ORG:a1b2]"] == "active" and states["[ORG:g7h8]"] == "proposed"
+    assert states["[ORG:e5f6]"] == "stale"  # the r41 push left it at r40
+    assert states["profile:fraud-screening"] == "retired"  # the complete push left it out
+    assert "me:priya-1" not in states
+    mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
+    assert "me:priya-1" in {s.entry.ref for s in mine}
+    assert all(not s.entry.private_to_user_id for s in shown)
+
+    live = await knowledge_index.list_entries(db_session, rahul, project_id=pid)
+    tab = await knowledge_index.summary(db_session, pid, live)
+    assert [b["ref"] for b in tab["rules_never_cited"]] == ["[ORG:e5f6]"]
+    assert [b["ref"] for b in tab["rules_often_waived"]] == ["[ORG:c3d4]"]
+    assert {c["name"] for c in tab["components_without_profile"]} == {
+        "fraud-screening", "payment-provider", "token-vault"}
+    assert [(r["repo"], r["mapped"]) for r in tab["run_recipes"]] == [
+        ("example-shop/checkout", True)]
+    check = next(s for s in live if s.entry.ref == "DC-0007")
+    assert check.entry.adr_id is not None and len(check.component_ids) == 2
+
+    service = (await db_session.execute(select(ArchitectureComponent).where(
+        ArchitectureComponent.project_id == pid,
+        ArchitectureComponent.name == "payments-service"))).scalars().one()
+    known = await knowledge_index.component_knowledge(db_session, rahul, None, service)
+    assert [s.entry.ref for s in known["component_profile"]] == ["profile:payments-service"]
+    assert {s.entry.ref for s in known["house_rule"]} == {"[ORG:a1b2]"}
+    assert [s.entry.ref for s in known["lesson"]] == ["LES-0003"]
+
+
+@pytest.mark.asyncio
 async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_session):
     """Work taken through the queue while the learning suite is connected (docs/
     LEARNING_SUITE.md §6): each claim keeps its profile, the pull request is the task's by the
@@ -932,6 +984,24 @@ def _check_references(ds: Dataset) -> None:
             assert prof.project_key in projects, prof
             assert prof.task is None or prof.task in tasks[prof.project_key], prof
             assert dev_profile.validate(dict(prof.profile), checked.vocabulary) == [], prof
+
+    # The knowledge index: people who log in, names and documents in the push's own project,
+    # kinds and levels the index takes, and a version on every shared push (staleness reads it).
+    from app.models.base import KnowledgeKind, KnowledgeScope
+
+    for push in ds.knowledge:
+        assert push.project_key in projects and push.by in users, push
+        p = projects[push.project_key]
+        assert push.scope_level in {s.value for s in KnowledgeScope}, push
+        assert push.home_doc is None or push.home_doc in {d.title for d in p.docs}, push
+        assert push.home_doc is None or push.source_version is not None, push
+        for e in push.entries:
+            assert e.kind in {k.value for k in KnowledgeKind}, e.ref
+            assert e.level in (None, "must-fix", "should-fix", "fix-when-touching", "note"), e.ref
+            assert e.state in ("active", "proposed"), e.ref
+            assert set(e.components) <= {c.name for c in p.components}, e.ref
+            assert e.adr is None or e.adr in {a.title for a in p.adrs}, e.ref
+            assert e.home_url is None or e.home_url.startswith("https://"), e.ref
 
     # The feature lifecycle: people who log in, names in the feature's own project, real
     # stages, actions and checks, moves in the order they happened, and each spec, decision

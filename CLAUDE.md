@@ -161,7 +161,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`app/models/proposal.py`) stage **inbound canopy writes** an agent inferred (from
   Slack/email/meetings/docs) for a human to review and apply in the UI — the inbound twin of
   draft plans. Items are whitelisted per entity×action (task/dependency/milestone/blocker/
-  risk/outcome/decision/doc_reference/doc_link/rule — a `rule` is a project delivery rule; task
+  risk/outcome/decision/doc_reference/doc_link/rule/dev_profile/feature/code_binding — a `rule`
+  is a project delivery rule, a `code_binding` where a component lives in code; task
   `status` stageable only on canopy-owned tasks, never on a mirrored one), scope-contained
   to one project/initiative, may reference each other via `ref`/`*_ref` handles, and carry
   provenance (`source_kind/label/url`) + a stage-time `before` snapshot. Apply is
@@ -286,10 +287,23 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   citations stay in their own field, never in `checked`, and the traceability ledger reads them
   on every artifact only while connected — `traceability_service`, `ProjectContext.connected`);
   standalone neither is stored, and stored ones are hidden (`hide_artifact_fields`,
-  `claim_read`). The contract's copy stays 2.1 (all 48 calls pinned
+  `claim_read`). **The knowledge index** (C5, USER_FLOWS §LS5b, as built §16.10): what the
+  suite knows as titles and links, never content — `KnowledgeEntry` (house rules, decision
+  checks, component profiles, lessons, run recipes; unique `source`+`ref`) and
+  `KnowledgeComponentLink`; `knowledge_index.apply_push` is the only writer and
+  `knowledge_index.py` the only module in `app/` naming the two tables (pinned in
+  `tests/test_knowledge_index.py`); visibility follows the push's home document (a shared doc
+  → shared, else personal to the pusher, never under impersonation); stale is computed per
+  read; a project's delete goes through `knowledge_index.drop_for_project`. Routes
+  `api/v1/knowledge.py` (gates `governance.docs` + `integrations.learning_suite`, link
+  connected); MCP `push_knowledge_index`/`list_knowledge`. Connected, rule suggestions leave
+  out notes citing a house rule and class each theme `code` (the suite's Inbox) or `process`;
+  a `code_binding` proposal item brings learned paths (`services/code_bindings.py`, shared
+  with the direct route). The contract's copy stays 2.1 (all 48 calls pinned
   by `plugin/mcp_server/tests/test_contract_pin.py`); what 2.2 adds for the suite's L-8 is
-  listed in `docs/LEARNING_SUITE.md` §16.7; the review of C4 and its fixes are §16.9. Features are C2 (below); stories
-  are C3; the knowledge index and the measures are C5–C6 in the design.
+  listed in `docs/LEARNING_SUITE.md` §16.7 (and `list_knowledge` §16.10); the review of C4 and
+  its fixes are §16.9. Features are C2 (below); stories are C3; the measures are C6 in the
+  design.
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
@@ -639,7 +653,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
-  REST routes (~196 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
+  REST routes (~198 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
   scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
   `link_tracker_item`, `ingest_work_items`, `finalize_draft_plan`, `*_project_tracking`). Skills
   are runbooks (`updating-canopy` — the

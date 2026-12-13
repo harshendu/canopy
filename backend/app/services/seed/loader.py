@@ -1546,6 +1546,43 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
             continue  # tests/test_demo_seed.py pins that every profile is written
 
 
+async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
+    """The learning suite's knowledge index (docs/LEARNING_SUITE.md §7), pushed in order by the
+    people whose sessions pushed it, through `knowledge_index.apply_push` — the index's only
+    writer — so every check the API makes holds (tests/test_demo_seed.py pins that each push
+    is taken)."""
+    from app.services import knowledge_index
+
+    for spec in refs.ds.knowledge:
+        project = refs.projects.get(spec.project_key)
+        user = refs.users.get(spec.by)
+        if project is None or project.id is None or user is None:
+            continue
+        home_doc_id: int | None = None
+        if spec.home_doc is not None:
+            doc = (await session.execute(select(DocReference).where(
+                DocReference.title == spec.home_doc,
+                col(DocReference.scope_level) == DocScope.project.value,
+                col(DocReference.scope_id) == project.id))).scalars().first()
+            if doc is None:
+                continue
+            home_doc_id = doc.id
+        adrs = {a.title: a.id for a in (await session.execute(select(ArchitectureDecision).where(
+            ArchitectureDecision.project_id == project.id))).scalars().all()}
+        entries = [knowledge_index.EntryIn(
+            ref=e.ref, kind=e.kind, title=e.title, level=e.level, state=e.state,
+            home_url=e.home_url, adr_id=adrs.get(e.adr) if e.adr else None,
+            components=list(e.components), counts=dict(e.counts)) for e in spec.entries]
+        try:
+            await knowledge_index.apply_push(session, user=user, impersonator=None,
+                                             push=knowledge_index.PushIn(
+                project_id=project.id, entries=entries, scope_level=spec.scope_level,
+                scope_label=spec.scope_label, source_version=spec.source_version,
+                complete=spec.complete, home_doc_id=home_doc_id))
+        except knowledge_index.KnowledgeError:
+            continue
+
+
 async def _user_of(session: AsyncSession, refs: _Refs, name: str) -> User | None:
     """The user an engineer's name signs in as."""
     engineer_id = refs.eng(name)
@@ -1897,6 +1934,7 @@ async def load_seed_data(
     await _build_webhooks(session, refs)
     await _build_repositories(session, refs)
     await _build_learning_suite(session, refs)
+    await _build_knowledge(session, refs)
     await _build_suite_runs(session, refs)
     await _build_features(session, refs)
     await session.commit()

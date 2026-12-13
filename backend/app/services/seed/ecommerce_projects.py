@@ -632,6 +632,14 @@ _PAYMENTS = ProjectSpec(
                 summary="Replay, reconciliation and failure-injection results for the ledger "
                         "in staging.",
                 review_asked_days_ago=1.1),
+        # Where the learning suite keeps what it knows (docs/LEARNING_SUITE.md §7): the
+        # workspace's rulebook and this repository's knowledge sheet. The knowledge index
+        # links to both; canopy never holds their text.
+        DocSpec("rulebook", "Engineering rulebook", "https://docs.example.com/engineering/rulebook",
+                summary="The house rules every review applies, each with its level."),
+        DocSpec("knowledge", "Payments knowledge sheet", f"{_REPO}/.claude/knowledge/payments.md",
+                "repo",
+                summary="Component profiles, decision checks and lessons for the payments code."),
     ),
     blockers=(
         BlockerSpec("Card tokenization API",
