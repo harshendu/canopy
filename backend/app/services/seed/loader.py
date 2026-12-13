@@ -195,6 +195,10 @@ def _weeks(base: date, n: int) -> date:
     return base + timedelta(weeks=n)
 
 
+def _check_at(base: date, days: int | None) -> date | None:
+    return None if days is None else base + timedelta(days=days)
+
+
 def _clone_of(
     refs: _Refs, project_key: str, by_live: dict[int, ScenarioTask], name: str
 ) -> ScenarioTask | None:
@@ -488,6 +492,7 @@ async def _build_initiative_extras(session: AsyncSession, refs: _Refs) -> None:
                 metric=o.metric, unit=o.unit, baseline_value=o.baseline, target_value=o.target,
                 current_value=o.current, status=OutcomeStatus(o.status),
                 target_date=_weeks(today, o.target_weeks), owner_engineer_id=refs.eng(o.owner),
+                check_at=_check_at(today, o.check_days),
             ))
         for r in spec.risks:
             await _add(session, RiskItem(
@@ -790,7 +795,8 @@ async def _build_project_outcomes(
             scope_level=OutcomeScope.project, scope_id=pid, statement=o.statement,
             metric=o.metric, unit=o.unit, baseline_value=o.baseline, target_value=o.target,
             current_value=o.current, status=OutcomeStatus(o.status),
-            target_date=_weeks(today, o.target_weeks), owner_engineer_id=refs.eng(o.owner)))
+            target_date=_weeks(today, o.target_weeks), owner_engineer_id=refs.eng(o.owner),
+            check_at=_check_at(today, o.check_days)))
 
 
 async def _add_doc(
@@ -1677,6 +1683,14 @@ async def _build_one_suite_run(
         "citations": [*cited, *run.cites],
     })
     if planned.gate is not None:
+        # The plan waited three hours for the approver (the lifecycle's and the agent flow's
+        # time to answer read it).
+        waited = timedelta(hours=3)
+        planned.gate.created_at -= waited
+        if planned.gate.remind_at is not None:
+            planned.gate.remind_at -= waited
+        if planned.gate.escalate_at is not None:
+            planned.gate.escalate_at -= waited
         signer = await work_service.caller_for(session, approver, None, is_agent=False)
         await gates.decide(session, planned.gate, signer, decision="approve",
                            note="Tokens only, behind the flag: go ahead.")

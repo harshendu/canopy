@@ -383,6 +383,90 @@ async def test_seed_features_fill_the_lifecycle(db_session):
 
 
 @pytest.mark.asyncio
+async def test_seed_shows_the_measures_the_trace_and_the_checks_due(client, db_session):
+    """C6 on the demo (docs/LEARNING_SUITE.md §8): the Checkout initiative's and the Shop
+    team's lifecycle measures have enough features to read percentiles from, and the plan
+    approval the suite run waited on is a wait answered; the tokenized payments feature's
+    trace follows its 3-D Secure task to the pull request, the review and the QA report, with
+    their citations (connected) and the vault decision with its suite check; the flagship's
+    stories span the verdicts; the failed-payments bet is due for its check, in the alerts and
+    the digest; and a retro opened on Search has its feature-lifecycle section."""
+    from app.models.project import Project
+
+    admin_user = await _admin(db_session)
+    await seed.load_seed_data(db_session, {admin_user.id})
+    admin = _hdr(await _token(client, "admin@example.com", "secret123"))
+    projects = {
+        p.key: p for p in (await db_session.execute(select(Project))).scalars().all()
+    }
+    api = "/api/v1"
+    checkout = projects["ONEPAGE"].initiative_id
+
+    initiative = (await client.get(f"{api}/initiatives/{checkout}/lifecycle/metrics",
+                                   headers=admin)).json()
+    assert initiative["sufficient"] is True and initiative["features"]["total"] >= 8
+    idea = next(s for s in initiative["stages"] if s["stage"] == "idea")
+    assert idea["p50_days"] is not None and idea["p85_days"] is not None
+    assert {"kind": "plan_approval", "stage": None, "answered": 1, "median_hours": 3.0,
+            "p85_hours": 3.0} in initiative["waits"]["by_kind"]
+    assert initiative["waits"]["open_now"] >= 2  # the wallet's PRD, the ledger's sign-off
+    assert initiative["waivers"]["total"] > 0
+    teams = (await client.get(f"{api}/teams", headers=admin)).json()
+    shop = next(t for t in teams if t["key"] == "SHOP")
+    team = (await client.get(f"{api}/teams/{shop['id']}/lifecycle/metrics",
+                             headers=admin)).json()
+    assert team["sufficient"] is True and team["features"]["closed"] == 1
+    search = (await client.get(f"{api}/projects/{projects['SEARCH'].id}/lifecycle/metrics",
+                               headers=admin)).json()
+    assert search["rework"]["reopens"] == [
+        {"from_stage": "design", "to_stage": "requirements", "count": 1}]
+
+    features = (await client.get(f"{api}/projects/{projects['PAYMENTS'].id}/features",
+                                 headers=admin)).json()
+    tokenized = next(f for f in features["features"] if f["title"] == "Tokenized card payments")
+    assert (tokenized["stage"], tokenized["state"]) == ("build", "active")
+    trace = (await client.get(f"{api}/lifecycle/features/{tokenized['key']}/traceability",
+                              headers=admin)).json()
+    assert trace["connected"] is True and trace["checks_shown"] is True
+    threeds = next(o for o in trace["other_tasks"]
+                   if o["task"]["name"] == "3-D Secure challenge flow")
+    assert [p["number"] for p in threeds["prs"]] == [421]
+    (review,) = threeds["reviews"]
+    (qa,) = threeds["qa_reports"]
+    assert review["citations"] and review["citations"][0].startswith("ADR-")
+    assert qa["cases"] and all(set(c) == {"ref", "criterion_ref", "criterion_id", "result"}
+                               for c in qa["cases"])
+    vault = next(d for d in trace["decisions"]
+                 if d["title"] == "Tokenize cards through the provider vault")
+    assert vault["verdict"] == "at_risk"
+    assert [c["ref"] for c in vault["checks"]] == ["[ORG:k1m2]"]
+    assert trace["totals"]["criteria"] == 4 and trace["totals"]["met"] >= 2
+
+    onepage = (await client.get(f"{api}/projects/{projects['ONEPAGE'].id}/features",
+                                headers=admin)).json()
+    flagship = next(f for f in onepage["features"] if f["title"] == "One-page checkout")
+    flag_trace = (await client.get(f"{api}/lifecycle/features/{flagship['key']}/traceability",
+                                   headers=admin)).json()
+    assert {k: v for k, v in flag_trace["totals"]["by_verdict"].items() if v} == {
+        "verified": 2, "failing": 1, "in_progress": 1}
+
+    alerts = (await client.get(f"{api}/projects/{projects['ONEPAGE'].id}/alerts",
+                               headers=admin)).json()
+    due = [a for a in alerts["alerts"] if a["kind"] == "outcome_check_due"]
+    assert len(due) == 1 and "Fewer failed payments" in due[0]["message"]
+    digest = (await client.get(f"{api}/initiatives/{checkout}/digest", headers=admin)).json()
+    assert len(digest["outcome_checks_due"]) == 1
+    assert "Fewer failed payments" in digest["outcome_checks_due"][0]
+    assert digest["features_waiting"] and digest["features_stalled"]
+
+    retro = (await client.post(f"{api}/projects/{projects['SEARCH'].id}/retrospectives",
+                               json={"kind": "project_retro"}, headers=admin)).json()
+    assert "## Feature lifecycle" in retro["body"]
+    assert "- Closed in the last 8 weeks: SEARCH-F1 Typo-tolerant search." in retro["body"]
+    assert "- Reopened: 1 feature(s) (design → requirements: 1)." in retro["body"]
+
+
+@pytest.mark.asyncio
 async def test_seed_requirements_are_records(db_session):
     """Requirements as records (C3) in the demo: the flagship's spec holds a story per task with
     its criteria under it (references, kinds, design references), a seeded verdict starts each

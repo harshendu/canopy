@@ -12,6 +12,9 @@ its own cases here.
   and hidden in every read while the link or the gate is off (C4);
 - the knowledge index answers 409 `learning_suite_off` with the link off and 403
   `feature_disabled` with the gate off, and keeps its entries, hidden (C5);
+- the feature lifecycle's measures answer the same in either mode, and a feature's trace hides
+  only the suite's fields — the reviews' citations, the decisions' checks and what the ledger
+  counts from citations — with the link or the gate off, keeping them for when it is back (C6);
 - the suite's vocabulary and the profile's validator are imported only by the link's code and
   the brief's block.
 """
@@ -406,3 +409,77 @@ async def test_the_knowledge_index_answers_as_the_link_does(client, db_session) 
                        json={"enabled": True}, headers=s["admin"])
     listed = await _call(client, "get", f"/knowledge?project_id={s['pid']}", None, s["admin"])
     assert [e["ref"] for e in listed.json()["entries"]] == ["[ORG:a1]"]  # kept, hidden while off
+
+
+def _without_suite_fields(trace: dict[str, Any]) -> dict[str, Any]:
+    """A trace with the suite's fields taken out: what a standalone canopy answers."""
+    out = json.loads(json.dumps(trace))
+    out.pop("connected"), out.pop("checks_shown")
+    rows = [*out["stories"], *out["other_tasks"]]
+    for row in rows:
+        for review in [*row["reviews"], *row["qa_reports"]]:
+            review.pop("citations", None), review.pop("citations_count", None)
+    for decision in out["decisions"]:
+        # The ledger reads the artifacts' citations only while connected (C4): a citation is
+        # what counts a review as checking the decision, and what `cited` counts.
+        decision.pop("checks", None), decision.pop("cited"), decision.pop("reviews_checked")
+    return out
+
+
+@pytest.mark.asyncio
+async def test_the_lifecycle_measures_and_trace_hide_only_the_suites_fields(
+    client, db_session
+) -> None:
+    """The demo is connected: its tokenized-payments feature's review cites the vault decision
+    and the decision carries the suite's check. With the link off, then the gate off, the trace
+    is the same less those fields, and the measures are the same; back on, they show again."""
+    from app.models.project import Project
+    from app.services import seed
+
+    admin_user = User(email="admin@e.com", hashed_password=hash_password("secret123"),
+                      role=UserRole.admin, full_name="Ada Admin")
+    db_session.add(admin_user)
+    await db_session.commit()
+    await seed.load_seed_data(db_session, {admin_user.id})
+    login = await client.post(f"{API}/auth/login",
+                              data={"username": "admin@e.com", "password": "secret123"})
+    admin = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    payments = (await db_session.execute(
+        select(Project).where(Project.key == "PAYMENTS"))).scalars().one()
+    board = (await client.get(f"{API}/projects/{payments.id}/features", headers=admin)).json()
+    key = next(f["key"] for f in board["features"] if f["title"] == "Tokenized card payments")
+
+    async def read() -> tuple[dict[str, Any], dict[str, Any]]:
+        trace = await client.get(f"{API}/lifecycle/features/{key}/traceability", headers=admin)
+        metrics = await client.get(f"{API}/initiatives/{payments.initiative_id}/lifecycle/metrics",
+                                   headers=admin)
+        assert trace.status_code == 200 and metrics.status_code == 200, (trace.text, metrics.text)
+        return trace.json(), metrics.json()
+
+    connected, measures = await read()
+    assert connected["connected"] is True and connected["checks_shown"] is True
+    cited = [r for o in connected["other_tasks"] for r in o["reviews"] if r.get("citations")]
+    assert cited and any(d.get("checks") for d in connected["decisions"])
+
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "standalone"}, headers=admin)
+    standalone, standalone_measures = await read()
+    gate = f"{API}/admin/features/integrations.learning_suite"
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"}, headers=admin)
+    await client.patch(gate, json={"enabled": False}, headers=admin)
+    gated, gated_measures = await read()
+    for trace in (standalone, gated):
+        assert trace["connected"] is False and trace["checks_shown"] is False
+        reviews = [r for row in [*trace["stories"], *trace["other_tasks"]]
+                   for r in [*row["reviews"], *row["qa_reports"]]]
+        assert reviews and all(r["citations"] is None for r in reviews)
+        assert all(r["citations_count"] is None for r in reviews)
+        assert all(d["checks"] is None for d in trace["decisions"])
+        assert "[ORG:" not in json.dumps(trace)
+        assert _without_suite_fields(trace) == _without_suite_fields(connected)
+    for m in (measures, standalone_measures, gated_measures):
+        m.pop("since")  # the window's start, from the moment of the read
+    assert standalone_measures == gated_measures == measures
+
+    await client.patch(gate, json={"enabled": True}, headers=admin)
+    again, _ = await read()
+    assert again == connected
