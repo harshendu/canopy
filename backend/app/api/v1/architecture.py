@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
@@ -191,15 +193,18 @@ async def create_code_binding(
 ) -> ComponentCodeBinding:
     """Bind a component to a path in code. The one path a `code_binding` proposal's apply
     takes too (`code_bindings.add_binding`): checked, and the same binding twice answers the
-    one already there."""
+    one already there; with another module prefix, 409 `binding_exists` names that one."""
     from app.services import code_bindings
 
     try:
         binding, _existing = await code_bindings.add_binding(session, **payload.model_dump())
     except code_bindings.CodeBindingError as exc:
+        detail: dict[str, Any] = {"code": exc.code, "message": exc.message}
+        if exc.existing is not None:
+            detail["binding"] = CodeBindingRead.model_validate(exc.existing).model_dump(
+                mode="json")
         await session.rollback()
-        raise HTTPException(status_code=exc.status_code,
-                            detail={"code": exc.code, "message": exc.message}) from exc
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     await session.commit()
     await session.refresh(binding)
     return binding

@@ -11,6 +11,8 @@ The review itself is plan-first: `GET …/preview` simulates the apply and retur
 as a whole, current vs proposed (`app/services/proposal_preview.py`).
 """
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import col, select
 
@@ -42,6 +44,7 @@ from app.schemas.proposal import (
     ProposalReviseRequest,
     ProposalSourceDoc,
 )
+from app.services import access
 from app.services import proposals as svc
 from app.services.proposal_preview import build_proposal_preview
 from app.services.scheduling import CycleError
@@ -54,6 +57,36 @@ async def _get_proposal(session: SessionDep, proposal_id: int) -> Proposal:
     if proposal is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposal not found")
     return proposal
+
+
+def _items_refused(issues: list[svc.ItemIssue], *, with_item_id: bool) -> HTTPException:
+    """Item errors as an answer: 422 with the first coded refusal's code (`ItemRefusedError`:
+    `duplicate_binding`, `binding_exists`, …), else 400 `invalid_items`; `errors` lists every
+    item either way."""
+    errors: list[dict[str, Any]] = []
+    for i in issues:
+        error: dict[str, Any] = {"index": i.index, "error": i.error}
+        if with_item_id:
+            error["item_id"] = i.item_id
+        if i.code is not None:
+            error["code"] = i.code
+        errors.append(error)
+    coded = next((i for i in issues if i.code is not None), None)
+    if coded is not None:
+        return HTTPException(status_code=422, detail={
+            "code": coded.code, "message": f"Item {coded.index + 1}: {coded.error}",
+            "errors": errors})
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                         detail={"code": "invalid_items", "errors": errors})
+
+
+async def _ensure_scope_editable(session: SessionDep, user: User, proposal: Proposal) -> None:
+    """Applying writes the proposal's scope: the same ownership check as every other planning
+    write there (403 `not_initiative_lead`)."""
+    if proposal.scope_level == ProposalScope.project:
+        await access.ensure_project_editable(session, user, proposal.scope_id)
+    else:
+        await access.ensure_initiative_editable(session, user, proposal.scope_id)
 
 
 def _require_open(proposal: Proposal) -> None:
@@ -184,13 +217,7 @@ async def create_proposal(
             )
     issues = await svc.check_items(session, payload.scope_level, payload.scope_id, items)
     if issues:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "invalid_items",
-                "errors": [{"index": i.index, "error": i.error} for i in issues],
-            },
-        )
+        raise _items_refused(issues, with_item_id=False)
     proposal = Proposal(
         scope_level=payload.scope_level,
         scope_id=payload.scope_id,
@@ -410,6 +437,7 @@ async def apply_proposal(
     projects. Human-only: an agent token cannot apply its own staged changes."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     from app.services.learning_suite import SuiteError  # only for dev_profile items
 
     try:
@@ -419,16 +447,7 @@ async def apply_proposal(
     try:
         outcome = await svc.apply_proposal(session, proposal, user.id)
     except svc.ProposalValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "invalid_items",
-                "errors": [
-                    {"index": i.index, "item_id": i.item_id, "error": i.error}
-                    for i in exc.issues
-                ],
-            },
-        ) from exc
+        raise _items_refused(exc.issues, with_item_id=True) from exc
     except svc.ProposalApplyError as exc:
         # The item passed the checks and failed while being written: nothing was kept.
         raise HTTPException(

@@ -100,6 +100,16 @@ from app.services.org import project_team_id
 from app.services.planner import reschedule_project
 
 
+class ItemRefusedError(ValueError):
+    """An item refused with a code a session can act on (`binding_exists`,
+    `duplicate_binding`, `not_a_code_connection`, …): staging and applying answer 422 with
+    it, where an uncoded item error answers 400 `invalid_items`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class ProposalValidationError(Exception):
     """One or more items are invalid; `issues` maps each to a human-readable error."""
 
@@ -123,6 +133,7 @@ class ItemIssue:
     index: int  # position within the proposal (stage time) — stable for the client
     error: str
     item_id: int | None = None  # set when validating persisted items
+    code: str | None = None  # an `ItemRefusedError`'s code: the routes answer 422 with it
 
 
 @dataclass
@@ -701,6 +712,7 @@ async def check_items(
     projects = await _scope_project_ids(session, scope_level, scope_id)
     declared_refs: set[str] = set()
     overlay: dict[tuple[str, int], dict[str, Any]] = {}
+    bindings: set[tuple[object, ...]] = set()  # each code binding once in a proposal
     # what each ref handle names, for links that must point at the right kind of entity
     ref_types = {
         item.ref: item.entity_type
@@ -718,7 +730,7 @@ async def check_items(
                     raise ValueError("a create item must not set entity_id")
                 await _check_create(
                     session, item, fields, projects, declared_refs, scope_level, scope_id,
-                    ref_types,
+                    ref_types, bindings,
                 )
                 if item.ref:
                     if item.ref in declared_refs:
@@ -733,7 +745,8 @@ async def check_items(
                     session, item, fields, projects, scope_level, scope_id, overlay
                 )
         except ValueError as exc:
-            issues.append(ItemIssue(index=index, error=str(exc), item_id=item.id))
+            issues.append(ItemIssue(index=index, error=str(exc), item_id=item.id,
+                                    code=exc.code if isinstance(exc, ItemRefusedError) else None))
     return issues
 
 
@@ -757,6 +770,7 @@ async def _check_create(
     scope_level: ProposalScope,
     scope_id: int,
     ref_types: dict[str, ProposalEntity] | None = None,
+    bindings: set[tuple[object, ...]] | None = None,
 ) -> None:
     entity = item.entity_type
     payload = dict(item.payload or {})
@@ -819,14 +833,18 @@ async def _check_create(
     elif entity == ProposalEntity.feature:
         await _check_feature(session, fields, projects, None)
     elif entity == ProposalEntity.code_binding:
-        await _check_code_binding(session, fields, projects)
+        await _check_code_binding(session, fields, projects,
+                                  bindings if bindings is not None else set())
 
 
 async def _check_code_binding(
-    session: AsyncSession, fields: dict[str, Any], projects: set[int]
+    session: AsyncSession, fields: dict[str, Any], projects: set[int],
+    bindings: set[tuple[object, ...]],
 ) -> None:
     """A staged binding: its component is one of the proposal's projects', its values pass
-    `code_bindings.checked`, and the component is not bound there already."""
+    `code_bindings.checked`, the component is not bound there already, and no earlier item
+    of the proposal binds the same code (`code_bindings.binding_key`, once normalised), so a
+    preview counts what apply makes."""
     from app.services import code_bindings
 
     try:
@@ -835,11 +853,20 @@ async def _check_code_binding(
             path_glob=str(fields["path_glob"]), repo=fields.get("repo"),
             connection_id=fields.get("connection_id"), module_prefix=fields.get("module_prefix"))
     except code_bindings.CodeBindingError as exc:
+        if exc.code == "not_a_code_connection":
+            raise ItemRefusedError(exc.code, exc.message) from exc
         raise ValueError(exc.message) from exc
     if component.project_id not in projects:
         raise ValueError(f"component {component.id} is outside this proposal's scope")
+    key = code_bindings.binding_key(cleaned)
+    if key in bindings:
+        raise ItemRefusedError("duplicate_binding", f"an earlier item binds {component.name} to "
+                          f"{cleaned['path_glob']} already (the same repository and "
+                          "connection): list each binding once")
+    bindings.add(key)
     if await code_bindings.find(session, cleaned) is not None:
-        raise ValueError(f"{component.name} is already bound to {cleaned['path_glob']}")
+        raise ItemRefusedError("binding_exists",
+                          f"{component.name} is already bound to {cleaned['path_glob']}")
 
 
 async def _check_feature(
