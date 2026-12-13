@@ -30,3 +30,14 @@ def test_the_measures_name_their_scope() -> None:
     refused: Any = run(_tools(off, lifecycle)["get_lifecycle_metrics"](project_id=3))
     assert refused["ok"] is False and refused["status_code"] == 403
     assert "planning.lifecycle" in refused["what_to_do"]
+
+
+def test_a_features_trace_by_its_key() -> None:
+    trace = {"key": "PAY-F3", "stories": [], "totals": {"stories": 0}}
+    client = FakeClient({("GET", "/lifecycle/features/PAY-F3/traceability"): trace})
+    tools = _tools(client, lifecycle)
+    assert run(tools["get_feature_traceability"](feature="PAY-F3")) == trace
+    missing = FakeClient({("GET", "/lifecycle/features/PAY-F9/traceability"):
+                          _status(404, {"code": "not_found", "message": "No such feature"})})
+    refused: Any = run(_tools(missing, lifecycle)["get_feature_traceability"](feature="PAY-F9"))
+    assert refused["ok"] is False and "list_features" in refused["what_to_do"]

@@ -304,6 +304,20 @@ def register(mcp, client) -> None:
         return await _call(client.post(f"/lifecycle/features/{feature}/state", body))
 
     @mcp.tool
+    async def get_feature_traceability(feature: str) -> dict:
+        """A feature's trace, by its key (`PAY-F3`) or id: each story with its `verdict`
+        (not_started, failing, verified, reviewed, built or in_progress — computed on this
+        read) and `reason`, its task, pull requests, reviews (`citations` only while the
+        learning suite is connected), QA reports (each case's references and result, never
+        its text) and criteria with their verdicts and evidence (a link, the note cut to 280
+        characters, the case references as a count); the feature-wide criteria; the tasks no
+        story owns; the decisions with their ledger verdict, fitness rules and — connected —
+        the decision checks you may see (titles and links); and `totals`. Use it to show what
+        is proven and what is not before a release, or to find the story that holds a
+        feature back."""
+        return await _call(client.get(f"/lifecycle/features/{feature}/traceability"))
+
+    @mcp.tool
     async def get_lifecycle_metrics(
         project_id: int | None = None,
         initiative_id: int | None = None,

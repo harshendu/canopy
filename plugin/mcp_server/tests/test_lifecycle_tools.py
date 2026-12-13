@@ -18,7 +18,8 @@ import tools.proposals as proposals
 import tools.specs as specs
 
 TOOLS = {"create_feature", "list_features", "get_feature", "update_feature", "advance_feature",
-         "reopen_feature", "set_feature_state", "get_lifecycle_metrics"}
+         "reopen_feature", "set_feature_state", "get_lifecycle_metrics",
+         "get_feature_traceability"}
 
 
 class FakeMCP:

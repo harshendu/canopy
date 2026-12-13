@@ -491,3 +491,171 @@ class LifecycleMetrics(BaseModel):
     trend: list[StageWeek]
     sufficient: bool
     reason: str | None = None
+
+
+# --------------------------------------------------------------------------- #
+# A feature's traceability (§8): verdicts computed on each read
+# --------------------------------------------------------------------------- #
+
+
+class TraceTaskRead(BaseModel):
+    id: int
+    key: str | None = None
+    name: str
+    status: str | None = None
+    done: bool
+
+
+class TracePrRead(BaseModel):
+    repo: str
+    number: int
+    url: str | None = None
+    state: str
+    merged: bool
+
+
+class TraceCaseRead(BaseModel):
+    """A QA case's references and result — never its steps, expected or actual text."""
+
+    ref: str | None = None
+    criterion_ref: str | None = None
+    criterion_id: int | None = None
+    result: str
+
+
+class TraceReviewRead(BaseModel):
+    artifact_id: int
+    kind: str  # review | qa_report
+    revision: int
+    verdict: str | None = None
+    at: datetime
+    checked: int  # what the review says it checked the work against, as a count
+    # Only while the learning suite is connected (absent standalone).
+    citations: list[str] | None = None
+    citations_count: int | None = None
+    # A QA report's.
+    cases: list[TraceCaseRead] | None = None
+    cases_count: int | None = None
+    cases_failed: int | None = None
+
+
+class TraceCriterionRead(BaseModel):
+    id: int
+    ref: str | None = None
+    text: str
+    kind: str
+    status: str
+    evidence_url: str | None = None
+    evidence_note: str | None = None  # cut to 280 characters
+    evidence_note_cut: bool = False
+    case_refs_count: int = 0
+    verified_at: datetime | None = None
+
+
+class TraceStoryRead(BaseModel):
+    id: int
+    ref: str
+    title: str
+    priority: str
+    spec_id: int
+    spec_title: str | None = None
+    verdict: Literal["not_started", "failing", "verified", "reviewed", "built", "in_progress"]
+    reason: str
+    task: TraceTaskRead | None = None
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+    criteria: list[TraceCriterionRead]
+
+
+class TraceOtherTask(BaseModel):
+    task: TraceTaskRead
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+
+
+class TraceFitnessRead(BaseModel):
+    id: int
+    kind: str
+    source: str
+    target: str
+    violated: bool
+
+
+class TraceCheckRead(BaseModel):
+    """A decision check the suite's knowledge index lists: a title and a link, never text."""
+
+    id: int
+    ref: str
+    title: str
+    level: str | None = None
+    shown_state: str
+    home_url: str | None = None
+    personal: bool = False
+
+
+class TraceDecisionRead(BaseModel):
+    adr_id: int
+    number: int
+    title: str
+    status: str
+    verdict: str
+    reason: str
+    tasks: int
+    implementing: int
+    done: int
+    prs: int
+    merged: int
+    fitness: int
+    violated: int
+    reviews_checked: int
+    cited: int
+    open_drift: int
+    fitness_rules: list[TraceFitnessRead]
+    checks: list[TraceCheckRead] | None = None  # only while the checks are shown
+
+
+class TraceSpecRead(BaseModel):
+    id: int
+    title: str
+    status: str
+
+
+class TraceTotals(BaseModel):
+    stories: int
+    by_verdict: dict[str, int]
+    criteria: int
+    met: int
+    unmet: int
+    open: int
+    waived: int
+    tasks: int
+    prs: int
+    merged: int
+    reviews: int
+    reviews_failed: int
+    qa_reports: int
+    qa_failed: int
+    decisions: int
+    decisions_honored: int
+
+
+class FeatureTrace(BaseModel):
+    """From each story to its task, pull requests, reviews, QA reports and criteria; the
+    feature-wide criteria; the tasks no story owns; the decisions with their fitness rules and
+    (connected) decision checks. Verdicts are computed on each read."""
+
+    feature_id: int
+    key: str
+    title: str
+    stage: str
+    state: str
+    connected: bool
+    checks_shown: bool
+    specs: list[TraceSpecRead]
+    stories: list[TraceStoryRead]
+    feature_criteria: list[TraceCriterionRead]
+    other_tasks: list[TraceOtherTask]
+    decisions: list[TraceDecisionRead]
+    totals: TraceTotals
