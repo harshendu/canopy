@@ -1572,7 +1572,8 @@ async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
         entries = [knowledge_index.EntryIn(
             ref=e.ref, kind=e.kind, title=e.title, level=e.level, state=e.state,
             home_url=e.home_url, adr_id=adrs.get(e.adr) if e.adr else None,
-            components=list(e.components), counts=dict(e.counts)) for e in spec.entries]
+            components=list(e.components), counts=dict(e.counts),
+            targets=[dict(t) for t in e.targets]) for e in spec.entries]
         try:
             await knowledge_index.apply_push(session, user=user, impersonator=None,
                                              push=knowledge_index.PushIn(

@@ -7,7 +7,8 @@ scope key (`workspace` | `project:<id>:<label, case-folded>`), the home key (`do
 so the same push answers alike on SQLite, PostgreSQL and MySQL/MariaDB (whose collation ignores
 case and accents). Visibility is worked out on each read from the home document, so
 `private_to_user_id` goes. A workspace entry keeps its components' names and its decision's key
-in `targets` and links nothing; its old links become names.
+in `targets` and links nothing; its old links become names. A run recipe keeps its targets
+(name, kind, where, service: tokens) in `run_targets`.
 
 Existing rows are keyed as they stand. The downgrade keeps the first row of each `(source, ref)`
 (the old unique), marks rows personal as their home stands, and drops workspace entries' names.
@@ -53,6 +54,7 @@ def upgrade() -> None:
         batch.add_column(sa.Column('entry_key', sqlmodel.sql.sqltypes.AutoString(length=64),
                                    nullable=True))
         batch.add_column(sa.Column('targets', sa.JSON(), nullable=True))
+        batch.add_column(sa.Column('run_targets', sa.JSON(), nullable=True))
 
     bind = op.get_bind()
     entry = sa.table('knowledgeentry', sa.column('id', sa.Integer),
@@ -146,6 +148,7 @@ def downgrade() -> None:
         batch.create_unique_constraint('uq_knowledgeentry_ref', ['source', 'ref'])
         batch.create_index('ix_knowledgeentry_private_to_user_id', ['private_to_user_id'],
                            unique=False)
+        batch.drop_column('run_targets')
         batch.drop_column('targets')
         batch.drop_column('entry_key')
         batch.drop_column('home_key')

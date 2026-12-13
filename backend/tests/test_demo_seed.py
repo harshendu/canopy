@@ -210,9 +210,13 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     assert [b["ref"] for b in tab["rules_often_waived"]] == ["[ORG:c3d4]"]
     assert {c["name"] for c in tab["components_without_profile"]} == {
         "fraud-screening", "payment-provider", "token-vault"}
-    assert [(r["repo"], r["mapped"]) for r in tab["run_recipes"]] == [
-        ("example-shop/checkout", True)]
-    check = next(s for s in live if s.entry.ref == "DC-0007")
+    assert [(r["repo"], r["repo_key"], r["mapped"]) for r in tab["run_recipes"]] == [
+        ("example-shop/checkout", "example-shop/checkout", True)]
+    assert [(t["name"], t["on"]) for t in tab["run_recipes"][0]["targets"]] == [
+        ("compose", "machine:workstation"), ("processes", "anywhere")]
+    # a decision check is a house rule of kind decision: the rule's id, the ADR it checks
+    check = next(s for s in live if s.entry.ref == "[ORG:k1m2]")
+    assert check.entry.kind == "decision_check"
     assert check.entry.adr_id is not None and len(check.component_ids) == 2
 
     service = (await db_session.execute(select(ArchitectureComponent).where(

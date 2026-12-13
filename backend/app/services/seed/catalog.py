@@ -491,17 +491,19 @@ class LearningSuiteSpec:
 class KnowledgeEntrySpec:
     """One entry of a knowledge push (docs/LEARNING_SUITE.md §7): a title and a link to where
     it lives in the suite, never its text. ``adr`` names a decision of the push's project by
-    title; ``components`` its components by name; ``counts`` are pairs (name, count)."""
+    title; ``components`` its components by name; ``counts`` are pairs (name, count); ``targets``
+    a run recipe's targets."""
 
     ref: str
     kind: str  # house_rule | decision_check | component_profile | lesson | run_recipe
     title: str
     level: str | None = None  # must-fix | should-fix | fix-when-touching | note
-    state: str = "active"  # active | proposed
+    state: str = "active"  # active | proposed | retired
     home_url: str | None = None
     adr: str | None = None
     components: tuple[str, ...] = ()
     counts: tuple[tuple[str, int], ...] = ()
+    targets: tuple[dict[str, str], ...] = ()  # a run recipe's: {name, kind, on, service?}
 
 
 @dataclass(frozen=True)

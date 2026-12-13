@@ -20,6 +20,7 @@ from app.schemas.knowledge import (
     KnowledgePush,
     KnowledgePushResult,
     KnowledgeSummary,
+    RunTargetRead,
 )
 from app.services import knowledge_index, learning_suite
 from app.services.knowledge_index import EntryIn, KnowledgeError, PushIn, Shown
@@ -58,6 +59,7 @@ def _read(item: Shown) -> KnowledgeEntryRead:
         home_doc_id=entry.home_doc_id, source_version=entry.source_version,
         counts={k: v for k, v in (entry.counts or {}).items() if isinstance(v, int)},
         personal=item.personal, component_ids=item.component_ids,
+        targets=[RunTargetRead(**t) for t in knowledge_index.run_targets(entry)],
         pushed_at=entry.pushed_at,
     )
 

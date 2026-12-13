@@ -149,7 +149,10 @@ class KnowledgeEntry(TimestampMixin, table=True):
     `targets`, which each project matches at read. A project entry links its components
     (`KnowledgeComponentLink`) and its decision (`adr_id`, a foreign key the project's cascade
     clears). `scope_id`, `home_doc_id` and `pushed_by_user_id` are plain ids, so none of them
-    blocks deleting what they name; a deleted home document's entries go with it."""
+    blocks deleting what they name; a deleted home document's entries go with it.
+
+    A run recipe keeps its targets in `run_targets` (name, kind, where, service; tokens, never
+    the text of what a target needs), so canopy shows where verify runs."""
 
     __table_args__ = (UniqueConstraint("entry_key", name="uq_knowledgeentry_key"),)
 
@@ -168,6 +171,8 @@ class KnowledgeEntry(TimestampMixin, table=True):
     entry_key: str = Field(max_length=64)  # sha256(source, scope_key, home_key, ref folded)
     adr_id: int | None = Field(default=None, foreign_key="architecturedecision.id", index=True)
     targets: dict | None = Field(default=None, sa_column=Column(JSON))  # a workspace entry's names
+    # a run recipe's targets: [{name, kind, on, service?}], tokens only (§7.6)
+    run_targets: list | None = Field(default=None, sa_column=Column(JSON))
     home_url: str | None = Field(default=None, sa_column=Column(Text))  # shown, never fetched
     home_doc_id: int | None = Field(default=None, index=True)
     source_version: str | None = Field(default=None, max_length=64)

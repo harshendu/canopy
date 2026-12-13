@@ -611,6 +611,67 @@ async def test_the_knowledge_tab_a_component_and_a_decision(client, db_session) 
 
 
 @pytest.mark.asyncio
+async def test_a_decision_check_is_a_rule_cited_and_waived_as_one(client, db_session) -> None:
+    """A decision check is a house rule of kind decision (its reference the rule's id, its adr
+    the decision it checks): the summary's never-cited and often-waived lists hold both."""
+    w = await _world(client, db_session)
+    checks = [
+        {"ref": "[ORG:dc1]", "kind": "decision_check", "title": "Amounts stay integers",
+         "adr": "ADR-12", "counts": {"citations": 0}},
+        {"ref": "[ORG:dc2]", "kind": "decision_check", "title": "Refunds use the ledger",
+         "adr": "ADR-12", "counts": {"citations": 8, "waivers": 5}},
+        _rule("[ORG:r]", counts={"citations": 2}),
+    ]
+    assert (await _push(client, w, "arch", checks, home_doc_id=w["shared"])).status_code == 200
+    summary = (await _list(client, w, "eng"))["summary"]
+    assert [(r["ref"], r["kind"]) for r in summary["rules_never_cited"]] == [
+        ("[ORG:dc1]", "decision_check")]
+    assert [r["ref"] for r in summary["rules_often_waived"]] == ["[ORG:dc2]"]
+
+
+@pytest.mark.asyncio
+async def test_a_run_recipe_carries_its_targets_and_maps_as_the_repositories_tab(
+    client, db_session
+) -> None:
+    """A run recipe's targets are tokens (name, kind, where, service), shown with it; its
+    repository is matched by the map's own key (`normalize_repo`), so a label pushed as a git
+    URL maps as the Repositories tab shows it. Anything else in a target is refused."""
+    w = await _world(client, db_session)
+    targets = [{"name": "compose", "kind": "compose", "on": "machine:workstation",
+                "service": "services/pay"},
+               {"name": "processes", "kind": "processes", "on": "anywhere"}]
+    recipe = {"ref": "run:acme/pay", "kind": "run_recipe", "title": "compose, or processes",
+              "targets": targets}
+    pushed = await _push(client, w, "arch", [recipe], home_doc_id=w["shared"],
+                         scope_label="https://github.com/Acme/Pay.git")
+    assert pushed.status_code == 200, pushed.text
+    tab = await _list(client, w, "eng")
+    [row] = tab["summary"]["run_recipes"]
+    assert (row["repo_key"], row["mapped"]) == ("acme/pay", True)
+    assert row["targets"] == [targets[0], {**targets[1], "service": None}]
+    [entry] = tab["entries"]
+    assert [t["name"] for t in entry["targets"]] == ["compose", "processes"]
+
+    for bad in (
+        {"name": "x y", "kind": "compose", "on": "anywhere"},  # not a token
+        {"name": "x", "kind": "docker", "on": "anywhere"},  # not a kind
+        {"name": "x", "kind": "url", "on": "the cloud"},  # anywhere or machine:<name>
+        {"name": "x", "kind": "url", "on": "anywhere", "service": "../up"},
+        {"name": "x", "kind": "url", "on": "anywhere", "needs": "a GPU"},  # stays in the suite
+    ):
+        resp = await _push(client, w, "arch", [{**recipe, "targets": [bad]}],
+                           home_doc_id=w["shared"])
+        assert resp.status_code == 422, bad
+        assert resp.json()["detail"]["code"] == "invalid_targets", resp.text
+    rule = await _push(client, w, "arch", [_rule("[ORG:t]", targets=targets)],
+                       home_doc_id=w["shared"])
+    assert rule.json()["detail"]["code"] == "invalid_targets"  # a run recipe's alone
+    many = [{"name": f"t{i}", "kind": "manual", "on": "anywhere"} for i in range(21)]
+    resp = await _push(client, w, "arch", [{**recipe, "targets": many}], home_doc_id=w["shared"])
+    assert resp.json()["detail"]["code"] == "invalid_targets"
+
+
+@pytest.mark.asyncio
 async def test_pushed_text_goes_back_to_sessions_as_content(client, db_session) -> None:
     """A title is one line without control or zero-width characters (refused at the door);
     what passes is sanitised on the way back (`work_brief.sanitize`): the list, a component's

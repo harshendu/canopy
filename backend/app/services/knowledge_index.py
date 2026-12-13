@@ -72,6 +72,7 @@ from app.models.project import Project
 from app.models.user import User
 from app.services import access, design_docs
 from app.services.doc_urls import DocUrlError, classify_doc_url
+from app.services.repositories import normalize_repo
 from app.services.work_brief import sanitize
 
 SOURCE = "learning-suite"
@@ -85,6 +86,9 @@ COMPONENT_LIMIT = 50  # names, or ids, an entry gives
 COMPONENT_NAME_LIMIT = 200
 COUNT_LIMIT = 20
 ADR_KEY_LIMIT = 32
+RUN_TARGET_LIMIT = 20
+RUN_KINDS = ("processes", "compose", "url", "manual")
+SERVICE_LIMIT = 200
 PUSH_STATES = (KnowledgeState.active.value, KnowledgeState.proposed.value,
                KnowledgeState.retired.value)  # `stale` is canopy's own, worked out per read
 # Control and zero-width characters: never in a reference, a title, a label or a name.
@@ -92,6 +96,8 @@ _UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064
                      "\u2066-\u2069\ufeff]")
 _COUNT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
 _VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$")  # r41, a commit, 2026-12-01
+_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")  # a run target's or machine's name
+_SERVICE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")  # a path in the repository
 OFTEN_WAIVED = 3  # a house rule waived at least this often is listed as often waived
 GLOBAL_LABEL = "Global"
 WORKSPACE_KEY = "workspace"
@@ -125,6 +131,7 @@ class EntryIn:
     components: list[str] = field(default_factory=list)  # components' names
     component_ids: list[int] = field(default_factory=list)  # a project push only
     counts: dict[str, int] = field(default_factory=dict)
+    targets: list[dict[str, str]] = field(default_factory=list)  # a run recipe's, tokens
 
 
 @dataclass
@@ -260,6 +267,47 @@ def _check_targets(entry: EntryIn) -> None:
                       f"{ADR_KEY_LIMIT} characters.", ref=entry.ref)
 
 
+def _check_run_targets(entry: EntryIn) -> None:
+    """A run recipe's targets (§7.6: configuration, so canopy shows where verify runs): at most
+    20 of `{name, kind, on, service?}`, each value a token — `kind` processes | compose | url |
+    manual, `on` anywhere or `machine:<name>`, `service` a path in the repository. What a
+    target needs stays in the suite."""
+    if not entry.targets:
+        return
+
+    def refuse(why: str) -> KnowledgeError:
+        return _refuse("invalid_targets", f"{entry.ref}: {why}", ref=entry.ref)
+
+    if entry.kind != KnowledgeKind.run_recipe.value:
+        raise refuse("only a run recipe carries targets.")
+    if len(entry.targets) > RUN_TARGET_LIMIT:
+        raise refuse(f"at most {RUN_TARGET_LIMIT} targets.")
+    names: set[str] = set()
+    for target in entry.targets:
+        if not isinstance(target, dict) or not {"name", "kind", "on"} <= set(target) or (
+            set(target) - {"name", "kind", "on", "service"}
+        ):
+            raise refuse("a target is {name, kind, on} and an optional service, nothing else.")
+        name, kind, on = target["name"], target["kind"], target["on"]
+        service = target.get("service")
+        if not isinstance(name, str) or not _TOKEN.match(name) or name.casefold() in names:
+            raise refuse("a target's name is a token (letters, digits, . _ + -, up to 64), "
+                         "once in a recipe.")
+        names.add(name.casefold())
+        if kind not in RUN_KINDS:
+            raise refuse(f"a target's kind is one of {', '.join(RUN_KINDS)}.")
+        machine = on[len("machine:"):] if isinstance(on, str) and on.startswith(
+            "machine:") else None
+        if on != "anywhere" and (machine is None or not _TOKEN.match(machine)):
+            raise refuse("a target runs `anywhere` or on `machine:<name>`.")
+        if service is not None and (
+            not isinstance(service, str) or len(service) > SERVICE_LIMIT
+            or not _SERVICE.match(service) or ".." in service.split("/")
+        ):
+            raise refuse(f"a target's service is a path in the repository, at most "
+                         f"{SERVICE_LIMIT} characters, without `..`.")
+
+
 def _check_counts(entry: EntryIn) -> None:
     if len(entry.counts) > COUNT_LIMIT or any(
         not isinstance(name, str) or not _COUNT_NAME.match(name) or not isinstance(n, int)
@@ -311,6 +359,7 @@ def check_push(push: PushIn) -> None:
                           f"of {', '.join(LEVELS)}.", ref=entry.ref)
         _check_title(entry)
         _check_targets(entry)
+        _check_run_targets(entry)
         _check_counts(entry)
         if push.scope_level == KnowledgeScope.workspace.value and (
             entry.component_ids or entry.adr_id is not None
@@ -493,6 +542,7 @@ def _fields(entry: EntryIn, home_url: str | None, adr_id: int | None,
         "kind": entry.kind, "title": entry.title.strip()[:TITLE_LIMIT], "level": entry.level,
         "state": entry.state, "home_url": home_url, "adr_id": adr_id, "targets": names,
         "counts": dict(entry.counts),
+        "run_targets": [dict(t) for t in entry.targets] or None,
     }
 
 
@@ -734,8 +784,10 @@ async def summary(
         select(ArchitectureComponent).where(ArchitectureComponent.project_id == project_id)
         .order_by(col(ArchitectureComponent.name))
     )).scalars().all()
-    rules = [item for item in shown if item.entry.kind == KnowledgeKind.house_rule.value]
-    repos = {r.repo.lower() for r in (await session.execute(
+    # a decision check is a house rule of kind decision: cited and waived as one
+    rule_kinds = (KnowledgeKind.house_rule.value, KnowledgeKind.decision_check.value)
+    rules = [item for item in shown if item.entry.kind in rule_kinds]
+    repos = {normalize_repo(r.repo) or r.repo for r in (await session.execute(
         select(ProjectRepository).where(ProjectRepository.project_id == project_id)
     )).scalars().all()}
     recipes = [item for item in shown if item.entry.kind == KnowledgeKind.run_recipe.value]
@@ -747,17 +799,29 @@ async def summary(
         "rules_never_cited": [_brief(item) for item in rules if _cited(item.entry) == 0],
         "rules_often_waived": [_brief(item) for item in rules
                                if _waived(item.entry) >= OFTEN_WAIVED],
-        "run_recipes": [
-            _brief(item) | {"repo": sanitize(item.entry.scope_label) or None,
-                            "mapped": (item.entry.scope_label or "").lower() in repos}
-            for item in recipes],
+        "run_recipes": [_recipe(item, repos) for item in recipes],
     }
+
+
+def _recipe(item: Shown, repos: set[str]) -> dict[str, Any]:
+    """A run recipe in the summary: its repository as pushed, the key the Repositories tab
+    matches on (`repositories.normalize_repo`, the helper the map's own rows went through, so
+    the two screens agree), whether the project maps it, and its targets."""
+    key = normalize_repo(item.entry.scope_label)
+    return _brief(item) | {"repo": sanitize(item.entry.scope_label) or None, "repo_key": key,
+                           "mapped": key is not None and key in repos,
+                           "targets": run_targets(item.entry)}
+
+
+def run_targets(entry: KnowledgeEntry) -> list[dict[str, str]]:
+    """A run recipe's targets as stored (checked tokens at the push)."""
+    return [dict(t) for t in (entry.run_targets or []) if isinstance(t, dict)]
 
 
 def _brief(item: Shown) -> dict[str, Any]:
     """An entry in short, its text as content (`work_brief.sanitize`): pushed text goes back
     to sessions."""
-    return {"id": item.entry.id, "ref": sanitize(item.entry.ref),
+    return {"id": item.entry.id, "ref": sanitize(item.entry.ref), "kind": item.entry.kind,
             "title": sanitize(item.entry.title),
             "counts": dict(item.entry.counts or {}), "home_url": item.entry.home_url}
 

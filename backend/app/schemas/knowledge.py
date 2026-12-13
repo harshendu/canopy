@@ -21,6 +21,7 @@ from app.services.knowledge_index import (
     HOME_URL_LIMIT,
     PUSH_LIMIT,
     REF_LIMIT,
+    RUN_TARGET_LIMIT,
     TITLE_LIMIT,
 )
 
@@ -57,6 +58,9 @@ class KnowledgeEntryIn(BaseModel):
                                      max_length=COMPONENT_LIMIT * CEILING)
     counts: dict[ShortText, int] = Field(default_factory=dict,
                                          max_length=COUNT_LIMIT * CEILING)
+    # a run recipe's: [{name, kind, on, service?}], tokens (knowledge_index.check_push)
+    targets: list[dict[ShortText, ShortText]] = Field(default_factory=list,
+                                                      max_length=RUN_TARGET_LIMIT * CEILING)
 
 
 class KnowledgePush(BaseModel):
@@ -97,6 +101,16 @@ class KnowledgePushResult(BaseModel):
     scope: KnowledgeScopeRead
 
 
+class RunTargetRead(BaseModel):
+    """Where a run recipe's verify can run: a target's name, kind (processes | compose | url
+    | manual), where (anywhere | machine:<name>) and service, as the suite pushed them."""
+
+    name: str
+    kind: str
+    on: str
+    service: str | None = None
+
+
 class KnowledgeEntryRead(BaseModel):
     id: int
     source: str
@@ -117,20 +131,24 @@ class KnowledgeEntryRead(BaseModel):
     counts: dict[str, int]
     personal: bool
     component_ids: list[int]
+    targets: list[RunTargetRead] = Field(default_factory=list)  # a run recipe's
     pushed_at: datetime | None
 
 
 class KnowledgeBrief(BaseModel):
     id: int
     ref: str
+    kind: str  # a rule's list holds house rules and decision checks
     title: str
     counts: dict[str, int]
     home_url: str | None
 
 
 class RunRecipeRead(KnowledgeBrief):
-    repo: str | None
-    mapped: bool  # the recipe's scope is one of the project's repositories
+    repo: str | None  # the scope's label, as pushed
+    repo_key: str | None  # owner/name as the repository map keys it (normalize_repo)
+    mapped: bool  # the recipe's repository is one of the project's
+    targets: list[RunTargetRead] = Field(default_factory=list)
 
 
 class ComponentBrief(BaseModel):

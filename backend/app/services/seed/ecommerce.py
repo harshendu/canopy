@@ -798,11 +798,13 @@ _RULE_REFUNDS = KnowledgeEntrySpec(
     "[ORG:g7h8]", "house_rule", "Refunds go through the ledger, never straight to the provider",
     "should-fix", "proposed", home_url=f"{_RULEBOOK}#inbox-g7h8")
 _PAYMENTS_SHEET = (
-    KnowledgeEntrySpec("DC-0007", "decision_check",
+    # A decision check is a house rule of kind decision: the rule's own id, and the ADR it checks.
+    KnowledgeEntrySpec("[ORG:k1m2]", "decision_check",
                        "Card numbers reach the provider vault and nothing else", "must-fix",
-                       home_url=f"{_SHEET}#dc-0007",
+                       home_url=f"{_SHEET}#org-k1m2",
                        adr="Tokenize cards through the provider vault",
-                       components=("payments-service", "token-vault")),
+                       components=("payments-service", "token-vault"),
+                       counts=(("citations", 6),)),
     KnowledgeEntrySpec("profile:payments-service", "component_profile", "payments-service",
                        home_url=f"{_SHEET}#payments-service", components=("payments-service",),
                        counts=(("facts", 23),)),
@@ -814,7 +816,10 @@ _PAYMENTS_SHEET = (
                        home_url=f"{_SHEET}#les-0003", components=("payments-service",)),
     KnowledgeEntrySpec("run:example-shop/checkout", "run_recipe",
                        "workstation (compose), or anywhere (processes)",
-                       home_url=f"{_SHEET}#run"),
+                       home_url=f"{_SHEET}#run",
+                       targets=({"name": "compose", "kind": "compose",
+                                 "on": "machine:workstation", "service": "services/checkout"},
+                                {"name": "processes", "kind": "processes", "on": "anywhere"})),
 )
 KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (
