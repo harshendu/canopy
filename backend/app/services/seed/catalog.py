@@ -523,6 +523,19 @@ class KnowledgePushSpec:
     home_doc: str | None = None
 
 
+@dataclass(frozen=True)
+class ReviewNoteSpec:
+    """A person's review of finished work that raised concerns: what the project's rule
+    suggestions read (docs/LEARNING_SUITE.md §16.10). ``findings`` are (note, path) pairs;
+    ``by`` is a demo user's email; the review is dated ``days_ago``."""
+
+    project_key: str
+    task: str
+    by: str
+    days_ago: int
+    findings: tuple[tuple[str, str | None], ...]
+
+
 # --------------------------------------------------------------------------- #
 # The feature lifecycle (docs/LEARNING_SUITE.md §4)
 # --------------------------------------------------------------------------- #
@@ -762,11 +775,13 @@ class ProposalItemSpec:
     ``payload`` is the staged payload as an agent would send it, plus name-based shorthands
     the loader resolves so the data stays readable: ``assignee`` / ``owner`` (engineer name →
     ``*_engineer_id``), ``task`` / ``parent`` / ``predecessor`` / ``successor`` (a live task
-    name in the project → its id), and ``<date field>_weeks`` (weeks from today → that date
-    field, e.g. ``target_date_weeks``). ``target`` names the live thing an update/resolve
-    edits (a blocker is found by the task it sits on)."""
+    name in the project → its id), ``component`` (a component's name in the project → its
+    ``component_id``), and ``<date field>_weeks`` (weeks from today → that date field, e.g.
+    ``target_date_weeks``). ``target`` names the live thing an update/resolve edits (a blocker
+    is found by the task it sits on)."""
 
-    # task | dependency | milestone | blocker | risk | outcome | decision | doc_reference
+    # task | dependency | milestone | blocker | risk | outcome | decision | doc_reference |
+    # code_binding | ...
     entity: str
     action: str = "create"  # create | update | resolve
     payload: dict[str, object] = field(default_factory=dict)
@@ -829,6 +844,7 @@ class Dataset:
     webhooks: tuple[WebhookSpec, ...] = ()  # push starts and gate notifications (switched off)
     learning_suite: LearningSuiteSpec | None = None  # the link, connected, and its profiles
     knowledge: tuple[KnowledgePushSpec, ...] = ()  # the suite's knowledge index, as pushed
+    review_notes: tuple[ReviewNoteSpec, ...] = ()  # reviews whose notes keep coming back
     features: tuple[FeatureSpec, ...] = ()  # the feature lifecycle's board and cockpits
 
     def accounts(self) -> list[DemoAccount]:

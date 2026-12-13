@@ -48,7 +48,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, update
@@ -116,6 +116,64 @@ class KnowledgeError(Exception):
 
     def detail(self) -> dict[str, Any]:
         return {"code": self.code, "message": self.message, **self.extra}
+
+
+class PushUnmatched(TypedDict):
+    components: list[str]
+    adrs: list[str]
+
+
+class PushScope(TypedDict):
+    level: str
+    id: int | None
+    label: str | None
+    version: str | None
+    complete: bool
+
+
+class PushResult(TypedDict):
+    """What a push did (`KnowledgePushResult` at the route)."""
+
+    added: int
+    updated: int
+    unchanged: int
+    retired: int
+    not_found: list[str]
+    visibility: Literal["shared", "personal"]
+    unmatched: PushUnmatched
+    scope: PushScope
+
+
+class Brief(TypedDict):
+    id: int | None
+    ref: str
+    kind: str
+    title: str
+    counts: dict[str, int]
+    home_url: str | None
+
+
+class RecipeBrief(Brief):
+    repo: str | None
+    repo_key: str | None
+    mapped: bool
+    targets: list[dict[str, str]]
+
+
+class ComponentRef(TypedDict):
+    id: int | None
+    name: str
+
+
+class Summary(TypedDict):
+    """The Knowledge tab beyond the list (`KnowledgeSummary` at the route)."""
+
+    by_kind: dict[str, int]
+    stale: int
+    components_without_profile: list[ComponentRef]
+    rules_never_cited: list[Brief]
+    rules_often_waived: list[Brief]
+    run_recipes: list[RecipeBrief]
 
 
 @dataclass
@@ -574,7 +632,7 @@ async def _set_links(
 
 async def apply_push(
     session: AsyncSession, *, user: User, impersonator: User | None, push: PushIn
-) -> dict[str, Any]:
+) -> PushResult:
     """Upsert a push's entries in its scope and home (the only writer of `KnowledgeEntry`
     rows). Checks everything before it writes anything, so a refused push leaves the index as
     it was."""
@@ -665,14 +723,14 @@ async def apply_push(
                 row.pushed_by_user_id = user.id
                 retired += 1
     await session.flush()
-    return {
-        "added": added, "updated": updated, "unchanged": unchanged, "retired": retired,
-        "not_found": not_found, "visibility": "shared" if shared else "personal",
-        "unmatched": {"components": targets.unmatched_components,
-                      "adrs": targets.unmatched_adrs},
-        "scope": {"level": push.scope_level, "id": scope_id, "label": scope_label,
-                  "version": push.source_version, "complete": push.complete},
-    }
+    return PushResult(
+        added=added, updated=updated, unchanged=unchanged, retired=retired,
+        not_found=not_found, visibility="shared" if shared else "personal",
+        unmatched=PushUnmatched(components=targets.unmatched_components,
+                                adrs=targets.unmatched_adrs),
+        scope=PushScope(level=push.scope_level, id=scope_id, label=scope_label,
+                        version=push.source_version, complete=push.complete),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -771,7 +829,7 @@ def _waived(entry: KnowledgeEntry) -> int:
 
 async def summary(
     session: AsyncSession, project_id: int, shown: Sequence[Shown]
-) -> dict[str, Any]:
+) -> Summary:
     """The project's Knowledge tab beyond the list: entries by kind, the components without a
     profile, the house rules never cited and those often waived, and each repository's run
     recipe."""
@@ -791,26 +849,29 @@ async def summary(
         select(ProjectRepository).where(ProjectRepository.project_id == project_id)
     )).scalars().all()}
     recipes = [item for item in shown if item.entry.kind == KnowledgeKind.run_recipe.value]
-    return {
-        "by_kind": by_kind,
-        "stale": sum(1 for item in shown if item.shown_state == KnowledgeState.stale.value),
-        "components_without_profile": [
-            {"id": c.id, "name": c.name} for c in components if c.id not in profiled],
-        "rules_never_cited": [_brief(item) for item in rules if _cited(item.entry) == 0],
-        "rules_often_waived": [_brief(item) for item in rules
-                               if _waived(item.entry) >= OFTEN_WAIVED],
-        "run_recipes": [_recipe(item, repos) for item in recipes],
-    }
+    return Summary(
+        by_kind=by_kind,
+        stale=sum(1 for item in shown if item.shown_state == KnowledgeState.stale.value),
+        components_without_profile=[
+            ComponentRef(id=c.id, name=c.name) for c in components if c.id not in profiled],
+        rules_never_cited=[_brief(item) for item in rules if _cited(item.entry) == 0],
+        rules_often_waived=[_brief(item) for item in rules
+                            if _waived(item.entry) >= OFTEN_WAIVED],
+        run_recipes=[_recipe(item, repos) for item in recipes],
+    )
 
 
-def _recipe(item: Shown, repos: set[str]) -> dict[str, Any]:
+def _recipe(item: Shown, repos: set[str]) -> RecipeBrief:
     """A run recipe in the summary: its repository as pushed, the key the Repositories tab
     matches on (`repositories.normalize_repo`, the helper the map's own rows went through, so
     the two screens agree), whether the project maps it, and its targets."""
     key = normalize_repo(item.entry.scope_label)
-    return _brief(item) | {"repo": sanitize(item.entry.scope_label) or None, "repo_key": key,
-                           "mapped": key is not None and key in repos,
-                           "targets": run_targets(item.entry)}
+    brief = _brief(item)
+    return RecipeBrief(
+        id=brief["id"], ref=brief["ref"], kind=brief["kind"], title=brief["title"],
+        counts=brief["counts"], home_url=brief["home_url"],
+        repo=sanitize(item.entry.scope_label) or None, repo_key=key,
+        mapped=key is not None and key in repos, targets=run_targets(item.entry))
 
 
 def run_targets(entry: KnowledgeEntry) -> list[dict[str, str]]:
@@ -818,12 +879,13 @@ def run_targets(entry: KnowledgeEntry) -> list[dict[str, str]]:
     return [dict(t) for t in (entry.run_targets or []) if isinstance(t, dict)]
 
 
-def _brief(item: Shown) -> dict[str, Any]:
+def _brief(item: Shown) -> Brief:
     """An entry in short, its text as content (`work_brief.sanitize`): pushed text goes back
     to sessions."""
-    return {"id": item.entry.id, "ref": sanitize(item.entry.ref), "kind": item.entry.kind,
-            "title": sanitize(item.entry.title),
-            "counts": dict(item.entry.counts or {}), "home_url": item.entry.home_url}
+    counts = {k: v for k, v in (item.entry.counts or {}).items() if isinstance(v, int)}
+    return Brief(id=item.entry.id, ref=sanitize(item.entry.ref), kind=item.entry.kind,
+                 title=sanitize(item.entry.title), counts=counts,
+                 home_url=item.entry.home_url)
 
 
 async def component_knowledge(

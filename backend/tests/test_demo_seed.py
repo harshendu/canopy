@@ -53,7 +53,7 @@ async def test_seed_loader_builds_a_full_coherent_dataset(db_session):
     assert counts["scenarios"] == 5  # one rich what-if per initiative
     assert counts["status_history"] > 0
     assert counts["connections"] == 4  # jira, github, gdrive + the Claude artifact sync
-    assert counts["proposals"] == 2  # open change proposals awaiting review
+    assert counts["proposals"] == 3  # open change proposals awaiting review
     assert counts["stage_policies"] >= 4  # the agentic-delivery template on PAYMENTS
     assert counts["rules"] == len(seed.get_dataset().rules)
     assert counts["webhooks"] == len(seed.get_dataset().webhooks)
@@ -608,21 +608,49 @@ async def test_seed_proposals_are_reviewable(db_session):
         assert len(staged) == len(spec.items)
         preview = await build_proposal_preview(db_session, proposal)
         assert preview.can_apply, preview.issues
-        previews[spec.project_key] = preview
+        previews[spec.title] = preview
 
     # The flagship proposal visibly reshapes a schedule: new work, edits, knock-on moves,
     # and a later finish — the whole point of the current ⇄ proposed toggle.
-    payments = previews["PAYMENTS"]
+    payments = previews["Payments: tokenization slip + pre-freeze PCI pentest"]
     assert payments.counts.tasks_added == 3 and payments.counts.tasks_edited == 2
     assert payments.counts.tasks_shifted > 0
     plan = payments.projects[0]
     assert plan.end_delta_days and plan.end_delta_days > 0
     assert plan.live_schedule_stale is False
     # The second one only touches registers and a milestone — the schedule stands still.
-    tracking = previews["TRACKING"]
+    tracking = previews["Tracking: carrier sync follow-ups"]
     assert tracking.projects[0].end_delta_days == 0
     assert tracking.counts.milestones_edited == 1 and tracking.counts.risks_edited == 1
     assert tracking.counts.features_added == 1  # an idea raised in the sync
+    # The third binds a component to the code a session learned it lives in (C5, §16.10):
+    # the schedule stands still, and the binding is one apply would make.
+    ledger = by_title["Payments: where the ledger lives in the code"]
+    item = (await db_session.execute(
+        select(ProposalItem).where(ProposalItem.proposal_id == ledger.id))).scalars().one()
+    assert item.entity_type == "code_binding" and item.payload["repo"] == "example-shop/checkout"
+    assert item.payload["path_glob"] == "services/payments/ledger/**"
+    assert previews["Payments: where the ledger lives in the code"].projects[0].end_delta_days == 0
+
+
+@pytest.mark.asyncio
+async def test_seed_reviews_keep_coming_back(db_session):
+    """The Payments reviews that raised concerns cluster into two rule suggestions while the
+    suite is connected (C5, §16.10): one for the code — it names the suite's security lens, so
+    it belongs in the suite's Inbox — and one for the process, a rule canopy keeps."""
+    from sqlmodel import select
+
+    from app.api.v1 import rules
+    from app.models.project import Project
+
+    await seed.load_seed_data(db_session, set())
+    pid = (await db_session.execute(
+        select(Project.id).where(Project.key == "PAYMENTS"))).scalars().one()
+    themes = {t.kind: t for t in await rules.rule_suggestions(db_session, None, pid, 12)}
+    assert set(themes) == {"code", "process"}
+    assert themes["code"].count == 3 and len(themes["code"].tasks) == 3
+    assert "pythonic" in themes["code"].words
+    assert themes["process"].count == 3 and "release" in themes["process"].words
 
 
 @pytest.mark.asyncio

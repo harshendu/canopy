@@ -5,7 +5,7 @@ Gated by `governance.docs` and `integrations.learning_suite` at include time (40
 off, entries are kept and hidden (§2.4, §14). A push is titles and links only.
 """
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -71,7 +71,7 @@ async def push_knowledge(
     user: CurrentUser,
     impersonator: Impersonator,
     _: Connected,
-) -> dict[str, Any]:
+) -> KnowledgePushResult:
     """Upsert a scope's entries by reference; a complete push retires the scope's unlisted
     entries. Shared when the home document is a shared one, personal otherwise."""
     push = PushIn(
@@ -92,7 +92,7 @@ async def push_knowledge(
     changed = result["added"] or result["updated"] or result["retired"]
     if changed and result["visibility"] == "shared":
         await publish({"type": "knowledge", "project_id": payload.project_id})
-    return result
+    return KnowledgePushResult.model_validate(result)
 
 
 @router.get("/knowledge", response_model=KnowledgeList)

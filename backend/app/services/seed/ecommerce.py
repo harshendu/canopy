@@ -43,6 +43,7 @@ from app.services.seed.catalog import (
     ProposalItemSpec,
     ProposalSpec,
     PullRequestSpec,
+    ReviewNoteSpec,
     RiskSpec,
     RuleSpec,
     ScenarioAddedTask,
@@ -683,6 +684,48 @@ PROPOSALS: tuple[ProposalSpec, ...] = (
                 source_kind="meeting", source_label="Carrier sync — Thursday"),
         ),
     ),
+    # Where a component lives in code, as a session learned it from the reviews it ran: the
+    # ledger's modules sit under the payments service's own binding (§16.10).
+    ProposalSpec(
+        "PAYMENTS", "Payments: where the ledger lives in the code",
+        "The learning suite's reviews of the ledger work kept touching services/payments/ledger. "
+        "Bind the payments-ledger component there, so its drift scan and its house rules find "
+        "the right files.",
+        _email("rahul"), "claude-session (learning suite)",
+        items=(
+            ProposalItemSpec(
+                "code_binding", "create",
+                {"component": "payments-ledger", "path_glob": "services/payments/ledger/**",
+                 "repo": "example-shop/checkout", "module_prefix": "shop.payments.ledger"},
+                reason="Every ledger review of the last month changed files under this path.",
+                source_kind="github", source_label="example-shop/checkout — the ledger's PRs"),
+        ),
+    ),
+)
+
+
+# --------------------------------------------------------------------------- #
+# Reviews that keep saying the same thing (docs/LEARNING_SUITE.md §16.10): the Payments
+# rule suggestions find one theme for the code (it names the suite's security lens, so it
+# belongs in the suite's Inbox) and one for the process (a rule canopy keeps).
+# --------------------------------------------------------------------------- #
+_CONSTANT_TIME = ("pythonic.security: the {} signature is compared with == rather than in "
+                  "constant time")
+REVIEW_NOTES: tuple[ReviewNoteSpec, ...] = (
+    ReviewNoteSpec("PAYMENTS", "Sandbox integration spike", _email("rahul"), 30, (
+        (_CONSTANT_TIME.format("webhook"), "services/payments/provider/webhooks.py"),
+        ("The hand-off names no rollback plan for the release.", None),
+    )),
+    ReviewNoteSpec("PAYMENTS", "Provider contract & onboarding", _email("ingrid"), 44, (
+        (_CONSTANT_TIME.format("callback"), "services/payments/provider/callbacks.py"),
+        ("No rollback plan in the hand-off before the release goes out.", None),
+    )),
+    ReviewNoteSpec("PAYMENTS", "Provider evaluation", _email("rahul"), 58, (
+        (_CONSTANT_TIME.format("sandbox"), "services/payments/provider/sandbox.py"),
+    )),
+    ReviewNoteSpec("PAYMENTS", "Payments architecture & PCI scope", _email("ingrid"), 50, (
+        ("The hand-off has no rollback plan for this release.", None),
+    )),
 )
 
 
@@ -1055,5 +1098,6 @@ ECOMMERCE = Dataset(
     webhooks=WEBHOOKS,
     learning_suite=LEARNING_SUITE,
     knowledge=KNOWLEDGE,
+    review_notes=REVIEW_NOTES,
     features=FEATURES,
 )
