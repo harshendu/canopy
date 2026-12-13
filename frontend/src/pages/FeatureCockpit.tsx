@@ -11,6 +11,7 @@ import FeatureHistory from "../components/lifecycle/FeatureHistory";
 import FeatureIdea from "../components/lifecycle/FeatureIdea";
 import FeatureMoves from "../components/lifecycle/FeatureMoves";
 import FeatureWork from "../components/lifecycle/FeatureWork";
+import RunRecipesLine from "../components/knowledge/RunRecipesLine";
 import {
   CLASS_WORD,
   STAGE_LABEL,
@@ -119,7 +120,11 @@ export default function FeatureCockpit() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
-          <StageChecks view={view} feature={f} />
+          <StageChecks
+            view={view}
+            feature={f}
+            knowledgeOn={f.connected && featureOn(features, "governance.docs")}
+          />
           <FeatureMoves feature={f} boardPath={boardPath} />
           <FeatureWork feature={f} mayPlan={mayPlan} />
         </div>
@@ -192,7 +197,16 @@ function StageStrip({
 
 /** One stage's exit checks: each with what it is, whether it passes, what it rests on, and
  *  what to do about it; and the documents the stage expects. */
-function StageChecks({ view, feature }: { view: StageView; feature: Cockpit }) {
+function StageChecks({
+  view,
+  feature,
+  knowledgeOn,
+}: {
+  view: StageView;
+  feature: Cockpit;
+  /** connected: the verify stage shows the repositories' run recipes (docs/LEARNING_SUITE.md §7) */
+  knowledgeOn: boolean;
+}) {
   return (
     <section aria-label={`${STAGE_LABEL[view.stage]} checks`} className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-700">
@@ -204,6 +218,7 @@ function StageChecks({ view, feature }: { view: StageView; feature: Cockpit }) {
       {view.stage === "verify" && feature.verify_on && feature.verify_on.length > 0 && (
         <p className="text-xs text-slate-500">Verify runs on {feature.verify_on.join(", ")}.</p>
       )}
+      {view.stage === "verify" && knowledgeOn && <RunRecipesLine projectId={feature.project_id} />}
       <ul className="space-y-1.5">
         {view.checks.map((check) => {
           const tone = checkTone(check);

@@ -17,6 +17,9 @@ import type {
 import { STATUS_LABELS, groupQueue, legalNextStatuses } from "../lib/decisions";
 import { TraceabilityLedger, TraceabilityPanel } from "./Traceability";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { featureOn, useFeatures } from "../lib/useFeatures";
+import { useLearningSuite } from "../lib/useLearningSuite";
+import AdrCheckedBy from "./knowledge/AdrCheckedBy";
 import { canContribute, isPlanner } from "../lib/permissions";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -312,6 +315,10 @@ function AdrDetailPanel({
   const { data: me } = useCurrentUser();
   const mayPlan = isPlanner(me?.role);
   const mayContribute = canContribute(me?.role);
+  // The learning suite's decision checks (docs/LEARNING_SUITE.md §7), while connected.
+  const { connected } = useLearningSuite();
+  const features = useFeatures();
+  const knowledgeOn = connected && featureOn(features, "governance.docs");
   const [pendingStatus, setPendingStatus] = useState<ADR["status"] | "">("");
   const [decideBy, setDecideBy] = useState("");
   const [commentBody, setCommentBody] = useState("");
@@ -597,6 +604,8 @@ function AdrDetailPanel({
           </form>
         )}
       </div>
+
+      {knowledgeOn && <AdrCheckedBy adrId={adrId} projectId={projectId} />}
 
       {/* Traceability — what implemented the decision, and is it still honored */}
       <TraceabilityPanel adrId={adrId} projectId={projectId} mayLink={mayPlan} />

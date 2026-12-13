@@ -1,9 +1,19 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
-import type { ADR, DeliveryRule, EffectiveRule, RuleScope, RuleScopeInfo, RuleWrite } from "../api/types";
+import type {
+  ADR,
+  DeliveryRule,
+  EffectiveRule,
+  RuleScope,
+  RuleScopeInfo,
+  RuleSuggestion,
+  RuleWrite,
+} from "../api/types";
 import { refusalText } from "../lib/execution";
+import { draftFromSuggestion, splitSuggestions, suggestionTitle } from "../lib/knowledge";
+import { useLearningSuite } from "../lib/useLearningSuite";
 import {
   ENFORCEMENTS,
   ORIGIN_LABEL,
@@ -275,6 +285,16 @@ export default function RulesView({ target }: { target: RulesTarget }) {
           )}
         </>
       )}
+      {target.kind === "project" && !failed && !loading && (
+        <RuleSuggestions
+          projectId={target.id}
+          onDraft={
+            addable.length > 0
+              ? (s) => open(draftFromSuggestion(s, hereScope?.can_edit ? hereScope : addable[addable.length - 1]), null)
+              : undefined
+          }
+        />
+      )}
       {draft && (
         <RuleDialog
           initial={draft.value}
@@ -289,6 +309,78 @@ export default function RulesView({ target }: { target: RulesTarget }) {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Themes that keep coming back in people's request-changes notes and reviewers' findings with
+ * no rule covering them yet (Phase 4). Standalone each is a candidate rule a person drafts;
+ * connected to the learning suite, a theme about code goes to the suite's Inbox — the next
+ * session there picks it up — and only process themes become delivery rules here
+ * (docs/LEARNING_SUITE.md §7).
+ */
+function RuleSuggestions({
+  projectId,
+  onDraft,
+}: {
+  projectId: number;
+  onDraft?: (s: RuleSuggestion) => void;
+}) {
+  const { connected } = useLearningSuite();
+  const suggestions = useQuery({
+    queryKey: ["rule-suggestions", projectId],
+    queryFn: () => api.get<RuleSuggestion[]>(`/projects/${projectId}/rule-suggestions`),
+  });
+  const { process, code } = splitSuggestions(suggestions.data, connected);
+  if (suggestions.isError || (process.length === 0 && code.length === 0)) return null;
+  const row = (s: RuleSuggestion, action: ReactNode) => (
+    <li key={s.key} className="flex flex-wrap items-baseline gap-2 py-1.5 text-sm">
+      <span className="text-slate-800">{suggestionTitle(s)}</span>
+      <span className="text-xs text-slate-500">
+        {s.count} note{s.count === 1 ? "" : "s"}
+        {s.tasks.length > 0 ? ` · ${s.tasks.slice(0, 4).join(", ")}` : ""}
+      </span>
+      <span className="ml-auto">{action}</span>
+    </li>
+  );
+  return (
+    <section className="space-y-2">
+      <div>
+        <h3 className="font-semibold">Keeps coming back in review</h3>
+        <p className="text-xs text-slate-500">
+          Recurring themes in request-changes notes and review findings over the last twelve weeks
+          that no rule covers yet.
+          {connected && " Notes that cite a house rule are left out."}
+        </p>
+      </div>
+      <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white px-3">
+        {process.map((s) =>
+          row(
+            s,
+            onDraft ? (
+              <button
+                type="button"
+                onClick={() => onDraft(s)}
+                className="text-xs font-medium text-canopy-700 hover:underline"
+              >
+                Draft a rule
+              </button>
+            ) : null,
+          ),
+        )}
+        {code.map((s) =>
+          row(
+            s,
+            <span
+              className="rounded bg-sky-50 px-1.5 py-0.5 text-xs text-sky-700"
+              title="About code: the learning suite's Inbox takes it, and the next session there picks it up"
+            >
+              for the suite's Inbox
+            </span>,
+          ),
+        )}
+      </ul>
+    </section>
   );
 }
 

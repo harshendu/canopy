@@ -32,6 +32,7 @@ import HolidaysEditor from "../components/HolidaysEditor";
 import { PageHeader } from "../components/PageHeader";
 import { Icon } from "../components/icons";
 import {
+  SUITE_CONNECTED,
   TAB_ICONS,
   TAB_LABELS,
   defaultTabForGroup,
@@ -45,6 +46,7 @@ import { useProjectTeam } from "../lib/useProjectTeam";
 import { canContribute, canWriteProjects, isPlanner } from "../lib/permissions";
 import { leadTeamLabel } from "../lib/initiativeAccess";
 import { featureOn, useFeatures } from "../lib/useFeatures";
+import { useLearningSuite } from "../lib/useLearningSuite";
 
 // Heavy (React Flow / Recharts) — code-split.
 const DependencyGraph = lazy(() => import("../components/DependencyGraph"));
@@ -63,6 +65,7 @@ const AgentsView = lazy(() => import("../components/AgentsView"));
 const RulesView = lazy(() => import("../components/RulesView"));
 const WebhooksPanel = lazy(() => import("../components/WebhooksPanel"));
 const RepositoriesPanel = lazy(() => import("../components/learning/RepositoriesPanel"));
+const KnowledgeTab = lazy(() => import("../components/knowledge/KnowledgeTab"));
 const FeatureBoardView = lazy(() => import("../components/lifecycle/FeatureBoardView"));
 
 export default function ProjectView() {
@@ -87,7 +90,9 @@ export default function ProjectView() {
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const { data: me } = useCurrentUser();
   const features = useFeatures();
-  const isOn = (key: string) => featureOn(features, key);
+  // The Knowledge tab needs the learning suite connected (docs/LEARNING_SUITE.md §7).
+  const { connected: suiteConnected } = useLearningSuite();
+  const isOn = (key: string) => (key === SUITE_CONNECTED ? suiteConnected : featureOn(features, key));
 
   // The active workspace is derived from the URL (`?tab=<leaf>`), so tab state is deep-linkable,
   // shareable, and survives back/forward. A known, enabled leaf selects it + its parent group;
@@ -710,6 +715,12 @@ export default function ProjectView() {
       {activeTab === "rules" && (
         <Suspense fallback={<p className="text-sm text-slate-500">Loading rules…</p>}>
           <RulesView target={{ kind: "project", id }} />
+        </Suspense>
+      )}
+
+      {activeTab === "knowledge" && (
+        <Suspense fallback={<p className="text-sm text-slate-500">Loading knowledge…</p>}>
+          <KnowledgeTab projectId={id} />
         </Suspense>
       )}
 
