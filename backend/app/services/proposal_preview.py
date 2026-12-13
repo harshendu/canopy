@@ -354,6 +354,8 @@ def stage_items(
         elif entity == ProposalEntity.feature:
             # An idea or its edit: no schedule effect (an epic is linked in canopy, never staged).
             counts["features_added" if create else "features_edited"] += 1
+        elif entity == ProposalEntity.code_binding:
+            counts["code_bindings_added"] += 1  # where a component lives: no schedule effect
 
     plan.counts = PreviewCounts(**counts)
     return plan

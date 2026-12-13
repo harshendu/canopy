@@ -1296,6 +1296,14 @@ async def _build_one_proposal(session: AsyncSession, refs: _Refs, spec: Proposal
         payload = _proposal_payload(refs, spec.project_key, item)
         if payload is None:
             return
+        if "component" in payload:  # a component's name in the project → its id
+            payload["component_id"] = (await session.execute(
+                select(ArchitectureComponent.id).where(
+                    ArchitectureComponent.project_id == project.id,
+                    ArchitectureComponent.name == str(payload.pop("component")))
+            )).scalars().first()
+            if payload["component_id"] is None:
+                return
         entity_id: int | None = None
         if item.action != "create":
             entity_id = await _proposal_target(session, refs, spec.project_key, item)
@@ -1544,6 +1552,44 @@ async def _build_learning_suite(session: AsyncSession, refs: _Refs) -> None:
             await dev_profile_service.write(session, target, dict(profile.profile), planner)
         except learning_suite.SuiteError:
             continue  # tests/test_demo_seed.py pins that every profile is written
+
+
+async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
+    """The learning suite's knowledge index (docs/LEARNING_SUITE.md §7), pushed in order by the
+    people whose sessions pushed it, through `knowledge_index.apply_push` — the index's only
+    writer — so every check the API makes holds (tests/test_demo_seed.py pins that each push
+    is taken)."""
+    from app.services import knowledge_index
+
+    for spec in refs.ds.knowledge:
+        project = refs.projects.get(spec.project_key)
+        user = refs.users.get(spec.by)
+        if project is None or project.id is None or user is None:
+            continue
+        home_doc_id: int | None = None
+        if spec.home_doc is not None:
+            doc = (await session.execute(select(DocReference).where(
+                DocReference.title == spec.home_doc,
+                col(DocReference.scope_level) == DocScope.project.value,
+                col(DocReference.scope_id) == project.id))).scalars().first()
+            if doc is None:
+                continue
+            home_doc_id = doc.id
+        adrs = {a.title: a.id for a in (await session.execute(select(ArchitectureDecision).where(
+            ArchitectureDecision.project_id == project.id))).scalars().all()}
+        entries = [knowledge_index.EntryIn(
+            ref=e.ref, kind=e.kind, title=e.title, level=e.level, state=e.state,
+            home_url=e.home_url, adr_id=adrs.get(e.adr) if e.adr else None,
+            components=list(e.components), counts=dict(e.counts),
+            targets=[dict(t) for t in e.targets]) for e in spec.entries]
+        try:
+            await knowledge_index.apply_push(session, user=user, impersonator=None,
+                                             push=knowledge_index.PushIn(
+                project_id=project.id, entries=entries, scope_level=spec.scope_level,
+                scope_label=spec.scope_label, source_version=spec.source_version,
+                complete=spec.complete, home_doc_id=home_doc_id))
+        except knowledge_index.KnowledgeError:
+            continue
 
 
 async def _user_of(session: AsyncSession, refs: _Refs, name: str) -> User | None:
@@ -1796,6 +1842,25 @@ async def _move_feature(
     await session.flush()
 
 
+async def _build_review_notes(session: AsyncSession, refs: _Refs) -> None:
+    """A person's reviews of finished work that raised concerns, dated in the past: the notes
+    that keep coming back are what the project's rule suggestions read (one theme for the
+    code, one for the process, while the suite is connected)."""
+    for spec in refs.ds.review_notes:
+        task = refs.tasks.get(spec.project_key, {}).get(spec.task)
+        user = refs.users.get(spec.by)
+        if task is None or user is None:
+            continue
+        caller = await work_service.caller_for(session, user, None, is_agent=False)
+        review = await work_service.add_artifact(
+            session, task, ArtifactKind.review, caller=caller, verdict="concerns",
+            body="\n".join(f"- {note}" for note, _ in spec.findings),
+            data={"verdict": "concerns",
+                  "findings": [{"note": note, "path": path} for note, path in spec.findings]})
+        review.created_at = review.updated_at = utcnow() - timedelta(days=spec.days_ago)
+    await session.flush()
+
+
 async def _build_features(session: AsyncSession, refs: _Refs) -> None:
     """The feature lifecycle (docs/LEARNING_SUITE.md §4): each feature made and moved through
     `lifecycle_service` as the people who did it — its exit checks assessed, its waivers and
@@ -1897,7 +1962,9 @@ async def load_seed_data(
     await _build_webhooks(session, refs)
     await _build_repositories(session, refs)
     await _build_learning_suite(session, refs)
+    await _build_knowledge(session, refs)
     await _build_suite_runs(session, refs)
+    await _build_review_notes(session, refs)
     await _build_features(session, refs)
     await session.commit()
     return await seed_summary(session)

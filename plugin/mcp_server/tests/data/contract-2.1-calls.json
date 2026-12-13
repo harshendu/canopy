@@ -1,5 +1,5 @@
 {
- "about": "The calls of the learning suite's contract 2.1 (the learning repository's tools/canopy/contract.json): each call's arguments and those a connected session always sends. canopy pins every call against its tools (tests/test_contract_pin.py). A call marked C5 is canopy's to build in C5.",
+ "about": "The calls of the learning suite's contract 2.1 (the learning repository's tools/canopy/contract.json): each call's arguments and those a connected session always sends. canopy pins every call against its tools (tests/test_contract_pin.py). A call marked C5 was built in C5 (docs/LEARNING_SUITE.md §16.10), and is pinned with the rest.",
  "contract": "2.1",
  "calls": {
   "connect_learning_suite": {

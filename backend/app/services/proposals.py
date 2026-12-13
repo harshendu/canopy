@@ -35,13 +35,17 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.events import publish
-from app.models.architecture import ArchitectureDecision
+from app.models.architecture import (
+    ArchitectureComponent,
+    ArchitectureDecision,
+    ComponentCodeBinding,
+)
 from app.models.base import (
     CANOPY_OWNER,
     ActorKind,
@@ -96,6 +100,16 @@ from app.services.org import project_team_id
 from app.services.planner import reschedule_project
 
 
+class ItemRefusedError(ValueError):
+    """An item refused with a code a session can act on (`binding_exists`,
+    `duplicate_binding`, `not_a_code_connection`, …): staging and applying answer 422 with
+    it, where an uncoded item error answers 400 `invalid_items`."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class ProposalValidationError(Exception):
     """One or more items are invalid; `issues` maps each to a human-readable error."""
 
@@ -119,6 +133,7 @@ class ItemIssue:
     index: int  # position within the proposal (stage time) — stable for the client
     error: str
     item_id: int | None = None  # set when validating persisted items
+    code: str | None = None  # an `ItemRefusedError`'s code: the routes answer 422 with it
 
 
 @dataclass
@@ -203,6 +218,26 @@ class _RulePayload(BaseModel):
     roles: list[str] = []
     tags: list[str] = []
     paths: list[str] = []
+
+
+class _CodeBindingPayload(BaseModel):
+    """Where a component lives in code (docs/LEARNING_SUITE.md §7, §10.3): the paths the suite
+    learns for a component reach canopy for a person to apply. A component of the proposal's
+    projects, a repository or a connection, and a path glob; checked and applied by
+    `code_bindings`, the path behind `POST /architecture/code-bindings`."""
+
+    model_config = ConfigDict(extra="forbid")
+    component_id: int
+    path_glob: str = Field(min_length=1, max_length=300)
+    repo: str | None = Field(default=None, max_length=300)
+    connection_id: int | None = None
+    module_prefix: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _where(self) -> _CodeBindingPayload:
+        if not (self.repo or "").strip() and self.connection_id is None:
+            raise ValueError("name the repository (repo) or the connection (connection_id)")
+        return self
 
 
 class _FeaturePayload(BaseModel):
@@ -329,6 +364,9 @@ _ALLOWED_FIELDS: dict[tuple[ProposalEntity, ProposalAction], frozenset[str]] = {
         {"project_id", "title", "idea", "for_whom", "why_now", "size", "owner_engineer_id",
          "outcome_id", "no_outcome", "source_kind", "source_label", "source_url"}
     ),
+    (ProposalEntity.code_binding, ProposalAction.create): frozenset(
+        {"component_id", "path_glob", "repo", "connection_id", "module_prefix"}
+    ),
     (ProposalEntity.feature, ProposalAction.update): frozenset(
         {"title", "idea", "for_whom", "why_now", "size", "owner_engineer_id", "outcome_id",
          "no_outcome", "source_kind", "source_label", "source_url"}
@@ -375,6 +413,7 @@ _LABEL_FIELDS: dict[ProposalEntity, str] = {
     ProposalEntity.rule: "title",
     ProposalEntity.doc_link: "relation",
     ProposalEntity.feature: "title",
+    ProposalEntity.code_binding: "path_glob",
 }
 
 _RISK_TERMINAL = {RiskStatus.resolved, RiskStatus.accepted, RiskStatus.occurred}
@@ -386,7 +425,7 @@ _NOT_ADDABLE: frozenset[str] = frozenset(
     {
         "project_id", "scope_level", "scope_id", "task_id", "parent_id", "predecessor_id",
         "successor_id", "blocking_task_id", "type", "start", "spec_id", "tags",
-        "alternatives", "percent_complete",
+        "alternatives", "percent_complete", "component_id", "connection_id",
     }
 )
 
@@ -411,6 +450,7 @@ _ID_FIELD_KINDS: dict[str, str] = {
     "spec_id": "spec",
     "doc_id": "doc",
     "outcome_id": "outcome",
+    "component_id": "component",
 }
 
 _M = TypeVar("_M")
@@ -440,6 +480,7 @@ def _entity_model(entity: ProposalEntity) -> type[Any]:
         ProposalEntity.rule: DeliveryRule,
         ProposalEntity.doc_link: DocLink,
         ProposalEntity.feature: ProductFeature,
+        ProposalEntity.code_binding: ComponentCodeBinding,
     }[entity]
 
 
@@ -627,6 +668,8 @@ def _shape_validate(
         return _DevProfilePayload.model_validate(concrete).model_dump(exclude_unset=True)
     if entity == ProposalEntity.feature:
         return _FeaturePayload.model_validate(concrete).model_dump(exclude_unset=True)
+    if entity == ProposalEntity.code_binding:
+        return _CodeBindingPayload.model_validate(concrete).model_dump()
     return DocReferenceCreate.model_validate(concrete).model_dump()
 
 
@@ -669,6 +712,7 @@ async def check_items(
     projects = await _scope_project_ids(session, scope_level, scope_id)
     declared_refs: set[str] = set()
     overlay: dict[tuple[str, int], dict[str, Any]] = {}
+    bindings: set[tuple[object, ...]] = set()  # each code binding once in a proposal
     # what each ref handle names, for links that must point at the right kind of entity
     ref_types = {
         item.ref: item.entity_type
@@ -686,7 +730,7 @@ async def check_items(
                     raise ValueError("a create item must not set entity_id")
                 await _check_create(
                     session, item, fields, projects, declared_refs, scope_level, scope_id,
-                    ref_types,
+                    ref_types, bindings,
                 )
                 if item.ref:
                     if item.ref in declared_refs:
@@ -701,7 +745,8 @@ async def check_items(
                     session, item, fields, projects, scope_level, scope_id, overlay
                 )
         except ValueError as exc:
-            issues.append(ItemIssue(index=index, error=str(exc), item_id=item.id))
+            issues.append(ItemIssue(index=index, error=str(exc), item_id=item.id,
+                                    code=exc.code if isinstance(exc, ItemRefusedError) else None))
     return issues
 
 
@@ -725,6 +770,7 @@ async def _check_create(
     scope_level: ProposalScope,
     scope_id: int,
     ref_types: dict[str, ProposalEntity] | None = None,
+    bindings: set[tuple[object, ...]] | None = None,
 ) -> None:
     entity = item.entity_type
     payload = dict(item.payload or {})
@@ -786,6 +832,41 @@ async def _check_create(
         )
     elif entity == ProposalEntity.feature:
         await _check_feature(session, fields, projects, None)
+    elif entity == ProposalEntity.code_binding:
+        await _check_code_binding(session, fields, projects,
+                                  bindings if bindings is not None else set())
+
+
+async def _check_code_binding(
+    session: AsyncSession, fields: dict[str, Any], projects: set[int],
+    bindings: set[tuple[object, ...]],
+) -> None:
+    """A staged binding: its component is one of the proposal's projects', its values pass
+    `code_bindings.checked`, the component is not bound there already, and no earlier item
+    of the proposal binds the same code (`code_bindings.binding_key`, once normalised), so a
+    preview counts what apply makes."""
+    from app.services import code_bindings
+
+    try:
+        component, cleaned = await code_bindings.checked(
+            session, component_id=int(fields["component_id"]),
+            path_glob=str(fields["path_glob"]), repo=fields.get("repo"),
+            connection_id=fields.get("connection_id"), module_prefix=fields.get("module_prefix"))
+    except code_bindings.CodeBindingError as exc:
+        if exc.code == "not_a_code_connection":
+            raise ItemRefusedError(exc.code, exc.message) from exc
+        raise ValueError(exc.message) from exc
+    if component.project_id not in projects:
+        raise ValueError(f"component {component.id} is outside this proposal's scope")
+    key = code_bindings.binding_key(cleaned)
+    if key in bindings:
+        raise ItemRefusedError("duplicate_binding", f"an earlier item binds {component.name} to "
+                          f"{cleaned['path_glob']} already (the same repository and "
+                          "connection): list each binding once")
+    bindings.add(key)
+    if await code_bindings.find(session, cleaned) is not None:
+        raise ItemRefusedError("binding_exists",
+                          f"{component.name} is already bound to {cleaned['path_glob']}")
 
 
 async def _check_feature(
@@ -1344,6 +1425,20 @@ async def _apply_item(
     if entity == ProposalEntity.feature:
         return await _apply_feature(session, item, fields, reviewer_id)
 
+    if entity == ProposalEntity.code_binding:
+        from app.services import code_bindings
+
+        try:
+            binding, _existing = await code_bindings.add_binding(
+                session, component_id=int(fields["component_id"]),
+                path_glob=str(fields["path_glob"]), repo=fields.get("repo"),
+                connection_id=fields.get("connection_id"),
+                module_prefix=fields.get("module_prefix"))
+        except code_bindings.CodeBindingError as exc:
+            raise ValueError(exc.message) from exc
+        assert binding.id is not None
+        return binding.id
+
     if entity == ProposalEntity.doc_link:
         doc = await _require(session, DocReference, int(fields["doc_id"]))
         try:
@@ -1608,6 +1703,7 @@ async def collect_lookups(
     await names("engineer", Engineer, "name")
     await names("spec", Spec, "title")
     await names("outcome", Outcome, "statement")
+    await names("component", ArchitectureComponent, "name")
     if wanted.get("doc"):
         docs = await session.execute(
             select(DocReference).where(

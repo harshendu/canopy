@@ -35,7 +35,8 @@ export type ProjectTab =
   | "rules"
   | "notifications"
   | "repositories"
-  | "lifecycle";
+  | "lifecycle"
+  | "knowledge";
 
 export type ProjectGroupKey =
   | "overview"
@@ -77,7 +78,9 @@ export const PROJECT_GROUPS: ProjectGroupDef[] = [
     // "risk" is the computed score dashboard; "raid" is the human-tracked risk register (a ledger)
     // — two genuinely different jobs, split into two sub-views instead of stacked on one tab.
     icon: "governance",
-    tabs: ["risk", "raid", "specs", "rules", "docs", "retros"],
+    // "knowledge" is the learning suite's knowledge index (docs/LEARNING_SUITE.md §7): shown
+    // only while the suite is connected.
+    tabs: ["risk", "raid", "specs", "rules", "knowledge", "docs", "retros"],
   },
   {
     key: "integrations",
@@ -102,6 +105,7 @@ export const TAB_FEATURES: Partial<Record<ProjectTab, string>> = {
   capacity: "tracking.capacity",
   decisions: "architecture",
   docs: "governance.docs",
+  knowledge: "governance.docs",
   architecture: "architecture",
   drift: "architecture.drift",
   drafts: "planning.draft_plans",
@@ -138,6 +142,7 @@ export const TAB_LABELS: Record<ProjectTab, string> = {
   notifications: "Notifications",
   repositories: "Repositories",
   lifecycle: "Features",
+  knowledge: "Knowledge",
 };
 
 export const TAB_ICONS: Record<ProjectTab, IconName> = {
@@ -165,6 +170,18 @@ export const TAB_ICONS: Record<ProjectTab, IconName> = {
   notifications: "alerts",
   repositories: "links",
   lifecycle: "lifecycle",
+  knowledge: "docs",
+};
+
+/**
+ * A pseudo-gate the project view answers from the learning-suite link: on while the suite is
+ * connected (which needs `integrations.learning_suite` on as well).
+ */
+export const SUITE_CONNECTED = "learning_suite.connected";
+
+/** What a leaf needs beside its feature gate, all of it on. */
+export const TAB_ALSO_NEEDS: Partial<Record<ProjectTab, string[]>> = {
+  knowledge: [SUITE_CONNECTED],
 };
 
 /** Leaf view → the group it lives under (derived from PROJECT_GROUPS). */
@@ -181,7 +198,7 @@ export type IsFeatureOn = (feature: string) => boolean;
 /** Whether a leaf view is enabled (its feature gate is on, or it is core). */
 export function tabEnabled(tab: ProjectTab, isOn: IsFeatureOn): boolean {
   const gate = TAB_FEATURES[tab];
-  return gate === undefined || isOn(gate);
+  return (gate === undefined || isOn(gate)) && (TAB_ALSO_NEEDS[tab] ?? []).every(isOn);
 }
 
 export interface VisibleGroup {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   PROJECT_GROUPS,
+  SUITE_CONNECTED,
   TAB_GROUP,
   TAB_LABELS,
   defaultTabForGroup,
@@ -14,10 +15,10 @@ const ALL_ON = () => true;
 const ALL_OFF = () => false;
 
 describe("PROJECT_GROUPS / TAB_GROUP", () => {
-  it("places every one of the 24 leaf views under exactly one group", () => {
+  it("places every one of the 25 leaf views under exactly one group", () => {
     const tabs = PROJECT_GROUPS.flatMap((g) => g.tabs);
-    expect(tabs).toHaveLength(24);
-    expect(new Set(tabs).size).toBe(24); // no duplicates
+    expect(tabs).toHaveLength(25);
+    expect(new Set(tabs).size).toBe(25); // no duplicates
     for (const tab of tabs) expect(TAB_GROUP[tab]).toBeTruthy();
   });
 
@@ -76,6 +77,13 @@ describe("resolveProjectTab", () => {
       group: "overview",
       tab: null,
     });
+  });
+
+  it("opens Knowledge under Governance only while the learning suite is connected", () => {
+    expect(TAB_LABELS.knowledge).toBe("Knowledge");
+    expect(resolveProjectTab("knowledge", ALL_ON)).toEqual({ group: "governance", tab: "knowledge" });
+    expect(resolveProjectTab("knowledge", (f) => f !== SUITE_CONNECTED).tab).toBeNull();
+    expect(resolveProjectTab("knowledge", (f) => f !== "governance.docs").tab).toBeNull();
   });
 
   it("resolves a known leaf and auto-selects its parent group (deep-link contract)", () => {

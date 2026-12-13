@@ -114,7 +114,11 @@ async def impersonate(
     "/agent-token", response_model=AgentToken, dependencies=[FeatureGate("ai.agent_tokens")]
 )
 async def issue_agent_token(
-    session: SessionDep, user: CurrentUser, _: HumanOnly, payload: AgentTokenRequest
+    session: SessionDep,
+    user: CurrentUser,
+    impersonator: Impersonator,
+    _: HumanOnly,
+    payload: AgentTokenRequest,
 ) -> AgentToken:
     """Mint a bounded **agent** token for the current user to hand to Claude — the MCP server reads
     it as `CANOPY_API_TOKEN` (see the Agent Setup tab). It acts as the issuer but is restricted from
@@ -122,7 +126,20 @@ async def issue_agent_token(
     applying a scenario) — those stay human-gated; two-way-door actions run freely. Open to any
     signed-in user (the token only carries the issuer's own permissions); `HumanOnly` stops an agent
     token from minting another. Persisted so it appears in `GET /agent-tokens` and can be revoked.
-    Default 7-day expiry (max 30). The `access_token` secret is returned **only** here."""
+    Default 7-day expiry (max 30). The `access_token` secret is returned **only** here.
+
+    Never while impersonating (403 `impersonating`): an agent token carries no `act` claim, so
+    it would read what is the person's alone — their personal docs and knowledge index — as
+    them, with nothing to say an admin is acting."""
+    if impersonator is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "impersonating",
+                "message": "An agent token is not minted while you act as someone else: it "
+                "would act as them with no trace of you. Switch back to yourself first.",
+            },
+        )
     try:
         return await mint_agent_token(
             session,

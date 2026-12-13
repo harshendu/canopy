@@ -1,0 +1,157 @@
+"""Rule suggestions hand code themes to the learning suite (docs/LEARNING_SUITE.md §7, C5).
+Connected, a note or finding citing a house rule (`[ORG:…]`) is left out — the suite already
+holds it — and each theme is classed `code` (its notes name the suite's kits or lenses: the
+suite's Inbox takes it) or `process` (a delivery rule), process when unsure: a path, a date or
+a list of environments never makes a theme code (review A7). Standalone nothing changes and no
+theme has a class. The Phase 4 behaviour itself is pinned in test_work_policy.py and
+test_stage_policy.py."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from app.core.security import hash_password
+from app.models.base import UserRole
+from app.models.project import Project, Task
+from app.models.user import User
+from app.models.work import TaskArtifact
+from app.services import rule_suggestions as rs
+
+API = "/api/v1"
+T0 = datetime(2026, 10, 1)
+SUITE = rs.SuiteNames.from_vocabulary({"kits": {
+    "pythonic": {"lenses": ["correctness", "security", "testing"]},
+    "ux": {"lenses": ["copy", "flows"]}}})
+
+
+def _note(i: int, task: int, text: str, path: str | None = None) -> rs.NoteRow:
+    return rs.NoteRow("review", i, task, f"PAY-{task}", text, T0 + timedelta(hours=i),
+                      path=path)
+
+
+@pytest.mark.parametrize(("text", "path", "code"), [
+    ("pythonic.security flagged the token handling", None, True),
+    ("lens: copy asks for plain words on the button", None, True),
+    ("Run ux-first-principles on the new flow", None, True),
+    ("kit:pythonic wants the amounts as integers", None, True),
+    # A path, a date or a list of environments is not the suite's word for a convention.
+    ("Refund amounts must be integers", "services/refunds/export.py", False),
+    ("Refund amounts in services/refunds/export.py must be integers", None, False),
+    ("The handler in refunds.py rounds amounts", None, False),
+    ("Everything under web/src/checkout/ needs a story", None, False),
+    ("Release needs QA sign-off before deploy, missed again on 12/03/2026", None, False),
+    ("Release needs QA sign-off before deploy to dev/staging/prod", None, False),
+    ("Add tests for services/refunds/export.py before merging", None, False),
+    ("The security review should happen before the plan is approved", None, False),
+    ("Ask the product owner and/or the designer before merging", None, False),
+    ("See https://docs.example.com/guide/refunds/policy for the policy", None, False),
+    ("kit:unknown is not one of the suite's", None, False),
+    ("Release notes go out with every deploy", None, False),
+])
+def test_a_note_names_code_only_by_the_suites_own_names(
+    text: str, path: str | None, code: bool
+) -> None:
+    assert rs.names_code(_note(1, 1, text, path), SUITE) is code
+
+
+def _three(text: str, *, path: str | None = None, start: int = 0) -> list[rs.NoteRow]:
+    return [_note(start + i, start + i, text, path) for i in range(1, 4)]
+
+
+def test_connected_a_theme_has_a_class_and_house_rule_notes_are_left_out() -> None:
+    code = _three("pythonic.correctness: refund amounts rounded wrong in export")
+    process = _three("Ask the product owner before merging the release branch", start=10)
+    cited = _three("Refund amounts [ORG:a1b2] must be integer minor units", start=20)
+    themes = rs.suggest(code + process + cited, suite=SUITE)
+    assert sorted((t.kind, len(t.notes)) for t in themes) == [("code", 3), ("process", 3)]
+    assert all("[ORG:" not in n.text for t in themes for n in t.notes)
+
+    # Half the notes naming the suite's words makes it a code theme; fewer leaves it process.
+    half = _three("Refund amounts rounded wrong in the export again", start=30)
+    half[0].text = "lens: correctness says refund amounts rounded wrong in the export"
+    half.append(_note(34, 34, "pythonic.correctness refund amounts rounded wrong in export"))
+    [theme] = rs.suggest(half, suite=SUITE)
+    assert theme.kind == "code"
+    half[3].text = "Refund amounts rounded wrong in export"
+    [theme] = rs.suggest(half, suite=SUITE)
+    assert theme.kind == "process"
+
+
+def test_a_process_lesson_told_about_files_and_dates_stays_process() -> None:
+    """Review A7: dates, environments and paths made a process theme `code`, which would send
+    it to the suite's Inbox and hide it from the person who drafts delivery rules."""
+    notes = [
+        _note(1, 1, "Release needs QA sign-off before deploy, missed again on 12/03/2026"),
+        _note(2, 2, "Release needs QA sign-off before deploy", "deploy/release.yml"),
+        _note(3, 3, "Release needs QA sign-off before deploy to dev/staging/prod"),
+    ]
+    [theme] = rs.suggest(notes, suite=SUITE)
+    assert theme.kind == "process"
+    tests = [_note(10 + i, 10 + i, f"Add tests for services/refunds/export_{i}.py before "
+                   "merging the change", f"services/refunds/export_{i}.py") for i in range(3)]
+    [theme] = rs.suggest(tests, suite=SUITE)
+    assert theme.kind == "process"
+
+
+def test_standalone_nothing_changes() -> None:
+    cited = _three("Refund amounts [ORG:a1b2] must be integer minor units")
+    [theme] = rs.suggest(cited)
+    assert theme.kind is None and len(theme.notes) == 3
+
+
+def test_the_suites_names_come_from_its_vocabulary() -> None:
+    assert SUITE.kits == {"pythonic", "ux"}
+    assert {"security", "pythonic.security", "ux.copy"} <= SUITE.lenses
+    assert rs.SuiteNames.from_vocabulary(None) == rs.SuiteNames()
+    assert rs.SuiteNames.from_vocabulary({"kits": ["not", "a", "map"]}) == rs.SuiteNames()
+
+
+async def _world(client: Any, session: Any) -> dict[str, Any]:
+    admin = User(email="admin@e.com", hashed_password=hash_password("secret123"),
+                 role=UserRole.admin)
+    project = Project(key="PAY", name="Payments")
+    session.add_all([admin, project])
+    await session.flush()
+    tasks = [Task(project_id=project.id or 0, name=f"Change {i}") for i in range(6)]
+    session.add_all(tasks)
+    await session.flush()
+    findings = [
+        ({"note": "pythonic.correctness: refund amounts rounded wrong in export",
+          "path": "services/refunds/x.py"}),
+        ({"note": "Ask the product owner before merging the release branch"}),
+        ({"note": "Refund amounts [ORG:a1b2] must be integer minor units"}),
+    ]
+    for i, task in enumerate(tasks[:3]):
+        session.add(TaskArtifact(task_id=task.id or 0, kind="review", verdict="fail",
+                                 data={"findings": findings}, body=f"review {i}"))
+    await session.commit()
+    resp = await client.post(f"{API}/auth/login",
+                             data={"username": "admin@e.com", "password": "secret123"})
+    return {"h": {"Authorization": f"Bearer {resp.json()['access_token']}"},
+            "pid": project.id}
+
+
+@pytest.mark.asyncio
+async def test_suggest_rules_returns_the_class_only_while_connected(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    url = f"{API}/projects/{w['pid']}/rule-suggestions"
+    standalone = (await client.get(url, headers=w["h"])).json()
+    assert len(standalone) == 3 and {s["kind"] for s in standalone} == {None}
+
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                     headers=w["h"])
+    # The suite's kits and lenses come from its handshake's vocabulary.
+    shook = await client.post(f"{API}/integrations/learning-suite/handshake", headers=w["h"],
+                              json={"suite": {"name": "review-context", "version": "0.25.0"},
+                                    "contract": "2.1",
+                                    "vocabulary": {"kits": {"pythonic": {
+                                        "lenses": ["correctness"], "modes": ["review"]}}}})
+    assert shook.status_code == 200, shook.text
+    connected = (await client.get(url, headers=w["h"])).json()
+    assert sorted(s["kind"] for s in connected) == ["code", "process"]
+    assert all("[ORG:" not in e["text"] for s in connected for e in s["examples"])

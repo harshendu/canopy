@@ -1348,7 +1348,13 @@ review it, alternatives, reversibility, and a discussion thread.
   component to where it lives (`path_glob` + Python `module_prefix`, optional connection/repo) —
   `GET /api/v1/architecture/code-bindings?project_id=`, `POST/DELETE
   /api/v1/architecture/code-bindings[/{id}]` (planner-gated) · **MCP:** `list_code_bindings`,
-  `add_code_binding`. These feed drift detection (§N).
+  `add_code_binding`. These feed drift detection (§N). The same binding twice answers the one
+  there; the same repository and glob with another `module_prefix` is `409 binding_exists`
+  with the binding there (`binding`), never a silent drop. A repository is kept as `owner/name`
+  (a bare name is still taken, case-folded), compared in Python with the glob, so every
+  database answers alike; a connection must be a GitHub one (`422 not_a_code_connection`); a
+  glob is cleaned (`./` and a leading `/` dropped, `..` refused). A session that learned where
+  a component lives stages a `code_binding` proposal item instead (§AA1).
 - **Component metadata (v2 §G1):** components carry an **owner** (engineer), **criticality**
   (low/med/high), **tier** (presentation/business/data/infra), and an **observability URL** — set on
   the Add-component form (criticality also shown on the map node label).
@@ -2707,7 +2713,15 @@ the page is open**, watching it update live (§AA5).
   own checks, `409 learning_suite_off` once the link is off), `feature.create/update` (an idea
   found in a signal, §FL5: its fields, the owner, the outcome and where it came from, never the
   stage or the state; staged only with `planning.lifecycle` on; applying a create makes the
-  feature in its idea stage, as the reviewer). Payloads are **whitelisted per
+  feature in its idea stage, as the reviewer), `code_binding.create` (where a component lives in
+code — `component_id`, `path_glob`, and `repo` as owner/name (or a bare name, as before) or a
+GitHub `connection_id` — how the paths the learning suite learns for a component reach canopy,
+§LS5b; the glob is cleaned and `..` refused, the component must be in the proposal's projects; a
+binding already there is refused at staging with `422 binding_exists`, the same binding listed
+twice with `422 duplicate_binding`, and another kind of connection with `422
+not_a_code_connection`; bindings compare in Python (repository and glob normalised), so every
+database answers alike; applying adds the binding as the direct route does, without moving the
+plan; the preview counts it as `code_bindings_added`). Payloads are **whitelisted per
   entity/action** and validated through the same schemas as the REST API — no
   mass-assignment; a create item may declare a `ref` handle that later items point at
   (`parent_ref`, `predecessor_ref`, `task_ref`, …), so one proposal can stage "create
@@ -2816,9 +2830,13 @@ the page is open**, watching it update live (§AA5).
     override may touch a value the proposal already sets or any whitelisted value field for
     that kind of change (`addable_fields` on each item lists them); **scope plumbing**
     (`project_id`, `scope_*`) and structural `*_ref` handles can never be set this way.
-  - **Apply** — `POST /api/v1/proposals/{id}/apply`: re-validates every included item,
+  - **Apply** — `POST /api/v1/proposals/{id}/apply`: a planning write on the proposal's scope
+    (a planner who may edit the project or initiative, 403 as the other planning writes);
+    re-validates every included item,
     executes **all-or-nothing** in one transaction (per-item failures report inline and
-    nothing lands: `400 invalid_items`; an item that passed the checks and still fails while
+    nothing lands: `400 invalid_items`, or `422 {code, message, errors}` when a refused item
+    carries a code — `binding_exists`, `duplicate_binding`, `not_a_code_connection` — the same
+    shape staging answers; an item that passed the checks and still fails while
     being written rolls everything back and answers `409 apply_failed`, naming it), **auto-replans**
     the affected projects (a staged dependency cycle → 409), stamps reviewer + `applied_count`,
     and publishes SSE (§K) so every open view refreshes. Items record their
@@ -3247,6 +3265,17 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   instructions). A session drafts a short rule from one and stages it as a `rule` proposal item
   (§AA1); a person accepts it in **Reviews** — rules stay human-written
   (AGENT_EXECUTION.md §10).
+  **Connected to the learning suite** (§LS5b), notes and findings that cite a house rule
+  (`[ORG:…]`) are left out, and each theme has a `kind`: `code` (at least half its notes name
+  one of the suite's kits or lenses as the suite writes them, `pythonic.security`, `kit:x`,
+  `lens:x`, checked against the handshake's vocabulary — a path, a date or a list of
+  environments never counts) goes to the suite's Inbox, which the next session there picks up,
+  and is never staged here; `process`, the class when unsure, becomes a delivery rule.
+  Standalone, `kind` is null. **UI** (canopy's own screen, standalone too; gate
+  `ai.stage_policy`): Rules (a project) → **Keeps coming back in review**: each theme with its
+  count and tasks; **Draft a rule** opens the rule dialog filled from it (a person's own rule
+  draft, a guidance rule they finish — not a session's `rule` proposal item); connected, a code
+  theme reads "for the suite's Inbox". The demo seed's Payments reviews give one theme of each.
   **API:** `GET /api/v1/projects/{id}/rule-suggestions?weeks=` (default 12) · **MCP:**
   `suggest_rules`, then `propose_changes` (skill `reviewing-changes`).
 
@@ -3381,7 +3410,7 @@ with a note when a session stops without handing off.
 
 ---
 
-## LS. Learning suite — connected mode (the link, the repository map, development profiles) **[new]**
+## LS. Learning suite — connected mode (the link, the repository map, development profiles, the knowledge index) **[new]**
 
 canopy works **standalone** or **connected** to the learning suite: the Claude Code plugins that
 review and verify a change inside the session (its kits, lenses and rulebook). Connected, canopy
@@ -3553,6 +3582,79 @@ criteria (§AE3, §AE6); two are kept only while connected:
   break nothing. What contract 2.2 should add for the suite's L-8 is listed in
   [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7.
 
+### LS5b. The knowledge index *(C5)*
+What the suite knows, indexed in canopy so that a component, a decision or a project shows it
+and links to it ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §7, as built §16.10): **titles and
+links, never content**. One `KnowledgeEntry` per house rule, decision check, component profile,
+lesson or run recipe, keyed by the suite's reference (`[ORG:a1b2]` — a decision check, a house
+rule of kind decision, has its rule's id too — `profile:api`, `LES-0003`, `me:1`, …). An index
+belongs to its scope and its home: an entry is one per (source, scope, home, reference), the
+reference compared case-folded, so two people's `me:1` or two repositories' `profile:api` are
+separate entries.
+- **Push** *(a session, after the suite's learn step)*: `push_knowledge_index(project_id,
+  entries, scope_level?, scope_label?, source_version?, complete?, retired?, home_doc_id?)` →
+  `POST /api/v1/knowledge/push`. One push per rulebook scope and home: `workspace` (label
+  `Global`) or the project (label: the repository the scope covers, `acme/pay`), from the
+  register or sheet (`home_doc_id`). An entry is `{ref, kind, title (one line, ≤ 300), level?,
+  state? (active | proposed | retired; stale is canopy's own), home_url? (https), adr?
+  ("ADR-0012") | adr_id?, components? (names) | component_ids?, counts? ({citations, waivers,
+  facts, …}), targets? (a run recipe's: `{name, kind, on, service?}`, tokens)}`; any other key
+  is refused (422), so no text can ride along, and every bound answers with its own code
+  (`too_many_entries`, `invalid_title`, `invalid_state`, `invalid_targets`, …). A project push's
+  names and keys the project lacks come back in `unmatched`; unknown ids are refused. A
+  workspace entry names its components and decision by name only (ids: `422
+  workspace_by_name`), and each project matches them when it reads them. The push upserts by
+  reference within its scope and home (a resend that changes nothing keeps its time), retires
+  the references in `retired` (one the scope and home lack is in `not_found`), and with
+  `complete` — which needs a `source_version` (`422 version_required`) — retires the entries no
+  push at that version listed, so a large sheet goes in parts at one version. The answer:
+  `added`, `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`, `scope`.
+- **Visibility follows the home document, on every read**: while the home document is shared
+  (a Claude doc while shared in Claude) its entries are seen by whoever may see it; otherwise,
+  and with no home document, they are seen by their pusher alone (not by admins, not under
+  impersonation). Unsharing a register takes its entries out of view; its owner's next push
+  updates them. **Who pushes:** with no home or a personal doc of theirs, anyone (a personal
+  index; refused under impersonation, 403 `impersonating`); from a home that is not personal, a
+  writer of it (403 `home_not_writable`) who is a planner who may edit the project, or for the
+  workspace a planner or an admin (403 `not_planner`).
+- **Stale** is computed on every read: a live entry whose scope and home's latest push carried
+  another `source_version` shows as stale.
+- **UI** *(connected, with `governance.docs` on)*: Project → Governance → **Knowledge** — the
+  entries by kind (title linked to where it lives, reference, level, state, counts, scope),
+  filtered by kind or with the retired ones too, and above them what needs a look: the
+  components without a profile, house rules never cited (`citations` 0), rules often waived
+  (`waivers` ≥ 3) and where each repository's verify can run. Architecture → **What reviewers
+  know**: pick a component on the map or in the list for its profile (with its facts), house
+  rules, decision checks, lessons and run recipes; the profile shows its state (stale,
+  proposed, retired) as the other rows do. A decision's **Checked by** (Decisions → an ADR):
+  its decision checks, with its fitness rules and the reviews that cite it. Integrations →
+  Repositories (only while connected; a cached answer never shows once the link is off): each
+  repository's run recipe ("verify runs: workstation (compose), or anywhere (processes)") with
+  its targets, matched by the same repository normalisation as the tab, and a feature's verify
+  stage lists them too (§FL). "Rules never cited" and "often waived" include decision checks,
+  tagged as such.
+- **API:** `POST /api/v1/knowledge/push` · `GET /api/v1/knowledge?project_id=&kind=&component_id=
+  &adr_id=&include_retired=` (`{entries, summary}`; the summary is the project's whole live
+  set, whatever the filters: a retired entry never counts; with a component or decision and no
+  project, that one's project) · `GET /api/v1/architecture/components/{id}/knowledge`. The
+  suite's text goes back sanitised (`work_brief.sanitize`). Gates `governance.docs` and
+  `integrations.learning_suite`; every route needs the link connected (409
+  `learning_suite_off`). **MCP:** `push_knowledge_index`, `list_knowledge` (a `component_id`
+  alone reads the component's; with `include_retired`, the index filtered by it), its answer
+  labelled `trust: "content"`; refusals in the plugin's form with hints (`not_planner`,
+  `home_not_writable`, `impersonating`, `home_doc_not_found`, `version_required`,
+  `complete_and_retired`, `workspace_by_name`, `invalid_title`, `invalid_home_url`,
+  `invalid_adr`, `invalid_component`, `duplicate_ref`, `too_many_entries`, and the link's own,
+  about the index). Plugin 0.7.0; the skill `working-with-the-learning-suite` §3a says when a
+  session pushes.
+- **Rule suggestions hand code themes over** (§AE7), and **code bindings arrive as proposals**
+  (`code_binding` items, §AA1). Applying any proposal needs a planner who may edit its scope
+  (403 as the other planning writes); a refused item with a code answers `422 {code, message,
+  errors}`, and `propose_changes` hands the refusal's code and message to the session.
+- **The contract** stays 2.1 in canopy's copy; every call of it is now pinned. What 2.2 adds —
+  `list_knowledge`, and `push_knowledge_index`'s optional arguments — is in
+  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.10.
+
 ### LS6. Where it's enforced / wired
 - `learning_suite.set_mode` is the **only writer** of the link's mode and `record_handshake` of
   the handshake's fields (`tests/test_learning_suite_link.py`); with the link or the gate off,
@@ -3571,16 +3673,40 @@ criteria (§AE3, §AE6); two are kept only while connected:
   `8d5e021fef9a`), read when the claim is won; `api/v1/work.py`'s `claim_read` hides it while
   standalone. Frontend: `lib/provenance.ts`, the task panel's `ExecutionSection` and the gate
   page.
+- The knowledge index (§LS5b): `KnowledgeEntry` and `KnowledgeComponentLink`
+  (`app/models/learning.py`, migrations `202b3deaad58` and the review's `d3e11eeda301`: the
+  entry's identity, `entry_key`, a workspace entry's names and a run recipe's targets);
+  `knowledge_index.apply_push` is the
+  **only writer** and `knowledge_index.py` the only module in `app/` that names the two tables,
+  so every read goes through its visibility (`tests/test_knowledge_index.py`); a project's
+  delete drops its scoped entries, the links to its components and the decision checks' tie to
+  its ADRs (`cascade.py` → `knowledge_index.drop_for_project`); a home document's delete drops
+  the entries homed at it (`drop_for_doc`). Routes `api/v1/knowledge.py`;
+  plugin `push_knowledge_index`/`list_knowledge` in `mcp_server/tools/learning_suite.py`.
+  `rule_suggestions.SuiteNames`/`names_code`/`classify` (pure) and `code_bindings.py` (one
+  path for the direct route and the proposal item). Frontend: `components/knowledge/`,
+  `lib/knowledge.ts`. Standalone the routes answer 409 and nothing shows
+  (`tests/test_learning_suite_isolation.py`).
 - The demo seed connects the link with one handshake, maps the checkout monorepo, sets four
   profiles and runs a Payments task through the connected queue (§Z1): its plan, hand-off,
   review and QA report each carry the suite's provenance and cite the vault decision;
-  `tests/test_demo_seed.py` pins them.
+  `tests/test_demo_seed.py` pins them. It also pushes the knowledge index through its one
+  writer: the workspace's rulebook twice (one rule stale after a partial push, one in the
+  Inbox), the payments knowledge sheet twice (the complete push retires a profile), and a
+  personal lesson that only Priya sees, with a decision check on the vault decision and a run
+  recipe with its targets. Four Payments reviews that raised concerns give the rule
+  suggestions one code theme and one process theme, and a third open proposal binds the
+  payments ledger to its code (a `code_binding` item).
 
 ### LS7. Not built yet
 - The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
   profiles, C2, are built: §FL; stories, criteria evidence, draft dependencies and profiles,
   finalise and delegate, and client references, C3, are built: §W, §C10; the queue's connected
-  additions, C4, are built: §LS5a): the knowledge index (C5) and the measures (C6).
+  additions, C4, are built: §LS5a; the knowledge index, C5, is built: §LS5b, as built
+  `LEARNING_SUITE.md` §16.10, its review §16.12): the measures (C6).
+- From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
+  project-ownership check (it predates C5); a workspace entry linking through code bindings by
+  `paths` is a later addition.
 - Contract 2.2: canopy takes every argument the suite's L-8 will send, but its copy of the
   contract and the pin stay at 2.1 until the suite releases 2.2 (the list is in
   `LEARNING_SUITE.md` §16.7).
@@ -4283,10 +4409,10 @@ backlog:
   quality-risk family is fed by §J8 events instead.
 - **Agent execution** — the work queue, stage policy, human gates and rules — is **built**
   (§AE); what it still leaves out is in §AE13.
-- **The learning suite's later steps** (§LS7): the knowledge index and the lifecycle's measures
-  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C5 and C6). The feature lifecycle (C2) is
+- **The learning suite's later steps** (§LS7): the lifecycle's measures
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16, C6). The feature lifecycle (C2) is
   built (§FL); what it leaves out is in §FL8. Requirements as records (C3) are built (§W,
-  §C10), and so is the queue, connected (C4, §LS5a).
+  §C10), and so are the queue, connected (C4, §LS5a), and the knowledge index (C5, §LS5b).
 - Smaller follow-ups: Slack/email **alert delivery** (I) + **decision SLA notifications** (G3);
   hard-enforced decision **approval gates** (G3, `can_accept` is advisory); connector **RBAC**;
   resource **leveling**; drift **suppression-management UI** + non-Python analysis. *(Nightly

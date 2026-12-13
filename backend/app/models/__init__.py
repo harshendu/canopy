@@ -32,7 +32,13 @@ from app.models.integration import (
     UserConnection,
 )
 from app.models.leadership import InitiativeLead, LeadershipNote
-from app.models.learning import DevProfile, ProjectRepository, SuiteLink
+from app.models.learning import (
+    DevProfile,
+    KnowledgeComponentLink,
+    KnowledgeEntry,
+    ProjectRepository,
+    SuiteLink,
+)
 from app.models.lifecycle import FeatureStageEvent, ProductFeature
 from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.org import Pod, Team, TeamMember
@@ -111,6 +117,8 @@ __all__ = [
     "Initiative",
     "InitiativeLead",
     "IntegrationSetting",
+    "KnowledgeComponentLink",
+    "KnowledgeEntry",
     "LeadershipNote",
     "Milestone",
     "OutboundWebhook",

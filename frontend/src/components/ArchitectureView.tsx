@@ -7,6 +7,9 @@ import { api } from "../api/client";
 import type { CodeBinding, Component, ComponentLink } from "../api/types";
 import { useCurrentUser } from "../lib/useCurrentUser";
 import { isPlanner } from "../lib/permissions";
+import { featureOn, useFeatures } from "../lib/useFeatures";
+import { useLearningSuite } from "../lib/useLearningSuite";
+import ComponentKnowledgePanel from "./knowledge/ComponentKnowledgePanel";
 
 const KIND_COLORS: Record<string, string> = {
   service: "#2f855a",
@@ -32,6 +35,12 @@ export default function ArchitectureView({ projectId }: { projectId: number }) {
   const [bindComp, setBindComp] = useState<number | "">("");
   const [bindGlob, setBindGlob] = useState("");
   const [bindModule, setBindModule] = useState("");
+  // "What reviewers know" (docs/LEARNING_SUITE.md §7): the learning suite's knowledge of the
+  // picked component, while the suite is connected.
+  const { connected } = useLearningSuite();
+  const features = useFeatures();
+  const knowledgeOn = connected && featureOn(features, "governance.docs");
+  const [picked, setPicked] = useState<number | null>(null);
 
   const components = useQuery({
     queryKey: ["components", projectId],
@@ -124,7 +133,12 @@ export default function ArchitectureView({ projectId }: { projectId: number }) {
     <div className="space-y-5">
       <div className="h-[440px] rounded-lg border border-slate-200 bg-white">
         {comps.length > 0 ? (
-          <ReactFlow nodes={nodes} edges={edges} fitView>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            fitView
+            onNodeClick={knowledgeOn ? (_, node) => setPicked(Number(node.id)) : undefined}
+          >
             <Background />
             <Controls />
           </ReactFlow>
@@ -134,6 +148,10 @@ export default function ArchitectureView({ projectId }: { projectId: number }) {
           </p>
         )}
       </div>
+
+      {knowledgeOn && comps.length > 0 && (
+        <ComponentKnowledgePanel components={comps} selectedId={picked} onSelect={setPicked} />
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <form

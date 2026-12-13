@@ -53,7 +53,7 @@ async def test_seed_loader_builds_a_full_coherent_dataset(db_session):
     assert counts["scenarios"] == 5  # one rich what-if per initiative
     assert counts["status_history"] > 0
     assert counts["connections"] == 4  # jira, github, gdrive + the Claude artifact sync
-    assert counts["proposals"] == 2  # open change proposals awaiting review
+    assert counts["proposals"] == 3  # open change proposals awaiting review
     assert counts["stage_policies"] >= 4  # the agentic-delivery template on PAYMENTS
     assert counts["rules"] == len(seed.get_dataset().rules)
     assert counts["webhooks"] == len(seed.get_dataset().webhooks)
@@ -170,6 +170,62 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
     assert effective["effective"]["minimum"] == "medium"
     assert effective["violations"] == [] and effective["unknown"] == []
     assert len((await db_session.execute(select(DevProfile))).scalars().all()) == 4
+
+
+@pytest.mark.asyncio
+async def test_seed_knowledge_index_fills_its_surfaces(db_session):
+    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), every push taken through the
+    index's one writer: the workspace rulebook (one rule stale after a partial push, one in
+    the Inbox), the payments knowledge sheet (a complete push retired a profile), and a
+    personal lesson its pusher alone sees."""
+    from app.models.architecture import ArchitectureComponent
+    from app.models.project import Project
+    from app.models.user import User
+    from app.services import knowledge_index
+
+    ds = seed.get_dataset()
+    await seed.load_seed_data(db_session, set())
+    projects = {p.key: p for p in (await db_session.execute(select(Project))).scalars().all()}
+    users = {u.email: u for u in (await db_session.execute(select(User))).scalars().all()}
+    pid = projects["PAYMENTS"].id
+    rahul = users[ds.agent_owner_email or ""]
+    priya = next(u for u in users.values() if u.full_name == "Priya Shah")
+
+    shown = await knowledge_index.list_entries(db_session, rahul, project_id=pid,
+                                               include_retired=True)
+    states = {s.entry.ref: s.shown_state for s in shown}
+    pushed = {e.ref for push in ds.knowledge if push.by == rahul.email for e in push.entries}
+    assert set(states) == pushed  # every entry of every push was taken
+    assert states["[ORG:a1b2]"] == "active" and states["[ORG:g7h8]"] == "proposed"
+    assert states["[ORG:e5f6]"] == "stale"  # the r41 push left it at r40
+    assert states["profile:fraud-screening"] == "retired"  # the complete push left it out
+    assert "me:priya-1" not in states
+    mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
+    assert "me:priya-1" in {s.entry.ref for s in mine}
+    assert all(not s.personal for s in shown)
+
+    live = await knowledge_index.list_entries(db_session, rahul, project_id=pid)
+    tab = await knowledge_index.summary(db_session, pid, live)
+    assert [b["ref"] for b in tab["rules_never_cited"]] == ["[ORG:e5f6]"]
+    assert [b["ref"] for b in tab["rules_often_waived"]] == ["[ORG:c3d4]"]
+    assert {c["name"] for c in tab["components_without_profile"]} == {
+        "fraud-screening", "payment-provider", "token-vault"}
+    assert [(r["repo"], r["repo_key"], r["mapped"]) for r in tab["run_recipes"]] == [
+        ("example-shop/checkout", "example-shop/checkout", True)]
+    assert [(t["name"], t["on"]) for t in tab["run_recipes"][0]["targets"]] == [
+        ("compose", "machine:workstation"), ("processes", "anywhere")]
+    # a decision check is a house rule of kind decision: the rule's id, the ADR it checks
+    check = next(s for s in live if s.entry.ref == "[ORG:k1m2]")
+    assert check.entry.kind == "decision_check"
+    assert check.entry.adr_id is not None and len(check.component_ids) == 2
+
+    service = (await db_session.execute(select(ArchitectureComponent).where(
+        ArchitectureComponent.project_id == pid,
+        ArchitectureComponent.name == "payments-service"))).scalars().one()
+    known = await knowledge_index.component_knowledge(db_session, rahul, None, service)
+    assert [s.entry.ref for s in known["component_profile"]] == ["profile:payments-service"]
+    assert {s.entry.ref for s in known["house_rule"]} == {"[ORG:a1b2]"}
+    assert [s.entry.ref for s in known["lesson"]] == ["LES-0003"]
 
 
 @pytest.mark.asyncio
@@ -552,21 +608,49 @@ async def test_seed_proposals_are_reviewable(db_session):
         assert len(staged) == len(spec.items)
         preview = await build_proposal_preview(db_session, proposal)
         assert preview.can_apply, preview.issues
-        previews[spec.project_key] = preview
+        previews[spec.title] = preview
 
     # The flagship proposal visibly reshapes a schedule: new work, edits, knock-on moves,
     # and a later finish — the whole point of the current ⇄ proposed toggle.
-    payments = previews["PAYMENTS"]
+    payments = previews["Payments: tokenization slip + pre-freeze PCI pentest"]
     assert payments.counts.tasks_added == 3 and payments.counts.tasks_edited == 2
     assert payments.counts.tasks_shifted > 0
     plan = payments.projects[0]
     assert plan.end_delta_days and plan.end_delta_days > 0
     assert plan.live_schedule_stale is False
     # The second one only touches registers and a milestone — the schedule stands still.
-    tracking = previews["TRACKING"]
+    tracking = previews["Tracking: carrier sync follow-ups"]
     assert tracking.projects[0].end_delta_days == 0
     assert tracking.counts.milestones_edited == 1 and tracking.counts.risks_edited == 1
     assert tracking.counts.features_added == 1  # an idea raised in the sync
+    # The third binds a component to the code a session learned it lives in (C5, §16.10):
+    # the schedule stands still, and the binding is one apply would make.
+    ledger = by_title["Payments: where the ledger lives in the code"]
+    item = (await db_session.execute(
+        select(ProposalItem).where(ProposalItem.proposal_id == ledger.id))).scalars().one()
+    assert item.entity_type == "code_binding" and item.payload["repo"] == "example-shop/checkout"
+    assert item.payload["path_glob"] == "services/payments/ledger/**"
+    assert previews["Payments: where the ledger lives in the code"].projects[0].end_delta_days == 0
+
+
+@pytest.mark.asyncio
+async def test_seed_reviews_keep_coming_back(db_session):
+    """The Payments reviews that raised concerns cluster into two rule suggestions while the
+    suite is connected (C5, §16.10): one for the code — it names the suite's security lens, so
+    it belongs in the suite's Inbox — and one for the process, a rule canopy keeps."""
+    from sqlmodel import select
+
+    from app.api.v1 import rules
+    from app.models.project import Project
+
+    await seed.load_seed_data(db_session, set())
+    pid = (await db_session.execute(
+        select(Project.id).where(Project.key == "PAYMENTS"))).scalars().one()
+    themes = {t.kind: t for t in await rules.rule_suggestions(db_session, None, pid, 12)}
+    assert set(themes) == {"code", "process"}
+    assert themes["code"].count == 3 and len(themes["code"].tasks) == 3
+    assert "pythonic" in themes["code"].words
+    assert themes["process"].count == 3 and "release" in themes["process"].words
 
 
 @pytest.mark.asyncio
@@ -932,6 +1016,24 @@ def _check_references(ds: Dataset) -> None:
             assert prof.project_key in projects, prof
             assert prof.task is None or prof.task in tasks[prof.project_key], prof
             assert dev_profile.validate(dict(prof.profile), checked.vocabulary) == [], prof
+
+    # The knowledge index: people who log in, names and documents in the push's own project,
+    # kinds and levels the index takes, and a version on every shared push (staleness reads it).
+    from app.models.base import KnowledgeKind, KnowledgeScope
+
+    for push in ds.knowledge:
+        assert push.project_key in projects and push.by in users, push
+        p = projects[push.project_key]
+        assert push.scope_level in {s.value for s in KnowledgeScope}, push
+        assert push.home_doc is None or push.home_doc in {d.title for d in p.docs}, push
+        assert push.home_doc is None or push.source_version is not None, push
+        for e in push.entries:
+            assert e.kind in {k.value for k in KnowledgeKind}, e.ref
+            assert e.level in (None, "must-fix", "should-fix", "fix-when-touching", "note"), e.ref
+            assert e.state in ("active", "proposed"), e.ref
+            assert set(e.components) <= {c.name for c in p.components}, e.ref
+            assert e.adr is None or e.adr in {a.title for a in p.adrs}, e.ref
+            assert e.home_url is None or e.home_url.startswith("https://"), e.ref
 
     # The feature lifecycle: people who log in, names in the feature's own project, real
     # stages, actions and checks, moves in the order they happened, and each spec, decision

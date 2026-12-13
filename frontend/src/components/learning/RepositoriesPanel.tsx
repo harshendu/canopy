@@ -2,9 +2,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import type { ProjectRepository } from "../../api/types";
+import type { KnowledgeList, ProjectRepository } from "../../api/types";
 import { parseNames } from "../../lib/devProfile";
 import { refusalText } from "../../lib/execution";
+import { recipesFor, targetText } from "../../lib/knowledge";
+import { httpUrl } from "../../lib/traceability";
+import { featureOn, useFeatures } from "../../lib/useFeatures";
 import { useLearningSuite } from "../../lib/useLearningSuite";
 import DevProfileEditor from "./DevProfileEditor";
 
@@ -12,8 +15,9 @@ import DevProfileEditor from "./DevProfileEditor";
  * Project → Integrations → Repositories (docs/LEARNING_SUITE.md §2.3): the repositories the
  * project's code lives in, with path prefixes in a monorepo — how the work queue's
  * `find_work(repo=…)`, the learning suite's handshake and `find_projects_for_repo` find the
- * project from a checkout. Core: it works in either mode. While the suite is connected, the
- * project's development profile sits below it.
+ * project from a checkout. Core: it works in either mode. While the suite is connected, each
+ * repository shows where its verify can run (its run recipe in the knowledge index, §7), and
+ * the project's development profile sits below it.
  */
 export default function RepositoriesPanel({
   projectId,
@@ -29,6 +33,16 @@ export default function RepositoriesPanel({
     queryKey: key,
     queryFn: () => api.get<ProjectRepository[]>(`/projects/${projectId}/repositories`),
   });
+  const features = useFeatures();
+  const knowledgeOn = connected && featureOn(features, "governance.docs");
+  const recipes = useQuery({
+    queryKey: ["knowledge", projectId, "run_recipe"],
+    queryFn: () => api.get<KnowledgeList>(`/knowledge?project_id=${projectId}&kind=run_recipe`),
+    enabled: knowledgeOn,
+  });
+  // Guarded where it renders too: an answer cached while connected never shows once the link
+  // (or the gate) is off.
+  const runRecipes = knowledgeOn ? recipes.data?.summary?.run_recipes : undefined;
   const [repo, setRepo] = useState("");
   const [paths, setPaths] = useState("");
   const [primary, setPrimary] = useState(false);
@@ -71,6 +85,24 @@ export default function RepositoriesPanel({
               <span className="text-xs text-slate-500">
                 {row.paths.length ? row.paths.join(", ") : "the whole repository"}
               </span>
+              {recipesFor(runRecipes, row.repo).map((r) => {
+                const href = httpUrl(r.home_url);
+                return (
+                  <span key={r.id} className="rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-800">
+                    verify runs:{" "}
+                    {href ? (
+                      <a href={href} target="_blank" rel="noreferrer" className="hover:underline">
+                        {r.title}
+                      </a>
+                    ) : (
+                      r.title
+                    )}
+                    {r.targets.length > 0 && (
+                      <span className="text-emerald-700"> — {r.targets.map(targetText).join(" · ")}</span>
+                    )}
+                  </span>
+                );
+              })}
               {mayPlan && (
                 <button
                   type="button"

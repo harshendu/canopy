@@ -2161,7 +2161,8 @@ export type ProposalEntityType =
   | "doc_link"
   | "rule"
   | "dev_profile"
-  | "feature";
+  | "feature"
+  | "code_binding";
 export type ProposalActionType = "create" | "update" | "resolve";
 
 export interface ProposalItem {
@@ -2244,7 +2245,7 @@ export interface ProposalSourceDoc {
 /** Display names for the ids a proposal's items mention: `{kind: {"<id>": name}}`. */
 export type ProposalLookups = Partial<
   Record<
-    "task" | "engineer" | "project" | "initiative" | "spec" | "doc" | "outcome",
+    "task" | "engineer" | "project" | "initiative" | "spec" | "doc" | "outcome" | "component",
     Record<string, string>
   >
 >;
@@ -2337,6 +2338,8 @@ export interface PreviewCounts {
   /** Ideas added to, or features changed on, the lifecycle board (no schedule effect). */
   features_added?: number;
   features_edited?: number;
+  /** Where components live in code (the learning suite's knowledge; no schedule effect). */
+  code_bindings_added?: number;
 }
 
 export interface ProposalPreview {
@@ -3412,4 +3415,107 @@ export interface InitiativeFeatures {
   by_stage: Record<LifecycleStage, number>;
   waiting_on_person: number;
   features: FeatureCard[];
+}
+
+// --- The knowledge index (docs/LEARNING_SUITE.md §7, C5) ---
+// What the learning suite knows, as titles and links: never a rule's text.
+
+export type KnowledgeKind =
+  | "house_rule"
+  | "decision_check"
+  | "component_profile"
+  | "lesson"
+  | "run_recipe";
+export type KnowledgeState = "active" | "proposed" | "retired" | "stale";
+
+export interface KnowledgeEntry {
+  id: number;
+  source: string;
+  ref: string;
+  kind: KnowledgeKind;
+  title: string;
+  level: string | null;
+  /** as pushed */
+  state: KnowledgeState;
+  /** stale while the scope's latest push carried another version */
+  shown_state: KnowledgeState;
+  scope_level: "workspace" | "project";
+  scope_id: number | null;
+  scope_label: string | null;
+  adr_id: number | null;
+  home_url: string | null;
+  home_provider: string | null;
+  home_doc_id: number | null;
+  source_version: string | null;
+  counts: Record<string, number>;
+  /** from a personal rulebook: seen by its pusher alone */
+  personal: boolean;
+  component_ids: number[];
+  /** a run recipe's targets; empty for any other kind */
+  targets: RunTarget[];
+  pushed_at: string | null;
+}
+
+/** Where a run recipe's verify can run (§7.6: configuration, tokens only). */
+export interface RunTarget {
+  name: string;
+  kind: "processes" | "compose" | "url" | "manual";
+  /** `anywhere`, or `machine:<name>` */
+  on: string;
+  service: string | null;
+}
+
+export interface KnowledgeBrief {
+  id: number;
+  ref: string;
+  /** a rule's list holds house rules and decision checks */
+  kind: KnowledgeKind;
+  title: string;
+  counts: Record<string, number>;
+  home_url: string | null;
+}
+
+export interface RunRecipe extends KnowledgeBrief {
+  /** the scope's label, as pushed */
+  repo: string | null;
+  /** owner/name as the repository map keys it (canopy's one normalisation) */
+  repo_key: string | null;
+  /** the recipe's repository is one of the project's */
+  mapped: boolean;
+  targets: RunTarget[];
+}
+
+export interface KnowledgeSummary {
+  by_kind: Partial<Record<KnowledgeKind, number>>;
+  stale: number;
+  components_without_profile: { id: number; name: string }[];
+  rules_never_cited: KnowledgeBrief[];
+  rules_often_waived: KnowledgeBrief[];
+  run_recipes: RunRecipe[];
+}
+
+export interface KnowledgeList {
+  entries: KnowledgeEntry[];
+  summary: KnowledgeSummary | null;
+}
+
+export interface ComponentKnowledge {
+  component_id: number;
+  component_name: string;
+  house_rules: KnowledgeEntry[];
+  decision_checks: KnowledgeEntry[];
+  profiles: KnowledgeEntry[];
+  lessons: KnowledgeEntry[];
+  run_recipes: KnowledgeEntry[];
+}
+
+/** A theme that keeps coming back in review (GET /projects/{id}/rule-suggestions). */
+export interface RuleSuggestion {
+  key: string;
+  words: string[];
+  count: number;
+  tasks: string[];
+  examples: { source: string; source_id: number; task_key: string | null; text: string }[];
+  /** connected: `code` (the suite's Inbox takes it) or `process` (a delivery rule); null standalone */
+  kind: "code" | "process" | null;
 }

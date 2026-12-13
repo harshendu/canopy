@@ -10,6 +10,8 @@ its own cases here.
 - a draft task keeps its profile, hidden, in every read of the plan and its tasks (C3);
 - a claim's profile and an artifact's provenance and citations are kept only while connected,
   and hidden in every read while the link or the gate is off (C4);
+- the knowledge index answers 409 `learning_suite_off` with the link off and 403
+  `feature_disabled` with the gate off, and keeps its entries, hidden (C5);
 - the suite's vocabulary and the profile's validator are imported only by the link's code and
   the brief's block.
 """
@@ -374,3 +376,33 @@ def test_the_vocabulary_and_the_validator_stay_with_the_link() -> None:
                     "app.", "").replace(".", "/") + ".py":
                 offenders.append(f"{where} imports {module}")
     assert offenders == []
+
+
+@pytest.mark.asyncio
+async def test_the_knowledge_index_answers_as_the_link_does(client, db_session) -> None:
+    s = await _setup(client, db_session)
+    component = (await client.post(f"{API}/architecture/components", headers=s["admin"],
+                                   json={"project_id": s["pid"], "name": "Refunds"})).json()
+    push = {"project_id": s["pid"],
+            "entries": [{"ref": "[ORG:a1]", "kind": "house_rule", "title": "Integers only"}]}
+    calls = [("post", "/knowledge/push", push),
+             ("get", f"/knowledge?project_id={s['pid']}", None),
+             ("get", f"/architecture/components/{component['id']}/knowledge", None)]
+    for method, path, body in calls:
+        resp = await _call(client, method, path, body, s["admin"])
+        assert resp.status_code == 409, (path, resp.text)
+        assert resp.json()["detail"]["code"] == "learning_suite_off"
+    await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                     headers=s["admin"])
+    pushed = await _call(client, "post", "/knowledge/push", push, s["admin"])
+    assert pushed.status_code == 200, pushed.text
+    await client.patch(f"{API}/admin/features/integrations.learning_suite",
+                       json={"enabled": False}, headers=s["admin"])
+    for method, path, body in calls:
+        resp = await _call(client, method, path, body, s["admin"])
+        assert resp.status_code == 403, (path, resp.text)
+        assert resp.json()["detail"]["code"] == "feature_disabled"
+    await client.patch(f"{API}/admin/features/integrations.learning_suite",
+                       json={"enabled": True}, headers=s["admin"])
+    listed = await _call(client, "get", f"/knowledge?project_id={s['pid']}", None, s["admin"])
+    assert [e["ref"] for e in listed.json()["entries"]] == ["[ORG:a1]"]  # kept, hidden while off

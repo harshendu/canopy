@@ -22,6 +22,7 @@ from app.api.v1 import (
     gantt,
     gates,
     initiatives,
+    knowledge,
     leadership,
     learning_suite,
     lifecycle,
@@ -148,6 +149,14 @@ api_router.include_router(
     dependencies=[FeatureGate("integrations.learning_suite")],
 )
 api_router.include_router(repositories.router, tags=["repositories"])
+# The knowledge index (docs/LEARNING_SUITE.md §7): the suite's house rules, decision checks,
+# components' profiles, lessons and run recipes, as titles and links. Its routes also need the
+# link connected (409 `learning_suite_off`).
+api_router.include_router(
+    knowledge.router,
+    tags=["knowledge"],
+    dependencies=[FeatureGate("governance.docs"), FeatureGate("integrations.learning_suite")],
+)
 # The feature lifecycle: features, their exit checks, board and cockpit (docs/LEARNING_SUITE.md
 # §4); a feature's profile is with the other profiles in `learning_suite`.
 api_router.include_router(

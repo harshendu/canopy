@@ -819,6 +819,12 @@ async def promote(
         doc.visibility = visibility.value
     require_shared(doc)
     await ensure_home_writable(session, user, scope_level, scope_id)
+    # A personal register's knowledge index stays personal: it goes, and the owner's next push
+    # from the shared register is checked as a shared push (docs/LEARNING_SUITE.md §16.12).
+    from app.services import knowledge_index
+
+    assert doc.id is not None
+    await knowledge_index.drop_for_doc(session, doc.id)
     info = classify(doc.url, strict=False)
     shared = await find_by_identity(session, info, shared_only=True)
     if shared is not None and shared.id != doc.id:
@@ -836,8 +842,12 @@ async def promote(
 
 
 async def _delete_doc_rows(session: AsyncSession, doc: DocReference) -> None:
+    from app.services import knowledge_index  # it reads this module's visibility rules
+
     assert doc.id is not None
     await session.execute(delete(DocLink).where(col(DocLink.doc_id) == doc.id))
+    # the learning suite's knowledge index homed at this doc (its register or knowledge sheet)
+    await knowledge_index.drop_for_doc(session, doc.id)
     await session.execute(delete(DocRevision).where(col(DocRevision.doc_id) == doc.id))
     # the organization sync's pairing of this doc with a Claude artifact (no FK: polymorphic)
     await session.execute(

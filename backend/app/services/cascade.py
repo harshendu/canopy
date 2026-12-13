@@ -79,7 +79,7 @@ from app.models.sprint import TaskSprintHistory
 from app.models.team import Allocation
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.models.workflow import Workflow, WorkflowStatus
-from app.services import client_refs, design_docs
+from app.services import client_refs, design_docs, knowledge_index
 
 
 async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
@@ -273,6 +273,9 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     await session.execute(
         update(Spec).where(col(Spec.adr_id).in_(adr_ids)).values(adr_id=None)
     )
+    # The knowledge index: the project's scoped entries with their component links, every link
+    # to its components, and its decisions named by other entries (docs/LEARNING_SUITE.md §9.4).
+    await knowledge_index.drop_for_project(session, pid)
     # A task (possibly in another project) may implement one of this project's specs — clear the
     # link so specs can be deleted regardless of the task-vs-spec delete order.
     await session.execute(

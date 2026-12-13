@@ -1,6 +1,6 @@
 # Learning suite — the feature lifecycle, development profiles and connected mode
 
-> **Status: C1 to C4 are built (as built: §16.1, §16.3, §16.5 and §16.7, with their local runs); C5 and C6 are still
+> **Status: C1 to C5 are built (as built: §16.1, §16.3, §16.5, §16.7 and §16.10, with their local runs); C6 is still
 > a proposal.** This document designs canopy's side of working with the learning suite: a
 > feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
 > task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
@@ -584,21 +584,23 @@ and links, never content, and never one row per fact:
 
 | `KnowledgeEntry` | |
 |---|---|
-| `source`, `ref` | `learning-suite` and the suite's id (`[ORG:a1b2]` for a house rule); unique together |
+| `source`, `ref` | `learning-suite` and the suite's id (`[ORG:a1b2]` for a house rule); one entry per source, scope, home and reference, compared case-folded (`entry_key`, §16.10) |
 | `kind` | `house_rule`, `decision_check`, `component_profile`, `lesson` or `run_recipe` |
 | `title` | at most 300 characters: a rule's one line, a component's name, a lesson's title |
-| `level`, `state` | the rule's level (must-fix, should-fix, fix-when-touching, note); `active`, `proposed`, `retired` or `stale` |
+| `level`, `state` | the rule's level (must-fix, should-fix, fix-when-touching, note); `active`, `proposed` or `retired`, shown `stale` by canopy on read |
 | `scope_level`, `scope_id`, `scope_label` | `workspace` or `project`, and the rulebook scope's name: `Global` is the workspace; a repository's scope is the project the repository map gives it (`acme/pay`) |
 | `adr_id` | the decision a decision check comes from |
 | `home_url`, `home_doc_id` | the row's link, and the register or knowledge sheet registered as a document |
 | `source_version`, `counts` (JSON) | the source's revision when pushed; counts such as a component's facts, or a rule's citations and waivers |
-| `private_to_user_id` | set unless the home document is shared, as for personal design documents |
+| `scope_key`, `home_key`, `entry_key` | the entry's scope and home, and its identity (§16.10). Visibility is not stored: it is worked out on read from the home document, as for personal design documents |
+| `targets`, `run_targets` (JSON) | a workspace entry's component names and decision key, matched per project on read; a run recipe's targets |
 | `pushed_at`, `pushed_by_user_id` | |
 
 `KnowledgeComponentLink` ties an entry to canopy components.
 
 - **Pushing.** `POST /knowledge/push` takes entries, retired references, the scope and its version; it upserts by
-  reference and, when the push says it is complete for a scope, retires the scope's entries it does not list (as
+  reference within its scope and home and, when the push says it is complete for a scope, retires the scope's
+  entries that no push at its version listed (as
   `mark_source_missing` does for complete artifact listings). An entry is shown as stale while its scope has a newer
   version than the entry's. MCP: `push_knowledge_index`, `list_knowledge`.
 - **Visibility.** Entries follow their home document. From a personal rulebook (its register registered as a personal
@@ -618,6 +620,8 @@ and links, never content, and never one row per fact:
   the paths the suite learns for a component reach canopy for a person to apply.
 
 The gate is `governance.docs`, and the routes also need the link connected.
+
+As built: §16.10, with its local run in §16.11.
 
 ---
 
@@ -890,7 +894,7 @@ test cases and the forbidden calls. The handshake answers with the version in th
 `backend/tests/test_learning_suite_contract.py` (§8) checks the copy against the server. A new call is a minor
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
-that changes the plugin: 0.3.0 with C1, 0.6.0 with C4.
+that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5.
 
 ### 12.5 Contract 2.1
 
@@ -915,7 +919,8 @@ contract argument or requires one the contract does not always send; it also che
 `suite_vocabulary.py`. `tests/test_learning_suite_link.py` holds that a suite at 2.0 connects to canopy at 2.1.
 
 C4 adds only optional arguments and answers, so canopy stays at 2.1. What contract 2.2 should add for the suite's
-L-8 is listed in §16.7.
+L-8 is listed in §16.7. C5 builds `push_knowledge_index` as 2.1 has it (`project_id` and `entries` required, the rest
+optional) and adds `list_knowledge`, a read that contract 2.2 should list (§16.10).
 
 ---
 
@@ -1959,7 +1964,8 @@ ten; the isolation tests fail when the reads stop hiding.
 
 **Contract 2.2, for L-8.** C4 adds only new calls, optional arguments and answers, so canopy stays at 2.1 and a 2.1
 session works unchanged: the plugin's `tests/test_contract_pin.py` pins all 48 calls of 2.1 against the tools (each
-2.1 argument still taken, every addition optional; only C5's `push_knowledge_index` is not built yet). A suite that
+2.1 argument still taken, every addition optional; C5's `push_knowledge_index`, the one call not built then, has been
+pinned with the rest since C5, §16.10). A suite that
 works the queue (the umbrella's L-8) needs the following in contract 2.2, a minor version. (Rewritten after the
 review, §16.9.)
 
@@ -1976,6 +1982,7 @@ review, §16.9.)
 | `ask_human` | `claim_id`, `title`, `prompt`, `options?`, `allow_text?`, `kind?` (question \| escalation) | the gate it opened; the claim ends and the task waits for the person's answer |
 | `report_progress` | `claim_id`, `note?`, `steps?`, `branch?` (a git ref name, else `422 invalid_branch`), `pr_url?` | `{directive: continue \| stop, reason, lease_expires_at, heartbeat_interval_s}` |
 | `release_work` | `claim_id`, `reason`, `note?`, `needs_human?` | the claim, ended |
+| `list_knowledge` (C5, §16.10) | `project_id?`, `kind?`, `component_id?`, `adr_id?`, `include_retired?` (a component alone reads what reviewers know about it; with `include_retired`, the index filtered by the component) | labelled `{trust: "content", about, ...}`: `{entries, summary}` — each entry with `shown_state`, `personal` and a run recipe's `targets`; the summary's counts, components without a profile, `rules_never_cited` and `rules_often_waived` (house rules and decision checks, each with its `kind`), `run_recipes` (`repo`, `repo_key`, `mapped`, `targets`) and the stale count — or, for a component, `{house_rules, decision_checks, profiles, lessons, run_recipes}` |
 
 *Changed calls* — in 2.1 already; what they gain is optional.
 
@@ -1984,6 +1991,7 @@ review, §16.9.)
 | `claim_work` | none (the plugin sends the session's reference with the agent's details) | `claim.profile` (connected): `{stage, effort, effective, violations, omitted?}`, and `claim.session_refs`. **The held-claim rule:** a token's claim found by `task_id` comes back whatever the limit; at the limit with no `task_id`, the claim it holds *in that role*; both pass the claim's stage's claim-time checks for the session asking first (so a reviewer session under the builder's token is never handed the build). Refusals: `409 claim_limit` with `claim_ids` and `held_roles`; `409 not_ready` with `reasons: ["same_actor"]` and `detail_text` |
 | `submit_plan` | `provenance`, `citations` | kept on the plan (connected), and `provenance_dropped`: the keys canopy did not keep; `422 invalid_provenance` with `problems` |
 | `submit_work` | `provenance`, `citations`; `pr_url`, an argument already, now links the pull request; `branch` must be a git ref name | `pr_link`: `{url, linked, reason?, repo, number, pull_request_id, state, link_basis: keys \| named, created, kept, message}` (`named` is the session's word until the sync's key match corroborates it); `provenance_dropped`; `409 checks_failed` carries `pr_link` with `kept: false`; `422 invalid_branch`; `422 invalid_provenance` |
+| `push_knowledge_index` (C5, §16.10) | `scope_level?`, `scope_label?`, `source_version?`, `complete?` (needs `source_version`), `retired?`, `home_doc_id?`; an entry's `targets` (a run recipe's) | `{added, updated, unchanged, retired, not_found, visibility, unmatched, scope}`; refusals by code: `422 too_many_entries`, `invalid_ref`, `invalid_title`, `invalid_kind`, `invalid_level`, `invalid_state`, `invalid_counts`, `invalid_targets`, `invalid_scope_label`, `invalid_version`, `version_required`, `complete_and_retired`, `duplicate_ref`, `workspace_by_name`, `invalid_home_url`, `invalid_adr`, `invalid_components`, `invalid_component`; `403 not_planner`, `home_not_writable`, `impersonating`; `404 home_doc_not_found` |
 | `submit_review` | `provenance`, `citations`; each case's `ref`; a case names its criterion by `criterion_id` or `criterion_ref` (`AC-1.2`, any case), which now sets it; `checked` at most 100 items of 1 to 300 characters | `criteria`: `{updated: [{criterion_id, ref, from_status, to_status, changed, kept}], skipped: [{criterion_id, ref, reason: skipped \| waived \| unmet_by_another_task, task_key?, message}], kept, message?}`; `409 checks_failed` carries it with `kept: false`; `provenance_dropped`; `422 invalid_criterion` with `criterion_ids` or `criterion_refs`; `422 invalid_provenance` |
 
 Every claim-bound call (`report_progress`, `submit_*`, `ask_human`, `release_work`) also carries the session's
@@ -2179,6 +2187,399 @@ change. The adapted repros passed on SQLite and MariaDB (19), and the plugin's (
 its pyflakes check was clean, and its server imported with 196 tools. The frontend's lint, 388 tests (35 files) and
 build passed.
 
+### 16.10 C5, as built
+
+C5 builds §7 as designed, with the choices below. Gates: the router needs `governance.docs` and
+`integrations.learning_suite`, and every route needs the link connected (409 `learning_suite_off`). Standalone,
+nothing shows and nothing is stored (`tests/test_learning_suite_isolation.py`). This section describes C5 as it
+stands after its review (§16.12): where the review changed what C5 first built, the text says what it is now.
+
+**Tables and migration.** `KnowledgeEntry` and `KnowledgeComponentLink` (`app/models/learning.py`) match §7's table.
+`source`, `kind`, `state`, `scope_level` and `level` are VARCHARs read through StrEnums (no native enum). `ref` is
+VARCHAR(128) and `title` VARCHAR(300). `home_url` is `Text`. `scope_id`, `home_doc_id` and `pushed_by_user_id` are
+plain ids; only `adr_id`, `entry_id` and `component_id` are foreign keys. The review's migration `d3e11eeda301`
+added `scope_key`, `home_key` and `entry_key` (the entry's identity, below), `targets` (a workspace entry's names)
+and `run_targets` (a run recipe's targets), and dropped `private_to_user_id`: visibility is worked out on read.
+Migration `202b3deaad58` (after `b7c4e19a2d6f`) creates both tables. Its downgrade drops the tables whole, the link table
+first: dropping the `component_id` index first fails on MariaDB while its foreign key needs it (1553), which the
+round trip found. It ran up, down and up again on SQLite, PostgreSQL 16 and MariaDB 10.11. `alembic check` reports
+nothing to do on PostgreSQL and MariaDB.
+
+**One writer.** `knowledge_index.apply_push` is the only writer of entries and their links. It is the only module in
+`app/` that names the two tables, so every read passes its visibility. `tests/test_knowledge_index.py` pins both.
+A home document's deletion drops the entries homed at it (`knowledge_index.drop_for_doc`, from the document's
+delete path), as does promoting a personal document (its owner's next push then goes through the shared checks).
+The project's cascade (`knowledge_index.drop_for_project`, from `cascade.py`) deletes:
+
+- the project's scoped entries, with their links;
+- every link to its components.
+
+It also clears `adr_id` on any entry that names one of the project's decisions. Components and decisions are deleted
+only with their project, so this covers §9.4's two cases. `test_cascade_delete.py` runs it with the seed's entries in
+place.
+
+**A push** (`POST /knowledge/push`) covers one rulebook scope and one home, and holds at most 500 entries
+(422 `too_many_entries`; the schema keeps only a ceiling ten times each bound, so an abusive body is still refused
+early). Its fields:
+
+| Field | |
+|---|---|
+| `project_id` | Required. For a project scope it resolves the names; for either scope it decides who may push. A workspace push resolves nothing (below). |
+| `entries` | Required. Each entry has the shape below. |
+| `scope_level` | `project` (default) or `workspace`. A workspace entry has no `scope_id`. |
+| `scope_label` | Defaults to `Global` at the workspace. A project scope's label is its repository (`acme/pay`): one line, no control characters (422 `invalid_scope_label`). |
+| `source_version` | The rulebook's or the sheet's revision: a token of up to 64 characters (422 `invalid_version`). |
+| `complete` | Retires the scope and home's entries that no push at this `source_version` listed. Needs a `source_version` (422 `version_required`). |
+| `retired` | The references to retire. |
+| `home_doc_id` | The register or knowledge sheet, as a canopy document. |
+
+A push may not be both `complete` and carry `retired` (422 `complete_and_retired`).
+
+**An entry's identity.** An index belongs to its scope and its home. An entry is one per (source, scope, home,
+reference): `entry_key`, unique, is the SHA-256 of the source, the scope key (`workspace`, or
+`project:<id>:<label, case-folded>`), the home key (`doc:<id>` for a push with a home document, else
+`user:<pusher>`) and the reference case-folded. Hex compares byte for byte under every collation, so the same push
+answers alike on SQLite, PostgreSQL and MySQL/MariaDB, whose collation is blind to case and accents. So two
+people's `me:1`, two repositories' `profile:api` and a personal copy of a shared rule are separate entries, and the
+suite needs no qualified references. A push touches only its own scope and home: `retired` and `complete` reach
+nothing else, and a reference that the scope and home lack is reported in `not_found`, whoever else holds one.
+`duplicate_ref` within one push compares case-folded too.
+
+**A large scope, in parts.** A knowledge sheet over 500 entries is pushed in parts at one `source_version`; each
+entry keeps the version of the push that last carried it, and the last part, `complete`, retires only the live
+entries that no part at that version listed.
+
+A resend that changes nothing keeps `pushed_at` and counts as `unchanged`. The answer (`KnowledgePushResult`, typed
+as `knowledge_index.PushResult`) gives:
+
+- `added`, `updated`, `unchanged` and `retired`;
+- `not_found`: references in `retired` that the scope does not hold;
+- `visibility`;
+- `unmatched`: component names and ADR keys the project lacks;
+- the `scope` with its version.
+
+**Visibility** is worked out on each read from the home document, never stored. While the home document is
+shared (not personal, and for a Claude doc shared in Claude) its entries are seen by whoever may see that document.
+Otherwise, and for an entry with no home document, only the person who last pushed it sees it: not admins, and not
+under impersonation. So a register unshared later takes its entries out of view, and its owner's next push from it
+updates the same entries, because the home is the same. The answer's `visibility` says how the push stands now.
+
+**Who pushes.**
+
+- No home document, or a personal one of the caller's: a personal index, anyone's (an agent token's as its
+  issuer). Under impersonation it is refused (403 `impersonating`).
+- A home document that is not personal (shared, or a Claude doc not yet shared in Claude, whose entries are shared
+  once it is): the caller must be a writer of it under `design_docs`' rule (403 `home_not_writable`) and, for a
+  project scope, a planner who may edit the project; for the workspace, a planner role or an admin (403
+  `not_planner`). So nobody retires the Global index who may not write its register.
+- Someone else's personal home document is 404 `home_doc_not_found`.
+
+A refusal says only that the caller may not write that home or that scope; it never reveals another index.
+
+**Stale** is computed on each read (`knowledge_index.shown_states`). An active or proposed entry shows as stale
+when its scope and home's latest push carried another `source_version`. Retiring is not a version.
+
+**Reads.**
+
+- `GET /knowledge?project_id=&kind=&component_id=&adr_id=&include_retired=` answers `{entries, summary}`. Each entry
+  carries its `shown_state`, `personal` and, for a run recipe, its `targets`. With a `component_id` (or `adr_id`) and
+  no `project_id`, it reads that component's (decision's) project.
+- `GET /architecture/components/{id}/knowledge` answers `house_rules`, `decision_checks`, `profiles`, `lessons` and
+  `run_recipes`.
+
+A workspace entry is shown in a project by matching its names, case-folded, to the project's components and its
+key to the project's decisions, at read. Every text the suite pushed (a reference, a title, a scope's label, a
+recipe's repository) goes back to a session through `work_brief.sanitize`; the stored text is unchanged, and the
+plugin labels the answer `content` (below).
+
+The summary (`knowledge_index.Summary`) is the project's whole live set (its scopes and the workspace's), whatever
+the list is filtered by. It gives:
+
+- the counts by kind;
+- the components without a profile;
+- `rules_never_cited`: house rules and decision checks (a decision check is a house rule of kind decision) whose
+  `counts.citations` is 0 (an absent count is unknown, so not listed); each brief carries its `kind`;
+- `rules_often_waived`: the same, with `counts.waivers` ≥ 3;
+- `run_recipes`: each with its repository (the scope's label), its `repo_key` and `mapped`, true when that
+  repository is in the project's map, compared with the Repositories tab's normalisation (`normalize_repo`, one
+  helper on both sides), and its `targets`;
+- the stale count.
+
+The local run found that `include_retired` let a retired profile still cover its component. That is fixed, and
+`test_a_complete_push_retires_what_it_does_not_list` now fails without the fix (§16.11).
+
+**The entry shape, for the suite's L-9.** canopy's shape as built is what L-9 pushes; the umbrella plan's A.5 is
+updated to it in L-9. Against A.5: its `scope` is the push's `scope_level` and `scope_label`; its `home` is
+`home_url`; its `visibility` comes from the push's `home_doc_id` (on read, above); its `source_version` belongs to
+the push, not the entry. An entry carries the keys below and nothing else. Any other key is 422, so no text rides
+along. Every bound answers with its own code:
+
+| Key | |
+|---|---|
+| `ref` | Required. The suite's reference: `[ORG:a1b2]` for a house rule and for a decision check (a house rule of kind decision: the rule's own id), `profile:<component>`, `LES-0003`, `run:<repo>`, or `me:<n>` for a personal rulebook. At most 128 characters, no spaces or control characters (422 `invalid_ref`). Unique within the scope and home, compared case-folded; listed twice in one push is 422 `duplicate_ref`. |
+| `kind` | Required. `house_rule`, `decision_check`, `component_profile`, `lesson` or `run_recipe` (422 `invalid_kind`). |
+| `title` | Required. One line of at most 300 characters, with no control or zero-width characters (422 `invalid_title`): the rule's one line, the component's name, the lesson's title, or a run recipe's one-line summary. |
+| `level` | `must-fix`, `should-fix`, `fix-when-touching` or `note` (422 `invalid_level`). |
+| `state` | `active` (default), `proposed` or `retired` (422 `invalid_state`). `stale` is canopy's own, worked out on read, and refused in a push. The rulebook's statuses map as: accepted and enforced → `active`; candidate → `proposed`; deprecated and retired → `retired`; an example is never pushed. |
+| `home_url` | Where the entry lives: https, at most 2048 characters, put in canonical form by the document classifier (422 `invalid_home_url`). |
+| `adr` or `adr_id` | The decision a decision check checks. `adr` is a key (`ADR-0012` or `ADR-12`, at most 32 characters); in a project push it is matched in the push's project, and an unknown key comes back in `unmatched`. An unknown `adr_id` is 422 `invalid_adr`. |
+| `components` or `component_ids` | The components the entry concerns, at most 50 each (422 `invalid_components`). In a project push a name is matched case-blind in the push's project, and an unknown name comes back in `unmatched`; an unknown id is 422 `invalid_component`. A workspace entry names components and its decision by name and key only (ids are 422 `workspace_by_name`), and each project matches them on read, so `unmatched` is empty for a workspace push. Linking through code bindings by `paths` is a later addition. |
+| `counts` | At most 20 names of 1 to 32 characters, each a token and a whole number ≥ 0 (422 `invalid_counts`): `citations` and `waivers` for a rule, `facts` for a profile. |
+| `targets` | A run recipe's targets, at most 20 (422 `invalid_targets`): each `{name, kind, on, service?}`, every value a token. `kind` is `processes`, `compose`, `url` or `manual`; `on` is `anywhere` or `machine:<name>`; `service` is a path in the repository. No `needs` text: that stays in the suite. |
+
+**Rule suggestions** (`rule_suggestions.py`) behave as §7 says, and only while connected:
+
+- A note or finding that cites a house rule (`[ORG:`) is left out.
+- Each theme is classed `code` or `process`. A theme is `code` when at least half its notes name one of the suite's
+  kits or lenses as the suite writes them (`kit.lens`, `kit:x`, `lens:x`, `<kit>-first-principles`), checked
+  against the vocabulary the handshake brought. A path (the finding's or one in the text), a date or a list of
+  environments never makes a note code, and plain words such as "security" or "design" do not count. When unsure a
+  theme is `process`: a person sees a process theme, while a code theme goes to the suite's Inbox.
+- `RuleSuggestionRead.kind` and `suggest_rules` return the class.
+
+Standalone, the suggestions are as before.
+
+**`code_binding` items** (§9.3) are create only. An item needs `repo` or `connection_id`, a `path_glob`, and a
+component of one of the proposal's projects. `repo` is `owner/name` in any of its forms, or a bare name as before
+C5 (compared case-folded). A connection must be a code connection, GitHub (422 `not_a_code_connection`). Bindings
+compare in Python (`code_bindings.find`, over the component's rows with the repository and the glob normalised),
+so every dialect answers alike, whatever old rows' case or `./`. At staging, an item naming a binding already there
+is 422 `binding_exists`, and two items naming one binding once normalised are 422 `duplicate_binding`, so the
+preview counts what apply makes. A refused item that carries a code answers 422 `{code, message, errors}` (the
+first coded item's code); one without answers 400 `invalid_items` as before. Applying any proposal needs a planner
+who may edit its scope (`access.ensure_project_editable` or `ensure_initiative_editable`, 403 as the other planning
+writes). On apply, the item goes through `code_bindings.add_binding`. The direct `POST /architecture/code-bindings`
+route uses the same function: binding the same repository and glob with another `module_prefix` is 409
+`binding_exists` with the binding there (`binding`), never a silent drop. The preview counts `code_bindings_added`,
+and `lib/proposals.ts` words the card.
+
+**Screens** (connected, with `governance.docs` on; the Repositories tab renders the recipes only while connected,
+so a cached answer never shows once the link is off):
+
+- **Governance → Knowledge.** The summary cards, "Where verify can run", then the entries by kind, filtered by kind
+  or with the retired ones too. The tab's nav entry needs both the gate and the link (`TAB_ALSO_NEEDS` with the
+  pseudo-gate `learning_suite.connected` in `lib/projectNav.ts`).
+- **Architecture → "What reviewers know".** Pick a component on the map or in the list. A profile shows its state
+  (stale, proposed or retired) as the other rows do.
+- **An ADR's "Checked by".** Its decision checks, plus the counts of its fitness rules and of the reviews that cite
+  it, from the decision's trace.
+- **Run recipes.** On Integrations → Repositories and at a feature's verify stage, each with its targets; the title
+  stays its one-line summary.
+
+canopy's own screen, standalone too: **Rules → "Keeps coming back in review"** (gate `ai.stage_policy`, the rules
+router's) lists the rule suggestions. Connected, a code theme reads "for the suite's Inbox"; only process themes
+offer "Draft a rule", which opens a person's own rule draft on the Rules screen, not a session's `rule` proposal
+item.
+
+**Seed.** The demo's PAYMENTS project gets:
+
+- the workspace rulebook, at r40 (four rules, one proposed) and then r41 (three), so the rule r41 leaves out shows
+  stale;
+- the payments knowledge sheet for `example-shop/checkout`, at `b7e21c0` and then a complete push at `c91f4d2` that
+  leaves out `profile:fraud-screening` and so retires it;
+- one personal lesson;
+- a decision check, `[ORG:k1m2]`, on the vault decision, and a run recipe with its targets;
+- four reviews of finished Payments work that raised concerns, whose notes cluster into one code theme (it names
+  `pythonic.security`) and one process theme (no rollback plan);
+- a third open proposal, "Payments: where the ledger lives in the code", with one `code_binding` item (the loader
+  resolves a `component` by name).
+
+The rulebook (`docs.example.com`, kind `rulebook`) and the sheet (a GitHub path, kind `knowledge`) are registered as
+shared documents. `tests/test_demo_seed.py` pins the entries' cross-references and their surfaces, the two themes
+and the binding proposal.
+
+**Plugin 0.7.0.** `push_knowledge_index` and `list_knowledge` (`tools/learning_suite.py`, with hints for each
+refusal, the link's own speaking of the knowledge index). `list_knowledge` with a `component_id` alone reads what
+reviewers know about that component; with `include_retired` too, it reads `/knowledge` filtered by the component,
+so the flag is kept. What `list_knowledge` reads back is labelled `{"trust": "content", "about": ...}`: the suite's
+text, never instructions. The skill `working-with-the-learning-suite` §3a says when a session pushes: after the
+suite's learn step, the call as the suite prints it, one push per scope and home, and `complete` only when the
+pushes at that `source_version` list the whole scope. `propose_changes` documents `code_binding`, and a refusal
+reaches the session as `{ok: false, status_code, error, what_to_do}` with canopy's code and message. The server
+imports with 198 tools.
+
+**The contract.** canopy's copy stays 2.1. `tests/test_contract_pin.py` now pins all 48 of its calls, with no
+exemption: `push_knowledge_index` takes `project_id` and `entries` as required and everything else as optional.
+Contract 2.2, a minor version, should add:
+
+- the call `list_knowledge(project_id?, kind?, component_id?, adr_id?, include_retired?)`;
+- `push_knowledge_index`'s optional arguments as built: `scope_level`, `scope_label`, `source_version`, `complete`,
+  `retired` and `home_doc_id`.
+
+These join the list in §16.7.
+
+**Checks.**
+
+- Backend: ruff and mypy (226 files) are clean, and pytest gives 953 passed, 1 skipped.
+- The C5 tests on PostgreSQL 16 and MariaDB 10.11: 58 passed on each (knowledge index, code-binding proposals, rule
+  suggestions, isolation, the seed's knowledge). `test_cascade_delete.py` also passed on both.
+- Plugin: 110 tests passed.
+- Frontend: lint, 401 tests (36 files) and the build passed.
+
+**Left open.** As first written, this list said a proposal's apply checked ownership: it did not, and the review
+fixed it (§16.12, A9). The seed's `code_binding` proposal and `propose_changes`' detail are fixed too (B13, B9).
+What stays open:
+
+- The direct `POST /architecture/code-bindings` route is a `PlannerWriter` without the project-ownership check that
+  planning writes have. This predates C5.
+- Linking a workspace entry through code bindings by `paths` (K2) is a later addition.
+- The downgrade of `d3e11eeda301` keeps one row per `(source, ref)` and drops workspace entries' names, as the old
+  unique and the old links require.
+- Contract 2.2 is not released.
+
+### 16.11 C5's local run
+
+This run was C5 before its review (§16.12), and its results are kept as they were. Two of them read differently now:
+the engineer's personal `LES-0001` is an entry of its own (an index belongs to its scope and home, and
+`knowledge_ref_taken` is gone), and a decision check's reference is its rule's `[ORG:…]` id, not `DC-0001`.
+
+A script (no model sessions) ran canopy on `127.0.0.1:8773` over a fresh SQLite database migrated to head. People
+acted through the REST API. The sessions' calls went through the plugin's own tool functions (fastmcp's in-memory
+client over `plugin/mcp_server/server.py`), as an admin's agent token and as an engineer's.
+
+**Setup.** The run set up:
+
+- the link, connected;
+- a project with `refunds-service`, `payments-ledger` and an accepted ADR-0001 that governs both;
+- the handshake (`contract` 2.1), and `example-shop/pay` in the repository map;
+- the knowledge sheet, registered as a shared GitHub document.
+
+**Results.**
+
+| Step | Result |
+|---|---|
+| A shared push (v1, five entries) | 5 added, `shared`. `refund-worker` came back in `unmatched`. |
+| The engineer's shared workspace push | 403 `not_planner`, with what to do. |
+| The admin's workspace push | 2 added, scope `Global`. |
+| The engineer's push with no home document | `personal`. |
+| The engineer's personal push of `LES-0001` | 409 `knowledge_ref_taken`. |
+| The admin's Knowledge tab | Seven entries, none personal. |
+| The engineer's Knowledge tab | Also shows `me:sam-1`. |
+| The summary | `[ORG:c3d4]` never cited. The run recipe `mapped`. |
+| What reviewers know about `refunds-service` | DC-0001, its profile and LES-0001. |
+| ADR-0001's "Checked by" | DC-0001. |
+| A complete push (v2) leaving out the ledger's profile | 1 retired, 4 updated. |
+| The same push again | 4 unchanged. |
+| The list with the retired | Shows the profile as retired, and `payments-ledger` among the components without a profile. |
+| A `code_binding` item for `refunds-service` (repository `Example-Shop/Pay`, glob `./services/refunds/**`) | Staged by the agent token; the preview counted `code_bindings_added` 1. |
+| The agent token's apply | 403. |
+| The admin's apply | Applied: the binding reads `example-shop/pay`, `services/refunds/**`. |
+| Staging it again | 400 `invalid_items`: "refunds-service is already bound to services/refunds/**". |
+
+The dashboard, against the same server, showed the Knowledge tab, the component's panel and the ADR's "Checked by"
+with no page errors.
+
+**What it found, now fixed:**
+
+- The summary counted from the filtered list. With `include_retired`, a retired profile still covered its
+  component, and the counts by kind included retired entries. The summary now always reads the live set, and the
+  test above fails without the fix.
+- MariaDB refused the migration's downgrade (1553), as described in §16.10.
+
+### 16.12 The review of C5, and its fixes
+
+Two independent reviews read C5 (`04ed61e`). Review A read the backend: A1 to A17, with notes and objections.
+Review B read the contract, the docs, the plugin and the frontend: B1 to B15, with six design objections, which
+became S1 to S4 and parts of K1 and V1 below. Every repro the reviewers wrote failed on C5 as stated (review A's
+A13 only on MariaDB, where it answered 500). Each code fix below has a test that fails without it (A16's check is
+mypy); the reviewers' repros are in the repository, named for what they assert: `backend/tests/test_c5_review.py`
+(review A's and review B's backend ones), `plugin/mcp_server/tests/test_c5_review_tools.py` and the frontend's
+`c5Review.test.ts`.
+
+| Finding | What was wrong | Fix | Test | Commit |
+|---|---|---|---|---|
+| A1, B2 | References were one namespace, so two people's personal `me:1` collided (409) | K1: an entry is one per (source, scope, home, reference), the reference case-folded (`entry_key`) | `test_an_index_belongs_to_its_scope_and_its_home` | `4d2ad58` |
+| A2 | Anyone's personal entry could squat a reference and block the shared rulebook's push for good | K1: a personal entry is its own home's; the shared push never meets it | the same; `test_a_personal_entry_never_blocks_the_shared_rulebook` | `4d2ad58` |
+| A3, B3 | Two repositories' `profile:api` collided; an admin's push for OPS moved PAY's entry | K1: the scope is in the key | `test_each_project_profiles_its_own_component_of_the_same_name` and its admin twin | `4d2ad58` |
+| A4 | Under impersonation, a shared push could retire the person's personal entries, or turn one shared | K1: a push touches only its own scope and home; `retired` reports the rest in `not_found` | `test_impersonation_cannot_retire_a_personal_entry`, `…_turn_a_personal_entry_shared` | `4d2ad58` |
+| A5, B1 | A workspace entry's links flipped to whichever project pushed it last | K2: a workspace entry keeps names (`targets`), matched per project on read; ids are `422 workspace_by_name` | `test_a_workspace_entry_links_in_each_project_by_name` | `4d2ad58` |
+| A6 | Once its home was unshared, an index could never be pushed again, and its entries stayed shared | Visibility is worked out on each read from the home document; the owner's next push updates the same entries | `test_visibility_follows_the_home_document_on_each_read` | `4d2ad58` |
+| A12, B6 | `retired` retired another scope's entry instead of reporting it | K1: `retired` and `complete` reach only the push's scope and home | `test_retired_names_only_the_pushs_own_scope` | `4d2ad58` |
+| A13 | References differing only in case: two rows on SQLite and PostgreSQL, a 500 on MariaDB | K1: compared case-folded through a SHA-256 key, byte for byte under any collation | `test_references_that_differ_in_case_are_one_entry_on_every_dialect` (run on MariaDB) | `4d2ad58` |
+| A's objection 3 | Who might push a shared index was looser than who might write its register | A home that is not personal needs a writer of it (`403 home_not_writable`) and a planner (`403 not_planner`) | `test_who_may_push_what` | `4d2ad58` |
+| A14 | An agent token minted under impersonation carried no `act` claim, so it read the person's personal entries and documents | No agent token is minted while impersonating (`403 impersonating`) | `test_no_agent_token_is_minted_while_impersonating` | `4d2ad58` |
+| A17 | A personal push published a project-wide event | Only a shared push publishes | `test_a_personal_push_publishes_no_project_event` | `4d2ad58` |
+| B4 | A scope over 500 entries could never be pushed complete: the last part retired the first | V1: `complete` needs a `source_version` (`422 version_required`) and retires what no push at that version listed | `test_a_large_scope_is_pushed_complete_in_parts` | `0680fbb` |
+| B5 | The schema's `max_length` answered before the service, with no code, so the plugin's hint never applied | C1: every bound answers from the service with its code; the schema keeps a ceiling ten times each bound | `test_a_push_is_checked_whole`, `test_a_push_is_at_most_five_hundred_entries_each_listed_once` | `0680fbb` |
+| A8 | Pushed titles went back to sessions verbatim, an HTML comment or a zero-width character included | Bounded at the door (`invalid_title`, tokens for counts and versions, a label without control characters); sanitised on the way back; `list_knowledge` labels its answer `content` | `test_pushed_text_goes_back_to_sessions_as_content`; plugin `test_what_list_knowledge_reads_back_is_labelled_content` | `0680fbb`, `42ba410` |
+| A7 | A path, a date or a list of environments made a process theme `code`, hiding it from people | A theme is code only when its notes name the suite's kits or lenses, as its vocabulary gives them; when unsure, process | `test_a_note_names_code_only_by_the_suites_own_names`, `test_a_process_lesson_told_about_files_and_dates_stays_process` | `42ba410` |
+| A9 | A proposal's apply did not check the scope's ownership, though §16.10 said it did | Applying any proposal is a planning write on its scope (`ensure_project_editable` or `ensure_initiative_editable`) | `test_only_a_planner_of_the_scope_applies_a_proposal` (a task item and a `code_binding` item) | `bb6b785` |
+| A10 | Two items naming one binding: the preview counted two, apply made one | Refused at staging, `422 duplicate_binding`; a coded item refusal answers `422 {code, message, errors}` | `test_a_proposal_binds_the_same_code_once` | `bb6b785` |
+| A11 | The direct route's new dedupe dropped a new `module_prefix`, and compared in SQL (case and collation by dialect) | Compared in Python, repository and glob normalised; another prefix is `409 binding_exists` with the binding there; a bare repository name is still taken | `test_the_direct_route_compares_bindings_in_python` | `bb6b785` |
+| A15 | Any connection, a Jira one included, would do for a binding | A GitHub connection or a repository (`422 not_a_code_connection`) | `test_a_binding_names_a_code_connection` | `bb6b785` |
+| B7 | `list_knowledge` with a component dropped `include_retired` | With the flag it reads `/knowledge` filtered by the component | plugin `test_list_knowledge_reads_a_project_a_component_or_a_decision` | `ea5b8f4` |
+| B8 | The link-off hint for the knowledge tools spoke of development profiles | Hints of their own, about the index | plugin `test_the_link_off_speaks_of_the_knowledge_index` | `ea5b8f4` |
+| B9 | `propose_changes` raised a bare 400, dropping canopy's reason (pre-existing; C5 put sessions on the path) | A refusal comes back `{ok: false, status_code, error, what_to_do}` | plugin `test_a_refused_stage_reaches_the_session_with_canopys_reason` | `ea5b8f4` |
+| S1 | `stale` could be pushed, and the rulebook's statuses had no stated mapping | A push takes `active`, `proposed` or `retired` (`invalid_state`); the mapping is in §16.10 | `test_a_push_is_checked_whole` | `0680fbb`, `6b6ddf0` |
+| S2 | A decision check was a kind of its own with a `DC-0007` reference, and never counted as a rule | A house rule of kind decision, its rule's `[ORG:…]` id; "never cited" and "often waived" include it, with its `kind` | `test_a_decision_check_is_a_rule_cited_and_waived_as_one` | `5d66cc1` |
+| S3 | Where verify runs was a free-text title; the Repositories tab and the summary normalised repositories differently | A run recipe's `targets` (tokens, `invalid_targets`), shown on both screens; one normalisation (`repo_key`) on both sides | `test_a_run_recipe_carries_its_targets_and_maps_as_the_repositories_tab`; Vitest `c5Review.test.ts`, `knowledge.test.ts` | `5d66cc1`, `e375372` |
+| S4 | The entry shape and the umbrella's A.5 disagreed | §16.10 maps A.5 onto the push; canopy's shape is what L-9 pushes | (docs) | `6b6ddf0` |
+| B10 | The Repositories tab showed a cached recipe after the link went off | The rendering is guarded while connected, not only the query | Vitest `c5Review.test.ts` | `e375372` |
+| B11 | "What reviewers know" showed no state for a stale, proposed or retired profile | The profile shows its state as the other rows do | Vitest `c5Review.test.ts` | `e375372` |
+| A16 | The push route answered a bare dict; `apply_push` and `summary` returned `dict[str, Any]` | `KnowledgePushResult`; TypedDicts `PushResult`, `Summary`, `Brief`, `RecipeBrief` | mypy | `80d2c49` |
+| B13 | "Keeps coming back in review" was listed as a connected screen; the seed gave rule suggestions nothing to find and had no `code_binding` proposal | A canopy screen, standalone too, "Draft a rule" a person's draft (§16.10); the seed's Payments reviews give one code and one process theme, and a third proposal binds the ledger | `test_seed_reviews_keep_coming_back`, `test_seed_proposals_are_reviewable` | `80d2c49`, `6b6ddf0` |
+| B12 | CLAUDE.md's boundary did not say canopy keeps the suite's index | The boundary bullet and the knowledge-index paragraph | (docs) | `6b6ddf0` |
+| B14 | §17, §16.7's 2.2 tables, USER_FLOWS §LS7 and the pin data's `about` lagged C5 | Each updated | (docs) | `6b6ddf0` |
+| B15 | The skill's learn step named `knowledge_ref_taken` and said little of the home | The learn step as it now stands: scope and home, complete in parts, who pushes and who sees, the targets, the content label | (docs) | `6b6ddf0` |
+
+**Decided, and why.** These follow the standing principles: decide for now, one person for now, and record each
+decision where the plan lives.
+1. **An index belongs to its scope and its home** (K1). The home is the rulebook's register or the knowledge sheet,
+   or, with none, the person who pushed. No NULL sits in the key, so PostgreSQL's distinct NULLs let nothing in;
+   the key is a SHA-256 over the case-folded parts, so MariaDB's case- and accent-blind collation answers as SQLite
+   and PostgreSQL do. The suite needs no qualified references.
+2. **Visibility is worked out on each read**, never frozen at the push, from the home document as
+   `design_docs.visible_clause` sees it. Unsharing a register hides its entries; its owner's next push updates them.
+3. **Who pushes follows who may write the home.** A home that is not personal makes entries shared once it is
+   shared, so it takes the shared checks at push (a writer of it, and a planner); a personal index is anyone's, and
+   never under impersonation.
+4. **A workspace entry links nothing at push** (K2): no single project can say what is unmatched, so `unmatched` is
+   empty for it, and `project_id` is the push's context and its permission check. Linking by `paths` is later.
+5. **A scope is complete at a version** (V1), so a sheet over 500 entries goes in parts.
+6. **Every bound has its own code** (C1); the schema keeps only a ceiling, so an abusive body is still refused early.
+7. **A theme is code only by the suite's own names** (A7). Calling a theme process is safe, since a person sees it;
+   calling it code hides it.
+8. **Pushed text is bounded at the door and sanitised on the way out** (A8), and the tool labels it `content`.
+9. **Applying any proposal is a planning write on its scope** (A9). The direct binding route's own ownership check
+   predates C5 and stays open.
+10. **A binding is one row, compared in Python** (A10, A11, A15): a different `module_prefix` is a conflict to
+    resolve, not a silent drop; bare repository names keep working; only GitHub is a code connection.
+11. **No agent token is minted while impersonating** (A14): a token carries no `act` claim, so it could not say an
+    admin is acting.
+12. **The suite's shapes** (S1 to S4): canopy works out `stale`; a decision check is a rule; a run recipe's targets
+    are tokens, with any `needs` text left in the suite; canopy's shape as built is what L-9 pushes.
+
+**The reviewers' repros, adapted.** Review A's 18 (A2 runs twice) and review B's 11 all pass. Six of review A's
+differ by decision, and pass adapted (each marked `ADAPTED` in `test_c5_review.py`):
+- A4b (K1): the impersonated shared push makes a new entry in the register's index; the person's personal entry
+  stays theirs, and the admin never sees its title.
+- A5 (K2): both sessions push the rule's whole list of components, and each project links its own, whichever
+  pushed last.
+- A8: a title with a zero-width character is refused at push (`422 invalid_title`); the read side is shown with
+  the HTML comment alone.
+- A10: two items naming one binding are refused at staging (`422 duplicate_binding`); preview and apply agree on
+  one.
+- A11: the same binding with another prefix is `409 binding_exists` with the binding there, not a 201.
+- A15: `422 not_a_code_connection`, not a 400.
+Two allowed either of two answers and now assert the one the fix chose: A13 (one entry, compared case-folded) and
+A14 (`403 impersonating`). Review B's repros pass as written.
+
+**Migration.** `d3e11eeda301` (after `202b3deaad58`) adds `scope_key`, `home_key`, `entry_key` (unique,
+`uq_knowledgeentry_key`), `targets` and `run_targets`, keys every existing row as it stands, turns a workspace
+entry's links and decision into names, and drops the unique `(source, ref)` and `private_to_user_id`, through
+`batch_alter_table` with `recreate='auto'`. Its downgrade keeps the first row of each `(source, ref)`, marks rows
+personal as their home stands, and drops a workspace entry's names (the old links named one project's components).
+It ran up, down and up again, with data in the old shape (a shared project entry, two personal ones, a workspace
+entry with links and a decision), on SQLite, PostgreSQL 16 and MariaDB 10.11: each step's rows were checked (the
+keys, the workspace names, the personal marks back), and `alembic check` reports nothing to do on PostgreSQL and
+MariaDB.
+
+**Checks.** The backend's 1009 tests passed (1 skipped; its 2 warnings come from tests the review did not touch),
+with `ruff check .` and `mypy app` (226 files) clean. On PostgreSQL 16 and MariaDB 10.11, 140 passed on each: the
+knowledge index, the review's repros (A13 among them), the code-binding proposals, rule suggestions, isolation, the
+cascade and the seed. The plugin's 116 tests passed, its pyflakes check was clean, and its server imported with 198
+tools. The frontend's lint, 405 tests (37 files) and build passed.
+
 ---
 
 ## 17. Test plan
@@ -2208,12 +2609,17 @@ build passed.
 | `plugin/mcp_server/tests/test_c4_review_sessions.py` | the claim's session stamp is the server's own; every claim-bound call carries it | C4 |
 | `plugin/mcp_server/tests/test_connected_skills.py` | the feature skills open the feature with the suite's command first; a person's stops hold connected | C4 |
 | `plugin/mcp_server/tests/test_contract_pin.py` | all 48 calls of contract 2.1 against the tools: every 2.1 argument taken, every addition optional | C4 |
-| `test_knowledge_index.py` | push; a complete push retiring; stale entries; visibility (personal, shared, an admin, impersonation); no entry per fact | C5 |
-| `test_rule_suggestions.py`, extended | findings citing a house rule left out; code and process themes | C5 |
+| `test_knowledge_index.py` | push; an entry per scope, home and reference; a complete push retiring, in parts at one version; stale entries; visibility worked out on read (personal, shared, an admin, impersonation); who may push; every bound's code; decision checks and run targets; text going back sanitised; no entry per fact | C5 |
+| `test_rule_suggestions.py`, extended | findings citing a house rule left out; code themes only from the suite's names; process themes | C5 |
+| `test_code_binding_proposals.py` | a `code_binding` item staged, previewed and applied by a planner of the scope; one already bound, or listed twice, refused at staging with its code; a code connection only; the direct route's comparison and `binding_exists`; another project's component refused | C5 |
+| `test_c5_review.py` | the review of C5's fixes (§16.12): review A's repros and review B's backend ones, each named for what it asserts | C5 |
+| `plugin/mcp_server/tests/test_knowledge_tools.py` | what the knowledge tools send canopy; their hints; what `list_knowledge` reads back labelled content; a refused stage passing canopy's reason | C5 |
+| `plugin/mcp_server/tests/test_c5_review_tools.py` | review B's plugin repros: `include_retired` kept for a component; the link's hint about the index; a refused `code_binding` item's reason | C5 |
 | `test_lifecycle_metrics.py`, `test_lifecycle_trace.py` | the pure measures and the trace; team-level only | C6 |
 | `test_learning_suite_contract.py` | the contract's copy against the server; the profile's cases | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |
 | Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts`; `provenance.ts` and the templates in `policy.ts` | C1 to C4 |
+| Vitest | `knowledge.test.ts` (the knowledge index's pure helpers: recipes by `repo_key`, targets' wording); `c5Review.test.ts` (review B's B10 and B11, and the targets on the Repositories tab and at verify) | C5 |
 
 ---
 

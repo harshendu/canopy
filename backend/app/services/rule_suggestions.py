@@ -8,6 +8,17 @@ accepts it in Reviews (rules stay human-written — §10).
 
 The notes are content (people's and agents' words): they are shown as evidence and never
 treated as instructions.
+
+**Connected to the learning suite** (docs/LEARNING_SUITE.md §7, C5), the suite already holds the
+lessons a review teaches about code: a note or finding that cites one of its house rules
+(`[ORG:…]`) is left out, and each theme is classed `code` — at least half its notes name one of
+the suite's kits or lenses in the suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`,
+`ux-first-principles`) — or `process`. A path, a date or a list of environments never makes a
+theme code (`dev/staging/prod`, `12/03/2026`, a finding's file): a lesson about process is
+often told about a file. When unsure a theme is `process`, which is the safe side — a person
+sees a process theme as a delivery rule to draft, while a code theme goes to the suite's Inbox
+and leaves canopy (docs/LEARNING_SUITE.md §16.12). Standalone, nothing changes and no theme has
+a class.
 """
 
 from __future__ import annotations
@@ -35,6 +46,32 @@ _STOP = frozenset({
 _WORD = re.compile(r"[a-z][a-z0-9_-]{2,}")
 
 
+_HOUSE_RULE = "[org:"
+_SUITE_NAME = re.compile(r"(?:kit|lens):\s*([a-z0-9_-]+)|\b([a-z0-9_-]+)\.([a-z0-9_-]+)\b|"
+                         r"\b([a-z0-9_-]+)-first-principles\b")
+
+
+@dataclass(frozen=True)
+class SuiteNames:
+    """The suite's kits and lenses, from the last handshake's vocabulary (connected only)."""
+
+    kits: frozenset[str] = frozenset()
+    lenses: frozenset[str] = frozenset()  # plain names and `<kit>.<lens>`
+
+    @classmethod
+    def from_vocabulary(cls, vocabulary: dict[str, object] | None) -> SuiteNames:
+        kits_raw = (vocabulary or {}).get("kits")
+        kits: set[str] = set()
+        lenses: set[str] = set()
+        if isinstance(kits_raw, dict):
+            for kit, entry in kits_raw.items():
+                kits.add(str(kit).lower())
+                for lens in (entry or {}).get("lenses", []) if isinstance(entry, dict) else []:
+                    lenses.add(str(lens).lower())
+                    lenses.add(f"{str(kit).lower()}.{str(lens).lower()}")
+        return cls(frozenset(kits), frozenset(lenses))
+
+
 @dataclass
 class NoteRow:
     source: str  # gate | review
@@ -43,6 +80,7 @@ class NoteRow:
     task_key: str | None
     text: str
     at: datetime
+    path: str | None = None  # a review finding's path
 
 
 @dataclass
@@ -50,6 +88,7 @@ class Theme:
     key: str
     words: list[str]
     notes: list[NoteRow] = field(default_factory=list)
+    kind: str | None = None  # code | process, connected only
 
     @property
     def tasks(self) -> list[str]:
@@ -107,13 +146,47 @@ def themes(notes: Sequence[NoteRow]) -> list[Theme]:
     return out
 
 
+def cites_house_rule(note: NoteRow) -> bool:
+    """The note or finding cites one of the suite's house rules, which it already holds."""
+    return _HOUSE_RULE in note.text.lower()
+
+
+def names_code(note: NoteRow, suite: SuiteNames) -> bool:
+    """The note names one of the suite's kits or lenses as the suite writes them — the suite's
+    own words for its code conventions. A path (the finding's, or one in the note), a date or
+    a list of environments does not count."""
+    text = note.text.lower()
+    for found in _SUITE_NAME.finditer(text):
+        named, kit, lens, plugin = found.groups()
+        if named and (named in suite.kits or named in suite.lenses):
+            return True
+        if kit and lens and f"{kit}.{lens}" in suite.lenses:
+            return True
+        if plugin and plugin in suite.kits:
+            return True
+    return False
+
+
+def classify(theme: Theme, suite: SuiteNames) -> str:
+    """`code` when at least half the theme's notes name the suite's kits or lenses
+    (`names_code`), else `process`."""
+    coded = sum(1 for note in theme.notes if names_code(note, suite))
+    return "code" if theme.notes and coded * 2 >= len(theme.notes) else "process"
+
+
 def suggest(
-    notes: Sequence[NoteRow], existing_rules: Sequence[tuple[str, str, str]] = ()
+    notes: Sequence[NoteRow],
+    existing_rules: Sequence[tuple[str, str, str]] = (),
+    *,
+    suite: SuiteNames | None = None,
 ) -> list[Theme]:
     """Recurring themes — at least MIN_OCCURRENCES notes across MIN_TASKS tasks — that no
-    existing rule (key, title, body) already covers, most frequent first."""
+    existing rule (key, title, body) already covers, most frequent first. With `suite`
+    (connected), notes citing a house rule are left out and each theme is classed."""
     covered = [(key, words(f"{key.replace('-', ' ')} {title} {body}"))
                for key, title, body in existing_rules]
+    if suite is not None:
+        notes = [note for note in notes if not cites_house_rule(note)]
     out: list[Theme] = []
     for theme in themes(notes):
         if len(theme.notes) < MIN_OCCURRENCES or len(theme.tasks) < MIN_TASKS:
@@ -123,5 +196,7 @@ def suggest(
         if any(key == theme.key or len(top & rule) >= max(1, len(top) - 1)
                for key, rule in covered):
             continue
+        if suite is not None:
+            theme.kind = classify(theme, suite)
         out.append(theme)
     return sorted(out, key=lambda t: (-len(t.notes), t.key))

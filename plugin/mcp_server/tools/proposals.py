@@ -158,6 +158,33 @@ def _compact_impact(preview: dict) -> dict:
     }
 
 
+# What to do about a refused stage — appended to the refusal `propose_changes` returns.
+STAGE_HINTS: dict[str, str] = {
+    "invalid_items": "`errors` names each item that failed (by index) and why: fix those and "
+    "stage again.",
+    "duplicate_binding": "Two items bind the same code (component, repository, connection and "
+    "glob, once normalised): list each binding once.",
+    "binding_exists": "The component is bound there already: leave the item out. To change "
+    "its module prefix, a person removes the binding first.",
+    "not_a_code_connection": "A binding names code: give the repository (owner/name) or a "
+    "GitHub connection, not a tracker's.",
+}
+
+
+def _stage_refused(exc: httpx.HTTPStatusError) -> dict:
+    """canopy's refusal, as the other tools return one: its status, its detail (code and
+    message, or each item's error) and what to do."""
+    try:
+        detail = exc.response.json().get("detail")
+    except ValueError:
+        detail = exc.response.text
+    out: dict = {"ok": False, "status_code": exc.response.status_code, "error": detail}
+    code = detail.get("code") if isinstance(detail, dict) else None
+    if code in STAGE_HINTS:
+        out["what_to_do"] = STAGE_HINTS[code]
+    return out
+
+
 def register(mcp, client) -> None:
     @mcp.tool
     async def propose_changes(
@@ -182,8 +209,12 @@ def register(mcp, client) -> None:
         `source_label`, `source_url`.
 
         - `entity_type`: task | dependency | milestone | blocker | risk | outcome |
-          decision | doc_reference | doc_link | rule | dev_profile. `action`: create | update |
-          resolve (blockers only).
+          decision | doc_reference | doc_link | rule | dev_profile | feature | code_binding.
+          `action`: create | update | resolve (blockers only).
+        - `code_binding` (create only): where a component lives in code, as the learning
+          suite learnt it — `{"component_id": 4, "repo": "acme/pay" (or "connection_id"),
+          "path_glob": "services/refunds/**", "module_prefix": "app.refunds" (optional)}`; a
+          person applies it, and a component already bound there is refused.
         - `dev_profile` (update only; the learning suite connected): a project's or a task's
           development profile — `entity_id` is the project's or the task's id, and the payload
           `{"scope_level": "project" | "task", <the fields to set: effort, stages, kits,
@@ -222,24 +253,31 @@ def register(mcp, client) -> None:
           read) when the batch comes from a tracked design doc; the reviewer sees "from <doc>,
           <version>" and a warning if the doc moved on before they apply.
 
-        Validation is strict (400 lists per-item errors — fix and restage). Returns the
+        Validation is strict: a refusal comes back as `{"ok": false, "status_code", "error"}`
+        with canopy's detail — 400 `invalid_items` lists each item's error, a 422 names a
+        code (`duplicate_binding`, `binding_exists`, …) — fix and restage. Returns the
         staged proposal (id, items) plus `review_url`. Follow up with `preview_proposal`
         to tell the user what the batch does to the plan (finish date, knock-on shifts),
         and use `revise_proposal` — not a second proposal — when they ask for changes.
         """
-        proposal = await client.post(
-            "/proposals",
-            {
-                "scope_level": scope_level,
-                "scope_id": scope_id,
-                "title": title,
-                "summary": summary,
-                "origin": origin or "claude-session",
-                "items": items,
-                "source_doc_id": source_doc_id,
-                "source_doc_version": source_doc_version,
-            },
-        )
+        try:
+            proposal = await client.post(
+                "/proposals",
+                {
+                    "scope_level": scope_level,
+                    "scope_id": scope_id,
+                    "title": title,
+                    "summary": summary,
+                    "origin": origin or "claude-session",
+                    "items": items,
+                    "source_doc_id": source_doc_id,
+                    "source_doc_version": source_doc_version,
+                },
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (400, 403, 404, 409, 422):
+                return _stage_refused(exc)
+            raise
         proposal["review_url"] = _review_url(proposal.get("id"))
         return proposal
 
