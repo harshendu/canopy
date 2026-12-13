@@ -16,6 +16,12 @@ which mode it is in with `connect_learning_suite` (the handshake), and
   own); `set_dev_profile` writes one. A project's profile and every floor are people-only: a
   session stages them with `propose_changes` (a `dev_profile` item) and a person applies it.
 
+- **The knowledge index** (connected only, gate `governance.docs`): `push_knowledge_index` sends
+  the suite's house rules, decision checks, components' profiles, lessons and run recipes as
+  titles and links (never their text), one push per rulebook scope; `list_knowledge` reads them
+  back, as a project's Knowledge tab, a component's "What reviewers know" or a decision's
+  checks.
+
 The skill `working-with-the-learning-suite` is the runbook.
 """
 
@@ -61,6 +67,24 @@ HINTS: dict[str, str] = {
     "invalid_vocabulary": "The vocabulary holds names only (letters, digits, - and _), at most "
     "16 KB. Send the suite's names as its catalog lists them.",
     "invalid_rulebook": "The rulebook's link must be an https URL.",
+    "not_planner": "A shared push needs a planner of the project (the workspace's scope: a "
+    "planner or an admin). Push from a personal rulebook instead (no shared home document), "
+    "or ask the project's owner to push.",
+    "knowledge_ref_taken": "That reference is held by another index: someone else's personal "
+    "one, a shared one a personal push would take over, or a scope you may not write. Leave "
+    "it out of this push.",
+    "impersonating": "A personal index is its owner's alone: it is neither read nor written "
+    "while an admin acts as someone else.",
+    "home_doc_not_found": "Register the rulebook's register (or knowledge sheet) as a design "
+    "document first (register_design_doc), and pass its id as home_doc_id.",
+    "invalid_home_url": "An entry's link must be an https URL, at most 2048 characters.",
+    "invalid_adr": "adr_id names a decision of another project: name the decision by its key "
+    "(adr: \"ADR-0012\") or its id in this project.",
+    "invalid_component": "component_ids names a component of another project: name components "
+    "by name (components) or by their ids in this project.",
+    "duplicate_ref": "Each reference appears once in a push.",
+    "too_many_entries": "A push holds at most 500 entries: send the rest in another push, and "
+    "set complete only on a push that lists the whole scope.",
 }
 
 
@@ -262,3 +286,62 @@ def register(mcp, client) -> None:
         if ref:
             body["session"] = ref
         return await _call(client.post(f"/tasks/{task_id}/dev-profile/waivers", body))
+
+
+    @mcp.tool
+    async def push_knowledge_index(
+        project_id: int,
+        entries: list[dict],
+        scope_level: str | None = None,
+        scope_label: str | None = None,
+        source_version: str | None = None,
+        complete: bool | None = None,
+        retired: list[str] | None = None,
+        home_doc_id: int | None = None,
+    ) -> dict:
+        """Push the suite's knowledge index for one rulebook scope to canopy (connected only):
+        titles and links, never a rule's text, and never a row per fact.
+
+        `entries` (at most 500), each `{"ref": "[ORG:a1b2]", "kind": "house_rule" |
+        "decision_check" | "component_profile" | "lesson" | "run_recipe", "title": "<one line,
+        at most 300 characters>"}` with optional `level` (must-fix | should-fix |
+        fix-when-touching | note), `state` (active | proposed | retired | stale), `home_url`
+        (https: the row in the register), `adr` ("ADR-0012") or `adr_id`, `components` (names)
+        or `component_ids`, and `counts` ({"citations": 4, "waivers": 1, "facts": 14}). Names
+        the project lacks come back in `unmatched`; nothing else is accepted.
+
+        The scope: `scope_level` project (default; `scope_label` the repository, e.g.
+        acme/pay) or workspace (Global); `source_version` the register's revision (entries
+        pushed at an older one show as stale); `complete` retires the scope's entries the push
+        does not list; `retired` retires references by name. `home_doc_id` is the register
+        registered as a design document: shared, the entries are shared (a planner of the
+        project pushes; the workspace, a planner or an admin); without it, or personal, they
+        are yours alone. A resend changes nothing."""
+        body: dict = {"project_id": project_id, "entries": list(entries)}
+        given = {"scope_level": scope_level, "scope_label": scope_label,
+                 "source_version": source_version, "complete": complete,
+                 "retired": retired, "home_doc_id": home_doc_id}
+        body.update({k: v for k, v in given.items() if v is not None})
+        return await _call(client.post("/knowledge/push", body))
+
+    @mcp.tool
+    async def list_knowledge(
+        project_id: int | None = None,
+        kind: str | None = None,
+        component_id: int | None = None,
+        adr_id: int | None = None,
+        include_retired: bool = False,
+    ) -> dict:
+        """Read the knowledge index you may see (connected only): a project's entries (its own
+        scope's and the workspace's) with the Knowledge tab's summary (entries by kind, the
+        components without a profile, the rules never cited and those often waived, each
+        repository's run recipe); or what reviewers know about a component (`component_id`),
+        or a decision's checks (`adr_id`). Each entry's `shown_state` is stale while its
+        scope has a newer version. Retired entries only with `include_retired`."""
+        if component_id is not None and project_id is None and kind is None and adr_id is None:
+            return await _call(client.get(f"/architecture/components/{component_id}/knowledge"))
+        params: dict = {"include_retired": include_retired}
+        given = {"project_id": project_id, "kind": kind, "component_id": component_id,
+                 "adr_id": adr_id}
+        params.update({k: v for k, v in given.items() if v is not None})
+        return await _call(client.get("/knowledge", params=params))

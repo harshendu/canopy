@@ -2,8 +2,8 @@
 (docs/LEARNING_SUITE.md §16.7, §16.9; B11): each call is a tool, each argument 2.1 names is still
 accepted, and every argument a tool adds is optional — so a suite at 2.1 makes every call it knows
 against a canopy that has moved on to 2.2. `tests/data/contract-2.1-calls.json` is the calls of
-the learning repository's tools/canopy/contract.json at 2.1; a call marked C5 is canopy's to
-build in C5 and is the only one allowed to be missing."""
+the learning repository's tools/canopy/contract.json at 2.1; since C5 every one of them is
+built."""
 
 from __future__ import annotations
 
@@ -56,12 +56,11 @@ def test_the_pin_is_all_of_2_1() -> None:
     assert set(TOOLS) >= {"submit_work", "claim_work", "connect_learning_suite"}
 
 
-def test_only_a_call_for_c5_is_not_built_yet() -> None:
-    missing = sorted(name for name in CALLS if name not in TOOLS)
-    assert all(CALLS[name]["since"] == "C5" for name in missing), missing
+def test_every_call_of_2_1_is_built() -> None:
+    assert sorted(name for name in CALLS if name not in TOOLS) == []
 
 
-@pytest.mark.parametrize("name", sorted(n for n in CALLS if n in TOOLS))
+@pytest.mark.parametrize("name", sorted(CALLS))
 def test_every_call_of_2_1_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
     call = CALLS[name]
     parameters = inspect.signature(TOOLS[name]).parameters

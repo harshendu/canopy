@@ -1,0 +1,59 @@
+"""The knowledge index's tools (docs/LEARNING_SUITE.md §7, §12; C5): what `push_knowledge_index`
+and `list_knowledge` send canopy, and the refusals with their hints. A fake canopy; no
+network."""
+
+from __future__ import annotations
+
+from test_lifecycle_tools import FakeClient, _status, _tools, run
+
+import tools.learning_suite as learning_suite
+
+ENTRY = {"ref": "[ORG:a1b2]", "kind": "house_rule",
+         "title": "Refund amounts are integers in minor units", "level": "must-fix",
+         "components": ["refunds"], "adr": "ADR-0012",
+         "home_url": "https://docs.example.com/register#a1b2"}
+
+
+def test_a_push_sends_the_two_required_arguments_and_only_the_options_given() -> None:
+    client = FakeClient()
+    tools = _tools(client, learning_suite)
+    run(tools["push_knowledge_index"](project_id=7, entries=[ENTRY]))
+    assert client.calls == [("POST", "/knowledge/push", {"project_id": 7, "entries": [ENTRY]})]
+
+    client.calls.clear()
+    run(tools["push_knowledge_index"](
+        project_id=7, entries=[], scope_level="workspace", source_version="r9",
+        complete=True, home_doc_id=3))
+    assert client.calls == [("POST", "/knowledge/push", {
+        "project_id": 7, "entries": [], "scope_level": "workspace", "source_version": "r9",
+        "complete": True, "home_doc_id": 3})]
+
+
+def test_list_knowledge_reads_a_project_a_component_or_a_decision() -> None:
+    client = FakeClient()
+    tools = _tools(client, learning_suite)
+    run(tools["list_knowledge"](project_id=7))
+    run(tools["list_knowledge"](component_id=4))
+    run(tools["list_knowledge"](project_id=7, adr_id=2, include_retired=True))
+    assert client.calls == [
+        ("GET", "/knowledge", {"include_retired": False, "project_id": 7}),
+        ("GET", "/architecture/components/4/knowledge", None),
+        ("GET", "/knowledge", {"include_retired": True, "project_id": 7, "adr_id": 2}),
+    ]
+
+
+def test_refusals_come_back_with_what_to_do() -> None:
+    for code, status in (("knowledge_ref_taken", 409), ("not_planner", 403),
+                         ("learning_suite_off", 409), ("home_doc_not_found", 404),
+                         ("too_many_entries", 422)):
+        client = FakeClient({("POST", "/knowledge/push"): _status(
+            status, {"code": code, "message": "refused"})})
+        tools = _tools(client, learning_suite)
+        out = run(tools["push_knowledge_index"](project_id=7, entries=[ENTRY]))
+        assert out["ok"] is False and out["status_code"] == status
+        assert out["what_to_do"], code
+
+
+def test_the_push_says_it_carries_titles_and_links_only() -> None:
+    doc = _tools(FakeClient(), learning_suite)["push_knowledge_index"].__doc__ or ""
+    assert "never a rule's text" in doc and "at most 500" in doc
