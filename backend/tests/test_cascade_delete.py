@@ -211,7 +211,60 @@ async def _orphaned_learning_rows(session: AsyncSession) -> list[str]:
     for repo in (await session.execute(select(ProjectRepository))).scalars().all():
         if repo.project_id not in projects:
             out.append(f"repository {repo.repo} of project {repo.project_id}")
+    # The knowledge index's project scope is a plain id too (docs/LEARNING_SUITE.md §9.4).
+    from app.models.learning import KnowledgeEntry
+
+    for entry in (await session.execute(select(KnowledgeEntry))).scalars().all():
+        if entry.scope_level == "project" and entry.scope_id not in projects:
+            out.append(f"knowledge entry {entry.ref} of project {entry.scope_id}")
     return out
+
+
+@pytest.mark.asyncio
+async def test_cascades_clear_the_knowledge_index(fk_session: AsyncSession) -> None:
+    """A project's scoped entries go with their component links, every link to its components
+    goes, and an entry elsewhere that names one of its decisions loses it (§9.4, C5)."""
+    from app.models.architecture import ArchitectureComponent, ArchitectureDecision
+    from app.models.base import UserRole
+    from app.models.doc import DocReference
+    from app.models.learning import KnowledgeComponentLink, KnowledgeEntry
+    from app.models.user import User
+    from app.services import knowledge_index
+    from app.services.knowledge_index import EntryIn, PushIn
+
+    admin = User(email="admin@example.com", hashed_password="x", role=UserRole.admin)
+    doomed, kept = Project(key="KNO", name="Knowledge"), Project(key="KEP", name="Kept")
+    fk_session.add_all([admin, doomed, kept])
+    await fk_session.flush()
+    assert doomed.id is not None and kept.id is not None
+    register = DocReference(url="https://docs.example.com/register", title="Register")
+    fk_session.add_all([
+        register,
+        ArchitectureComponent(project_id=doomed.id, name="Refunds"),
+        ArchitectureComponent(project_id=kept.id, name="Search"),
+        ArchitectureDecision(project_id=doomed.id, number=1, title="Integers"),
+    ])
+    await fk_session.flush()
+
+    async def push(project_id: int, scope: str, ref: str, component: str, adr: str | None) -> None:
+        await knowledge_index.apply_push(fk_session, user=admin, impersonator=None, push=PushIn(
+            project_id=project_id, scope_level=scope, home_doc_id=register.id,
+            entries=[EntryIn(ref=ref, kind="house_rule", title=ref, components=[component],
+                             adr=adr)]))
+
+    await push(doomed.id, "project", "[ORG:p]", "Refunds", "ADR-1")
+    await push(doomed.id, "workspace", "[ORG:g]", "Refunds", "ADR-1")
+    await push(kept.id, "project", "[ORG:k]", "Search", None)
+    await fk_session.commit()
+    assert await _count(fk_session, KnowledgeComponentLink) == 3
+
+    await delete_project_cascade(fk_session, doomed.id)
+    await fk_session.commit()
+    rows = {e.ref: e.adr_id for e in (await fk_session.execute(
+        select(KnowledgeEntry))).scalars().all()}
+    assert rows == {"[ORG:g]": None, "[ORG:k]": None}
+    assert await _count(fk_session, KnowledgeComponentLink) == 1  # the kept project's
+    assert await _orphaned_learning_rows(fk_session) == []
 
 
 @pytest.mark.asyncio

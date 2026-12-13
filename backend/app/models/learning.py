@@ -129,3 +129,48 @@ class DevProfile(TimestampMixin, table=True):
         if self.note:
             out["note"] = self.note
         return out
+
+
+class KnowledgeEntry(TimestampMixin, table=True):
+    """One entry of the knowledge index (docs/LEARNING_SUITE.md §7): a house rule, a decision
+    check, a component's profile, a lesson or a run recipe the learning suite knows — its title
+    and its link, never its content, and never one row per fact. Written only by
+    `knowledge_index.apply_push` (`tests/test_knowledge_index.py`).
+
+    `scope_id` (a project's, NULL for the workspace), `home_doc_id` (the register or knowledge
+    sheet as a canopy document), `private_to_user_id` and `pushed_by_user_id` are plain ids, so
+    none of them blocks deleting what they name; `adr_id` is a foreign key that the project's
+    cascade clears."""
+
+    __table_args__ = (UniqueConstraint("source", "ref", name="uq_knowledgeentry_ref"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    source: str = Field(default="learning-suite", max_length=32)
+    ref: str = Field(max_length=128)  # the suite's id, e.g. [ORG:a1b2] for a house rule
+    kind: str = Field(max_length=32)  # KnowledgeKind
+    title: str = Field(max_length=300)
+    level: str | None = Field(default=None, max_length=32)  # must-fix … note, for a rule
+    state: str = Field(default="active", max_length=16)  # KnowledgeState, as pushed
+    scope_level: str = Field(default="project", max_length=16)  # KnowledgeScope
+    scope_id: int | None = Field(default=None, index=True)
+    scope_label: str | None = Field(default=None, max_length=200)  # Global, acme/pay
+    adr_id: int | None = Field(default=None, foreign_key="architecturedecision.id", index=True)
+    home_url: str | None = Field(default=None, sa_column=Column(Text))  # shown, never fetched
+    home_doc_id: int | None = None
+    source_version: str | None = Field(default=None, max_length=64)
+    counts: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    private_to_user_id: int | None = Field(default=None, index=True)
+    pushed_at: datetime | None = None
+    pushed_by_user_id: int | None = None
+
+
+class KnowledgeComponentLink(TimestampMixin, table=True):
+    """An entry tied to a canopy component: what reviewers know about it."""
+
+    __table_args__ = (
+        UniqueConstraint("entry_id", "component_id", name="uq_knowledgecomponentlink"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    entry_id: int = Field(foreign_key="knowledgeentry.id", index=True)
+    component_id: int = Field(foreign_key="architecturecomponent.id", index=True)

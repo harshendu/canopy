@@ -636,6 +636,34 @@ class SuiteMode(StrEnum):
     connected = "connected"
 
 
+class KnowledgeKind(StrEnum):
+    """What a knowledge-index entry stands for (docs/LEARNING_SUITE.md §7): never a row per fact."""
+
+    house_rule = "house_rule"
+    decision_check = "decision_check"
+    component_profile = "component_profile"
+    lesson = "lesson"
+    run_recipe = "run_recipe"
+
+
+class KnowledgeState(StrEnum):
+    """An entry's state as the suite pushed it. `stale` is also shown, computed, for an entry
+    whose scope has since been pushed at another version (`knowledge_index.shown_state`)."""
+
+    active = "active"
+    proposed = "proposed"
+    retired = "retired"
+    stale = "stale"
+
+
+class KnowledgeScope(StrEnum):
+    """A rulebook scope as canopy indexes it: `Global` is the workspace; a repository's scope is
+    the project the repository map gives it."""
+
+    workspace = "workspace"
+    project = "project"
+
+
 class DevProfileScope(StrEnum):
     """What a development profile belongs to. Features come with the feature lifecycle (C2); the
     column takes the value already so that adding them needs no migration."""
