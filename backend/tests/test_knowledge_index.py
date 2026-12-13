@@ -160,6 +160,8 @@ async def test_a_complete_push_retires_what_it_does_not_list(client, db_session)
     states = {e["ref"]: e["state"] for e in every["entries"]}
     assert states == {"[ORG:a1]": "active", "[ORG:a2]": "retired", "[ORG:a3]": "retired",
                       "[ORG:g1]": "active"}
+    # The summary reads the live set even when the list shows the retired too.
+    assert every["summary"]["by_kind"]["house_rule"] == 2
 
     # `retired` retires by reference; one the index lacks is reported.
     named = await _push(client, w, "arch", [], home_doc_id=w["shared"], source_version="r3",

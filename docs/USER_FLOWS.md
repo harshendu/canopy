@@ -3605,7 +3605,8 @@ lesson or run recipe, keyed by the suite's reference (`[ORG:a1b2]`, `DC-0007`, �
   → Repositories: each repository's run recipe ("verify runs: workstation (compose), or
   anywhere (processes)"), and a feature's verify stage lists them too (§FL).
 - **API:** `POST /api/v1/knowledge/push` · `GET /api/v1/knowledge?project_id=&kind=&component_id=
-  &adr_id=&include_retired=` (`{entries, summary}`; the summary is the project's whole set) ·
+  &adr_id=&include_retired=` (`{entries, summary}`; the summary is the project's whole live
+  set, whatever the filters: a retired entry never counts) ·
   `GET /api/v1/architecture/components/{id}/knowledge`. Gates `governance.docs` and
   `integrations.learning_suite`; every route needs the link connected (409
   `learning_suite_off`). **MCP:** `push_knowledge_index`, `list_knowledge` (a `component_id`

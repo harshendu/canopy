@@ -107,8 +107,12 @@ async def list_knowledge(
         adr_id=adr_id, include_retired=include_retired)
     summary = None
     if project_id is not None:
+        # The summary reads the project's whole live set, whatever the list is filtered by:
+        # a retired profile no longer covers its component.
         everything = shown
-        if kind is not None or component_id is not None or adr_id is not None:
+        if kind is not None or component_id is not None or adr_id is not None or (
+            include_retired
+        ):
             everything = await knowledge_index.list_entries(
                 session, user, impersonator, project_id=project_id)
         summary = KnowledgeSummary.model_validate(
