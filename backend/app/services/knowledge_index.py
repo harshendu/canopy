@@ -72,6 +72,7 @@ from app.models.project import Project
 from app.models.user import User
 from app.services import access, design_docs
 from app.services.doc_urls import DocUrlError, classify_doc_url
+from app.services.work_brief import sanitize
 
 SOURCE = "learning-suite"
 PUSH_LIMIT = 500  # entries in one push, and references it retires (§15)
@@ -747,14 +748,17 @@ async def summary(
         "rules_often_waived": [_brief(item) for item in rules
                                if _waived(item.entry) >= OFTEN_WAIVED],
         "run_recipes": [
-            _brief(item) | {"repo": item.entry.scope_label,
+            _brief(item) | {"repo": sanitize(item.entry.scope_label) or None,
                             "mapped": (item.entry.scope_label or "").lower() in repos}
             for item in recipes],
     }
 
 
 def _brief(item: Shown) -> dict[str, Any]:
-    return {"id": item.entry.id, "ref": item.entry.ref, "title": item.entry.title,
+    """An entry in short, its text as content (`work_brief.sanitize`): pushed text goes back
+    to sessions."""
+    return {"id": item.entry.id, "ref": sanitize(item.entry.ref),
+            "title": sanitize(item.entry.title),
             "counts": dict(item.entry.counts or {}), "home_url": item.entry.home_url}
 
 

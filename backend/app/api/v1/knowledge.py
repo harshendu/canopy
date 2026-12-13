@@ -24,6 +24,7 @@ from app.schemas.knowledge import (
 from app.services import knowledge_index, learning_suite
 from app.services.knowledge_index import EntryIn, KnowledgeError, PushIn, Shown
 from app.services.learning_suite import SuiteError
+from app.services.work_brief import sanitize
 
 router = APIRouter()
 
@@ -43,12 +44,15 @@ def _http(exc: KnowledgeError) -> HTTPException:
 
 
 def _read(item: Shown) -> KnowledgeEntryRead:
+    """An entry as sessions read it: pushed text is content, so it goes through
+    `work_brief.sanitize` (no HTML comments, no invisible characters) on the way back."""
     entry = item.entry
     assert entry.id is not None
     return KnowledgeEntryRead(
-        id=entry.id, source=entry.source, ref=entry.ref, kind=entry.kind, title=entry.title,
-        level=entry.level, state=entry.state, shown_state=item.shown_state,
-        scope_level=entry.scope_level, scope_id=entry.scope_id, scope_label=entry.scope_label,
+        id=entry.id, source=entry.source, ref=sanitize(entry.ref), kind=entry.kind,
+        title=sanitize(entry.title), level=entry.level, state=entry.state,
+        shown_state=item.shown_state, scope_level=entry.scope_level, scope_id=entry.scope_id,
+        scope_label=sanitize(entry.scope_label) or None,
         adr_id=item.adr_id, home_url=entry.home_url,
         home_provider=knowledge_index.home_provider(entry.home_url),
         home_doc_id=entry.home_doc_id, source_version=entry.source_version,

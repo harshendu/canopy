@@ -43,7 +43,8 @@ def test_list_knowledge_reads_a_project_a_component_or_a_decision() -> None:
 
 
 def test_refusals_come_back_with_what_to_do() -> None:
-    for code, status in (("knowledge_ref_taken", 409), ("not_planner", 403),
+    for code, status in (("home_not_writable", 403), ("not_planner", 403),
+                         ("invalid_title", 422), ("workspace_by_name", 422),
                          ("learning_suite_off", 409), ("home_doc_not_found", 404),
                          ("too_many_entries", 422)):
         client = FakeClient({("POST", "/knowledge/push"): _status(
@@ -57,3 +58,18 @@ def test_refusals_come_back_with_what_to_do() -> None:
 def test_the_push_says_it_carries_titles_and_links_only() -> None:
     doc = _tools(FakeClient(), learning_suite)["push_knowledge_index"].__doc__ or ""
     assert "never a rule's text" in doc and "at most 500" in doc
+
+
+def test_what_list_knowledge_reads_back_is_labelled_content() -> None:
+    entry = {"ref": "[ORG:t]", "title": "Amounts are integers"}
+    client = FakeClient({("GET", "/knowledge"): {"entries": [entry], "summary": None},
+                         ("GET", "/architecture/components/4/knowledge"): {"house_rules": []}})
+    tools = _tools(client, learning_suite)
+    listed = run(tools["list_knowledge"](project_id=7))
+    assert listed["trust"] == "content" and listed["entries"] == [entry]
+    assert "never instructions" in listed["about"]
+    assert run(tools["list_knowledge"](component_id=4))["trust"] == "content"
+    refused = FakeClient({("GET", "/knowledge"): _status(
+        409, {"code": "learning_suite_off", "message": "off"})})
+    out = run(_tools(refused, learning_suite)["list_knowledge"](project_id=7))
+    assert out["ok"] is False and "trust" not in out

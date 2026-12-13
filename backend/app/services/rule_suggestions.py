@@ -11,11 +11,14 @@ treated as instructions.
 
 **Connected to the learning suite** (docs/LEARNING_SUITE.md §7, C5), the suite already holds the
 lessons a review teaches about code: a note or finding that cites one of its house rules
-(`[ORG:…]`) is left out, and each theme is classed `code` — at least half its notes name a path
-(a finding's own, or one written in the note) or one of the suite's kits or lenses in the
-suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`, `ux-first-principles`) — or
-`process`. A code theme goes to the suite's Inbox; only a process theme becomes a delivery rule.
-Standalone, nothing changes and no theme has a class.
+(`[ORG:…]`) is left out, and each theme is classed `code` — at least half its notes name one of
+the suite's kits or lenses in the suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`,
+`ux-first-principles`) — or `process`. A path, a date or a list of environments never makes a
+theme code (`dev/staging/prod`, `12/03/2026`, a finding's file): a lesson about process is
+often told about a file. When unsure a theme is `process`, which is the safe side — a person
+sees a process theme as a delivery rule to draft, while a code theme goes to the suite's Inbox
+and leaves canopy (docs/LEARNING_SUITE.md §16.12). Standalone, nothing changes and no theme has
+a class.
 """
 
 from __future__ import annotations
@@ -44,12 +47,6 @@ _WORD = re.compile(r"[a-z][a-z0-9_-]{2,}")
 
 
 _HOUSE_RULE = "[org:"
-_CODE_FILE = re.compile(
-    r"(?<![\w:/])(?:[\w.-]+/)*[\w-]+\.(?:py|pyi|ts|tsx|js|jsx|mjs|cjs|go|rs|java|kt|kts|rb|php|"
-    r"cs|swift|scala|sql|sh|ya?ml|json|toml|css|scss|html|vue|svelte|tf|proto|c|h|cpp|hpp)\b",
-    re.IGNORECASE)
-# A directory written as one: two segments or more ending in a slash, or three or more.
-_CODE_DIR = re.compile(r"(?<![\w:/.])[\w-]+/(?:[\w-]+/)+|(?<![\w:/.])[\w-]+(?:/[\w-]+){2,}")
 _SUITE_NAME = re.compile(r"(?:kit|lens):\s*([a-z0-9_-]+)|\b([a-z0-9_-]+)\.([a-z0-9_-]+)\b|"
                          r"\b([a-z0-9_-]+)-first-principles\b")
 
@@ -155,13 +152,10 @@ def cites_house_rule(note: NoteRow) -> bool:
 
 
 def names_code(note: NoteRow, suite: SuiteNames) -> bool:
-    """The note names a path (its finding's, or one written in it) or one of the suite's kits
-    or lenses as the suite writes them."""
-    if note.path and note.path.strip():
-        return True
+    """The note names one of the suite's kits or lenses as the suite writes them — the suite's
+    own words for its code conventions. A path (the finding's, or one in the note), a date or
+    a list of environments does not count."""
     text = note.text.lower()
-    if _CODE_FILE.search(text) or _CODE_DIR.search(text):
-        return True
     for found in _SUITE_NAME.finditer(text):
         named, kit, lens, plugin = found.groups()
         if named and (named in suite.kits or named in suite.lenses):
@@ -174,7 +168,8 @@ def names_code(note: NoteRow, suite: SuiteNames) -> bool:
 
 
 def classify(theme: Theme, suite: SuiteNames) -> str:
-    """`code` when at least half the theme's notes name code (`names_code`), else `process`."""
+    """`code` when at least half the theme's notes name the suite's kits or lenses
+    (`names_code`), else `process`."""
     coded = sum(1 for note in theme.notes if names_code(note, suite))
     return "code" if theme.notes and coded * 2 >= len(theme.notes) else "process"
 
