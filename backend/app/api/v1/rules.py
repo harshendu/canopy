@@ -250,13 +250,16 @@ async def rule_suggestions(
     session: SessionDep, _: CurrentUser, project_id: int, weeks: int = 12
 ) -> list[RuleSuggestionRead]:
     """Recurring themes in people's request-changes notes and reviewers' findings that no rule
-    covers yet — candidates a session can stage as a `rule` proposal for a person to accept."""
+    covers yet — candidates a session can stage as a `rule` proposal for a person to accept.
+    Connected to the learning suite, notes citing a house rule are left out and each theme has
+    a `kind`: `code` (for the suite's Inbox) or `process` (a delivery rule)."""
     from datetime import timedelta
 
     from app.models.base import ArtifactKind, utcnow
     from app.models.gate import Gate
     from app.models.project import Task
     from app.models.work import TaskArtifact
+    from app.services import learning_suite
     from app.services import rule_suggestions as rs
 
     project = await session.get(Project, project_id)
@@ -283,17 +286,23 @@ async def rule_suggestions(
     )).scalars().all():
         for finding in (review.data or {}).get("findings") or []:
             text = str(finding.get("note") or "") if isinstance(finding, dict) else ""
+            path = finding.get("path") if isinstance(finding, dict) else None
             if text and review.id is not None:
                 notes.append(rs.NoteRow("review", review.id, review.task_id,
-                                        keys.get(review.task_id), text, review.created_at))
+                                        keys.get(review.task_id), text, review.created_at,
+                                        path=str(path)[:500] if path else None))
     existing = [(e.key, e.rule.title, e.rule.body)
                 for e in await rules_service.effective_rules(session, project)]
+    # Connected, the suite holds what its house rules say, and takes the code themes (§7).
+    suite = (rs.SuiteNames.from_vocabulary(await learning_suite.vocabulary(session))
+             if await learning_suite.is_connected(session) else None)
     return [
         RuleSuggestionRead(
             key=theme.key, words=theme.words, count=len(theme.notes), tasks=theme.tasks,
+            kind=theme.kind,
             examples=[RuleSuggestionExample(source=n.source, source_id=n.source_id,
                                             task_key=n.task_key, text=n.text[:300])
                       for n in theme.notes[:5]],
         )
-        for theme in rs.suggest(notes, existing)
+        for theme in rs.suggest(notes, existing, suite=suite)
     ]

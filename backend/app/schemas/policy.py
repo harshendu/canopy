@@ -214,3 +214,6 @@ class RuleSuggestionRead(BaseModel):
     count: int
     tasks: list[str]
     examples: list[RuleSuggestionExample]
+    # Connected to the learning suite: `code` (the suite's Inbox takes it) or `process` (stage
+    # it as a delivery rule); null standalone (docs/LEARNING_SUITE.md §7).
+    kind: Literal["code", "process"] | None = None
