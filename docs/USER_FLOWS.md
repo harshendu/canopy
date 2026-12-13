@@ -1397,7 +1397,10 @@ review it, alternatives, reversibility, and a discussion thread.
   record, `author_name` "Name (agent: its label)". A review kind, another `engineer_id` or an
   `author_name` answers `403 human_only` (with the `field`); the MCP tool's refusal says to post
   a plain comment and tell the user what to approve or reject, and why. A person's posts are as
-  they send them, for a stakeholder too.
+  they send them, for a stakeholder too. A post may carry a `client_ref` (contract 2.2, the
+  learning suite's review comment): sent again, it answers the first post (200, `"existing":
+  true`) and the thread holds it once; the same reference on another decision's thread, or
+  another person's, is `409 client_ref_taken` (§W1).
 - **API:** `GET /api/v1/architecture/adrs/{id}` (detail: fields + comments + review summary),
   `POST /api/v1/architecture/adrs/{id}/comments`, `PATCH /api/v1/architecture/adrs/{id}`
   (status transitions, stakeholders, all fields) · **MCP:** `get_adr`, `comment_adr`,
@@ -2464,7 +2467,8 @@ owners and no team keeps the plain role rules.
   token, §W2) ·
   **MCP:** `list_specs`, `create_spec`, `set_spec_status`.
 - **A create sent twice makes one record:** the spec, story, criterion, evidence, draft plan,
-  draft task, draft dependency, feature and proposed-ADR creates take an optional `client_ref`
+  draft task, draft dependency, feature and proposed-ADR creates, and a post on a decision's
+  thread (`comment_adr`, contract 2.2), take an optional `client_ref`
   (and `client_namespace`, `default` when unset; the plugin's tools send `learning-suite`). The
   same person's resend answers the first record with `"existing": true`; another person's
   reference answers `409 client_ref_taken`, as does a reference given for a record under another

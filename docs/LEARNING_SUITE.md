@@ -460,7 +460,8 @@ arguments.
 
 So that a session can send a record twice without making two, the create routes the suite uses take an optional
 `client_ref`: a feature, a spec, a spec story, a criterion, a proposed ADR, a draft plan, a draft task and a draft
-dependency (registering a document already deduplicates by its address). `ClientRef` keeps (`namespace`,
+dependency (registering a document already deduplicates by its address), and, from contract 2.2, a post on a
+decision's thread (`comment_adr`: the suite's review comment, sent once whatever the retries; §16.13). `ClientRef` keeps (`namespace`,
 `entity_type`, `ref`) unique, with the record's id and who made it; a create whose reference exists answers 200 with
 the existing record and `"existing": true`. The namespace is the caller's (`learning-suite`); nothing in the table is
 specific to the suite, and any agent may use it. Deleting a record deletes its references (`cascade.py`).

@@ -224,6 +224,7 @@ def register(mcp, client) -> None:
         kind: str = "comment",
         engineer_id: int | None = None,
         author_name: str | None = None,
+        client_ref: str | None = None,
     ) -> dict:
         """Add to an ADR's discussion thread.
 
@@ -232,16 +233,18 @@ def register(mcp, client) -> None:
         the decision): a person's. A session (an agent token) posts plain comments, as the
         person who issued its token: it leaves out `engineer_id` and `author_name`, and a
         review kind, another engineer or another author gets `human_only`. On a person's own
-        session, `engineer_id` attributes a review to a stakeholder.
+        session, `engineer_id` attributes a review to a stakeholder. `client_ref`: a post sent
+        twice is posted once (the second answer is the first post, `existing: true`); the
+        same reference on another decision's thread is refused (`client_ref_taken`).
         """
         return await answer(client.post(
             f"/architecture/adrs/{adr_id}/comments",
-            {
+            with_client_ref({
                 "body": body,
                 "kind": kind,
                 "engineer_id": engineer_id,
                 "author_name": author_name,
-            },
+            }, client_ref),
         ), HINTS)
 
     @mcp.tool

@@ -495,7 +495,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   a task of the spec's project. A task's sign-off
   reads `specs.criteria_for_task` (its story's criteria where the spec has stories). **Client
   references** (`ClientRef`, `app/services/client_refs.py`): the spec/story/criterion/evidence/
-  draft/feature/ADR creates take `client_ref` — a resend answers the first record (`existing:
+  draft/feature/ADR creates and an ADR comment take `client_ref` — a resend answers the first record (`existing:
   true`), another person's is `409 client_ref_taken`. MCP: `create_spec`/`add_spec_story`/
   `update_spec_story`/`add_spec_criterion`/`get_spec` (with the latest history)/`update_spec_criterion`/
   `record_criterion_evidence`/`link_task_to_spec` (skill: `spec-driven-development`). Vision +

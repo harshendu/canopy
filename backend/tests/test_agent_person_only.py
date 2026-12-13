@@ -3,7 +3,7 @@
 criterion's waiver (and removing a waived criterion, or a story or a spec that holds one) and
 removing a draft task that carries a person's floor. Every refusal is 403 `human_only`, as a
 draft task's floor already was, and leaves nothing behind. Also: the same fitness rule sent
-twice is one rule."""
+twice is one rule, and a post sent twice with its client reference is one post."""
 
 from __future__ import annotations
 
@@ -142,6 +142,51 @@ async def test_an_issuer_without_an_engineer_is_named(client: Any, db_session: A
     assert posted.status_code == 201, posted.text
     assert (posted.json()["engineer_id"], posted.json()["author_name"]) == (
         None, "Solo (agent: laptop)")
+
+
+async def test_a_post_sent_twice_is_posted_once(client: Any, db_session: Any) -> None:
+    """A post naming a `client_ref` (contract 2.2) is posted once: sent again, it answers the
+    first post, `existing: true` with a 200, and the thread holds it once. Another person's
+    reference, or this one on another decision's thread, is 409 `client_ref_taken`; a formal
+    review from a session is still refused before the reference is read."""
+    s = await _setup(client, db_session)
+    adrs = [(await client.post(f"{API}/architecture/adrs", json={
+        "project_id": s["project"], "title": title}, headers=s["arch"])).json()["id"]
+        for title in ("Queue the refund export", "Keep refunds in one service")]
+    comments = f"{API}/architecture/adrs/{adrs[0]}/comments"
+    post = {"body": "Review of PAY-F1: two findings, see the report.",
+            "client_ref": "PAY-F1:review-1:D-1", "client_namespace": "learning-suite"}
+
+    first = await client.post(comments, json=post, headers=s["agent"])
+    assert first.status_code == 201, first.text
+    assert first.json()["existing"] is False
+    again = await client.post(comments, json=post, headers=s["agent"])
+    assert again.status_code == 200, again.text
+    assert (again.json()["id"], again.json()["existing"]) == (first.json()["id"], True)
+    thread = (await client.get(f"{API}/architecture/adrs/{adrs[0]}",
+                               headers=s["arch"])).json()["comments"]
+    assert [c["body"] for c in thread].count(post["body"]) == 1
+
+    # The same person's own login shares the reference with their session.
+    person = await client.post(comments, json=post, headers=s["arch"])
+    assert (person.status_code, person.json()["id"]) == (200, first.json()["id"])
+    ann = await _login(client, "ann@e.com")
+    taken = await client.post(comments, json=post, headers=ann)
+    assert (taken.status_code, taken.json()["detail"]["code"]) == (409, "client_ref_taken")
+    elsewhere = await client.post(f"{API}/architecture/adrs/{adrs[1]}/comments", json=post,
+                                  headers=s["agent"])
+    assert (elsewhere.status_code, elsewhere.json()["detail"]["code"]) == (
+        409, "client_ref_taken")
+    _refused(await client.post(comments, json={**post, "kind": "approve"},
+                               headers=s["agent"]), "kind")
+    bad = await client.post(comments, json={**post, "client_namespace": "Not Valid"},
+                            headers=s["agent"])
+    assert (bad.status_code, bad.json()["detail"]["code"]) == (422, "invalid_client_ref")
+    # Without a reference every post is its own, as before.
+    plain = {"body": "Worth a spike."}
+    ids = {(await client.post(comments, json=plain, headers=s["agent"])).json()["id"]
+           for _ in range(2)}
+    assert len(ids) == 2
 
 
 # --------------------------------------------------------------------------- #

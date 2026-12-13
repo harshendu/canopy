@@ -454,7 +454,15 @@ async def _requirements_world(session: AsyncSession) -> dict[str, int]:
                           successor_id=d2.id or 0)
     session.add(dep)
     await session.flush()
+    from app.models.architecture import ADRComment, ArchitectureDecision
+    adr = ArchitectureDecision(project_id=project.id, number=1, title="Queue the export")
+    session.add(adr)
+    await session.flush()
+    comment = ADRComment(adr_id=adr.id or 0, body="Worth a spike.", author_name="PM")
+    session.add(comment)
+    await session.flush()
     for kind, entity_id in (
+        (ClientRefEntity.adr, adr.id), (ClientRefEntity.adr_comment, comment.id),
         (ClientRefEntity.spec, spec.id), (ClientRefEntity.spec_story, s1.id),
         (ClientRefEntity.spec_story, s2.id), (ClientRefEntity.criterion, c1.id),
         (ClientRefEntity.criterion_evidence, events[0].id if events[0] else None),
@@ -472,7 +480,8 @@ async def _requirements_world(session: AsyncSession) -> dict[str, int]:
 async def test_cascades_clear_requirements_records(fk_session: AsyncSession) -> None:
     """Deleting a story's task leaves the story without one; deleting a story takes its
     criteria and their history; deleting a draft task takes its dependencies; deleting the
-    project takes every C3 row and every client reference (docs/LEARNING_SUITE.md §9.4)."""
+    project takes every C3 row and every client reference, a decision's and its thread's posts'
+    too (docs/LEARNING_SUITE.md §9.4)."""
     from app.models.client_ref import ClientRef
     from app.models.draft import DraftDependency, DraftPlan, DraftTask
     from app.models.spec import CriterionEvent, SpecCriterion, SpecStory
@@ -480,7 +489,7 @@ async def test_cascades_clear_requirements_records(fk_session: AsyncSession) -> 
 
     ids = await _requirements_world(fk_session)
     assert await _count(fk_session, CriterionEvent) == 3
-    assert await _count(fk_session, ClientRef) == 8
+    assert await _count(fk_session, ClientRef) == 10
 
     await delete_task_cascade(fk_session, ids["export"])
     await fk_session.commit()

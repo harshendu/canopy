@@ -221,6 +221,8 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         (ClientRefEntity.criterion_evidence,
          select(col(CriterionEvent.id)).where(col(CriterionEvent.criterion_id).in_(criterion_ids))),
         (ClientRefEntity.adr, adr_ids),
+        (ClientRefEntity.adr_comment,
+         select(col(ADRComment.id)).where(col(ADRComment.adr_id).in_(adr_ids))),
         (ClientRefEntity.draft_plan, plan_ids),
         (ClientRefEntity.draft_task, draft_ids),
         (ClientRefEntity.draft_dependency,

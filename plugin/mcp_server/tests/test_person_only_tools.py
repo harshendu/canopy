@@ -57,6 +57,20 @@ def test_a_comment_is_sent_as_given() -> None:
         "author_name": None})]
 
 
+def test_a_comment_sent_twice_carries_its_client_reference() -> None:
+    """Contract 2.2: `comment_adr` takes `client_ref`, sent in the suite's namespace, so a
+    retried post is posted once (canopy answers the first, `existing: true`)."""
+    client = FakeClient({("POST", "/architecture/adrs/4/comments"): {"id": 1,
+                                                                      "existing": True}})
+    out = run(_tools(client, architecture)["comment_adr"](
+        adr_id=4, body="Review of PAY-F1.", client_ref="PAY-F1:review-1:D-1"))
+    assert out == {"id": 1, "existing": True}
+    assert client.calls == [("POST", "/architecture/adrs/4/comments", {
+        "body": "Review of PAY-F1.", "kind": "comment", "engineer_id": None,
+        "author_name": None, "client_ref": "PAY-F1:review-1:D-1",
+        "client_namespace": lifecycle.CLIENT_NAMESPACE})]
+
+
 def test_the_same_fitness_rule_answers_the_rule_there() -> None:
     there = {"id": 9, "adr_id": 4, "kind": "forbid", "source_component_id": 1,
              "target_component_id": 2, "description": "Through the queue", "existing": True}
