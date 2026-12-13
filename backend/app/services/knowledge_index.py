@@ -74,10 +74,23 @@ from app.services import access, design_docs
 from app.services.doc_urls import DocUrlError, classify_doc_url
 
 SOURCE = "learning-suite"
-PUSH_LIMIT = 500  # entries in one push (§15)
+PUSH_LIMIT = 500  # entries in one push, and references it retires (§15)
+REF_LIMIT = 128
 TITLE_LIMIT = 300
 HOME_URL_LIMIT = 2048
+SCOPE_LABEL_LIMIT = 200
 SCOPE_KEY_LIMIT = 255
+COMPONENT_LIMIT = 50  # names, or ids, an entry gives
+COMPONENT_NAME_LIMIT = 200
+COUNT_LIMIT = 20
+ADR_KEY_LIMIT = 32
+PUSH_STATES = (KnowledgeState.active.value, KnowledgeState.proposed.value,
+               KnowledgeState.retired.value)  # `stale` is canopy's own, worked out per read
+# Control and zero-width characters: never in a reference, a title, a label or a name.
+_UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064"
+                     "\u2066-\u2069\ufeff]")
+_COUNT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
+_VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$")  # r41, a commit, 2026-12-01
 OFTEN_WAIVED = 3  # a house rule waived at least this often is listed as often waived
 GLOBAL_LABEL = "Global"
 WORKSPACE_KEY = "workspace"
@@ -215,39 +228,98 @@ def _planner_or_admin(user: User) -> bool:
 # --------------------------------------------------------------------------- #
 
 
-def _check_entries(push: PushIn) -> None:
-    if len(push.entries) > PUSH_LIMIT:
-        raise KnowledgeError("too_many_entries",
-                             f"A push holds at most {PUSH_LIMIT} entries; send the rest in "
-                             "another push (without `complete`).", 422)
+def _refuse(code: str, message: str, **extra: Any) -> KnowledgeError:
+    return KnowledgeError(code, message, 422, **extra)
+
+
+def _check_ref(ref: str) -> None:
+    if not ref or len(ref) > REF_LIMIT or any(c.isspace() for c in ref) or _UNSEEN.search(ref):
+        raise _refuse("invalid_ref", f"{ref[:REF_LIMIT]!r}: a reference is 1 to {REF_LIMIT} "
+                      "characters, with no spaces or control characters.", ref=ref[:REF_LIMIT])
+
+
+def _check_title(entry: EntryIn) -> None:
+    title = entry.title.strip()
+    if not title or len(title) > TITLE_LIMIT or _UNSEEN.search(title):
+        raise _refuse("invalid_title", f"{entry.ref}: a title is one line of 1 to "
+                      f"{TITLE_LIMIT} characters, with no control or zero-width characters "
+                      "(the suite's one line, never a rule's text).", ref=entry.ref)
+
+
+def _check_targets(entry: EntryIn) -> None:
+    if len(entry.components) > COMPONENT_LIMIT or len(entry.component_ids) > COMPONENT_LIMIT:
+        raise _refuse("invalid_components", f"{entry.ref}: at most {COMPONENT_LIMIT} "
+                      "components, by name or by id.", ref=entry.ref)
+    for name in entry.components:
+        if not name.strip() or len(name) > COMPONENT_NAME_LIMIT or _UNSEEN.search(name):
+            raise _refuse("invalid_components", f"{entry.ref}: a component's name is 1 to "
+                          f"{COMPONENT_NAME_LIMIT} characters on one line.", ref=entry.ref)
+    if entry.adr is not None and (len(entry.adr) > ADR_KEY_LIMIT or _UNSEEN.search(entry.adr)):
+        raise _refuse("invalid_adr", f"{entry.ref}: a decision's key (ADR-0012) is at most "
+                      f"{ADR_KEY_LIMIT} characters.", ref=entry.ref)
+
+
+def _check_counts(entry: EntryIn) -> None:
+    if len(entry.counts) > COUNT_LIMIT or any(
+        not isinstance(name, str) or not _COUNT_NAME.match(name) or not isinstance(n, int)
+        or n < 0 for name, n in entry.counts.items()
+    ):
+        raise _refuse("invalid_counts", f"{entry.ref}: at most {COUNT_LIMIT} counts, each a "
+                      "name (a letter, then letters, digits or _, up to 32) and a whole "
+                      "number, not negative.", ref=entry.ref)
+
+
+def check_push(push: PushIn) -> None:
+    """Every bound of a push, each refused with its own code, before anything is read or
+    written."""
+    if len(push.entries) > PUSH_LIMIT or len(push.retired) > PUSH_LIMIT:
+        raise _refuse("too_many_entries", f"A push holds at most {PUSH_LIMIT} entries (and "
+                      f"retires at most {PUSH_LIMIT}); push a large scope in parts at one "
+                      "`source_version`, the last part with `complete`.")
+    label = push.scope_label
+    if label is not None and (not label.strip() or len(label) > SCOPE_LABEL_LIMIT
+                              or _UNSEEN.search(label)):
+        raise _refuse("invalid_scope_label", f"A scope's label is its name (Global, "
+                      f"acme/pay): 1 to {SCOPE_LABEL_LIMIT} characters on one line.")
+    if push.source_version is not None and not _VERSION.match(push.source_version):
+        raise _refuse("invalid_version", "A source version is a token of up to 64 "
+                      "characters (letters, digits, . _ : + -), such as r41 or a commit.")
+    if push.complete and push.retired:
+        raise _refuse("complete_and_retired", "A complete push retires what it does not "
+                      "list; leave `retired` out of it.")
+    if push.complete and push.source_version is None:
+        raise _refuse("version_required", "A complete push names its `source_version`: it "
+                      "retires the scope's entries that no push at that version listed.")
     kinds = {k.value for k in KnowledgeKind}
-    states = {s.value for s in KnowledgeState}
     seen: set[str] = set()
     for entry in push.entries:
+        _check_ref(entry.ref)
         if fold(entry.ref) in seen:
-            raise KnowledgeError("duplicate_ref", f"{entry.ref} is listed twice in this push "
-                                 "(references compare case-folded).", 422, ref=entry.ref)
+            raise _refuse("duplicate_ref", f"{entry.ref} is listed twice in this push "
+                          "(references compare case-folded).", ref=entry.ref)
         seen.add(fold(entry.ref))
         if entry.kind not in kinds:
-            raise KnowledgeError("invalid_kind", f"{entry.ref}: kind {entry.kind!r} is not one "
-                                 f"of {', '.join(sorted(kinds))}.", 422, ref=entry.ref)
-        if entry.state not in states:
-            raise KnowledgeError("invalid_state", f"{entry.ref}: state {entry.state!r} is not "
-                                 f"one of {', '.join(sorted(states))}.", 422, ref=entry.ref)
+            raise _refuse("invalid_kind", f"{entry.ref}: kind {entry.kind!r} is not one of "
+                          f"{', '.join(sorted(kinds))}.", ref=entry.ref)
+        if entry.state not in PUSH_STATES:
+            raise _refuse("invalid_state", f"{entry.ref}: state {entry.state!r} is not one "
+                          f"of {', '.join(PUSH_STATES)} (stale is canopy's own).",
+                          ref=entry.ref)
         if entry.level is not None and entry.level not in LEVELS:
-            raise KnowledgeError("invalid_level", f"{entry.ref}: level {entry.level!r} is not "
-                                 f"one of {', '.join(LEVELS)}.", 422, ref=entry.ref)
-    if push.complete and push.retired:
-        raise KnowledgeError("complete_and_retired", "A complete push retires what it does not "
-                             "list; leave `retired` out of it.", 422)
-    if push.scope_level == KnowledgeScope.workspace.value:
-        for entry in push.entries:
-            if entry.component_ids or entry.adr_id is not None:
-                raise KnowledgeError(
-                    "workspace_by_name", f"{entry.ref}: a workspace entry names its components "
-                    "(`components`) and its decision (`adr`), which each project matches to "
-                    "its own when it reads them; ids belong to one project.", 422,
-                    ref=entry.ref)
+            raise _refuse("invalid_level", f"{entry.ref}: level {entry.level!r} is not one "
+                          f"of {', '.join(LEVELS)}.", ref=entry.ref)
+        _check_title(entry)
+        _check_targets(entry)
+        _check_counts(entry)
+        if push.scope_level == KnowledgeScope.workspace.value and (
+            entry.component_ids or entry.adr_id is not None
+        ):
+            raise _refuse("workspace_by_name", f"{entry.ref}: a workspace entry names its "
+                          "components (`components`) and its decision (`adr`), which each "
+                          "project matches to its own when it reads them; ids belong to one "
+                          "project.", ref=entry.ref)
+    for ref in push.retired:
+        _check_ref(ref)
 
 
 _ADR_KEY = re.compile(r"^ADR-?0*(\d{1,6})$", re.IGNORECASE)
@@ -458,7 +530,7 @@ async def apply_push(
     project = await session.get(Project, push.project_id)
     if project is None:
         raise KnowledgeError("not_found", "Project not found", 404)
-    _check_entries(push)
+    check_push(push)
     homes = {entry.ref: _home_url(entry) for entry in push.entries}
     targets = await _resolve_targets(session, push)
     shared = await _check_push_rights(session, user, impersonator, push, project)
@@ -528,13 +600,15 @@ async def apply_push(
             row.pushed_by_user_id = user.id
             retired += 1
     if push.complete:
+        # The scope and home's live entries that no push at this version listed: the parts of
+        # a large scope, pushed at one version, retire nothing of each other.
         for row in (await session.execute(
             select(KnowledgeEntry).where(
                 KnowledgeEntry.scope_key == scope_key, KnowledgeEntry.home_key == home_key,
                 KnowledgeEntry.source == SOURCE,
                 col(KnowledgeEntry.state) != KnowledgeState.retired.value)
         )).scalars().all():
-            if row.entry_key not in listed:
+            if row.entry_key not in listed and row.source_version != push.source_version:
                 row.state = KnowledgeState.retired.value
                 row.pushed_at = now
                 row.pushed_by_user_id = user.id

@@ -1,7 +1,10 @@
-"""Shapes of the knowledge index — docs/LEARNING_SUITE.md §7 and §16.10 (C5).
+"""Shapes of the knowledge index — docs/LEARNING_SUITE.md §7 and §16.10 (C5), reviewed §16.12.
 
 An entry is titles and links, never content: a push that carries anything else is refused
-(`extra="forbid"`), so a body or a rule's text never reaches canopy.
+(`extra="forbid"`), so a body or a rule's text never reaches canopy. The bounds a session
+should learn from are the service's, each with its own code (`knowledge_index.check_push`:
+`too_many_entries`, `invalid_title`, `invalid_kind` …); the schema keeps only a generous
+ceiling, ten times those, so an abusive body is still refused early, with a plain 422.
 """
 
 from __future__ import annotations
@@ -9,60 +12,64 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.models.base import KnowledgeKind, KnowledgeScope, KnowledgeState
-from app.services.knowledge_index import HOME_URL_LIMIT, PUSH_LIMIT, TITLE_LIMIT
+from app.models.base import KnowledgeScope
+from app.services.knowledge_index import (
+    COMPONENT_LIMIT,
+    COUNT_LIMIT,
+    HOME_URL_LIMIT,
+    PUSH_LIMIT,
+    REF_LIMIT,
+    TITLE_LIMIT,
+)
 
-Ref = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128,
-                                       pattern=r"^\S+$")]
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Level = Literal["must-fix", "should-fix", "fix-when-touching", "note"]
-COUNT_KEYS = 20
+CEILING = 10  # the schema's ceiling, as a multiple of the service's bound
+SHORT = 64 * CEILING  # a kind, a level, a state, a version, a count's name, a decision's key
+
+
+def _bounded(limit: int, *, strip: bool = True) -> StringConstraints:
+    return StringConstraints(strip_whitespace=strip, max_length=limit * CEILING)
+
+
+RefText = Annotated[str, _bounded(REF_LIMIT)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=SHORT)]
+TitleText = Annotated[str, _bounded(TITLE_LIMIT, strip=False)]  # its lines are checked
+UrlText = Annotated[str, _bounded(HOME_URL_LIMIT)]
+NameText = Annotated[str, _bounded(200)]
 
 
 class KnowledgeEntryIn(BaseModel):
     """One entry of a push: the suite's reference, what it is, its one line and its link."""
 
     model_config = ConfigDict(extra="forbid")
-    ref: Ref
-    kind: KnowledgeKind
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
-                                            max_length=TITLE_LIMIT)]
-    level: Level | None = None
-    state: KnowledgeState = KnowledgeState.active
-    home_url: Annotated[str, StringConstraints(max_length=HOME_URL_LIMIT)] | None = None
-    adr: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)] | None = None
+    ref: RefText
+    kind: ShortText
+    title: TitleText
+    level: ShortText | None = None
+    state: ShortText = "active"
+    home_url: UrlText | None = None
+    adr: ShortText | None = None
     adr_id: int | None = None
-    components: list[Name] = Field(default_factory=list, max_length=50)
-    component_ids: list[int] = Field(default_factory=list, max_length=50)
-    counts: dict[str, int] = Field(default_factory=dict)
-
-    @field_validator("counts")
-    @classmethod
-    def _counts(cls, value: dict[str, int]) -> dict[str, int]:
-        if len(value) > COUNT_KEYS:
-            raise ValueError(f"at most {COUNT_KEYS} counts")
-        for key, number in value.items():
-            if not key or len(key) > 32:
-                raise ValueError("a count's name is 1 to 32 characters")
-            if number < 0:
-                raise ValueError("a count is not negative")
-        return value
+    components: list[NameText] = Field(default_factory=list,
+                                       max_length=COMPONENT_LIMIT * CEILING)
+    component_ids: list[int] = Field(default_factory=list,
+                                     max_length=COMPONENT_LIMIT * CEILING)
+    counts: dict[ShortText, int] = Field(default_factory=dict,
+                                         max_length=COUNT_LIMIT * CEILING)
 
 
 class KnowledgePush(BaseModel):
-    """A push for one scope: its entries, the references it retires, and its version."""
+    """A push for one scope and home: its entries, the references it retires, its version."""
 
     model_config = ConfigDict(extra="forbid")
     project_id: int
-    entries: list[KnowledgeEntryIn] = Field(max_length=PUSH_LIMIT)
+    entries: list[KnowledgeEntryIn] = Field(max_length=PUSH_LIMIT * CEILING)
     scope_level: KnowledgeScope = KnowledgeScope.project
-    scope_label: Name | None = None
-    source_version: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
-                                                     max_length=64)] | None = None
+    scope_label: NameText | None = None
+    source_version: ShortText | None = None
     complete: bool = False
-    retired: list[Ref] = Field(default_factory=list, max_length=PUSH_LIMIT)
+    retired: list[RefText] = Field(default_factory=list, max_length=PUSH_LIMIT * CEILING)
     home_doc_id: int | None = None
 
 

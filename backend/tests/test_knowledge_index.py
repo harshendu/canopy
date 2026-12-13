@@ -470,23 +470,38 @@ async def test_a_personal_push_publishes_no_project_event(client, db_session) ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("entry", "over"), [
-    (_rule("[ORG:t]", "x" * 301), {}),
-    (_rule("[ORG:t]", home_url="http://docs.example.com/register"), {}),
-    (_rule("[ORG:t]", home_url="https://docs.example.com/" + "a" * 2050), {}),
-    (_rule("[ORG:t]", body="the rule's text"), {}),  # titles and links, never content
-    (_rule("[ORG:t]", level="urgent"), {}),
-    (_rule("has space"), {}),
-    ({"ref": "[ORG:t]", "kind": "fact", "title": "A fact"}, {}),
-    (_rule("[ORG:t]", counts={"citations": -1}), {}),
-    (_rule("[ORG:t]", counts={f"k{i}": 1 for i in range(21)}), {}),
-    (_rule("[ORG:t]", component_ids=[-1]), {}),
-    (_rule("[ORG:t]", adr_id=-1), {}),
-    (_rule("[ORG:t]"), {"scope_level": "team"}),
-    (_rule("[ORG:t]"), {"extra": True}),
+@pytest.mark.parametrize(("entry", "over", "code"), [
+    (_rule("[ORG:t]", "x" * 301), {}, "invalid_title"),
+    (_rule("[ORG:t]", "two\nlines"), {}, "invalid_title"),
+    (_rule("[ORG:t]", "zero\u200bwidth"), {}, "invalid_title"),
+    (_rule("[ORG:t]", "   "), {}, "invalid_title"),
+    (_rule("[ORG:t]", home_url="http://docs.example.com/register"), {}, "invalid_home_url"),
+    (_rule("[ORG:t]", home_url="https://docs.example.com/" + "a" * 2050), {},
+     "invalid_home_url"),
+    (_rule("[ORG:t]", body="the rule's text"), {}, None),  # titles and links, never content
+    (_rule("[ORG:t]", level="urgent"), {}, "invalid_level"),
+    (_rule("has space"), {}, "invalid_ref"),
+    (_rule("x" * 129), {}, "invalid_ref"),
+    ({"ref": "[ORG:t]", "kind": "fact", "title": "A fact"}, {}, "invalid_kind"),
+    (_rule("[ORG:t]", state="stale"), {}, "invalid_state"),  # canopy's own, never pushed
+    (_rule("[ORG:t]", counts={"citations": -1}), {}, "invalid_counts"),
+    (_rule("[ORG:t]", counts={f"k{i}": 1 for i in range(21)}), {}, "invalid_counts"),
+    (_rule("[ORG:t]", counts={"two words": 1}), {}, "invalid_counts"),
+    (_rule("[ORG:t]", components=[f"c{i}" for i in range(51)]), {}, "invalid_components"),
+    (_rule("[ORG:t]", adr="ADR-" + "1" * 40), {}, "invalid_adr"),
+    (_rule("[ORG:t]", component_ids=[-1]), {}, "invalid_component"),
+    (_rule("[ORG:t]", adr_id=-1), {}, "invalid_adr"),
+    (_rule("[ORG:t]"), {"scope_level": "team"}, None),
+    (_rule("[ORG:t]"), {"scope_label": "two\nlines"}, "invalid_scope_label"),
+    (_rule("[ORG:t]"), {"source_version": "r 41"}, "invalid_version"),
+    (_rule("[ORG:t]"), {"retired": ["has space"]}, "invalid_ref"),
+    (_rule("[ORG:t]"), {"complete": True}, "version_required"),
+    (_rule("[ORG:t]"), {"extra": True}, None),
 ])
 async def test_a_push_is_checked_whole(client, db_session, entry: dict[str, Any],
-                                       over: dict[str, Any]) -> None:
+                                       over: dict[str, Any], code: str | None) -> None:
+    """Every bound answers with its own code, so a session learns what to change (review B5);
+    the schema's generous ceiling, an unknown field and an unknown scope answer a plain 422."""
     w = await _world(client, db_session)
     if entry.get("component_ids") == [-1]:
         entry = {**entry, "component_ids": [w["pager"]]}  # another project's component
@@ -494,6 +509,11 @@ async def test_a_push_is_checked_whole(client, db_session, entry: dict[str, Any]
         entry = {**entry, "adr_id": w["other_adr"]}  # another project's decision
     resp = await _push(client, w, "arch", [_rule("[ORG:ok]"), entry], **over)
     assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    if code is None:
+        assert isinstance(detail, list), detail  # the schema's own answer
+    else:
+        assert detail["code"] == code, detail
     assert (await db_session.execute(select(KnowledgeEntry))).scalars().all() == []
 
 
@@ -503,10 +523,44 @@ async def test_a_push_is_at_most_five_hundred_entries_each_listed_once(
 ) -> None:
     w = await _world(client, db_session)
     many = [_rule(f"[ORG:{i}]") for i in range(501)]
-    assert (await _push(client, w, "arch", many)).status_code == 422
+    over = await _push(client, w, "arch", many)
+    assert over.status_code == 422 and over.json()["detail"]["code"] == "too_many_entries"
+    retiring = await _push(client, w, "arch", [], retired=[f"[ORG:{i}]" for i in range(501)])
+    assert retiring.json()["detail"]["code"] == "too_many_entries"
     assert (await _push(client, w, "arch", many[:500])).status_code == 200
     twice = await _push(client, w, "arch", [_rule("[ORG:d]"), _rule("[ORG:d]")])
     assert twice.status_code == 422 and twice.json()["detail"]["code"] == "duplicate_ref"
+    # Beyond the schema's ceiling (ten times the bound), a plain 422.
+    abusive = await _push(client, w, "arch", [_rule(f"[ORG:{i}]") for i in range(5001)])
+    assert abusive.status_code == 422 and isinstance(abusive.json()["detail"], list)
+
+
+@pytest.mark.asyncio
+async def test_a_large_scope_is_pushed_complete_in_parts(client, db_session) -> None:
+    """A complete push retires the scope and home's live entries that no push at its version
+    listed, so a scope larger than one push goes in parts at one version (review B4)."""
+    w = await _world(client, db_session)
+    sheet = [_rule(f"[ORG:r.{i}]") for i in range(600)]
+    old = await _push(client, w, "arch", [_rule("[ORG:gone]")], home_doc_id=w["shared"],
+                      source_version="v1")
+    assert old.status_code == 200, old.text
+    first = await _push(client, w, "arch", sheet[:500], home_doc_id=w["shared"],
+                        source_version="v2")
+    assert first.json()["added"] == 500
+    last = await _push(client, w, "arch", sheet[500:], home_doc_id=w["shared"],
+                       source_version="v2", complete=True)
+    assert last.status_code == 200, last.text
+    assert (last.json()["added"], last.json()["retired"]) == (100, 1)
+    live = await _list(client, w, "arch")
+    assert len(live["entries"]) == 600 and "[ORG:gone]" not in _refs(live)
+    assert live["summary"]["stale"] == 0
+    # Resent unchanged at its version, an entry keeps its push time.
+    before = {e["ref"]: e["pushed_at"] for e in live["entries"]}
+    again = await _push(client, w, "arch", sheet[:3], home_doc_id=w["shared"],
+                        source_version="v2")
+    assert again.json()["unchanged"] == 3
+    after = {e["ref"]: e["pushed_at"] for e in (await _list(client, w, "arch"))["entries"]}
+    assert after == before
 
 
 @pytest.mark.asyncio
