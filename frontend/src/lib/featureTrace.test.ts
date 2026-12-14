@@ -14,6 +14,7 @@ import {
 
 const totals = (t: Partial<FeatureTrace["totals"]> = {}): FeatureTrace["totals"] => ({
   stories: 0,
+  spec_tasks: 0,
   by_verdict: {},
   criteria: 0,
   met: 0,
@@ -86,8 +87,11 @@ describe("a feature's trace, worded", () => {
   });
 
   it("knows when there is nothing to trace", () => {
-    const empty = { stories: [], feature_criteria: [], other_tasks: [], decisions: [] };
+    const empty = { stories: [], spec_tasks: [], feature_criteria: [], other_tasks: [], decisions: [] };
     expect(isEmptyTrace(empty)).toBe(true);
+    const task = { id: 2, key: "PAY-2", name: "y", status: null, done: false };
+    const unit = { spec_id: 1, spec_title: "Tokens", verdict: "in_progress" as const, reason: "", task, prs: [], reviews: [], qa_reports: [], criteria: [] };
+    expect(isEmptyTrace({ ...empty, spec_tasks: [unit] })).toBe(false);
     expect(isEmptyTrace({ ...empty, other_tasks: [{ task: { id: 1, key: "PAY-1", name: "x", status: null, done: false }, prs: [], reviews: [], qa_reports: [] }] }))
       .toBe(false);
   });

@@ -112,7 +112,7 @@ async def trace_for(
         verified_at=c.verified_at,
     ) for s in loaded.specs for c in loaded.criteria.get(int(s.id or 0), [])]
     tasks = [lifecycle_trace.TraceTask(int(t.id or 0), t.key, t.name, t.status,
-                                       category_of_task(t) == flow.DONE)
+                                       category_of_task(t) == flow.DONE, t.spec_id)
              for t in loaded.tasks]
     prs = [lifecycle_trace.TracePr(int(p.task_id or 0), p.repo, p.number, p.url, p.state,
                                    bool(p.merged))

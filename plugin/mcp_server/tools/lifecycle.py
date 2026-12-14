@@ -317,8 +317,10 @@ def register(mcp, client) -> None:
         read) and `reason`, its task, pull requests, reviews (`citations` only while the
         learning suite is connected), QA reports (each case's references and result, never
         its text) and criteria with their verdicts and evidence (a link, the note cut to 280
-        characters, the case references as a count); the feature-wide criteria; the tasks no
-        story owns; the decisions with their ledger verdict, fitness rules and — connected —
+        characters, the case references as a count); `spec_tasks`, each task of a spec
+        without stories as a unit with the same verdicts and the spec's criteria; the
+        feature-wide criteria; the other tasks no story owns; the decisions with their ledger
+        verdict, fitness rules and — connected —
         the decision checks you may see (titles and links); and `totals`. Use it to show what
         is proven and what is not before a release, or to find the story that holds a
         feature back."""

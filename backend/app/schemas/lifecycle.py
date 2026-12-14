@@ -569,6 +569,21 @@ class TraceStoryRead(BaseModel):
     criteria: list[TraceCriterionRead]
 
 
+class TraceSpecTask(BaseModel):
+    """A task of a spec without stories: a unit of the trace, with the spec's criteria (as its
+    sign-off reads them) and a verdict by a story's rule."""
+
+    spec_id: int
+    spec_title: str | None = None
+    verdict: Literal["not_started", "failing", "verified", "reviewed", "built", "in_progress"]
+    reason: str
+    task: TraceTaskRead
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+    criteria: list[TraceCriterionRead]
+
+
 class TraceOtherTask(BaseModel):
     task: TraceTaskRead
     prs: list[TracePrRead]
@@ -625,7 +640,8 @@ class TraceSpecRead(BaseModel):
 
 class TraceTotals(BaseModel):
     stories: int
-    by_verdict: dict[str, int]
+    spec_tasks: int
+    by_verdict: dict[str, int]  # the stories' and the spec tasks' verdicts
     criteria: int
     met: int
     unmet: int
@@ -643,8 +659,9 @@ class TraceTotals(BaseModel):
 
 
 class FeatureTrace(BaseModel):
-    """From each story to its task, pull requests, reviews, QA reports and criteria; the
-    feature-wide criteria; the tasks no story owns; the decisions with their fitness rules and
+    """From each story to its task, pull requests, reviews, QA reports and criteria; each task
+    of a spec without stories as a unit of its own (`spec_tasks`); the feature-wide criteria;
+    the tasks no story or such spec owns; the decisions with their fitness rules and
     (connected) decision checks. Verdicts are computed on each read."""
 
     feature_id: int
@@ -656,6 +673,7 @@ class FeatureTrace(BaseModel):
     checks_shown: bool
     specs: list[TraceSpecRead]
     stories: list[TraceStoryRead]
+    spec_tasks: list[TraceSpecTask]
     feature_criteria: list[TraceCriterionRead]
     other_tasks: list[TraceOtherTask]
     decisions: list[TraceDecisionRead]

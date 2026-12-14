@@ -74,6 +74,28 @@ function Trace({ t }: { t: FeatureTrace }) {
           ))}
         </ul>
       )}
+      {t.spec_tasks.length > 0 && (
+        <div>
+          <h3 className="text-xs font-semibold text-slate-600">Tasks of a spec without stories</h3>
+          <ul className="space-y-2">
+            {t.spec_tasks.map((u) => (
+              <li key={u.task.id} className="rounded-md border border-slate-200 bg-white p-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className={`rounded px-1.5 py-0.5 text-xs ${STORY_VERDICTS[u.verdict].tone}`}>
+                    {STORY_VERDICTS[u.verdict].label}
+                  </span>
+                  <TaskChip task={u.task} />
+                  <span className="text-slate-800">{u.task.name}</span>
+                  {u.spec_title && <span className="text-xs text-slate-400">{u.spec_title}</span>}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">{u.reason}</div>
+                <Work prs={u.prs} reviews={[...u.reviews, ...u.qa_reports]} />
+                <Criteria criteria={u.criteria} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {t.feature_criteria.length > 0 && (
         <div>
           <h3 className="text-xs font-semibold text-slate-600">Feature-wide criteria</h3>
@@ -82,7 +104,7 @@ function Trace({ t }: { t: FeatureTrace }) {
       )}
       {t.other_tasks.length > 0 && (
         <div>
-          <h3 className="text-xs font-semibold text-slate-600">Tasks no story owns</h3>
+          <h3 className="text-xs font-semibold text-slate-600">Other tasks (no story owns them)</h3>
           <ul className="space-y-1">
             {t.other_tasks.map((o) => (
               <li key={o.task.id} className="text-xs">

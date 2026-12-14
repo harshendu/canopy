@@ -73,9 +73,12 @@ export function reviewTone(verdict: string | null): string {
 }
 
 /** Whether the trace has nothing to show yet. */
-export function isEmptyTrace(t: Pick<FeatureTrace, "stories" | "feature_criteria" | "other_tasks" | "decisions">): boolean {
+export function isEmptyTrace(
+  t: Pick<FeatureTrace, "stories" | "spec_tasks" | "feature_criteria" | "other_tasks" | "decisions">,
+): boolean {
   return (
     t.stories.length === 0 &&
+    t.spec_tasks.length === 0 &&
     t.feature_criteria.length === 0 &&
     t.other_tasks.length === 0 &&
     t.decisions.length === 0

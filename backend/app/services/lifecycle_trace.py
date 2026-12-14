@@ -4,9 +4,12 @@ From each story to what shows it was built and checked: the story's task and pul
 the reviews of it (their verdicts; their citations only while the learning suite is
 connected), its QA reports (each case's references and result, never the steps, the expected
 or the actual text), and its criteria with their verdicts and evidence (a link, the note cut
-as a spec's bundle cuts it, the case references as a count). Beside the stories: the
-feature-wide criteria, the tasks no story owns, and the feature's decisions with their fitness
-rules and — connected — the decision checks the suite's knowledge index lists for them.
+as a spec's bundle cuts it, the case references as a count). A spec without stories has no
+story to trace: each of its tasks is a unit of its own (`spec_tasks`), with the spec's
+criteria as the task's sign-off reads them (`specs.criteria_for_task`) and a verdict by the
+same rule as a story's. Beside them: the feature-wide criteria, the tasks no story or such
+spec owns, and the feature's decisions with their fitness rules and — connected — the
+decision checks the suite's knowledge index lists for them.
 
 Every verdict is computed on each read and never stored: a story's from its task, its
 criteria and its latest review and QA report; a decision's by `traceability.verdict`. The
@@ -36,6 +39,7 @@ class TraceTask:
     name: str
     status: str | None
     done: bool
+    spec_id: int | None = None
 
 
 @dataclass
@@ -248,8 +252,33 @@ def trace(inputs: TraceInputs) -> dict[str, Any]:
             **(work(task.id) if task else {"prs": [], "reviews": [], "qa_reports": []}),
             "criteria": [criterion_view(c) for c in criteria],
         })
+    # A spec without stories: each of its tasks is a unit, with every criterion of the spec
+    # (as `specs.criteria_for_task` gives a task's sign-off).
+    storied_specs = {story.spec_id for story in inputs.stories}
+    storiless = {sp.id for sp in inputs.specs if sp.id not in storied_specs}
+    spec_criteria: dict[int, list[TraceCriterion]] = {}
+    for c in inputs.criteria:
+        if c.spec_id in storiless:
+            spec_criteria.setdefault(c.spec_id, []).append(c)
+    spec_tasks: list[dict[str, Any]] = []
+    shown_specs: set[int] = set()
+    for t in inputs.tasks:
+        if t.id in storied_tasks or t.spec_id is None or t.spec_id not in storiless:
+            continue
+        criteria = spec_criteria.get(t.spec_id, [])
+        code, why = story_verdict(t, criteria, reviews_of.get(t.id, []), prs_of.get(t.id, []))
+        verdict_counts[code] += 1
+        shown_specs.add(t.spec_id)
+        spec_tasks.append({
+            "spec_id": t.spec_id, "spec_title": spec_titles.get(t.spec_id),
+            "verdict": code, "reason": why, "task": task_view(t), **work(t.id),
+            "criteria": [criterion_view(c) for c in criteria],
+        })
+    unit_tasks = storied_tasks | {int(row["task"]["id"]) for row in spec_tasks}
     other = [{"task": task_view(t), **work(t.id)} for t in inputs.tasks
-             if t.id not in storied_tasks]
+             if t.id not in unit_tasks]
+    # The criteria shown under a spec's tasks are not repeated as feature-wide.
+    loose = [c for c in loose if c.spec_id not in shown_specs]
     decisions = []
     for d in inputs.decisions:
         row: dict[str, Any] = {**d.summary, "fitness_rules": d.fitness}
@@ -263,12 +292,14 @@ def trace(inputs: TraceInputs) -> dict[str, Any]:
         "checks_shown": inputs.checks_shown,
         "specs": [{"id": s.id, "title": s.title, "status": s.status} for s in inputs.specs],
         "stories": stories,
+        "spec_tasks": spec_tasks,
         "feature_criteria": [criterion_view(c) for c in loose],
         "other_tasks": other,
         "decisions": decisions,
         "totals": {
             "stories": len(stories),
-            "by_verdict": verdict_counts,
+            "spec_tasks": len(spec_tasks),
+            "by_verdict": verdict_counts,  # the stories' and the spec tasks' verdicts
             "criteria": len(statuses),
             "met": statuses.count(CriterionStatus.met.value),
             "unmet": statuses.count(CriterionStatus.unmet.value),

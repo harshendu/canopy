@@ -526,3 +526,54 @@ async def test_b2_an_engineers_session_stages_the_check_date(
     assert applied.status_code == 200, applied.text
     after = (await client.get(f"{API}/outcomes/{oid}", headers=s["arch"])).json()
     assert after["check_at"] == "2027-02-01" and after["status"] == "pending"
+
+
+# --------------------------------------------------------------------------- #
+# The trace: a spec without stories (the decisions' disputed decision)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_storiless_specs_tasks_are_units_of_the_trace() -> None:
+    """Each task of a spec without stories gets a verdict, by a story's rule, with the spec's
+    criteria (as `specs.criteria_for_task` gives its sign-off); those criteria are not repeated
+    as feature-wide; a storied spec's task that no story owns, and a task of no spec, stay in
+    `other_tasks`; a storiless spec with no task keeps its criteria feature-wide."""
+    from app.services.lifecycle_trace import (
+        TraceCriterion,
+        TraceInputs,
+        TraceReview,
+        TraceSpec,
+        TraceStory,
+        TraceTask,
+        trace,
+    )
+
+    at = datetime(2026, 6, 1, 9, 0)
+
+    def crit(cid: int, spec: int, status: str, story: int | None = None) -> TraceCriterion:
+        return TraceCriterion(cid, spec, story, f"AC-{cid}", f"C{cid}", "functional", status)
+
+    out = trace(TraceInputs(
+        specs=[TraceSpec(1, "Tokens", "in_progress"), TraceSpec(2, "Refunds", "draft"),
+               TraceSpec(3, "Empty", "draft")],
+        stories=[TraceStory(7, 2, "S-1", "Refund to card", "must", 21)],
+        criteria=[crit(1, 1, "met"), crit(2, 1, "open"), crit(3, 2, "open", story=7),
+                  crit(4, 2, "open"), crit(5, 3, "open")],
+        tasks=[TraceTask(11, "PAY-11", "Tokenize", "Done", True, spec_id=1),
+               TraceTask(12, "PAY-12", "3-D Secure", "Review", False, spec_id=1),
+               TraceTask(21, "PAY-21", "Card refund", "Build", False, spec_id=2),
+               TraceTask(22, "PAY-22", "Refund docs", "Build", False, spec_id=2),
+               TraceTask(30, "PAY-30", "Runbook", "Todo", False)],
+        reviews=[TraceReview(12, 1, "review", 1, "pass", at)],
+    ))
+    units = {row["task"]["key"]: row for row in out["spec_tasks"]}
+    assert list(units) == ["PAY-11", "PAY-12"]
+    assert units["PAY-11"]["verdict"] == "built" and units["PAY-12"]["verdict"] == "reviewed"
+    assert [c["ref"] for c in units["PAY-12"]["criteria"]] == ["AC-1", "AC-2"]
+    assert units["PAY-11"]["spec_title"] == "Tokens"
+    assert [o["task"]["key"] for o in out["other_tasks"]] == ["PAY-22", "PAY-30"]
+    assert [c["ref"] for c in out["feature_criteria"]] == ["AC-4", "AC-5"]
+    totals = out["totals"]
+    assert totals["stories"] == 1 and totals["spec_tasks"] == 2
+    assert sum(totals["by_verdict"].values()) == 3
+    assert totals["criteria"] == 5  # every criterion still counted once

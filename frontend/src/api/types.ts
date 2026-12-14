@@ -3687,6 +3687,20 @@ export interface TraceDecision {
   }[] | null;
 }
 
+/** A task of a spec without stories: a unit of the trace, with the spec's criteria and a verdict
+ * by a story's rule. */
+export interface TraceSpecTask {
+  spec_id: number;
+  spec_title: string | null;
+  verdict: StoryVerdict;
+  reason: string;
+  task: TraceTask;
+  prs: TracePr[];
+  reviews: TraceReview[];
+  qa_reports: TraceReview[];
+  criteria: TraceCriterion[];
+}
+
 export interface FeatureTrace {
   feature_id: number;
   key: string;
@@ -3697,11 +3711,14 @@ export interface FeatureTrace {
   checks_shown: boolean;
   specs: { id: number; title: string; status: string }[];
   stories: TraceStory[];
+  spec_tasks: TraceSpecTask[];
   feature_criteria: TraceCriterion[];
   other_tasks: { task: TraceTask; prs: TracePr[]; reviews: TraceReview[]; qa_reports: TraceReview[] }[];
   decisions: TraceDecision[];
   totals: {
     stories: number;
+    spec_tasks: number;
+    /** the stories' and the spec tasks' verdicts */
     by_verdict: Partial<Record<StoryVerdict, number>>;
     criteria: number;
     met: number;

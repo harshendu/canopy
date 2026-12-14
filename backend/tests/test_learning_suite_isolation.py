@@ -415,7 +415,7 @@ def _without_suite_fields(trace: dict[str, Any]) -> dict[str, Any]:
     """A trace with the suite's fields taken out: what a standalone canopy answers."""
     out = json.loads(json.dumps(trace))
     out.pop("connected"), out.pop("checks_shown")
-    rows = [*out["stories"], *out["other_tasks"]]
+    rows = [*out["stories"], *out["spec_tasks"], *out["other_tasks"]]
     for row in rows:
         for review in [*row["reviews"], *row["qa_reports"]]:
             review.pop("citations", None), review.pop("citations_count", None)
@@ -458,7 +458,8 @@ async def test_the_lifecycle_measures_and_trace_hide_only_the_suites_fields(
 
     connected, measures = await read()
     assert connected["connected"] is True and connected["checks_shown"] is True
-    cited = [r for o in connected["other_tasks"] for r in o["reviews"] if r.get("citations")]
+    # Its spec has no stories, so its tasks are the trace's units (`spec_tasks`).
+    cited = [r for o in connected["spec_tasks"] for r in o["reviews"] if r.get("citations")]
     assert cited and any(d.get("checks") for d in connected["decisions"])
 
     await client.put(f"{API}/admin/learning-suite", json={"mode": "standalone"}, headers=admin)
@@ -469,7 +470,7 @@ async def test_the_lifecycle_measures_and_trace_hide_only_the_suites_fields(
     gated, gated_measures = await read()
     for trace in (standalone, gated):
         assert trace["connected"] is False and trace["checks_shown"] is False
-        reviews = [r for row in [*trace["stories"], *trace["other_tasks"]]
+        reviews = [r for row in [*trace["stories"], *trace["spec_tasks"], *trace["other_tasks"]]
                    for r in [*row["reviews"], *row["qa_reports"]]]
         assert reviews and all(r["citations"] is None for r in reviews)
         assert all(r["citations_count"] is None for r in reviews)

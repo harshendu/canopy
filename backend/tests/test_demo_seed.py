@@ -429,7 +429,17 @@ async def test_seed_shows_the_measures_the_trace_and_the_checks_due(client, db_s
     trace = (await client.get(f"{api}/lifecycle/features/{tokenized['key']}/traceability",
                               headers=admin)).json()
     assert trace["connected"] is True and trace["checks_shown"] is True
-    threeds = next(o for o in trace["other_tasks"]
+    # Its spec has no stories: each of the spec's tasks is a unit with a verdict and the
+    # spec's criteria (C6's review, the trace decision), none left in other_tasks.
+    assert [o["task"]["name"] for o in trace["spec_tasks"]] == [
+        "Card tokenization API", "3-D Secure challenge flow", "Refunds & partial captures",
+        "Dual-run reconciliation"]
+    assert all(len(o["criteria"]) == 4 and o["verdict"] for o in trace["spec_tasks"])
+    assert trace["other_tasks"] == [] and trace["feature_criteria"] == []
+    assert trace["totals"]["spec_tasks"] == 4
+    assert {k: v for k, v in trace["totals"]["by_verdict"].items() if v} == {
+        "reviewed": 1, "in_progress": 3}
+    threeds = next(o for o in trace["spec_tasks"]
                    if o["task"]["name"] == "3-D Secure challenge flow")
     assert [p["number"] for p in threeds["prs"]] == [421]
     (review,) = threeds["reviews"]
