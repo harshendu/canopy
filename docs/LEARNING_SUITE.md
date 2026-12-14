@@ -1,6 +1,7 @@
 # Learning suite — the feature lifecycle, development profiles and connected mode
 
-> **Status: C1 to C6 are built (as built: §16.1, §16.3, §16.5, §16.7, §16.10 and §16.14, with their local runs).**
+> **Status: C1 to C6 are built (as built: §16.1, §16.3, §16.5, §16.7, §16.10 and §16.14, with their local runs;
+> the review of C6 and its fixes: §16.16).**
 > This document designs canopy's side of working with the learning suite: a
 > feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
 > task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
@@ -628,7 +629,7 @@ As built: §16.10, with its local run in §16.11.
 
 ## 8. Measures, retrospectives and traceability (C6)
 
-As built in §16.14, with its local run in §16.15.
+As built in §16.14, with its local run in §16.15 and its review's fixes in §16.16.
 
 - **The lifecycle's measures**, pure in `app/services/lifecycle_metrics.py`: per stage, the time spent (P50, P85);
   the waits on people (from an approval asked to its answer); rework loops (review to build, verify to build); waivers
@@ -2693,7 +2694,10 @@ passed, its pyflakes check was clean, and its server imported with 198 tools.
 C6 builds §8 as designed, with the choices below. It also adds two things the suite's L-9 needs: an outcome's check
 date and refusals as answers. The measures, the trace and the lifecycle's lines sit behind `planning.lifecycle`, and
 the retrospective stays behind `governance.retros`, as before. Standalone, only the suite's fields hide: the measures
-read the same, and the trace keeps every key with the suite's values null (`tests/test_learning_suite_isolation.py`).
+answer the same keys, and the trace keeps every key with the suite's values null
+(`tests/test_learning_suite_isolation.py`). What counts as a wait follows the stage's effort, as everywhere else, so
+connected, a feature's profile can change which waits count, in the measures as in the cockpit and the
+`feature_waiting` alert (C6's review, A2).
 
 **The measures.**
 
@@ -2705,17 +2709,18 @@ read the same, and the trace keeps every key with the suite's values null (`test
 | Part | What it counts |
 |---|---|
 | `features` | The scope's features, by state. |
-| `stages` | Per stage, the stays that ended in the window: `left`; `p50_days`, from three stays; `p85_days`, from five (the stalled alert's minimum), by nearest rank; and `now`, the live features in the stage now. |
-| `waits` | Approvals asked and answered in the window, by kind. A document's is `doc_approval`, by its kind's lifecycle stage, from `review_requested_at` to `approved_at`. A gate's is by gate kind, from created to decided, on the features' tasks. Each kind has `answered`, `median_hours` and `p85_hours`. `open_now` and `oldest_open_hours` cover the live features waiting on a person now. |
-| `rework` | The features reopened in the window, by `from_stage` → `to_stage`, and their share. The stories sent back by a failed review or a failed QA report on the features' tasks, and the share of story tasks sent back at least once. |
+| `stages` | Per stage, the stays that ended in the window: `left`, and `features_left`, the distinct features among them; `p50_days` once three distinct features have left the stage and `p85_days` once five have (the stalled alert's minimum; both count with `lifecycle.features_among`), each by nearest rank over all the stays; and `now`, the live features in the stage now. One feature going back and forth is one feature. |
+| `waits` | Approvals answered in the window, by kind. A document's is `doc_approval`, by its kind's lifecycle stage, from the request its approval answered (`answered_request_at`) to `approved_at`. A gate's is by gate kind, from created to decided, on the features' tasks; a gate cancelled or taken over is no person's answer (`agent_flow.answered_by_person`). Each kind has `answered`, `median_hours` (from three answers) and `p85_hours` (from five), else null; `answered`, `median_hours` and `p85_hours` over every answer, with the same minimums. `open_now` and `oldest_open_hours` cover the live features waiting on a person now, counted as the cockpit counts them. |
+| `rework` | The features reopened in the window, by `from_stage` → `to_stage`, and their share of the features live in the window (moved in it, or active or paused now). The stories sent back by a failed review or a failed QA report on the features' tasks, and the share of story tasks sent back at least once. |
 | `waivers` | The checks waived or gone on past in the window, by check (`waived`, `went_on`). |
-| `trend` | At each week's end, the live features (active or paused) by stage, replayed from the moves. |
+| `trend` | At the end of each ISO week (Sunday 23:59:59, UTC), the live features (active or paused) by stage, replayed from the moves; the last point is now, with `partial: true`. The other parts read the last `weeks × 7` days. |
 
-- `sufficient` is false, with a `reason`, while no stage has five stays. Nothing in the answer names a person or
-  lists a feature.
+- `sufficient` is false, with a `reason`, while no stage has been left by five distinct features. Nothing in the
+  answer names a person or lists a feature.
 - `lifecycle_metrics_service.metrics_for(session, scope, scope_id, weeks)` resolves the projects as the agent flow
-  does (`agent_flow_service.scope_project_ids`). It loads the features with their moves and documents
-  (`lifecycle_service.load_many`), the gates on their tasks, and the review and QA artifacts.
+  does (`agent_flow_service.scope_project_ids`). It loads the features with their moves, documents and profiles
+  (`lifecycle_service.load_many`, which reads the reviews and QA reports once for the checks; the measures filter
+  them to the window) and the gates on their tasks.
 - `GET /projects|initiatives|teams/{id}/lifecycle/metrics?weeks=` sits on the lifecycle router. It is open to any
   signed-in user, as the agent flow is. An unknown scope is 404 `not_found`, and weeks out of range are 422.
 
@@ -2738,7 +2743,11 @@ read the same, and the trace keeps every key with the suite's values null (`test
 - A QA report shows each case's references and result: the first 50, with `cases_count` and `cases_failed`. It never
   shows a case's steps, expected or actual text. A criterion's evidence note is the criterion's own record, which a
   QA report's case may have written (§6.5). The trace shows it cut to 280 characters, as the spec view does.
-- The feature-wide criteria and the tasks no story owns are listed apart.
+- Where a spec of the feature has no stories, each of its tasks is a unit of the trace, in `spec_tasks`: its
+  verdict and reason by the same rules, its pull requests, reviews and QA reports, and the spec's criteria, as the
+  task's sign-off reads them (`specs.criteria_for_task`). This is how the lifecycle's story checks count such tasks
+  (§16.5). `totals.by_verdict` counts the stories and these tasks, and `totals.spec_tasks` gives their number.
+- The feature-wide criteria and the tasks that belong to no story and no such spec (`other_tasks`) are listed apart.
 - The feature's decisions carry the ledger's verdict (`traceability.summary` over
   `traceability_service.decision_facts`). So standalone, a decision's `cited` and `reviews_checked` count no
   citations, as the ADR ledger has done since C4. Each also carries its fitness rules, and `checks`: the decision
@@ -2755,7 +2764,7 @@ read the same, and the trace keeps every key with the suite's values null (`test
 - A new project retrospective (`retros._lifecycle`, last 8 weeks) shows them as "## Feature lifecycle", after
   "## Agent work" and before "## Schedule variance". There is no section when the project has no features or
   `planning.lifecycle` is off. Retrospectives already written keep their body.
-- The digest answers `features_waiting` and `features_stalled` (`initiatives._features_attention`). These are the
+- The digest answers `features_waiting` and `features_stalled` (`lifecycle_service.features_attention`). These are the
   `feature_waiting` and `feature_stalled` alerts of the initiative's projects, from `lifecycle_service.alert_facts`
   and `alerts.feature_alerts`, so the words are the alerts' own. Each one is in `attention` too. With the gate off,
   both are empty.
@@ -2766,11 +2775,16 @@ read the same, and the trace keeps every key with the suite's values null (`test
   `batch_alter_table`. It ran up, down and up again on SQLite, PostgreSQL 16 and MariaDB 10.11, and `alembic check`
   reports nothing to do on the last two.
 - `OutcomeCreate` and `OutcomeUpdate` take it, `OutcomeRead` answers it, and a proposal's outcome item takes it. A
-  session may set it, as it may the numbers; the verdict stays a person's.
+  planner's session may set it, as it may the numbers; any other session stages it as an `outcome` item of
+  `propose_changes`, for a planner to apply. The verdict stays a person's, and cannot be cleared: an explicit null
+  `status` is 422 `invalid_status` for every caller, and a null `statement` 422 `invalid_field`.
 - Pure `alerts.outcome_alerts(outcomes, today)` raises `outcome_check_due` (a warning) once the date has come while
-  the verdict is neither `validated` nor `invalidated`. The project's alerts read the project's own outcomes
-  (`gantt.outcome_alert_facts`). The digest's `outcome_checks_due` reads the initiative's and its projects', and puts
-  each in `attention`.
+  the verdict is neither `validated` nor `invalidated`. `app/services/outcomes_service.py` reads the facts
+  (`check_facts`) and the day (`check_day`, the UTC date), and answers nothing while `portfolio.outcomes` is off. The
+  project's alerts read the project's own outcomes; the digest's `outcome_checks_due` reads the initiative's and its
+  projects' (`checks_due`), and puts each in `attention`.
+- The learn stage's check that the date to read the outcome is set (`outcome_check_set`) passes on `check_at` or
+  `target_date`, and the cockpit's outcome block carries `check_at`.
 - In the retrospective, an outcome's line ends ", check by <date>".
 
 **Refusals as answers.** The three tools that still raised on canopy's 4xx now answer in the plugin's form,
@@ -2781,7 +2795,9 @@ read the same, and the trace keeps every key with the suite's values null (`test
 - `record_activity`'s fallback names the project id, the planner roles and the kinds.
 
 The fallbacks were checked against the routes. The rules routes' six 404s answer `{code: "not_found", message}`
-(`rules._not_found`), so `list_rules` gains `what_to_do`, and the work tools gain a `not_found` hint.
+(`rules._not_found`), so `list_rules` gains `what_to_do`, and the work tools gain a `not_found` hint: a claim not
+found points to `get_task_execution` and `claim_work`, anything else to the project and its board. With a gate off,
+the work tools name it and say an admin switches it on, as the lifecycle tools do (`tools.lifecycle.gate_hint`).
 
 **The contract's test.** `backend/tests/test_learning_suite_contract.py` (§8) holds `CONTRACT_VERSION` equal to the
 newest pin and checks that each pin's name, `contract` field and major agree. It checks the profile cases' major,
@@ -2792,14 +2808,17 @@ addition is optional.
 **Screens.**
 
 - `LifecycleMeasures` (`components/lifecycle/`) shows four cards: the slowest stage, the features waiting on a
-  person, the time to answer and the share reopened. Below them are a table of the stages and the trend as stacked
-  bars on one sequential ramp, with the reason when the data are thin. It appears
+  person, the time to answer (`waits.median_hours`, over every answer) and the share reopened. Its heading counts the
+  features by state, paused ones too. Below them are a table of the stages (with the features that left each) and
+  the trend as stacked bars on one sequential ramp, the current week marked as so far, with the reason when the data
+  are thin. It appears
   under the DORA and flow cards on the project's **Delivery** tab and the initiative's **Delivery metrics**, and on a
   new **Feature flow** tab on the team page, each shown only with `planning.lifecycle` on.
 - `FeatureTraceability` adds a **Traceability** section to the feature cockpit, after its work. It shows the stories
-  with their verdicts, criteria, pull requests, reviews and QA reports, then the other tasks and the decisions. The
+  with their verdicts, criteria, pull requests, reviews and QA reports, then the tasks of a spec without stories,
+  the other tasks and the decisions. A pull request the sync has not read reads "not synced yet", never closed. The
   decision checks link out and show any state but active.
-- The **Outcomes** panel takes a check date in the add form and inline, and marks it when due.
+- The **Outcomes** panel takes a check date in the add form and inline, and marks it when due by the UTC date.
 - The digest needs no new UI, since its attention list carries the new lines, and the retrospective shows its body
   as written.
 - Pure helpers: `lib/lifecycleMeasures.ts`, `lib/featureTrace.ts` and `lib/outcomes.ts`, with 17 Vitest tests.
@@ -2810,6 +2829,9 @@ addition is optional.
   the provider vault" and a design document. Its requirements' and design's approvals were gone past at medium. Its stays are long enough that the
   team's P85 keeps the seeded alerts as they were.
 - The connected suite run's plan gate waited three hours before its decision, so the measures show a gate's wait.
+  The seed moves the run back with its gate (`seed/loader._backdate_run`): the claim, then the plan, then the gate.
+- The feature's spec has no stories, so its four tasks are the trace's units: the 3-D Secure one `reviewed`, the
+  others `in_progress`.
 - Two outcomes have check dates: "Faster checkout" in 24 days, and "Fewer failed payments", 4 days past, which
   raises the seed's one `outcome_check_due`.
 - `test_seed_shows_the_measures_the_trace_and_the_checks_due` pins these:
@@ -2824,9 +2846,12 @@ links and never content, a person's acts stay a person's, and the suite owns its
 
 1. A one-way decision keeps no decided time, so the measures count it only as an open wait. Documents and gates are
    measured.
-2. A document's wait runs from its latest request to its approval, the only two times canopy keeps.
+2. A document's wait runs from the request its approval answered to the approval. The approval keeps that request
+   (`DocReference.answered_request_at`, written only by `design_docs.approve`); an approval with no open request
+   counts no wait. The column came without a backfill, so the waits count approvals from C6's fixes on.
 3. Story rework counts failed reviews and failed QA reports on the features' tasks; feature rework counts reopens.
-4. The trend counts the live features, active or paused, at each week's end.
+4. The trend counts the live features, active or paused, at the end of each ISO week (Sunday, UTC), as the
+   forecast and the burndown count weeks; the last point is the current week so far.
 5. The trace shows decision checks only where `list_knowledge` would, through the index's visibility. A QA case's
    text stays out.
 6. The project's alerts read its own outcomes; the digest reads the initiative's and its projects'. An initiative's
@@ -2846,7 +2871,7 @@ unaffected. It includes what C6's review changed (§16.16). Contract 2.3 should 
       three answers and a P85 five, else null; `answered` still counts them all. A gate cancelled or taken over is
       not an answer. A document's wait runs from the request its approval answered, and an approval with no open
       request counts no wait;
-    - `trend` points at the end of each ISO week (Sunday, UTC), the last one now.
+    - `trend` points at the end of each ISO week (Sunday, UTC), the last one now, with `partial: true`.
   - `get_feature_traceability(feature)` takes a key or an id. Its answer is `feature_id`, `key`, `title`, `stage`,
     `state`, `connected`, `checks_shown`, `specs`, `stories`, `spec_tasks`, `feature_criteria`, `other_tasks`,
     `decisions` and `totals`, as above. A story's verdict is one of the six above. `spec_tasks` holds the tasks of a
@@ -2877,8 +2902,10 @@ unaffected. It includes what C6's review changed (§16.16). Contract 2.3 should 
     projects.
 
   The others already answered so: the outcome, lifecycle, spec, draft, sprint, learning-suite and work tools, now
-  each for all five statuses. The forbidden list does not change: an outcome's verdict stays a person's (403
-  `human_only`), and a verdict cannot be cleared (422 `invalid_status`).
+  each for all five statuses. The work and sprint tools gained 400, and `get_team_delivery`, which raised, now goes
+  the sprint tools' way. `connect_learning_suite` answers a 404 before its refusals, as a standalone canopy
+  (`{mode: "standalone", reason: "not_available"}`), as it has since C1. The forbidden list does not change: an
+  outcome's verdict stays a person's (403 `human_only`), and a verdict cannot be cleared (422 `invalid_status`).
 
 **Checks.**
 
@@ -2897,7 +2924,9 @@ Each step's new tests were seen to fail without its change.
 **Left open.**
 
 - The seed's documents have no review asked and approved inside the window, so its measures show a gate's wait and
-  none for a document. The tests seed both.
+  none for a document. The tests seed both. Documents approved before C6's fixes have no `answered_request_at`, so
+  their waits are not counted.
+- The seed has one answered wait, so its waits show `answered` with no median: a median needs three.
 - The seeded retrospectives were written by hand, so the "Feature lifecycle" section shows on a new one (Retros →
   New retrospective).
 - The measures read canopy's own records: time in a stage counts from canopy's moves, so a stage recorded late in
@@ -2955,6 +2984,89 @@ feature's, from C2's seed.
 - The "Slowest stage" card labelled a median "P85" when the stage had fewer than five stays. It now names the
   percentile it used (`slowestHint`, `lifecycleMeasures.test.ts`), and the test fails without the fix.
 
+### 16.16 The review of C6, and its fixes
+
+Two independent reviews read C6 (`f578f3f..0d549c3`). Review A read the backend: the measures, the trace, the
+retrospective, the digest and the check date (A1 to A9). Review B read the plugin, what contract 2.3 should list, the
+frontend, the docs and the seed (B1 to B13). They also found a 500 that predates C6 and disputed three of §16.14's
+decisions. Every repro the reviewers wrote failed on `0d549c3`, as their files state. Each now passes, as written or with an
+adaptation listed below. They are in the repository, named for their findings: `backend/tests/test_c6_review_fixes.py`,
+`plugin/mcp_server/tests/test_c6_review_fixes.py` and the frontend's `c6ReviewFixes.test.ts`. §16.14 and USER_FLOWS
+now describe the code as fixed.
+
+| Finding | What was wrong | Fix | Test | Commit |
+|---|---|---|---|---|
+| A1 | A gate cancelled or taken over counted as a person's answer in the waits | One predicate, `agent_flow.answered_by_person`, shared with the agent flow | `test_a1_a_withdrawn_gate_is_not_a_wait_answered` | `e38bd55` |
+| A2 | Connected, "waiting now" ignored the feature's profile, so it could disagree with the cockpit and `feature_waiting` | The measures load the features with their profiles. The trace reads no waits, so it keeps loading without them | `test_a2_connected_the_open_waits_read_the_features_profile` | `e38bd55` |
+| A3, B10 | `outcome_check_due` showed with `portfolio.outcomes` off | `outcomes_service.check_facts` answers nothing with the gate off, for the alerts and the digest alike | `test_a3_no_outcome_check_due_with_outcomes_off`, `test_b10_…`, `test_the_alert_comes_back_with_outcomes_on` | `75ac886` |
+| A4 | "Due" read the server's local date | The UTC date (`outcomes_service.check_day`) in the alert and the digest; the Outcomes panel's `todayIso` too | `test_a4_a_check_is_due_by_the_utc_date` (the digest too); Vitest `outcomes.test.ts` | `75ac886` |
+| A5 | An approval with no new request paired with an old request and invented a wait | `DocReference.answered_request_at`, written only by `design_docs.approve` (migration `be7256021832`, no backfill); the measures pair it with `approved_at` and skip a document without it | `test_a5_an_approval_with_no_request_is_not_a_wait`, `test_an_approval_that_answers_a_request_counts_its_wait`; `test_doc_review_single_writer.py` | `e38bd55` |
+| A6 | A wait's median came from one answer, and its P85 had no minimum | A median needs three answers and a P85 five, else null; `answered` still counts them | `test_a6_the_waits_need_enough_answers_for_a_percentile`, `test_the_waits_overall_need_their_minimums` | `e38bd55` |
+| A7 | The measures and the trace read every review and QA report a second time | They reuse `load_many`'s read, filtered to the window in Python | `test_a7_the_measures_read_the_artifacts_once` | `e38bd55` |
+| A8 | One feature going back and forth five times gave a stage its P85, and the stalled alert its threshold | The minimums count distinct features (`lifecycle.features_among`), in the measures and the stalled threshold; `features_left` beside `left` | `test_a8_one_feature_bouncing_is_not_five_features`, `test_the_stages_count_distinct_features`, `test_the_stalled_threshold_needs_five_features` | `e38bd55` |
+| A9 | Database reads sat in route modules, and one route module imported the other | `outcomes_service` and `lifecycle_service.features_attention`; the routes call them | the A3 and A4 tests, through the routes | `75ac886` |
+| B1 | The learn check read only `target_date`, and the cockpit gave no `check_at` | `outcome_check_set` passes on `check_at` or `target_date`, with the todo "Set the outcome's check date (check_at), when to measure it."; the cockpit's outcome block carries `check_at` | `test_b1_the_learn_check_reads_the_check_date` | `e38bd55`, `75ac886` |
+| B2 | The docs said any session may set the check date; an engineer's session met a bare 403 | The docs say a planner's session. The outcome tools' 403 names `propose_changes` with an `outcome` item, and their 422 the date's form | `test_b2_an_engineers_session_stages_the_check_date`; plugin `test_b2_…` | `75ac886` |
+| B3 | "Time to answer" showed the first kind's median | `waits.median_hours` and `p85_hours` over every answer, with the same minimums; the card reads them | Vitest `c6ReviewFixes.test.ts`; `test_the_measures_answer_every_field_the_service_gives` | `e38bd55`, `ba023fd`, `2978ca8` |
+| B4 | `add_outcome` sent "none" as a date | One parser (`no_date`) for both tools | plugin `test_b4_…` | `75ac886` |
+| B5 | A claim not found pointed to the projects and the board | The hint follows the message: a claim points to `get_task_execution` and `claim_work` | plugin `test_b5_…` | `c3e0ee6` |
+| B6 | The work tools gave no gate hint, so `list_rules` with `ai.stage_policy` off said nothing useful | `_refusal` gives the lifecycle tools' `gate_hint` | plugin `test_b6_…` | `c3e0ee6` |
+| B7 | `list_alerts`, `create_retrospective` and `get_initiative_digest` raised, and §16.14's list of who catches what was not the code | They answer refusals, and their docstrings name the new alert kinds, the retro's section and the digest's lines. The work and sprint tools catch 400, and `get_team_delivery` goes through `_call`. §16.14's list is what the code does | plugin `test_b7_…` | `c3e0ee6` |
+| B8 | A pull request the sync had not read showed as closed | "not synced yet", in its own style (`prStateClass`) | Vitest `c6ReviewFixes.test.ts` | `ba023fd` |
+| B9 | The heading's counts left out paused features | They count them, so they add up to the total | Vitest `c6ReviewFixes.test.ts` | `ba023fd` |
+| B11 | The seed back-dated the plan gate but not its plan or claim, so the gate opened first | The seed moves the run back with its gate (`seed/loader._backdate_run`); every seeded alert reads as before | `test_b11_the_seeded_plan_gate_opens_after_its_plan`; `test_demo_seed.py` pins the order | `2978ca8` |
+| B12 | USER_FLOWS said nine features and that a review "checked decisions" | Ten features; "references it was checked against" | (docs) | step 7b |
+| B13 | The skill's learn row told a session to set the target date, the bet's own field | The learn row names `check_at`; `update_outcome`'s docstring says the statement, metric and targets are the bet, changed only when the person asks. canopy's rule stands: a planner's session may change them | plugin `test_b13_a_session_does_not_rewrite_the_bet` | `75ac886` |
+| The 500 | `PATCH /outcomes/{id}` with `{"status": null}` answered 500 | 422 `invalid_status` for every caller, before the person-only check | `test_a_verdict_cannot_be_cleared` | `75ac886` |
+| The trend (disputed) | Its points fell at the read's time of day, seven days apart | The end of each ISO week (Sunday 23:59:59, UTC), the last point now with `partial` | `test_the_trend_ends_its_weeks_on_iso_sundays` | `e38bd55` |
+| The reopened share (disputed) | Features closed long before the window diluted it | Its denominator is the features live in the window | `test_the_reopened_share_counts_the_features_live_in_the_window` | `e38bd55` |
+| A spec without stories (disputed) | Its tasks sat in `other_tasks`, with no verdict | Each is a unit, in `spec_tasks`, with the spec's criteria; the demo's tokenized payments feature now shows verdicts | `test_a_storiless_specs_tasks_are_units_of_the_trace`; `test_demo_seed.py` | `4a20d7d` |
+
+**Adapted repros.**
+
+- A1: with A6's minimums, one answer gives no median, so the repro answers three gates (8, 10 and 12 hours) and
+  withdraws a fourth. Counting the withdrawn one would move the median.
+- A7: the repro also wanted the read limited to the window in SQL. It cannot be: the one read is the checks' read,
+  which must see the latest review whatever its age. It keeps "one read of `taskartifact`".
+- A4: it also checks the digest's line by the same UTC date.
+- B13: the tool still sends what it is given, so the repro became a test of the texts: the skill's learn row names
+  `check_at`, and the docstring says the bet is the person's.
+- The Vitest repro's fixture carries the new required fields (`features_left`, `waits.median_hours`,
+  `waits.p85_hours`). It also checks the exact value.
+- Existing tests moved to the new rules: the stalled threshold takes stays; a kind's waits under three answers have
+  no median; the trend ends on ISO Sundays; the seed's one plan answer has no median; the isolation test reads the
+  tokenized feature's tasks from `spec_tasks`.
+
+**Decided while fixing.**
+
+1. The trace's units from a spec without stories are their own list, `spec_tasks`, and not stories: `stories` keeps
+   real stories with references. A storied spec's task that no story owns stays in `other_tasks`, since
+   `criteria_for_task` gives it no criteria.
+2. A null `statement` on `PATCH /outcomes/{id}` gave the same 500, so it answers 422 `invalid_field`. A blank
+   statement is unchanged.
+3. `connect_learning_suite` answers a 404 before its refusals, as a standalone canopy, and has since C1. Only the
+   docs changed.
+4. `compute_alerts` takes `outcomes_on`, the UTC date for the outcome checks. Its other alerts read the day as before.
+5. The measures' response model lacked the fields the fixes added (`features_left`, the waits' `median_hours` and
+   `p85_hours`, the trend's `partial`), so the API dropped them. The schema carries them, and a test holds that the
+   answer keeps every key the service computes. It fails on the schema before the fix.
+6. B11: the run moves back with its gate, so the three-hour wait stays. Every project's alerts and agent flow, and
+   every initiative's and team's waits and digest, read the same before and after (only the read's clock differs).
+
+**Checks.**
+
+- **Backend:** 1060 tests passed and 1 was skipped; the 2 warnings come from tests and libraries C6 did not touch.
+  `ruff check .` and `mypy app` (231 files) are clean.
+- **The fixes' tests:** `test_c6_review_fixes.py` holds 23 tests, the plugin's 11 and `c6ReviewFixes.test.ts` 7.
+  The reviewers' 20 repros among them (review A's 8, review B's 3 backend, 6 plugin and 3 Vitest ones) all pass.
+- **On the server databases:** 62 tests (the fixes', the measures', the trace's, the check date's, the outcomes',
+  the retrospective's and digest's, the documents' single writer, the isolation test and the seed's two C6 cases)
+  passed on PostgreSQL 16 and on MariaDB 10.11 (`CANOPY_TEST_DATABASE_URL`).
+- **Migration:** `be7256021832` ran up, down and up again on SQLite, PostgreSQL 16 and MariaDB 10.11, and
+  `alembic check` reports nothing to do on the last two. It changes no stored row.
+- **Plugin:** 195 tests passed and its pyflakes check is clean. CI's import smoke registers 200 tools.
+- **Frontend:** lint is clean, 429 Vitest tests passed (41 files), and the build succeeded.
+
 ---
 
 ## 17. Test plan
@@ -2992,13 +3104,16 @@ feature's, from C2's seed.
 | `plugin/mcp_server/tests/test_c5_review_tools.py` | review B's plugin repros: `include_retired` kept for a component; the link's hint about the index; a refused `code_binding` item's reason | C5 |
 | `test_lifecycle_metrics.py`, `test_lifecycle_trace.py` | the pure measures and the trace; team-level only; the routes, their gate and refusals | C6 |
 | `test_lifecycle_retro_digest.py` | the retrospective's section (and none without features or with the gate off); the digest's waiting and stalled features | C6 |
-| `test_outcome_check.py` | the check date through the routes; `outcome_check_due` in the project's alerts and the digest, and none once the verdict is settled; a session may set the date | C6 |
+| `test_outcome_check.py` | the check date through the routes; `outcome_check_due` in the project's alerts and the digest, and none once the verdict is settled; a planner's session may set the date | C6 |
+| `test_c6_review_fixes.py` | the review of C6's fixes (§16.16): the reviewers' backend repros, each named for its finding, and the fixes' own tests | C6 |
+| `plugin/mcp_server/tests/test_c6_review_fixes.py` | review B's plugin repros: the outcome tools' hints and dates, the work and sprint tools' refusals, the alert, retrospective and digest tools' refusals, the skill's learn row | C6 |
 | `test_learning_suite_contract.py` | the version canopy speaks equals the newest pin; each pin's name, version and major agree; the profile cases' major; the handshake tool and `CLAUDE.md` name the version | C6 |
 | `plugin/mcp_server/tests/test_c6_tools.py` | what the two new tools send canopy and their refusals; `check_at` (set, cleared, left out); the tools that raised now answer refusals | C6 |
 | Vitest, C6 | `lifecycleMeasures.test.ts`, `featureTrace.test.ts`, `outcomes.test.ts`: the measures' and the trace's wording, the check date's | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |
 | Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts`; `provenance.ts` and the templates in `policy.ts` | C1 to C4 |
 | Vitest | `knowledge.test.ts` (the knowledge index's pure helpers: recipes by `repo_key`, targets' wording); `c5Review.test.ts` (review B's B10 and B11, and the targets on the Repositories tab and at verify) | C5 |
+| Vitest | `c6ReviewFixes.test.ts` (review B's B3, B8 and B9: the time to answer, an unsynced pull request, the heading's counts) | C6 |
 
 ---
 

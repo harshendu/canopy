@@ -347,16 +347,22 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `get_feature`/`update_feature`/`advance_feature`/`reopen_feature`/`set_feature_state` (and
   `feature` on `create_spec`/`create_draft_plan`/`propose_adr`/the dev-profile tools); skill
   `working-a-feature`. **Measures and traceability** (C6, USER_FLOWS §X3/§FL6a, as built
-  §16.14), computed per read, never stored: pure `lifecycle_metrics.py` over `lifecycle.stays`
-  (time per stage P50 from 3 stays/P85 from 5, paused time out; waits from an approval asked to
-  answered — a document's, a gate's; reopens and stories sent back; waivers by check; the
-  weekly trend) — `/projects|initiatives|teams/{id}/lifecycle/metrics`, **team-level only,
-  never a person**; pure `lifecycle_trace.py` (each story's verdict, its PRs, reviews, QA cases'
-  refs and results — never a case's text — and criteria; the decisions' ledger verdict; the
-  suite's citations and decision checks only while connected) — `/lifecycle/features/{ref}/
-  traceability`; MCP `get_lifecycle_metrics`/`get_feature_traceability`. The retro seeds a
-  "Feature lifecycle" section (`retro.lifecycle_lines`) and the initiative digest lists the
-  waiting and stalled features.
+  §16.14, reviewed §16.16), computed per read, never stored: pure `lifecycle_metrics.py` over
+  `lifecycle.stays` (time per stage P50 from 3 / P85 from 5 distinct features over all the
+  stays — the stalled alert's threshold counts the same, `lifecycle.features_among` — paused
+  time out; waits from the request an approval answered (`DocReference.answered_request_at`,
+  written only by `design_docs.approve`, no backfill) or a gate's opening to a person's
+  decision, median from 3 answers / P85 from 5, per kind and overall; reopens and stories sent
+  back; waivers by check; the trend at each ISO week's end, UTC) —
+  `/projects|initiatives|teams/{id}/lifecycle/metrics`, **team-level only, never a person**,
+  waiting counted as the cockpit counts it (with the feature's profile); pure
+  `lifecycle_trace.py` (each story's verdict, its PRs, reviews, QA cases' refs and results —
+  never a case's text — and criteria; a spec without stories gives each of its tasks as a unit,
+  `spec_tasks`, with the spec's criteria; the decisions' ledger verdict; the suite's citations
+  and decision checks only while connected) — `/lifecycle/features/{ref}/traceability`; MCP
+  `get_lifecycle_metrics`/`get_feature_traceability`. The retro seeds a "Feature lifecycle"
+  section (`retro.lifecycle_lines`) and the initiative digest lists the waiting and stalled
+  features (`lifecycle_service.features_attention`).
 - **Kanban board + native tracking:** a project is `tracking_mode` native|mirrored. Board columns
   are a **workflow** (`app/models/workflow.py`: ordered statuses, each with a **category**
   todo|in_progress|done|cancelled + optional WIP limit, enforcement off|warn|block), resolved
@@ -526,12 +532,16 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   with a verdict (pending|on_track|at_risk|validated|invalidated). Polymorphic scope
   (project|initiative, like the risk register); `current_value` is a manual signal (no KPI
   pipeline). The verdict (`status`) is a person's: an agent token that sets or changes it gets
-  403 `human_only`; the numbers, statement, metric and target stay a planner's, a session's
-  too. `progress_ratio` is computed (pure `app/services/outcomes.py`); the retro seeder opens
-  with an outcomes section so retros evaluate the bet. A **check date** (`check_at`, a session
-  may set it) raises `outcome_check_due` (pure `alerts.outcome_alerts`) once it has come while
-  the verdict is unsettled — in the project's alerts (its own outcomes) and the initiative
-  digest (the initiative's and its projects'). MCP: `list_outcomes`/`add_outcome`/
+  403 `human_only`, and a verdict is never cleared (an explicit null `status` is 422
+  `invalid_status` for everyone); the numbers, statement, metric and target stay a planner's,
+  a planner's session's too (any other session stages them as a proposal's `outcome` item).
+  `progress_ratio` is computed (pure `app/services/outcomes.py`); the retro seeder opens
+  with an outcomes section so retros evaluate the bet. A **check date** (`check_at`, a
+  planner's session may set it; learn's `outcome_check_set` passes on it or the target date)
+  raises `outcome_check_due` (pure `alerts.outcome_alerts`; facts and the UTC day from
+  `app/services/outcomes_service.py`, nothing while `portfolio.outcomes` is off) once it has
+  come while the verdict is unsettled — in the project's alerts (its own outcomes) and the
+  initiative digest (the initiative's and its projects'). MCP: `list_outcomes`/`add_outcome`/
   `update_outcome`. USER_FLOWS §Y; roadmap gap #2 in AI_NATIVE_EXECUTION.md.
 - **Cross-functional persona + initiative digest:** `User.function` (engineering | product |
   design | architecture | management | leadership) is **orthogonal to `role`** — it makes

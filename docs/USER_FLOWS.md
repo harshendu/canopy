@@ -495,7 +495,8 @@ message}`.
   open blockers, decisions awaiting, at-risk sub-projects, and — with `ai.work_queue` on — agent
   decisions waiting on a person past their reminder and parked agent tasks; with
   `planning.lifecycle` on, the features waiting on a person past the project's decision window
-  and the stalled ones; and the outcomes whose check date has come, §Y1), the status numbers,
+  and the stalled ones; and, with `portfolio.outcomes` on, the outcomes whose check date has
+  come by the UTC date, §Y1), the status numbers,
   the outcomes, the lists `features_waiting`, `features_stalled` and `outcome_checks_due` (each
   in the alerts' words), and a
   ready-to-send **`markdown`** rendering. Pure synthesis in `app/services/digest.py`.
@@ -503,7 +504,8 @@ message}`.
   `attention` list — with a **Copy digest** action that copies the `markdown` rendering to the
   clipboard (falls back to a no-op, never a false "Copied", if the clipboard API is unavailable).
 - **API:** `GET /api/v1/initiatives/{id}/digest` · **MCP:** `get_initiative_digest` (the spine of
-  the `daily-standup` skill §L16).
+  the `daily-standup` skill §L16; a refusal answers `{ok: false, status_code, error,
+  what_to_do}`, as `list_alerts` and `create_retrospective` do).
 - **Delivery** to Slack/email is a **hook over this output**, not built (same posture as the alerts
   digest §I).
 
@@ -1540,7 +1542,8 @@ review it, alternatives, reversibility, and a discussion thread.
   private) and `doc_broken` (error) — `entity_type: "doc"`; on the project **Overview** they drill
   to the **Docs** tab.
   **`outcome_check_due`** (warning, `entity_type: "outcome"`): one of the project's own outcomes
-  whose check date (§Y1) has come while its verdict is neither validated nor invalidated.
+  whose check date (§Y1) has come, by the UTC date, while its verdict is neither validated nor
+  invalidated; only while outcomes are on (`portfolio.outcomes`), as in the digest (§R5).
 - **API:** `GET /api/v1/projects/{id}/alerts` (unchanged) · **MCP:** `list_alerts`.
 - **Notes:** delivery to Slack/email is **not built** — alerts are computed and shown/queried; a
   delivery integration is a future hook over this output.
@@ -2663,22 +2666,34 @@ team-level only, never a person, and computed on each read
 - **UI:** under the DORA + flow cards on the project's **Delivery** tab and the initiative's
   **Delivery metrics**, with the same window. A team's page has a **Feature flow** tab (last 12
   weeks). Each shows four cards (the slowest stage, the features waiting on a person now, the
-  median time to answer, the share reopened), the days per stage (median, 85th percentile, how
-  many now) and the live features by stage at each week's end, with the reason when the data are
-  thin. Hidden with the gate off.
+  median time to answer over every answered wait, the share reopened), the days per stage
+  (median, 85th percentile, how many features left it, how many now) and the live features by
+  stage at each week's end, the current week marked as so far, with the reason when the data
+  are thin. The heading counts the features by state, paused ones too. Hidden with the gate
+  off.
 - **API:** `GET /api/v1/projects|initiatives|teams/{id}/lifecycle/metrics?weeks=` (default 12,
   1 to 52; any signed-in user; `404 not_found` for an unknown scope; `422` for weeks out of
   range). It answers `features` by state, plus:
-  - `stages`: per stage, the stays that ended in the window, `p50_days` from three stays and
-    `p85_days` from five, time paused left out, and `now`;
-  - `waits`: by kind, a document's approval by its stage (from asked to approved) and a gate on
-    the features' tasks by gate kind (from opened to decided), each with `answered`,
-    `median_hours` and `p85_hours`; and `open_now` and `oldest_open_hours`;
+  - `stages`: per stage, the stays that ended in the window (`left`) and the distinct features
+    they were (`features_left`), time paused left out, and `now`. `p50_days` needs three
+    features to have left the stage and `p85_days` five, each over all the stays, as the
+    stalled alert's threshold reads them (§FL5); one feature bouncing in and out is one feature;
+  - `waits`: by kind, a document's approval by its stage (from the request it answered to the
+    approval) and a gate on the features' tasks by gate kind (from opened to decided), each with
+    `answered`, `median_hours` (from three answers) and `p85_hours` (from five); the same over
+    every answered wait (`answered`, `median_hours`, `p85_hours`, the same minimums); and
+    `open_now` and `oldest_open_hours`, the features waiting on a person now as the cockpit and
+    the `feature_waiting` alert count them (connected, by the feature's profile). A gate
+    cancelled or taken over is not an answer. A document's wait counts only from an approval
+    that answered a request (`answered_request_at`, written by the approval): approvals from
+    C6's fixes on, as earlier ones were not recorded so;
   - `rework`: the features reopened by from → to, and the stories sent back by a failed review or
-    QA report, with their shares;
+    QA report, with their shares — the reopened share of the features live in the window (moved
+    in it, or active or paused now);
   - `waivers`: the checks waived or gone on past, by check;
-  - `trend`: the live features by stage at each week's end;
-  - `sufficient` and `reason`.
+  - `trend`: the live features by stage at the end of each ISO week (Sunday, UTC), the last
+    point now with `partial: true`; the other measures read the last `weeks × 7` days;
+  - `sufficient` (some stage left by five features) and `reason`.
 
   **MCP:** `get_lifecycle_metrics(project_id | initiative_id | team_id, weeks=12)`.
 - **Notes:** the answer names no person and lists no feature; the retrospective's section (§P1)
@@ -2710,12 +2725,20 @@ pipeline — an honest manual signal, like the weekly health note). `status`:
   update and a proposal's outcome item. Once it has come while the verdict is neither validated
   nor invalidated, **`outcome_check_due`** shows in the project's alerts (§I, the project's own
   outcomes) and in the initiative digest's `outcome_checks_due` and attention list (§R5, the
-  initiative's and its projects'). A session may set it, as it may the numbers.
+  initiative's and its projects'), by the UTC date and only while `portfolio.outcomes` is on. A
+  planner's session may set it, as it may the numbers; any other session stages it
+  (`propose_changes` with an `outcome` update item carrying `check_at`) for a planner to apply.
+  The tools answer a refusal as `{ok: false, status_code, error, what_to_do}`: a 403 names that
+  proposal, a 422 the date's form (YYYY-MM-DD); `add_outcome` and `update_outcome` read "none"
+  or an empty date as none.
 - **The verdict is a person's:** an agent token (§A6) that sets or changes `status` answers `403
   human_only` (`field: status`, with `what_to_do`), on the create (a new outcome starts
-  `pending`) and the update; resending the verdict it has passes. The numbers, statement, metric
-  and target (`target_value`, `target_date`) stay a planner's, a session's too: a session
-  records what it measured and tells the person what it shows.
+  `pending`) and the update; resending the verdict it has passes. A verdict cannot be cleared:
+  an explicit null `status` answers `422 invalid_status` for every caller ("set it to pending"),
+  and a null `statement` `422 invalid_field`. The numbers, statement, metric and target
+  (`target_value`, `target_date`) stay a planner's, a planner's session's too: a session
+  records what it measured and tells the person what it shows. The statement, metric and
+  targets are the bet: a session changes them only when the person asks.
 - **UI:** an **Outcomes** panel on the project cockpit (below the delivery meta bar) and the
   initiative cockpit — list with a progress bar + status badge, an add form (statement · metric ·
   baseline/target/unit · date · check date), an inline **record-current** input, an inline check
@@ -3844,8 +3867,10 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   **history**.
 - **API:** `GET /api/v1/lifecycle/features/{ref}` (`ref` is an id or a key; any signed-in user)
   — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks`, `waits`,
-  `efforts`, `profile`, `verify_on` and `can`, what the caller may do (`edit`, `advance`,
-  `reopen`, `pause`, `resume`, `close`, `abandon`, `waive`, `delete`, `plan`) · `PATCH
+  `efforts`, `profile`, `verify_on`, the `outcome` it serves (its numbers and, C6, its check
+  date `check_at`; learn's check "the date to read the outcome is set", `outcome_check_set`,
+  passes on the check date or the target date) and `can`, what the caller may do (`edit`,
+  `advance`, `reopen`, `pause`, `resume`, `close`, `abandon`, `waive`, `delete`, `plan`) · `PATCH
   /api/v1/lifecycle/features/{ref}` (the idea's fields, the owner, the outcome, the epic — never
   the stage or the state; the owner or a planner; `409 epic_taken`) · `DELETE …/{ref}` (a
   planner, a person, while the feature is an idea or abandoned; otherwise `409
@@ -3930,7 +3955,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   counted from when the review was asked (`DocReference.review_requested_at`, §V8) or the
   decision last changed, and never from before the feature entered its stage;
   `feature_stalled` — in its stage longer than its team's 85th percentile for that stage, once
-  five features have left it (time paused left out of both); `criteria_unmet_at_release` — in
+  five distinct features have left it, one going back and forth counting once (time paused left
+  out of both); `criteria_unmet_at_release` — in
   release or learn with acceptance criteria neither met nor waived.
 - **Notice** `feature.waiting` (§AE10, gate `integrations.outbound`): the outbound sweep (on the
   claim reaper's schedule) sends it once per feature, check and wait — to the webhooks that
@@ -3972,19 +3998,26 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
 What is proven and what is not, story by story, before a release
 ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §8, as built §16.14).
 - **UI:** the cockpit's **Traceability** section, after its work. It shows each story with its
-  verdict and why, its task, pull requests, reviews (verdict, how many decisions it checked and,
-  while the learning suite is connected, its citations) and QA reports (each case's references
-  and result), and its criteria with their evidence. Then come the feature-wide criteria, the
-  tasks no story owns, and the decisions with the ledger's verdict (§G8), their fitness rules
+  verdict and why, its task, pull requests (a pull request the sync has not read yet shows as
+  not synced, never as closed), reviews (verdict, how many references it was checked against
+  and, while the learning suite is connected, its citations) and QA reports (each case's
+  references and result), and its criteria with their evidence. Where a spec of the feature
+  has no stories, each of its tasks is a unit of its own, with a verdict, the spec's criteria
+  (as the sign-off reads them, `specs.criteria_for_task`) and the same pull requests, reviews
+  and QA reports, as the lifecycle's story checks count such tasks (§FL6). Then come the
+  feature-wide criteria, the tasks no story and no such spec owns, and the decisions with the
+  ledger's verdict (§G8), their fitness rules
   and, connected, the decision checks the caller may see in the knowledge index (§LS5b). A
   verdict is computed on each read, the first that holds: **not started** (no task),
   **failing** (a criterion unmet, or the latest review or QA report failed), **verified**
   (every criterion met or waived; with none, a passing QA report), **reviewed**, **built** (the
   task done, or a pull request merged), **in progress**.
 - **API:** `GET /api/v1/lifecycle/features/{ref}/traceability` (an id or a key; any signed-in
-  user; gate `planning.lifecycle`; `404` for an unknown feature) — `stories`,
-  `feature_criteria`, `other_tasks`, `decisions`, `totals`, with `connected` and
-  `checks_shown`. **MCP:** `get_feature_traceability(feature)`.
+  user; gate `planning.lifecycle`; `404` for an unknown feature) — `stories`, `spec_tasks`,
+  `feature_criteria`, `other_tasks`, `decisions`, `totals` (its `by_verdict` counts the stories
+  and the spec tasks, and its `spec_tasks` how many spec tasks there are), with `connected` and
+  `checks_shown`.
+  **MCP:** `get_feature_traceability(feature)`.
 - **Notes:** evidence is shown short. A criterion's note is cut to 280 characters, as in the
   spec view; a QA report's case may have written it (§LS5a). Its case references show as a
   count. A QA report's cases show by reference and result, never their steps, expected or
@@ -4022,7 +4055,7 @@ What is proven and what is not, story by story, before a release
   `add_draft_dependency`, and the stories' and criteria's fields on the spec and draft tools.
   Frontend: `SpecsView.tsx`, `DraftPlanView.tsx`, `lifecycle/FeatureWork.tsx`, `lib/specs.ts`,
   `lib/drafts.ts`.
-- The demo seed (§Z1) has nine features over One-Page Checkout, Payments and Search;
+- The demo seed (§Z1) has ten features over One-Page Checkout, Payments and Search;
   `tests/test_demo_seed.py` pins them and validates each card and cockpit against the schemas.
   One-Page Checkout's spec has four stories with their tasks and criteria with references,
   design references and evidence, set through the single writer (each with its history); the
@@ -4039,8 +4072,11 @@ What is proven and what is not, story by story, before a release
   `get_lifecycle_metrics`, and their lines in `working-a-feature`'s release and learn rows.
   Frontend: `lifecycle/FeatureTraceability.tsx`,
   `lifecycle/LifecycleMeasures.tsx`, `lib/featureTrace.ts`, `lib/lifecycleMeasures.ts`. The demo
-  seed's "Tokenized card payments" (Payments, in build) and the One-Page Checkout feature show a
-  trace; the Checkout Modernization initiative shows the measures (§X3).
+  seed's "Tokenized card payments" (Payments, in build; its spec has no stories, so its four
+  tasks are the trace's units, the 3-D Secure one reviewed) and the One-Page Checkout feature
+  show a trace; the Checkout Modernization initiative shows the measures (§X3). The suite run's
+  plan waited three hours for its approver: the seed moves the run back with its gate, so the
+  claim, the plan and the gate keep the order they happened in.
 
 ### FL8. Known gaps and not built yet
 - **A plan's tasks are the feature's (closed by C3):** C2 linked a finalised plan's tasks to the
@@ -4420,13 +4456,14 @@ too, with the suite's provenance and citations (the vault decision and a code pa
 its Sign-off gate waiting on a person — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
-Search switched off) — nine **features** (§FL) over One-Page Checkout, Payments and Search,
+Search switched off) — ten **features** (§FL) over One-Page Checkout, Payments and Search,
 made and moved through the lifecycle service by the people who did it, then dated back: one
 building since canopy followed its first story, one whose requirements have waited on a person
 past the SLA, one planned past a skipped design stage (its waivers and "go on"s recorded), one
 paused, one in verify waiting on QA's sign-off at heavy (Payments verifies on staging), one
 stalled as an idea, one abandoned, one closed after learn and one back in design after a
-reopen, while the Tracking proposal also stages a new idea — and
+reopen, and one in build whose trace follows the 3-D Secure run above (§FL6a), while the
+Tracking proposal also stages a new idea — and
 project state that makes the **alerts** digest fire (deadline miss, overdue milestone,
 over-allocation, overdue risk, open blocker, a gate waiting on a person, a parked task, a
 feature waiting past the SLA, a stalled feature) and the flow board flag **aging** work.
