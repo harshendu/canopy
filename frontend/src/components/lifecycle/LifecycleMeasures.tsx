@@ -4,15 +4,17 @@ import { api } from "../../api/client";
 import type { LifecycleMetrics, LifecycleStage } from "../../api/types";
 import { STAGES, STAGE_LABEL } from "../../lib/lifecycle";
 import {
+  answerCard,
+  featureCounts,
   hasFeatures,
   hoursShort,
+  leftText,
   reopensText,
   shareText,
   slowestHint,
   slowestStage,
   stageRows,
   trendColumns,
-  waitKindLabel,
   waiverText,
 } from "../../lib/lifecycleMeasures";
 
@@ -67,8 +69,7 @@ export default function LifecycleMeasures({
       <h3 className="text-sm font-semibold text-slate-700">
         Feature lifecycle
         <span className="ml-2 text-xs font-normal text-slate-400">
-          {m.features.total} feature(s) · {m.features.active} active · {m.features.closed} closed
-          {m.features.abandoned ? ` · ${m.features.abandoned} abandoned` : ""} · team-level
+          {featureCounts(m.features)} · team-level
         </span>
       </h3>
       {!hasFeatures(m) ? (
@@ -83,10 +84,7 @@ export default function LifecycleMeasures({
 function Measures({ m }: { m: LifecycleMetrics }) {
   const rows = stageRows(m.stages);
   const slowest = slowestStage(m.stages);
-  const waitsHint = m.waits.by_kind.length
-    ? m.waits.by_kind.map((w) => `${waitKindLabel(w.kind)}: ${hoursShort(w.median_hours)}`).join(" · ")
-    : "No approval answered in the window";
-  const median = m.waits.by_kind.find((w) => w.median_hours != null)?.median_hours ?? null;
+  const answer = answerCard(m.waits);
   return (
     <>
       {!m.sufficient && m.reason && (
@@ -107,7 +105,7 @@ function Measures({ m }: { m: LifecycleMetrics }) {
               : "feature(s) now"
           }
         />
-        <Card label="Time to answer" value={hoursShort(median)} hint={waitsHint} />
+        <Card label="Time to answer" value={answer.value} hint={answer.hint} />
         <Card
           label="Reopened"
           value={shareText(m.rework.features_reopened_share)}
@@ -133,7 +131,7 @@ function Measures({ m }: { m: LifecycleMetrics }) {
                 <td className="py-1">{r.label}</td>
                 <td className="py-1 text-right">{r.p50}</td>
                 <td className="py-1 text-right">{r.p85}</td>
-                <td className="py-1 text-right text-slate-500">{r.left}</td>
+                <td className="py-1 text-right text-slate-500">{leftText(r)}</td>
                 <td className="py-1 text-right text-slate-500">{r.now}</td>
               </tr>
             ))}
@@ -175,7 +173,7 @@ function Trend({ m }: { m: LifecycleMetrics }) {
             key={c.week}
             className="flex flex-1 flex-col-reverse"
             style={{ height: `${(c.total / max) * 100}%` }}
-            title={`Week ending ${c.week}: ${c.parts.map((p) => `${STAGE_LABEL[p.stage]} ${p.count}`).join(", ") || "none"}`}
+            title={`Week ending ${c.week}${c.partial ? " (so far)" : ""}: ${c.parts.map((p) => `${STAGE_LABEL[p.stage]} ${p.count}`).join(", ") || "none"}`}
           >
             {c.parts.map((p) => (
               <div

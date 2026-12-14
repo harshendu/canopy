@@ -35,7 +35,36 @@ export interface StageRow {
   p50: string;
   p85: string;
   left: number;
+  /** the distinct features among `left`, what the percentiles count */
+  features: number;
   now: number;
+}
+
+/** A row's "Left": the stays, with the features among them when a feature left more than once
+ *  ("5 (3 features)"); the percentiles count the features. */
+export function leftText(r: Pick<StageRow, "left" | "features">): string {
+  return r.features < r.left ? `${r.left} (${r.features} features)` : String(r.left);
+}
+
+/** The time-to-answer card: the median over every answer in the window (never one kind's),
+ *  and its hint — each kind's median, or why there is no median yet. */
+export function answerCard(waits: LifecycleMetrics["waits"]): { value: string; hint: string } {
+  if (waits.answered === 0) return { value: "—", hint: "No approval answered in the window" };
+  const kinds = waits.by_kind.map((w) => `${waitKindLabel(w.kind)}: ${hoursShort(w.median_hours)}`).join(" · ");
+  if (waits.median_hours == null) {
+    return { value: "—", hint: `${waits.answered} answered: a median needs 3` };
+  }
+  const p85 = waits.p85_hours != null ? `P85 ${hoursShort(waits.p85_hours)} · ` : "";
+  return { value: hoursShort(waits.median_hours), hint: `${p85}${kinds}` };
+}
+
+/** The heading's counts, adding up to the total: paused and abandoned shown when there are any. */
+export function featureCounts(f: LifecycleMetrics["features"]): string {
+  const parts = [`${f.total} feature(s)`, `${f.active} active`];
+  if (f.paused) parts.push(`${f.paused} paused`);
+  parts.push(`${f.closed} closed`);
+  if (f.abandoned) parts.push(`${f.abandoned} abandoned`);
+  return parts.join(" · ");
 }
 
 /** The stages in lifecycle order that have anything to show: features left them in the window
@@ -52,6 +81,7 @@ export function stageRows(stages: StageTime[]): StageRow[] {
       p50: daysShort(s.p50_days),
       p85: daysShort(s.p85_days),
       left: s.left,
+      features: s.features_left,
       now: s.now,
     });
   }
@@ -72,7 +102,7 @@ export function slowestStage(stages: StageTime[]): StageTime | null {
   return best;
 }
 
-/** The slowest stage's line: the percentile it was found by — the P85 once five stays give
+/** The slowest stage's line: the percentile it was found by — the P85 once five features give
  *  one, else the median — never a median labelled P85. */
 export function slowestHint(s: StageTime | null): string {
   if (!s) return "No stage left in the window";
@@ -82,6 +112,8 @@ export function slowestHint(s: StageTime | null): string {
 
 export interface TrendColumn {
   week: string;
+  /** the current week, counted up to now */
+  partial: boolean;
   total: number;
   parts: { stage: LifecycleStage; count: number }[];
 }
@@ -93,7 +125,7 @@ export function trendColumns(trend: LifecycleMetrics["trend"]): { columns: Trend
       stage: s,
       count: w.by_stage[s] ?? 0,
     }));
-    return { week: w.week_ending, total: parts.reduce((n, p) => n + p.count, 0), parts };
+    return { week: w.week_ending, partial: w.partial, total: parts.reduce((n, p) => n + p.count, 0), parts };
   });
   return { columns, max: Math.max(0, ...columns.map((c) => c.total)) };
 }

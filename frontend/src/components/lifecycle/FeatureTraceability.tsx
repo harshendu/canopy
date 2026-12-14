@@ -11,7 +11,7 @@ import {
   traceFacts,
   verdictSummary,
 } from "../../lib/featureTrace";
-import { fitnessSentence, httpUrl, ledgerFacts, prState, verdictMeta } from "../../lib/traceability";
+import { fitnessSentence, httpUrl, ledgerFacts, prState, prStateClass, verdictMeta } from "../../lib/traceability";
 
 /**
  * A feature's traceability (docs/LEARNING_SUITE.md §8, USER_FLOWS §FL8): each story from its
@@ -170,12 +170,12 @@ function Work({ prs, reviews }: { prs: TracePr[]; reviews: TraceReview[] }) {
                 href={href}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded bg-slate-100 px-1 py-0.5 text-slate-600 hover:underline"
+                className={`rounded px-1 py-0.5 hover:underline ${prStateClass(pr)}`}
               >
                 {label}
               </a>
             ) : (
-              <span key={`${pr.repo}-${pr.number}`} className="rounded bg-slate-100 px-1 py-0.5 text-slate-600">
+              <span key={`${pr.repo}-${pr.number}`} className={`rounded px-1 py-0.5 ${prStateClass(pr)}`}>
                 {label}
               </span>
             );

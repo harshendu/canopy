@@ -13,6 +13,7 @@ import {
   httpUrl,
   ledgerFacts,
   prState,
+  prStateClass,
   splitTasks,
   taskLabel,
   verdictMeta,
@@ -276,7 +277,7 @@ export function TraceabilityPanel({
                     <span>{name}</span>
                   )}
                   {task && <span className="font-mono text-slate-400">{task}</span>}
-                  <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">
+                  <span className={`ml-auto shrink-0 rounded px-1.5 py-0.5 ${prStateClass(pr)}`}>
                     {prState(pr)}
                     {pr.checks_state ? ` · checks ${pr.checks_state}` : ""}
                   </span>

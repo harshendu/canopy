@@ -3357,7 +3357,14 @@ export interface FeatureCockpit extends FeatureCard {
   source_url: string | null;
   project_name: string;
   initiative_id: number | null;
-  outcome: { id: number; statement: string; target_date: string | null; status: string } | null;
+  outcome: {
+    id: number;
+    statement: string;
+    target_date: string | null;
+    /** when to measure the bet (the learn check passes on it or the target date) */
+    check_at: string | null;
+    status: string;
+  } | null;
   epic: { id: number; key: string | null; name: string } | null;
   stages: StageView[];
   docs: FeatureDoc[];
@@ -3532,8 +3539,10 @@ export interface RuleSuggestion {
 
 export interface StageTime {
   stage: LifecycleStage;
-  /** features that left the stage in the window */
+  /** the stays that ended in the window (a feature reopened into a stage leaves it again) */
   left: number;
+  /** the distinct features among them: the median needs 3, the P85 5 */
+  features_left: number;
   p50_days: number | null;
   p85_days: number | null;
   /** live features in the stage now */
@@ -3559,6 +3568,9 @@ export interface LifecycleMetrics {
   waits: {
     by_kind: ApprovalWait[];
     answered: number;
+    /** over every answer in the window: the median needs 3, the P85 5, else null */
+    median_hours: number | null;
+    p85_hours: number | null;
     open_now: number;
     oldest_open_hours: number | null;
   };
@@ -3575,7 +3587,8 @@ export interface LifecycleMetrics {
     total: number;
     by_check: { check: string; label: string; stage: LifecycleStage | null; waived: number; went_on: number }[];
   };
-  trend: { week_ending: string; by_stage: Partial<Record<LifecycleStage, number>> }[];
+  /** at each ISO week's end (Sunday, UTC); the last one is the current week so far (`partial`) */
+  trend: { week_ending: string; partial: boolean; by_stage: Partial<Record<LifecycleStage, number>> }[];
   sufficient: boolean;
   reason: string | null;
 }

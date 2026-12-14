@@ -17,6 +17,7 @@ import {
 
 const stage = (s: Partial<StageTime> & Pick<StageTime, "stage">): StageTime => ({
   left: 0,
+  features_left: s.left ?? 0,
   p50_days: null,
   p85_days: null,
   now: 0,
@@ -48,7 +49,7 @@ describe("the lifecycle measures' wording", () => {
       stage({ stage: "review", now: 2 }),
     ]);
     expect(rows.map((r) => r.stage)).toEqual(["idea", "build", "review"]);
-    expect(rows[1]).toMatchObject({ label: "Build", p50: "3 d", p85: "6.5 d", left: 4, now: 1 });
+    expect(rows[1]).toMatchObject({ label: "Build", p50: "3 d", p85: "6.5 d", left: 4, features: 4, now: 1 });
     expect(rows[2]).toMatchObject({ p50: "—", p85: "—" });
   });
 
@@ -70,9 +71,9 @@ describe("the lifecycle measures' wording", () => {
 
   it("stacks each week's stages in order and scales by the fullest week", () => {
     const { columns, max } = trendColumns([
-      { week_ending: "2026-11-01", by_stage: { build: 2, idea: 1 } },
-      { week_ending: "2026-11-08", by_stage: { verify: 4, build: 0 } },
-      { week_ending: "2026-11-15", by_stage: {} },
+      { week_ending: "2026-11-01", partial: false, by_stage: { build: 2, idea: 1 } },
+      { week_ending: "2026-11-08", partial: false, by_stage: { verify: 4, build: 0 } },
+      { week_ending: "2026-11-15", partial: true, by_stage: {} },
     ]);
     expect(max).toBe(4);
     expect(columns[0].parts).toEqual([
@@ -80,7 +81,7 @@ describe("the lifecycle measures' wording", () => {
       { stage: "build", count: 2 },
     ]);
     expect(columns[1].parts).toEqual([{ stage: "verify", count: 4 }]);
-    expect(columns[2]).toEqual({ week: "2026-11-15", total: 0, parts: [] });
+    expect(columns[2]).toEqual({ week: "2026-11-15", partial: true, total: 0, parts: [] });
     expect(trendColumns([]).max).toBe(0);
   });
 

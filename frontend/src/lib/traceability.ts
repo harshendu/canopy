@@ -117,10 +117,17 @@ export function taskLabel(t: TracedTask): string {
   return t.key ?? `#${t.task_id}`;
 }
 
-/** "merged" · "open" · "closed" — a PR's state as a reviewer reads it. */
+/** "merged" · "open" · "closed" · "not synced yet" — a PR's state as a reviewer reads it. A
+ * hand-off's PR is `unknown` until the GitHub sync sees it: never read as closed. */
 export function prState(pr: { state: string; merged: boolean }): string {
   if (pr.merged) return "merged";
+  if (pr.state === "unknown") return "not synced yet";
   return pr.state === "open" ? "open" : "closed";
+}
+
+/** The chip's colours: a PR canopy has not synced yet stands apart from a closed one. */
+export function prStateClass(pr: { state: string; merged: boolean }): string {
+  return !pr.merged && pr.state === "unknown" ? "bg-amber-50 italic text-amber-700" : "bg-slate-100 text-slate-500";
 }
 
 /** The fitness rule as a sentence: "payments must not depend on legacy-db". */
