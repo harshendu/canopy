@@ -101,11 +101,26 @@ const END_REASON_TEXT: Record<string, string> = {
   expired: "the session stopped checking in",
 };
 
-/** "implementer · attempt 2 · handed off" — one line for a claim. */
-export function claimSummary(
-  claim: Pick<WorkClaim, "role" | "attempt" | "state" | "outcome" | "end_reason">,
+/**
+ * Which attempt a claim is: "attempt 1 at Verify" — its place among the claims at its column —
+ * or, for a claim made before canopy counted that, "claim 6 on the task".
+ */
+export function claimAttempt(
+  claim: Pick<WorkClaim, "stage" | "attempt" | "stage_attempt">,
 ): string {
-  const parts = [claim.role, `attempt ${claim.attempt}`];
+  return typeof claim.stage_attempt === "number"
+    ? `attempt ${claim.stage_attempt} at ${claim.stage}`
+    : `claim ${claim.attempt} on the task`;
+}
+
+/** "implementer · attempt 1 at Review · handed off" — one line for a claim. */
+export function claimSummary(
+  claim: Pick<
+    WorkClaim,
+    "role" | "stage" | "attempt" | "stage_attempt" | "state" | "outcome" | "end_reason"
+  >,
+): string {
+  const parts = [claim.role, claimAttempt(claim)];
   if (claim.state === "active") parts.push("working");
   else if (claim.outcome) {
     const reason = claim.end_reason ? END_REASON_TEXT[claim.end_reason] : undefined;
@@ -209,10 +224,15 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
       return `Agent intake switched ${str(d.from)} → ${str(d.to)}`;
     case "components_changed":
       return "Components updated";
-    case "claimed":
-      return `Claimed as ${str(d.role)} in ${str(d.stage)} (attempt ${str(d.attempt)})${
+    case "claimed": {
+      const which =
+        typeof d.stage_attempt === "number"
+          ? `attempt ${d.stage_attempt} at ${str(d.stage)}, claim ${str(d.attempt)} on the task`
+          : `claim ${str(d.attempt)} on the task`;
+      return `Claimed as ${str(d.role)} in ${str(d.stage)} (${which})${
         d.pulled ? " — pulled into the column" : ""
       }`;
+    }
     case "claim_ended": {
       const outcome = str(d.outcome) as ClaimOutcome;
       const reason = d.reason ? END_REASON_TEXT[str(d.reason)] : undefined;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  claimAttempt,
   claimLooksStale,
   claimSummary,
   decisionNeedsNote,
@@ -43,12 +44,18 @@ describe("gates", () => {
 
 describe("claims", () => {
   it("summarises a claim in one line", () => {
-    const base = { role: "implementer", attempt: 2, end_reason: null };
+    const base = {
+      role: "implementer",
+      stage: "In Progress",
+      attempt: 2,
+      stage_attempt: 2,
+      end_reason: null,
+    };
     expect(claimSummary({ ...base, state: "active", outcome: null })).toBe(
-      "implementer · attempt 2 · working",
+      "implementer · attempt 2 at In Progress · working",
     );
     expect(claimSummary({ ...base, state: "completed", outcome: "advanced" })).toBe(
-      "implementer · attempt 2 · handed off",
+      "implementer · attempt 2 at In Progress · handed off",
     );
     expect(
       claimSummary({
@@ -57,7 +64,21 @@ describe("claims", () => {
         outcome: "superseded",
         end_reason: "moved_by_person",
       }),
-    ).toBe("implementer · attempt 2 · stopped: a person moved the card");
+    ).toBe("implementer · attempt 2 at In Progress · stopped: a person moved the card");
+  });
+
+  it("counts a claim's attempt at its column, not across the task (the M3 trials' 17)", () => {
+    // A first QA claim, the task's sixth: attempt 1 at Verify, never "attempt 6".
+    const qa = { role: "qa", stage: "Verify", attempt: 6, stage_attempt: 1 };
+    expect(claimAttempt(qa)).toBe("attempt 1 at Verify");
+    expect(
+      claimSummary({ ...qa, state: "active", outcome: null, end_reason: null }),
+    ).toBe("qa · attempt 1 at Verify · working");
+    // A claim made before canopy counted the column's attempts says what it does know.
+    expect(claimAttempt({ ...qa, stage_attempt: null })).toBe("claim 6 on the task");
+    expect(claimAttempt({ stage: "Verify", attempt: 6 })).toBe(
+      "claim 6 on the task",
+    );
   });
 
   it("phrases heartbeat ages and spots a session that went quiet", () => {
@@ -95,7 +116,13 @@ describe("readiness and the timeline", () => {
         kind: "claimed",
         data: { role: "implementer", stage: "In Progress", attempt: 1, pulled: true },
       }),
-    ).toBe("Claimed as implementer in In Progress (attempt 1) — pulled into the column");
+    ).toBe("Claimed as implementer in In Progress (claim 1 on the task) — pulled into the column");
+    expect(
+      eventText({
+        kind: "claimed",
+        data: { role: "qa", stage: "Verify", attempt: 6, stage_attempt: 1, pulled: false },
+      }),
+    ).toBe("Claimed as qa in Verify (attempt 1 at Verify, claim 6 on the task)");
     expect(
       eventText({ kind: "claim_ended", data: { outcome: "superseded", reason: "intake_off" } }),
     ).toBe("Claim ended: stopped (agent intake was switched off)");

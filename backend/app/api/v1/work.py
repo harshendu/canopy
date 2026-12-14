@@ -625,8 +625,11 @@ async def advance_check(
     if pr_url is not None and pr_url.strip():
         pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
         ctx = dataclasses.replace(ctx, pull_request=fact)
-    out = stage_policy.evaluate(target, ctx).to_dict()
-    return AdvanceCheckRead.model_validate({**out, "pr_link": pr_link})
+    result = stage_policy.evaluate(target, ctx)
+    if with_handoff:  # as the hand-off itself is warned of an open must criterion
+        result = stage_policy.with_must_criteria_warning(
+            result, await work_service.must_criteria_open(session, task))
+    return AdvanceCheckRead.model_validate({**result.to_dict(), "pr_link": pr_link})
 
 
 @router.get("/tasks/{task_id}/execution", response_model=ExecutionResponse)

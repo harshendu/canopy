@@ -3139,7 +3139,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (`reason: repository_not_in_project`; a person maps it with `link_repository`). It never
   takes a pull request another task has, or one whose title or branch, as the sync saw them,
   names another task's key (`linked_elsewhere`), and links nothing for an address that is not a
-  pull request's (`not_a_pull_request`). **The sync's key match wins** (`link_basis`): a pull
+  pull request's (`not_a_pull_request`, whose `message` names the shape canopy accepts:
+  `http(s)://<host>/<owner>/<repo>/pull/<number>`, any host, a port allowed, the owner and
+  repository in letters, digits, `.`, `_` or `-`, the number from 1 and up to nine digits,
+  anything after it ignored, at most 255 characters up to it — the M3 trials' 18). **The sync's key match wins** (`link_basis`): a pull
   request whose title or branch carries the task's key is linked by `keys`; one the hand-off
   only named is linked by `named` — the session's word for which pull request it is, never for
   its state. A `named` link satisfies a bare `pr_linked`; `pr_linked` with a state,
@@ -3192,6 +3195,30 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   everything else. The answer's `criteria` lists `updated` (from, to, `changed`, `kept`) and
   `skipped`, with `kept` on the whole: false in a refusal, whose `criteria` says what a report
   that passes would set and that nothing was kept. Standalone too.
+- **A hand-off that leaves a must criterion open is warned, never refused** (the M3 trials' 2).
+  When the task's criteria (its story's and the feature-wide ones where the spec has stories,
+  else every criterion of its spec) include one whose priority is `must` (a criterion without
+  one counts as must) and that is neither met nor waived in canopy's records, the hand-off's
+  `evaluation.warnings` (and `results`) gains canopy's own warning `must_criteria_unmet`
+  (`enforcement: warn`, `passed: false`, label "Must criteria met in canopy's records", message
+  "Must criteria not met in canopy's records: AC-1.2, …", at most ten references and how many
+  more) and `warnings` names `must_criteria_unmet`; the dry run with a hand-off counted
+  (`check_advance`, §AE2) shows the same. The card moves as it would have. It is no check a
+  policy names (like a move's `wip_limit_exceeded`), so the checks catalogue is unchanged; where
+  the column's own policy already evaluates `criteria_met`, that check stands alone. Reviews and
+  QA reports carry no such warning (QA's cases set the criteria themselves). The next session's
+  brief says the same: for every role but the implementer, `intent.warnings` holds
+  `{code: must_criteria_unmet, criteria: [refs, at most ten], omitted, message}` while a must
+  criterion is open.
+- **Attempts are counted twice** (the M3 trials' 17): `claim.attempt` is the task's nth claim
+  across all its columns, and `claim.stage_attempt` its nth at this column — a first QA claim on
+  a task that went through build and review is "attempt 1 at Verify", never "attempt 6". Both
+  are kept on the claim and on its `claimed` event; the brief's claim block carries both. A
+  claim made before canopy counted the column's attempts has `stage_attempt: null`, and the UI
+  then says "claim 6 on the task". Parking is unchanged (below: unfinished attempts in one
+  column since its last reset), and so is the brief's `stage.limits.stage_attempt`.
+  **UI:** the task panel's agent work reads "qa · attempt 1 at Verify · working", and a
+  `claimed` event "(attempt 1 at Verify, claim 6 on the task)".
 - **Connected to the learning suite** (§LS5a), a claim keeps the development profile it was made
   under (`claim.profile`), and a plan, a hand-off, a review and a QA report carry the suite's
   `provenance` and `citations`.
@@ -3574,8 +3601,10 @@ means standalone. With the link off, canopy behaves as if this section did not e
   the suite's L-9, so a suite at 2.0, 2.1 or 2.2 still connects. 2.3 takes what C6 built:
   `set_feature_state` (the suite sends `close` alone), `get_feature_traceability`,
   `get_lifecycle_metrics`, and `check_at` on `update_outcome`; `add_outcome` stays a person's.
-  No tool changed. `tests/test_contract_pin.py` pins all 61 calls of 2.3 against the tools,
-  beside 2.2's 58 and 2.1's 48.
+  No call or argument changed. `tests/test_contract_pin.py` pins all 61 calls of 2.3 against the
+  tools, beside 2.2's 58 and 2.1's 48. With it come the M3 trials' canopy fixes (§AE3): a
+  hand-off warned while a must criterion is open, a claim's `stage_attempt`, and a
+  `not_a_pull_request` message that names the address canopy accepts. Plugin 0.9.1.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives

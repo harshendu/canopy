@@ -246,3 +246,10 @@ def rework_count(events: Iterable[EventFact], stage_key: str, since: datetime | 
 
 def next_attempt(previous: Iterable[int]) -> int:
     return max(previous, default=0) + 1
+
+
+def next_stage_attempt(previous_stages: Iterable[str], stage: str) -> int:
+    """The nth claim on a task at `stage`: one more than the claims already made at that
+    column (names compared case-folded, as a stage's key is). Pure."""
+    key = stage.casefold()
+    return sum(1 for s in previous_stages if s.casefold() == key) + 1

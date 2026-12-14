@@ -40,7 +40,7 @@ from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
-from app.services.stage_policy import Pipeline, StageDef
+from app.services.stage_policy import Pipeline, StageDef, must_criteria_warning
 from app.services.workflow import category_of_task
 
 POLICY = "policy"
@@ -293,6 +293,7 @@ async def build_brief(
         brief["claim"] = {
             "id": claim.id,
             "attempt": claim.attempt,
+            "stage_attempt": claim.stage_attempt,
             "role": claim.role,
             "lease_expires_at": claim.lease_expires_at.isoformat(),
             "heartbeat_interval_s": work_queue.heartbeat_interval_s(claim.lease_minutes),
@@ -302,6 +303,12 @@ async def build_brief(
     spec = await session.get(Spec, task.spec_id) if task.spec_id else None
     if spec is not None:
         brief["intent"] = await _intent(session, task, spec)
+        # After the build: the must criteria canopy's records show open, as the hand-off's
+        # warning said (the M3 trials' finding 2). The implementer's own list says it already.
+        if role != "implementer":
+            open_refs = await work_service.must_criteria_open(session, task)
+            if open_refs:
+                brief["intent"]["warnings"] = [must_criteria_warning(open_refs)]
     else:
         brief["intent"] = {"trust": CONTENT, "missing": True,
                            "note": "No spec: there are no recorded acceptance criteria."}

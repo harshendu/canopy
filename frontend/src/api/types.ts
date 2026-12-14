@@ -2575,7 +2575,10 @@ export interface WorkClaim {
   task_id: number;
   role: string;
   stage: string;
+  /** The task's nth claim, across its columns. */
   attempt: number;
+  /** The task's nth claim at this column ("attempt 1 at Verify"); null before contract 2.3. */
+  stage_attempt?: number | null;
   state: ClaimState;
   outcome: ClaimOutcome | null;
   end_reason: string | null;

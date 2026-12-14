@@ -34,7 +34,9 @@ class ClaimRead(BaseModel):
     task_id: int
     role: str
     stage: str
-    attempt: int
+    attempt: int  # the nth claim on the task, across its columns
+    # The nth claim on the task at this column (None for a claim made before contract 2.3).
+    stage_attempt: int | None = None
     state: str
     outcome: str | None = None
     end_reason: str | None = None

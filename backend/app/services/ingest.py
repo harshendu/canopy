@@ -562,6 +562,15 @@ _PR_URL = re.compile(
 )
 # `PullRequest.url` is a plain string: VARCHAR(255) on MySQL.
 PR_URL_LIMIT = 255
+# What `_PR_URL` takes, said to a session whose address it refused (the M3 trials' finding 18).
+NOT_A_PULL_REQUEST = (
+    "Not a pull request's address, so nothing is linked. canopy links an address of the form "
+    "https://<host>/<owner>/<repo>/pull/<number>: http too, on any host (github.com, or a "
+    "GitHub Enterprise host, a port allowed); the owner and repository in letters, digits, '.', "
+    "'_' or '-'; a number from 1, up to nine digits; anything after the number (a path, query "
+    f"or fragment) is ignored; up to the number, at most {PR_URL_LIMIT} characters. For example "
+    "https://github.com/acme/payments/pull/42."
+)
 # The state of a row a hand-off made from its address, until the sync sees the pull request.
 UNKNOWN_STATE = "unknown"
 
@@ -651,8 +660,7 @@ async def plan_pull_request_link(
         return PullRequestLink({
             "url": url.strip()[:PR_URL_LIMIT], "linked": False, "reason": "not_a_pull_request",
             "kept": False,
-            "message": "Not a pull request's address (https://<host>/<owner>/<repo>/pull/"
-                       "<number>): nothing is linked.",
+            "message": NOT_A_PULL_REQUEST,
         })
     projects = {f.project_id for f in await repositories.find_projects(session, address.repo)}
     if task.project_id not in projects:

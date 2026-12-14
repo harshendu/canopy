@@ -613,9 +613,11 @@ async def _try_claim(
     if won.rowcount != 1:  # type: ignore[attr-defined]
         await session.refresh(task)
         return None
-    attempts = (
-        await session.execute(select(WorkClaim.attempt).where(WorkClaim.task_id == task.id))
-    ).scalars().all()
+    earlier = (
+        await session.execute(
+            select(WorkClaim.attempt, WorkClaim.stage).where(WorkClaim.task_id == task.id)
+        )
+    ).all()
     # The profile the work is done under, while the learning suite is connected (§6.6). Only the
     # winner reads it, and with plain reads, which add no lock to the reservation's.
     from app.services.work_brief import claim_profile
@@ -625,7 +627,9 @@ async def _try_claim(
         task_id=task.id,
         role=role,
         stage=stage.status_name,
-        attempt=work_queue.next_attempt(attempts),
+        attempt=work_queue.next_attempt(row[0] for row in earlier),
+        stage_attempt=work_queue.next_stage_attempt((row[1] for row in earlier),
+                                                    stage.status_name),
         state=ClaimState.active.value,
         user_id=caller.user_id,
         agent_token_id=caller.token_id,
@@ -675,7 +679,7 @@ async def _try_claim(
     record_event(session, kind=WorkEventKind.claimed, project_id=project.id or task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id,
                  data={"role": role, "stage": stage.status_name, "attempt": claim.attempt,
-                       "pulled": pull})
+                       "stage_attempt": claim.stage_attempt, "pulled": pull})
     return claim
 
 
@@ -1388,6 +1392,28 @@ def record_pre_approval(
                        "still_asked": asked})
 
 
+async def must_criteria_open(session: AsyncSession, task: Task) -> list[str]:
+    """The task's must criteria that canopy's own records show neither met nor waived (its
+    story's criteria where the spec has stories, `specs.criteria_for_task`), never what an
+    artifact claims — the warning of a hand-off and the brief after the build (the M3 trials'
+    finding 2)."""
+    if task.spec_id is None:
+        return []
+    criteria = await specs.criteria_for_task(session, task)
+    if not criteria:
+        return []
+    stories = {s.id: s for s in await specs.stories_of(session, [task.spec_id])}
+    facts = [
+        stage_policy.CriterionFact(
+            ref=c.ref or f"#{c.id}",
+            status=str(c.status.value if hasattr(c.status, "value") else c.status),
+            priority=specs.effective_priority(c, stories.get(c.story_id)),
+        )
+        for c in criteria
+    ]
+    return stage_policy.must_criteria_open(facts)
+
+
 @dataclass
 class SubmitResult:
     claim: WorkClaim
@@ -1730,6 +1756,9 @@ async def submit_work(
             extra_rules=rules,
         )
         result = stage_policy.evaluate(target, ctx)
+        if kind == ArtifactKind.handoff:
+            result = stage_policy.with_must_criteria_warning(
+                result, await must_criteria_open(session, task))
         evaluation = result.to_dict()
         if not result.allowed:
             raise WorkError("checks_failed", "The hand-off doesn't meet the next column's checks",
