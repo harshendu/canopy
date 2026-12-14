@@ -407,8 +407,9 @@ async def test_seed_shows_the_measures_the_trace_and_the_checks_due(client, db_s
     assert initiative["sufficient"] is True and initiative["features"]["total"] >= 8
     idea = next(s for s in initiative["stages"] if s["stage"] == "idea")
     assert idea["p50_days"] is not None and idea["p85_days"] is not None
-    assert {"kind": "plan_approval", "stage": None, "answered": 1, "median_hours": 3.0,
-            "p85_hours": 3.0} in initiative["waits"]["by_kind"]
+    # One answer: counted, its median and P85 held back as thin (a median needs three).
+    assert {"kind": "plan_approval", "stage": None, "answered": 1, "median_hours": None,
+            "p85_hours": None} in initiative["waits"]["by_kind"]
     assert initiative["waits"]["open_now"] >= 2  # the wallet's PRD, the ledger's sign-off
     assert initiative["waivers"]["total"] > 0
     teams = (await client.get(f"{api}/teams", headers=admin)).json()

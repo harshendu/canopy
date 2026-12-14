@@ -24,6 +24,15 @@ from datetime import datetime, timedelta
 from typing import Any
 
 APPROVAL_KINDS = frozenset({"plan_approval", "handoff_approval", "signoff"})
+# A gate decided so answered nothing it asked: withdrawn (or closed as its task left the queue),
+# or a person taking the work over.
+NOT_ANSWERS = frozenset({"cancelled", "take_over"})
+
+
+def answered_by_person(decision: object) -> bool:
+    """Whether a gate's decision answered what the gate asked — not withdrawn, not taken over."""
+    value = str(getattr(decision, "value", decision) or "")
+    return bool(value) and value not in NOT_ANSWERS
 ASSISTED_KINDS = frozenset({"plan_approval", "handoff_approval", "question", "escalation"})
 MIN_FINISHED_CLAIMS = 5  # below this, outcome shares and efficiency mean little
 
@@ -136,8 +145,7 @@ def compute(facts: AgentFlowFacts, *, now: datetime, since: datetime) -> dict[st
 
     # First pass: approvals (in time order) and review / QA verdicts.
     approvals = sorted(
-        (g for g in decided if g.kind in APPROVAL_KINDS and g.decision not in (None, "cancelled",
-                                                                               "take_over")),
+        (g for g in decided if g.kind in APPROVAL_KINDS and answered_by_person(g.decision)),
         key=lambda g: g.created_at,
     )
     first_pass_approvals = _first_pass(

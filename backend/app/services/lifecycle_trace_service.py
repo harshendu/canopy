@@ -10,12 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
 
 from app.models.base import ArtifactKind, KnowledgeKind
 from app.models.lifecycle import ProductFeature
 from app.models.user import User
-from app.models.work import TaskArtifact
 from app.services import (
     flow,
     knowledge_index,
@@ -87,14 +85,11 @@ async def trace_for(
     """The feature's trace, as `GET /lifecycle/features/{ref}/traceability` answers it."""
     loaded = (await lifecycle_service.load_many(session, [feature], with_profiles=False))[0]
     connected = await learning_suite.is_connected(session)
-    task_ids = [int(t.id) for t in loaded.tasks if t.id is not None]
-    artifacts = list((await session.execute(
-        select(TaskArtifact).where(
-            col(TaskArtifact.task_id).in_(task_ids),
-            col(TaskArtifact.kind).in_([ArtifactKind.review.value,
-                                        ArtifactKind.qa_report.value]))
-        .order_by(col(TaskArtifact.id))
-    )).scalars().all()) if task_ids else []
+    # The reviews and QA reports `load_many` read for the checks: one read of the artifacts.
+    artifacts = sorted(
+        (a for rows in loaded.artifacts.values() for a in rows
+         if a.kind in (ArtifactKind.review.value, ArtifactKind.qa_report.value)),
+        key=lambda a: a.id or 0)
     reviews = [lifecycle_trace.TraceReview(
         task_id=a.task_id, artifact_id=int(a.id or 0), kind=a.kind, revision=a.revision,
         verdict=a.verdict, at=a.created_at,

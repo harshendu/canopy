@@ -78,6 +78,10 @@ class DocReference(TimestampMixin, table=True):
     approved_version: str | None = Field(default=None, max_length=64)
     approved_by_user_id: int | None = Field(default=None, foreign_key="app_user.id")
     approved_at: datetime | None = None
+    # The request the last approval answered (`review_requested_at` when it was approved from
+    # review), else null: an approval made with no review asked answered no wait on a person.
+    # Written only by `design_docs.approve`; the lifecycle's measures read the wait from here.
+    answered_request_at: datetime | None = None
 
     summary: str | None = Field(default=None, sa_column=Column(Text))  # short agent abstract
     supersedes_id: int | None = Field(default=None, foreign_key="docreference.id")

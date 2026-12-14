@@ -109,9 +109,10 @@ def test_waits_on_people_from_asked_to_answered() -> None:
                 FeatureNow(3, "plan", "active", _at(20))]
     out = lifecycle_metrics.compute(MetricsInputs(features=features, approvals=approvals), NOW)
     waits = out["waits"]
+    # A kind's median needs three answers (thin data says so); over all three, it shows.
     assert [(r["kind"], r["stage"], r["answered"], r["median_hours"]) for r in waits["by_kind"]] \
-        == [("doc_approval", "requirements", 2, 36.0), ("signoff", None, 1, 6.0)]
-    assert waits["answered"] == 3
+        == [("doc_approval", "requirements", 2, None), ("signoff", None, 1, None)]
+    assert (waits["answered"], waits["median_hours"], waits["p85_hours"]) == (3, 24.0, None)
     # A paused feature waits on no one.
     assert (waits["open_now"], waits["oldest_open_hours"]) == (1, 96.0)
 
@@ -172,10 +173,12 @@ def test_the_stages_week_by_week() -> None:
     out = lifecycle_metrics.compute(MetricsInputs(
         features=[FeatureNow(1, "requirements", "active", _at(20)),
                   FeatureNow(2, "idea", "closed", _at(9))], moves=moves), NOW, weeks=3)
-    assert [w["week_ending"] for w in out["trend"]] == ["2026-06-16", "2026-06-23",
-                                                         "2026-06-30"]
+    # ISO weeks (Sunday, UTC); the current one, ending 2026-07-05, is counted up to now.
+    assert [w["week_ending"] for w in out["trend"]] == ["2026-06-21", "2026-06-28",
+                                                         "2026-07-05"]
+    assert [w["partial"] for w in out["trend"]] == [False, False, True]
     assert [(w["by_stage"]["idea"], w["by_stage"]["requirements"]) for w in out["trend"]] == [
-        (1, 0), (1, 1), (0, 1)]
+        (1, 1), (0, 1), (0, 1)]
     assert out["features"] == {"total": 2, "active": 1, "paused": 0, "closed": 1,
                                "abandoned": 0}
     assert lifecycle_metrics.compute(MetricsInputs(), NOW, weeks=999)["weeks"] == 52

@@ -199,6 +199,7 @@ class FeatureOutcomeRead(BaseModel):
     id: int
     statement: str
     target_date: date | None = None
+    check_at: date | None = None  # when to measure the bet; the learn check reads it first
     status: str
 
 

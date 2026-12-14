@@ -1309,6 +1309,9 @@ async def approve(
         )
         doc.current_version = label
     now = utcnow()
+    # The wait this approval ends: the open request's, if it answers one (none asked, none ended).
+    in_review = doc.review_status == DocReviewStatus.in_review.value
+    doc.answered_request_at = doc.review_requested_at if in_review else None
     doc.review_status = DocReviewStatus.approved.value
     doc.approved_version = label or None
     doc.approved_by_user_id = user.id

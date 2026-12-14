@@ -207,7 +207,8 @@ CHECKS: tuple[CheckDef, ...] = (
     CheckDef("retro_done", "learn", CheckClass.record, "A retrospective was held",
              "Hold a retrospective of the project, or say why it is skipped."),
     CheckDef("outcome_check_set", "learn", CheckClass.record,
-             "The date to read the outcome is set", "Set the outcome's target date."),
+             "The date to read the outcome is set",
+             "Set the outcome's check date (check_at), when to measure it."),
 )
 CHECKS_BY_KEY: dict[str, CheckDef] = {check.key: check for check in CHECKS}
 # An approval of a document starts with the document: while none is registered, its `todo`
@@ -385,6 +386,7 @@ class OutcomeInput:
     id: int
     statement: str
     target_date: date | None = None
+    check_at: date | None = None  # when to measure the bet — the date a session may set
 
 
 @dataclass
@@ -749,10 +751,11 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
             if inputs.no_outcome:
                 return na, "It serves no outcome.", []
             return no, "No outcome linked.", []
-        if inputs.outcome.target_date is None:
-            return no, "The outcome has no target date.", [
+        read_on = inputs.outcome.check_at or inputs.outcome.target_date
+        if read_on is None:
+            return no, "The outcome has no check date or target date.", [
                 Evidence(inputs.outcome.statement, "outcome", inputs.outcome.id)]
-        return ok, f"Read it on {inputs.outcome.target_date.isoformat()}.", [
+        return ok, f"Read it on {read_on.isoformat()}.", [
             Evidence(inputs.outcome.statement, "outcome", inputs.outcome.id)]
     raise KeyError(key)
 
@@ -1196,12 +1199,22 @@ def stage_durations(moves: Iterable[StageMove]) -> dict[str, list[float]]:
     return out
 
 
-def stall_thresholds(durations: dict[str, list[float]]) -> dict[str, float]:
-    """The 85th percentile of days per stage, where at least five features left it."""
+def features_among(rows: Iterable[Stay]) -> int:
+    """How many distinct features these stays are of — a stage's minimums count features, not
+    stays, so one feature going back and forth is still one."""
+    return len({stay.feature_id for stay in rows})
+
+
+def stall_thresholds(rows: Iterable[Stay]) -> dict[str, float]:
+    """The 85th percentile of days per stage, over every stay that left it, where at least
+    `STALL_MIN_FEATURES` distinct features left it."""
+    by_stage: dict[str, list[Stay]] = {}
+    for stay in rows:
+        by_stage.setdefault(stay.stage, []).append(stay)
     out: dict[str, float] = {}
-    for stage, values in durations.items():
-        if len(values) >= STALL_MIN_FEATURES:
-            value = p85(values)
+    for stage, left in by_stage.items():
+        if features_among(left) >= STALL_MIN_FEATURES:
+            value = p85([stay.days for stay in left])
             if value is not None:
                 out[stage] = value
     return out

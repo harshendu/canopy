@@ -712,6 +712,9 @@ class Loaded:
     owner: Engineer | None = None
     profile: dict[str, Any] | None = None  # the feature's resolved profile, connected
     prs: dict[int, list[PullRequest]] = field(default_factory=dict)
+    # Its tasks' hand-offs, reviews and QA reports, every revision, by task id — read once here
+    # for the checks; the measures and the trace reuse them rather than read them again.
+    artifacts: dict[int, list[TaskArtifact]] = field(default_factory=dict)
 
 
 def _group(rows: Iterable[Any], key: str) -> dict[int, list[Any]]:
@@ -932,7 +935,8 @@ async def load_many(
             owner_name=owner.name if owner is not None else None,
             idea=feature.idea, for_whom=feature.for_whom,
             outcome=lifecycle.OutcomeInput(int(outcome.id or 0), outcome.statement,
-                                           outcome.target_date) if outcome is not None else None,
+                                           outcome.target_date, outcome.check_at)
+            if outcome is not None else None,
             no_outcome=feature.no_outcome,
             epic_key=(epic.key or epic.name) if epic is not None else None,
             docs=[_doc_input(doc, catalog) for doc in feature_docs],
@@ -988,6 +992,8 @@ async def load_many(
             decisions=feature_decisions, plans=[p for p in plans if p.feature_id == fid],
             outcome=outcome, epic=epic, owner=owner, profile=profile,
             prs={int(t.id or 0): prs.get(int(t.id or 0), []) for t in feature_tasks_},
+            artifacts={int(t.id or 0): artifacts.get(int(t.id or 0), [])
+                       for t in feature_tasks_},
         ))
     return out
 
@@ -1556,7 +1562,8 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         "project_name": project.name, "initiative_id": project.initiative_id,
         "outcome": (
             {"id": loaded.outcome.id, "statement": loaded.outcome.statement,
-             "target_date": loaded.outcome.target_date, "status": str(loaded.outcome.status)}
+             "target_date": loaded.outcome.target_date, "check_at": loaded.outcome.check_at,
+             "status": str(loaded.outcome.status)}
             if loaded.outcome is not None else None
         ),
         "epic": (
@@ -1708,7 +1715,7 @@ async def stall_thresholds(session: AsyncSession, project: Project) -> dict[str,
         .where(col(ProductFeature.project_id).in_(project_ids))
     )).all()
     moves = [lifecycle.StageMove(int(r[0]), r[1], r[2], str(r[3]), r[4], r[5]) for r in rows]
-    return lifecycle.stall_thresholds(lifecycle.stage_durations(moves))
+    return lifecycle.stall_thresholds(lifecycle.stays(moves))
 
 
 async def alert_facts(session: AsyncSession, project: Project) -> list[AlertFeature]:
