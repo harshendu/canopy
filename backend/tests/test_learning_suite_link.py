@@ -69,6 +69,9 @@ async def _setup(client, db_session) -> dict[str, Any]:
 
 
 async def _link(db_session) -> SuiteLink | None:
+    # End the test session's transaction first: at REPEATABLE READ (MariaDB's and MySQL's
+    # default) a read in the same transaction sees its first snapshot, not the API's writes.
+    await db_session.commit()
     db_session.expire_all()
     return (await db_session.execute(select(SuiteLink))).scalars().first()
 

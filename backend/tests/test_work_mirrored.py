@@ -101,9 +101,12 @@ async def _world(client: Any, db: Any) -> tuple[dict[str, str], int, _Tracker, d
 
 
 async def _task(db: Any, task_id: int) -> Task:
+    # The API wrote it in another session: end the test session's transaction first, since at
+    # REPEATABLE READ (MariaDB's and MySQL's default) a refresh in it sees its first snapshot.
+    await db.commit()
     task = await db.get(Task, task_id)
     assert task is not None
-    await db.refresh(task)  # the API wrote it in another session
+    await db.refresh(task)
     return task
 
 
@@ -120,6 +123,7 @@ async def test_mirrored_agent_work_clears_instead_of_moving(client: Any, db_sess
     saved = await client.put(url, json={"policies": POLICIES}, headers=arch)
     assert saved.status_code == 200, saved.text
     assert saved.json()["configured"] and saved.json()["roles"] == ["implementer", "reviewer"]
+    await db_session.commit()  # a new snapshot (REPEATABLE READ on MariaDB and MySQL)
     owners = {(p.owner_type, p.status_name) for p in (
         await db_session.execute(select(StagePolicy))).scalars().all()}
     assert owners == {("binding", "In Progress"), ("binding", "In Review")}

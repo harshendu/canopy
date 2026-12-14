@@ -66,6 +66,9 @@ async def _rows(db: Any, **where: Any) -> list[OutboxMessage]:
     stmt = select(OutboxMessage).order_by(OutboxMessage.id)
     for name, value in where.items():
         stmt = stmt.where(getattr(OutboxMessage, name) == value)
+    # End the test session's transaction first: at REPEATABLE READ (MariaDB's and MySQL's
+    # default) a read in the same transaction sees its first snapshot, not the API's writes.
+    await db.commit()
     db.expire_all()
     return list((await db.execute(stmt)).scalars().all())
 
