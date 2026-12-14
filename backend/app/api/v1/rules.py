@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.api.deps import ContributorWriter, CurrentUser, HumanOnly, SessionDep, TokenScopeDep
+from app.api.deps import ContributorWriter, CurrentUser, RuleHuman, SessionDep, TokenScopeDep
 from app.core.events import publish
 from app.models.architecture import ArchitectureDecision
 from app.models.base import RuleScope, TokenScope, UserRole, utcnow
@@ -177,7 +177,7 @@ async def rule_scopes(
 
 @router.post("/rules", response_model=RuleRead, status_code=status.HTTP_201_CREATED)
 async def create_rule(
-    session: SessionDep, user: ContributorWriter, _human: HumanOnly, payload: RuleCreate
+    session: SessionDep, user: ContributorWriter, _human: RuleHuman, payload: RuleCreate
 ) -> DeliveryRule:
     """Add a rule at a scope (human-only). A `key` an outer scope already uses overrides it
     here, unless that one is locked."""
@@ -215,7 +215,7 @@ async def _rule(session: AsyncSession, rule_id: int) -> DeliveryRule:
 
 @router.patch("/rules/{rule_id}", response_model=RuleRead)
 async def update_rule(
-    session: SessionDep, user: ContributorWriter, _human: HumanOnly, rule_id: int,
+    session: SessionDep, user: ContributorWriter, _human: RuleHuman, rule_id: int,
     payload: RuleUpdate,
 ) -> DeliveryRule:
     rule = await _rule(session, rule_id)
@@ -241,7 +241,7 @@ async def update_rule(
 
 @router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_rule(
-    session: SessionDep, user: ContributorWriter, _human: HumanOnly, rule_id: int
+    session: SessionDep, user: ContributorWriter, _human: RuleHuman, rule_id: int
 ) -> None:
     rule = await _rule(session, rule_id)
     await _ensure_may_edit(session, user, rule.scope_level, rule.scope_id)

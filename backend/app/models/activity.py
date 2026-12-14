@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import Column, Text
 from sqlmodel import Field
 
@@ -17,3 +19,7 @@ class ActivityEvent(TimestampMixin, table=True):
     component_id: int | None = Field(default=None, foreign_key="architecturecomponent.id")
     source: str = "webhook"  # ci | webhook | system | ...
     reference: str | None = None  # external id / URL (deploy sha, incident id, run url)
+    # When the event happened, where the caller said so (naive UTC); None = at the call, so
+    # `created_at` stands. Every reader of an event's time goes through
+    # `services.activity.event_time` / `event_time_column`.
+    occurred_at: datetime | None = None

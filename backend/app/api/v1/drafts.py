@@ -20,7 +20,13 @@ from fastapi import APIRouter, HTTPException, Response, status
 from sqlmodel import col, select
 
 from app.api import refs
-from app.api.deps import CurrentUser, HumanOnly, PlannerWriter, SessionDep, require_feature
+from app.api.deps import (
+    CurrentUser,
+    DraftFinaliseHuman,
+    PlannerWriter,
+    SessionDep,
+    require_feature,
+)
 from app.api.v1.work import CallerDep
 from app.core.events import publish
 from app.models.base import ClientRefEntity
@@ -380,7 +386,7 @@ async def delete_draft_dependency(
 async def finalize_draft_plan(
     session: SessionDep,
     user: PlannerWriter,
-    __: HumanOnly,
+    __: DraftFinaliseHuman,
     caller: CallerDep,
     plan_id: int,
     payload: DraftFinalizeRequest,

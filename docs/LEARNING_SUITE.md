@@ -324,7 +324,7 @@ runs at medium; a canopy-only strictness setting is left out (§18).
 | build | `stories_built` (record: each story's task has a pull request linked and a hand-off) |
 | review | `stories_reviewed` (record: each story's latest review is `pass` or `concerns`) |
 | verify | `qa_reported` (record), `criteria_met` (record: met, or waived with a reason), `qa_signed_off` (approval: the validation report approved, or the Sign-off gate passed) |
-| release | `deployed` (record: a deploy in the activity feed after the stories' merges), `release_notes` (record), `rollback_written` (record, heavy only: a `runbook` linked) |
+| release | `stories_done` (record: each story's task done; the M4 trials, §16.17), `deployed` (record: a deploy in the activity feed after the stories' merges, at the time it happened), `release_notes` (record), `rollback_written` (record, heavy only: a `runbook` linked) |
 | learn | `feature_record` (record), `retro_done` (record: a retrospective linked, or skipped with a reason), `outcome_check_set` (record) |
 
 Where a check speaks of stories and the feature's spec has none, it reads the feature's tasks (the epic's children)
@@ -3070,7 +3070,7 @@ now describe the code as fixed.
 
 ---
 
-### 16.17 Contract 2.3, for the suite's L-9, with the M3 trials' canopy fixes
+### 16.17 Contract 2.3, for the suite's L-9, with the M3 and M4 trials' canopy fixes
 
 canopy speaks contract 2.3: `suite_vocabulary.CONTRACT_VERSION` is "2.3", and the handshake answers with it. 2.3 is a
 minor version over 2.2, so a suite at 2.0, 2.1 or 2.2 still connects (the handshake compares majors) and makes every
@@ -3082,16 +3082,19 @@ its release 0.26.0), which takes a feature through release and learn to its clos
 - three calls: `set_feature_state` (the suite sends `close` alone; `waive` and the action `abandon` stay a person's),
   `get_feature_traceability` and `get_lifecycle_metrics` (reads, by project, never per person);
 - one optional argument on a call of 2.2: `check_at` on `update_outcome` (a planner's session sets it; any other gets
-  403 with the route to stage it, §16.14);
+  403 with the route to stage it, §16.14), and, amended after the M4 trials before 2.3 merged, `occurred_at` on
+  `record_activity` (below);
 - `add_outcome` stays out of the suite's reach: the bet is a person's.
 
-No call or argument changed for 2.3: C6 built every one, and its review changed none of them.
+No call or argument changed for 2.3 beyond these: C6 built every one, its review changed none of them, and the M4
+trials added `record_activity`'s `occurred_at`.
 
 **The pin.** `plugin/mcp_server/tests/data/contract-2.3-calls.json` holds the 61 calls of 2.3, each marked as the
 suite's file marks it (`added` 2.3 for a new call, `added` 2.2 kept on 2.2's, `args_added` for a 2.2 call's new
 argument), copied from the learning repository's `tools/canopy/contract.json` at 2.3. `tests/test_contract_pin.py`
 pins every one against the tools beside 2.2's 58 and 2.1's 48: every call of 2.2 is in 2.3 with the same required
-arguments, what 2.3 adds is the three calls and `update_outcome`'s `check_at`, and every call of 2.3 is a tool that
+arguments, what 2.3 adds is the three calls, `update_outcome`'s `check_at` and `record_activity`'s `occurred_at`,
+and every call of 2.3 is a tool that
 takes its arguments and adds only optional ones. `backend/tests/test_learning_suite_contract.py` holds the version
 equal to the newest pin, the handshake tool's text and CLAUDE.md's line, and a suite at 2.0, 2.1 or 2.2 is seen to
 connect (`tests/test_learning_suite_link.py`).
@@ -3165,6 +3168,70 @@ refusal's text (no host is "any host").
 | `claim_work` on a parked task (or one whose gate opened) | `409 not_ready` with `reasons` `["parked"]` (or `["gate_open"]`), even when the queue was read before the task was parked; a request for the next ready task moves on |
 | `pr_link` on a hand-off (and its dry run) | `message` for `not_a_pull_request` is the text above; `reason`, `linked` and the status are unchanged |
 
+**The M4 trials' canopy fixes.** The M4 trials ran L-9 against canopy at 2.3 and found five things that were canopy's
+(their findings 1, 2, 4, 5 and 9). They ship with 2.3, before it merges, and amend it in one place: **`record_activity`
+takes `occurred_at`**, an optional argument (`args_added` on the 2.3 pin, `ARGS_NEW_IN_2_3` in `test_contract_pin.py`;
+the learning repository's `tools/canopy/contract.json` marks it the same, `since` C6, `added` 2.3). Everything else is
+additive data or wording. Each is pinned in `backend/tests/test_m4_trial_fixes.py`, which CI's dialect runs take on
+PostgreSQL, MySQL and MariaDB with `backend/tests/test_migration_activity_occurred_at.py`.
+
+- **1, a QA case's evidence link.** The cases' schema (`schemas/work.py:QACase`) had no `evidence_url`, so a case's
+  link was dropped before canopy read it, and every criterion a QA report set kept a null link. A case now carries
+  one: `work_service.check_qa_cases` checks it with the evidence route's own function (`specs.check_evidence_url`:
+  stripped, an http(s) link of up to 2048 characters) and refusal (`422 {code: "invalid_field", field:
+  "evidence_url", message: "evidence_url must be an http(s) link of up to 2048 characters"}`), before anything is
+  saved; an empty one is dropped from the case. `criteria_from_qa` gives each criterion the first deciding case's link
+  in the report's order (`work_service.qa_evidence_url`): the failing cases where one failed, else the passing ones.
+  As before, the report replaces the criterion's earlier link (none when no deciding case has one). The call's
+  `cases` stays "array of object"; the tool's text names `evidence_url`.
+- **2, release with a story short of done.** A feature went through release and closed while its story's task, CAN-2,
+  waited in Sign-off with its pull request `unknown`. Release gains `stories_done`, "Every story's task is done",
+  before `deployed` (`lifecycle.CHECKS`): a `record`, so it shows at light and medium, blocks at heavy and is waived
+  by a person. Its detail is "All N done." or "K of N done; not done: S-1 (CAN-2) in Sign-off, S-2 with no task yet."
+  — each story not done (the first five, then "and N more"), with its task's column (`StoryInput.status`) or that it
+  has no task yet; "No stories yet." (or "No tasks yet.") when there are none. Its evidence is each such task (kind
+  `task`) or story (kind `story`). The stories are `live_stories`, as every story check counts them: a cancelled
+  task drops out. `stories_reviewed` still passes on `concerns` (`lifecycle._REVIEWED`): that is canopy's definition.
+- **4, a deploy's own time.** The user said the deploy went out at 10:08 UTC; canopy kept the call's 10:12:48, and
+  `deployed` compared that. `POST /projects/{id}/activity`, the webhook and `record_activity` take an optional
+  `occurred_at`: an ISO 8601 date and time, an offset converted to UTC and one without read as UTC, kept as naive UTC
+  on the new, nullable `ActivityEvent.occurred_at` (migration `cdf74999618e`, through `batch_alter_table`). Absent,
+  the event happened at the call. Refused before anything is saved with `422 {code: "invalid_occurred_at", field:
+  "occurred_at", message}`, the message one of "occurred_at must be an ISO 8601 date and time, such as
+  2026-12-14T10:08:00Z; a time without an offset is read as UTC" (not a date and time, a date alone included), "occurred_at
+  is more than 5 minutes in the future" and "occurred_at must be on or after 1970-01-01". One helper reads an event's
+  time, `occurred_at` else `created_at` (`services.activity.event_time`, and `event_time_column` in a query): the
+  `deployed` check (a deploy since the stories' latest merge, else since release was entered), DORA's window,
+  deploy frequency and recovery time, and the feed's order (newest happened first). The feature's traceability reads no
+  activity, so nothing there changed. The read gains `occurred_at` beside `created_at`.
+- **5, the digest's outcomes.** The initiative digest read only the initiative's outcomes, and said "No outcomes
+  defined" while the project's (33 of 80, check 2027-01-15) stood. It lists the initiative's and its projects', each
+  line `statement (status) — the initiative` or `— project KEY` (`digest.outcome_line`, `outcome_scope`), the
+  initiative's first, then by project in the rollup's order (`outcomes_service.digest_outcomes`); "No outcomes
+  defined" only when neither level has one. The retro needed nothing: a retro is a project's, and reads that
+  project's outcomes.
+- **9, a person's act with no way on.** `POST /proposals/1/apply` and `/reject` answered an agent token `403 {detail:
+  "This is a one-way-door or external-write action reserved for a human; …"}`, which named nothing to do. Every
+  route a person alone may take now answers `403 {code: "human_only", message, what_to_do}`
+  (`deps.human_only_refusal`). A proposal's review (`PATCH /proposals/{id}/items`, `…/items/{item_id}`), apply and
+  reject say: `message` "A proposal's review, apply and reject are a person's, in canopy's Reviews queue.",
+  `what_to_do` "A proposal is reviewed, applied or rejected by a planner in canopy's Reviews queue. While it is
+  open, a session may change it (revise_proposal) or withdraw it (withdraw_proposal): tell the user it is waiting
+  for their review." A gate's decide and reassign, a delivery rule's writes, a draft plan's finalise and a document's
+  approval say their own (`deps.GATE_WHAT_TO_DO`, `RULE_WHAT_TO_DO`, `DRAFT_FINALISE_WHAT_TO_DO`,
+  `DOC_APPROVAL_WHAT_TO_DO`); every other `HumanOnly` route keeps the general one, its `message` the sentence it
+  answered before (`HUMAN_ONLY_MESSAGE`, `HUMAN_ONLY_WHAT_TO_DO`). The plugin carries canopy's `what_to_do` for a
+  `human_only` refusal when canopy gives one, else the tool's own hint.
+
+| Answer | Change (the M4 trials) |
+|---|---|
+| `submit_review` (`kind="qa_report"`) | a case's `evidence_url` is kept (stripped; empty dropped) and the criteria it decides keep the first deciding case's; a bad one is `422 invalid_field` (`field: evidence_url`), nothing saved |
+| `get_feature`, `advance_feature`, the cockpit at release | `stories_done` (record, before `deployed`) with the detail above; at heavy it blocks the advance (`409 exit_checks_failing`) unless a person waives it |
+| `record_activity`, `POST /projects/{id}/activity`, `/webhooks/events` | `occurred_at` taken; the read has `occurred_at` (null when not given); `422 invalid_occurred_at` as above |
+| `deployed`, `get_delivery_metrics`, `get_activity` | read each event at `occurred_at`, else `created_at`; the feed is ordered by it |
+| `get_initiative_digest` | `outcomes` lists the initiative's and its projects', each with its scope |
+| an agent token on a person's act | `403 {code: "human_only", message, what_to_do}`, the proposal's review, apply and reject with the words above |
+
 ## 17. Test plan
 
 | Test | What it pins | PR |
@@ -3206,6 +3273,8 @@ refusal's text (no host is "any host").
 | `test_learning_suite_contract.py` | the version canopy speaks equals the newest pin; each pin's name, version and major agree; the profile cases' major; the handshake tool and `CLAUDE.md` name the version | C6 |
 | `test_m3_trial_fixes.py` | the M3 trials' 2, 17 and 18 (§16.17) and their review: the must-criteria warning (never blocking, never doubled, never in `results`, its `advisories`, the story's criteria alone, the dry run at a hand-off's column, the brief once a hand-off is recorded), the attempt at a column (counted per read, case-folded, in the brief's history), the refusal's text and that what it calls refused is | 2.3 |
 | `test_claim_race.py`, extended | with a second session: a claim counts the claims committed before it reserves (`column_attempt` 2, and on its event); a task parked after a request's first read is not claimed | 2.3 |
+| `test_m4_trial_fixes.py` | the M4 trials' 1, 2, 4, 5 and 9 (§16.17): a QA case's link checked and kept (the first deciding case's); `stories_done`'s words, class and place; `occurred_at` parsed, refused, kept and read by `deployed`, DORA and the feed; the digest's outcomes with their scope; `human_only` with `what_to_do` on a proposal's review, apply and reject and every other person's act. CI runs it on PostgreSQL, MySQL and MariaDB too | 2.3 |
+| `test_migration_activity_occurred_at.py` | revision `cdf74999618e`: the column added nullable, every row kept, down and up again; on SQLite and, in CI's dialect runs, on each server | 2.3 |
 | `plugin/mcp_server/tests/test_c6_tools.py` | what the two new tools send canopy and their refusals; `check_at` (set, cleared, left out); the tools that raised now answer refusals | C6 |
 | Vitest, C6 | `lifecycleMeasures.test.ts`, `featureTrace.test.ts`, `outcomes.test.ts`: the measures' and the trace's wording, the check date's | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |

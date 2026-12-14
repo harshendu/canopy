@@ -1599,6 +1599,10 @@ class ActivityEventCreate(BaseModel):
     component_id: int | None = None
     source: str = "ci"
     reference: str | None = None
+    # When it happened (ISO 8601; an offset is converted to UTC, none is read as UTC); absent =
+    # at the call. Parsed by `services.activity.parse_occurred_at`, so its refusal is canopy's
+    # own 422 `invalid_occurred_at`.
+    occurred_at: str | None = None
 
 
 class ActivityEventRead(BaseModel):
@@ -1610,7 +1614,8 @@ class ActivityEventRead(BaseModel):
     component_id: int | None
     source: str
     reference: str | None
-    created_at: datetime
+    occurred_at: datetime | None  # when it happened, where the caller said so (UTC)
+    created_at: datetime  # when it was recorded
 
 
 # --- Retrospectives & postmortems ---

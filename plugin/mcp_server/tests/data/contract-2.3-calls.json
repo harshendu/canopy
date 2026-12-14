@@ -735,6 +735,7 @@
    "args": [
     "component_id",
     "kind",
+    "occurred_at",
     "project_id",
     "reference",
     "summary"
@@ -743,6 +744,9 @@
     "kind",
     "project_id",
     "summary"
+   ],
+   "args_added": [
+    "occurred_at"
    ]
   },
   "push_knowledge_index": {

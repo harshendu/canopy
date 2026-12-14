@@ -595,6 +595,13 @@ def _evidence_url(value: str | None) -> str | None:
     return url
 
 
+def check_evidence_url(value: str | None) -> str | None:
+    """An evidence link as every path keeps it (the evidence route, the PATCH, a QA case's):
+    stripped, None when empty, else an http(s) link of up to `EVIDENCE_URL_LIMIT` characters,
+    or 422 `invalid_field` (`field` `evidence_url`). Pure."""
+    return _evidence_url(value)
+
+
 def _evidence_note(value: str | None) -> str | None:
     note = value or None
     if note is not None and len(note) > EVIDENCE_NOTE_LIMIT:

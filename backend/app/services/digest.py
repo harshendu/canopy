@@ -32,7 +32,9 @@ class DigestInputs:
     open_decisions: int
     open_blockers: int
     at_risk_projects: list[str] = field(default_factory=list)
-    outcomes: list[str] = field(default_factory=list)  # "statement (status)"
+    # The initiative's outcomes and its projects', each "statement (status) — scope"
+    # (`outcome_line`): "No outcomes defined" only when neither level has one.
+    outcomes: list[str] = field(default_factory=list)
     # Agent work (docs/AGENT_EXECUTION.md §19): gates waiting on a person past their reminder,
     # and tasks canopy parked.
     gates_waiting: int = 0
@@ -46,6 +48,16 @@ class DigestInputs:
     # Outcomes of the initiative and its projects whose check date has come
     # (`outcome_check_due`, as `alerts.outcome_alerts` words them).
     outcome_checks_due: list[str] = field(default_factory=list)
+
+
+def outcome_scope(scope_level: str, project_key: str | None = None) -> str:
+    """Whose bet an outcome is, as the digest names it: `the initiative`, or `project KEY`."""
+    return "the initiative" if scope_level == "initiative" else f"project {project_key}"
+
+
+def outcome_line(statement: str, status: str, scope: str) -> str:
+    """An outcome as the digest lists it: its statement, its verdict and whose bet it is."""
+    return f"{statement} ({status}) — {scope}"
 
 
 def attention_items(inp: DigestInputs) -> list[str]:

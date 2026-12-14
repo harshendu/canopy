@@ -80,7 +80,8 @@ def test_every_stage_has_checks_and_every_check_a_stage() -> None:
                                 "verify", "release", "learn")
     for stage in lifecycle.STAGES:
         assert lifecycle.CHECKS_BY_STAGE[stage], stage
-    assert len(lifecycle.CHECKS) == len(lifecycle.CHECKS_BY_KEY) == 27
+    # 28: release's `stories_done` (the M4 trials' finding 2) joined the 27.
+    assert len(lifecycle.CHECKS) == len(lifecycle.CHECKS_BY_KEY) == 28
     for check in lifecycle.CHECKS:
         assert check.label and check.todo
     assert set(lifecycle.WAIT_WORDS) == {

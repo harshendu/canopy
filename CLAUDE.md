@@ -223,7 +223,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`pull_request_moved`); the checks read `policy_service.checked_pull_request`. A QA report's
   cases set the criteria they name (by id or `criterion_ref`) through
   `specs.set_criterion_status` (`source` `qa_report`; `work_service.criteria_from_qa`; a pass
-  never overturns another task's failed verdict). Both happen before the checks, are undone by
+  never overturns another task's failed verdict), with the first deciding case's
+  `evidence_url` (checked by `specs.check_evidence_url`, as the evidence route checks it). Both happen before the checks, are undone by
   a refusal (`kept` false), and work standalone too.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
@@ -322,8 +323,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   profile cases' major, the handshake tool and this line — raising it means a new pin and each
   of these in one change; what 2.2 adds for the suite's L-8 is `docs/LEARNING_SUITE.md` §16.7,
   §16.10 and §16.13; the review of C4 and its fixes are §16.9; what 2.3 adds for the suite's
-  L-9 (the close, the trace, the measures, `check_at`), with the M3 trials' canopy fixes, is
-  §16.17. Features are C2 (below); stories are C3; the measures and a feature's traceability
+  L-9 (the close, the trace, the measures, `check_at`, `record_activity`'s `occurred_at`),
+  with the M3 and M4 trials' canopy fixes, is §16.17. Features are C2 (below); stories are C3; the measures and a feature's traceability
   are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
@@ -529,7 +530,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `record_criterion_evidence`/`link_task_to_spec` (skill: `spec-driven-development`). Vision +
   roadmap in `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
 - **Delivery metrics (DORA + flow):** `GET /projects|initiatives/{id}/delivery` computes DORA
-  (deploy freq, change-fail rate, recovery time from the §J8 activity feed) + flow (throughput,
+  (deploy freq, change-fail rate, recovery time from the §J8 activity feed, each event at the
+  time it happened: its optional `occurred_at`, else `created_at`, read only through
+  `services.activity.event_time`/`event_time_column`, as a feature's `deployed` check and the
+  feed's order read it) + flow (throughput,
   cycle time started→done, lead time, WIP = in-progress category, aging from
   `TaskStatusHistory` + the board) — pure in `app/services/flow_metrics.py`, reusing
   `build_board`/`weekly_throughput` and the stamped status categories.
@@ -556,7 +560,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   PM/UX/staff/director/exec first-class and drives the **default landing** (`frontend/src/lib/persona.ts`),
   not CRUD (reads stay open; writes gated by `role`). `GET /initiatives/{id}/digest` synthesizes a
   **manage-by-exception** weekly roll-up (pure `app/services/digest.py`, reusing the rollup +
-  forecast + blockers + outcomes + the feature and outcome-check alerts; leads with the
+  forecast + blockers + outcomes (the initiative's and its projects', each named with its
+  scope, `outcomes_service.digest_outcomes`) + the feature and outcome-check alerts; leads with the
   `attention` exception list) — MCP
   `get_initiative_digest`, skill `daily-standup`. Slack/email **delivery is a hook** over the digest
   (not built, like the alerts digest §I). USER_FLOWS §A7/§R5; roadmap gap #6 in AI_NATIVE_EXECUTION.md.
@@ -572,7 +577,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   Two-way-door actions stay open — the reversibility distinction is the human-in-the-loop
   policy.
   Enforced via `require_human`/`HumanOnly` in `app/api/deps.py` (scope in `app/core/security.py`),
-  a person's judgment at its route or its writer.
+  a person's judgment at its route or its writer. Every such refusal is 403 `{code: human_only,
+  message, what_to_do}`: `human_only(what_to_do)` gives a route its own way on (a proposal's
+  review/apply/reject `ProposalReviewHuman`, a gate's `GateHuman`, a rule's `RuleHuman`, a
+  draft's finalise, a doc's approval), the rest `HumanOnly`'s general one.
   Minted tokens are **persisted as metadata** (`AgentTokenRecord`, `app/services/agent_tokens.py` —
   never the secret) so they can be listed (`GET /auth/agent-tokens`) and revoked
   (`DELETE /auth/agent-tokens/{id}`): the JWT carries a `jti` and `get_current_user` rejects it once

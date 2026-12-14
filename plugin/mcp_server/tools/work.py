@@ -531,7 +531,7 @@ def register(mcp, client) -> None:
         on, findings attached) | fail (back to the work column for rework, with your findings
         in the next brief). `findings`: [{severity: blocker|major|minor|nit, path, line,
         note}]; `cases` (QA): [{criterion_id or criterion_ref (AC-1.2), ref, steps, expected,
-        actual, result: pass|fail|skipped}]; `checked`: what you looked at. Review against the
+        actual, result: pass|fail|skipped, evidence_url}]; `checked`: what you looked at. Review against the
         brief — spec, plan, binding decisions, rules — and don't fix what you find: the
         author's session does.
 
@@ -540,7 +540,10 @@ def register(mcp, client) -> None:
         leave it as it was; a person's waiver stays, and a pass doesn't overturn an unmet
         another task's QA report found (skipped, `unmet_by_another_task`). The QA report is
         the evidence: it replaces the criterion's earlier link and note (its history keeps
-        them). `ref` is the case's own reference, kept with the criterion's evidence. The
+        them). `ref` is the case's own reference, kept with the criterion's evidence, and a
+        case's `evidence_url` (an http(s) link of up to 2048 characters, else the report is
+        refused, `invalid_field`) is the link the criterion keeps — the first deciding
+        case's, in the report's order. The
         answer's `criteria` lists what was updated and skipped, `kept: true`; a refused
         report answers it with `kept: false` — nothing was kept, every criterion stays as it
         was. A criterion the task doesn't have, or a criterion_ref its spec doesn't hold, is

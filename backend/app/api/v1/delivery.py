@@ -22,6 +22,7 @@ from app.schemas.entities import (
     FlowMetricsRead,
 )
 from app.services import flow_metrics
+from app.services.activity import event_time, event_time_column
 from app.services.board import board_inputs, history_points, leaves_of, task_flow_facts
 from app.services.flow import build_board
 from app.services.forecast import weekly_throughput
@@ -50,11 +51,12 @@ async def _delivery(
             await session.execute(
                 select(ActivityEvent).where(
                     col(ActivityEvent.project_id).in_(project_ids),
-                    col(ActivityEvent.created_at) >= window_start_dt,
+                    event_time_column() >= window_start_dt,
                 )
             )
         ).scalars()
-        points = [flow_metrics.ActivityPoint(kind=e.kind, at=e.created_at) for e in events]
+        # When each event happened (`occurred_at` where given), as every reader of it.
+        points = [flow_metrics.ActivityPoint(kind=e.kind, at=event_time(e)) for e in events]
     dora = flow_metrics.compute_dora(points, float(weeks))
 
     # Flow — leaf tasks + their status history, read by category (not status name).

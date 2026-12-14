@@ -54,10 +54,11 @@ ARGS_NEW_IN_2_2 = {
 PIN_2_3 = json.loads((DATA / "contract-2.3-calls.json").read_text())
 CALLS_2_3: dict[str, dict] = PIN_2_3["calls"]
 # What 2.3 adds (the umbrella's L-9, from canopy's C6; docs/LEARNING_SUITE.md §16.14 and
-# §16.17): the feature's close, its traceability and the lifecycle measures, and the outcome's
-# check date on a call of 2.2.
+# §16.17): the feature's close, its traceability and the lifecycle measures, the outcome's
+# check date on a call of 2.2, and — amended after the M4 trials, before 2.3 merged — a
+# deploy's own time on `record_activity`.
 NEW_IN_2_3 = {"set_feature_state", "get_feature_traceability", "get_lifecycle_metrics"}
-ARGS_NEW_IN_2_3 = {"update_outcome": {"check_at"}}
+ARGS_NEW_IN_2_3 = {"update_outcome": {"check_at"}, "record_activity": {"occurred_at"}}
 MODULES = (projects, proposals, planning, connectors, team, architecture, drafts, scenarios,
            metadata, docs, specs, delivery, outcomes, sprints, tracking, work, learning_suite,
            lifecycle)

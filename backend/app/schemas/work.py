@@ -250,7 +250,10 @@ class QACase(BaseModel):
     §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. It names
     the criterion by `criterion_id` or by `criterion_ref` (`AC-1.2`, within the task's spec);
     both, only when they are the same criterion. `ref` is the case's own reference, kept in the
-    criterion's evidence."""
+    criterion's evidence. `evidence_url` is the case's link (a CI run, a screenshot): the
+    criterion it decides keeps the first deciding case's (the M4 trials' finding 1), checked
+    by `specs.check_evidence_url` as the evidence route checks it (http(s), up to 2048
+    characters, else 422 `invalid_field`), so no length is set here."""
 
     criterion_id: int | None = None
     criterion_ref: str | None = Field(default=None, max_length=32)
@@ -259,6 +262,7 @@ class QACase(BaseModel):
     expected: str = Field(default="", max_length=2000)
     actual: str = Field(default="", max_length=2000)
     result: Literal["pass", "fail", "skipped"] = "pass"
+    evidence_url: str | None = None
 
 
 class ReviewIn(BaseModel):

@@ -1540,8 +1540,22 @@ async def check_qa_cases(session: AsyncSession, task: Task, data: dict[str, Any]
     `criterion_ref` (`AC-1.2`) within the task's spec, which canopy resolves into the case's
     `criterion_id` — or it is refused (422 `invalid_criterion`) before anything is saved: a
     criterion the task doesn't have, a reference its spec doesn't hold, or both named and
-    not the same criterion."""
+    not the same criterion. A case's `evidence_url` (the M4 trials' finding 1) is checked as the
+    evidence route checks it (`specs.check_evidence_url`: 422 `invalid_field`, `field`
+    `evidence_url`) and kept stripped, or dropped when empty."""
     cases = [c for c in data.get("cases") or [] if isinstance(c, dict)]
+    for case in cases:
+        if "evidence_url" not in case:
+            continue
+        try:
+            url = specs.check_evidence_url(None if case["evidence_url"] is None
+                                           else str(case["evidence_url"]))
+        except specs.SpecError as exc:
+            raise WorkError(exc.code, exc.message, exc.status_code, **exc.extra) from exc
+        if url is None:
+            del case["evidence_url"]
+        else:
+            case["evidence_url"] = url
     if not any(c.get("criterion_id") is not None or str(c.get("criterion_ref") or "").strip()
                for c in cases):
         return
@@ -1641,7 +1655,8 @@ async def criteria_from_qa(
     """Set each criterion a QA report's cases name, through `specs.set_criterion_status` (the
     one writer): a failed case makes it unmet, else a passed one met; skipped cases leave it as
     it was. The QA report is the evidence: its note names the report (task and revision) and
-    the cases, and an earlier evidence link goes (the history keeps it). The claim goes into the
+    the cases, and the link is the first deciding case's `evidence_url` (`qa_evidence_url`),
+    else an earlier link goes (the history keeps it). The claim goes into the
     history (source `qa_report`). A criterion a person waived stays as they waived it, and a
     pass never overturns an unmet another task's QA report found (`unmet_by_another_task`).
     Answers what was updated and skipped, `kept` true; a refused hand-off answers it with
@@ -1688,13 +1703,13 @@ async def criteria_from_qa(
                                "pass here doesn't overturn it. That task's next QA report, "
                                "or a person, does."})
                 continue
-        # The QA report's evidence replaces the note, the cases and the link; the history keeps
-        # what they were.
+        # The QA report's evidence replaces the note, the cases and the link (the first deciding
+        # case's, in the report's order, else none); the history keeps what they were.
         refs = _case_refs(deciding)
         try:
             event = await specs.set_criterion_status(
                 session, criterion, verdict, by=by, source=CriterionSource.qa_report,
-                evidence_url=None,
+                evidence_url=qa_evidence_url(deciding),
                 evidence_note=_qa_note(artifact.revision, verdict.value, deciding, task.key),
                 case_refs=refs,
             )
@@ -1704,6 +1719,17 @@ async def criteria_from_qa(
                         "from_status": before, "to_status": verdict.value,
                         "changed": event is not None, "kept": True})
     return {"updated": updated, "skipped": skipped, "kept": True}
+
+
+def qa_evidence_url(cases: list[dict[str, Any]]) -> str | None:
+    """The evidence link a criterion keeps from the QA cases that decided it: the first one's
+    `evidence_url`, in the report's order (`check_qa_cases` has checked each), else none.
+    Pure."""
+    for case in cases:
+        url = str(case.get("evidence_url") or "").strip()
+        if url:
+            return url
+    return None
 
 
 def criteria_not_kept(criteria: dict[str, Any]) -> dict[str, Any]:

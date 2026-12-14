@@ -837,7 +837,8 @@ export interface ActivityEvent {
   component_id: number | null;
   source: string;
   reference: string | null;
-  created_at: string;
+  occurred_at: string | null; // when it happened, where the caller said so (UTC)
+  created_at: string; // when it was recorded
 }
 
 export type RetrospectiveKind = "project_retro" | "incident_postmortem";
