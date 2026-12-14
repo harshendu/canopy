@@ -2833,22 +2833,35 @@ links and never content, a person's acts stay a person's, and the suite owns its
    outcome has no project to alert in.
 
 **For contract 2.3.** canopy still speaks 2.2. Everything below is additive with optional arguments, so a 2.2 suite is
-unaffected. Contract 2.3 should list:
+unaffected. It includes what C6's review changed (§16.16). Contract 2.3 should list:
 
 - two new calls:
   - `get_lifecycle_metrics(project_id?, initiative_id?, team_id?, weeks=12)` uses one scope: the team, else the
     initiative, else the project. With none given it answers `{ok: false, error}` without a call. Its answer is
     `scope`, `scope_id`, `project_ids`, `weeks`, `since`, `features`, `stages`, `waits`, `rework`, `waivers`,
-    `trend`, `sufficient` and `reason`, as the table above has them.
+    `trend`, `sufficient` and `reason`, as the table above has them, with:
+    - per stage, `left` (the stays that ended in the window) and `features_left` (the distinct features among
+      them). `p50_days` needs three distinct features and `p85_days` five; `sufficient` reads distinct features;
+    - in `waits`, `median_hours` and `p85_hours` over every answer in the window, beside each kind's. A median needs
+      three answers and a P85 five, else null; `answered` still counts them all. A gate cancelled or taken over is
+      not an answer. A document's wait runs from the request its approval answered, and an approval with no open
+      request counts no wait;
+    - `trend` points at the end of each ISO week (Sunday, UTC), the last one now.
   - `get_feature_traceability(feature)` takes a key or an id. Its answer is `feature_id`, `key`, `title`, `stage`,
-    `state`, `connected`, `checks_shown`, `specs`, `stories`, `feature_criteria`, `other_tasks`, `decisions` and
-    `totals`, as above. A story's verdict is one of the six above.
+    `state`, `connected`, `checks_shown`, `specs`, `stories`, `spec_tasks`, `feature_criteria`, `other_tasks`,
+    `decisions` and `totals`, as above. A story's verdict is one of the six above. `spec_tasks` holds the tasks of a
+    spec that has no stories, each with its verdict, reason and the spec's criteria (as a task's sign-off reads
+    them); `other_tasks` holds the rest that no story owns.
 - one new optional argument, `check_at` (YYYY-MM-DD) on `add_outcome` and `update_outcome`:
-  - on `update_outcome`, "none" or "" clears it, and leaving it out keeps it;
-  - a session may set it;
+  - on either, "none" or "" means no date; on `update_outcome` it clears the date, and leaving it out keeps it;
+  - a planner's session may set it. Any other session gets 403 with a `what_to_do` naming `propose_changes` with
+    an `outcome` item (whose fields take `check_at`), for a planner to apply. A malformed date is 422 with the
+    format in `what_to_do`;
   - `outcome_check_due` then shows in `list_alerts` and in `get_initiative_digest`'s `outcome_checks_due` and
-    `attention`.
+    `attention`, while `portfolio.outcomes` is on. "Due" reads the UTC date.
 - new fields through existing calls:
+  - `get_feature`'s outcome block carries `check_at`, and the learn stage's check `outcome_check_set` passes on a
+    `check_at` or a `target_date`;
   - `get_initiative_digest` answers `features_waiting`, `features_stalled` and `outcome_checks_due`;
   - `create_retrospective(kind="project_retro")` seeds the "Feature lifecycle" section and the outcomes' check dates.
 - which tools answer refusals as `{ok: false, status_code, error, what_to_do?}` for canopy's 400, 403, 404, 409 and
@@ -2857,10 +2870,15 @@ unaffected. Contract 2.3 should list:
     `list_projects` and `list_initiatives`, and its 422 says `weeks` is 1 to 52. `get_feature_traceability`'s 404
     points to `list_features`;
   - `raise_blocker`, `link_task_to_decision` and `record_activity`, which raised before C6;
-  - `list_rules`, which now names `not_found`.
+  - `list_alerts`, `create_retrospective`, `get_initiative_digest` and `list_outcomes`, which raised before C6's
+    review;
+  - the work tools: `list_rules` names `not_found` and, with `ai.stage_policy` off, the gate; a claim not found
+    points to the task's execution (`get_task_execution`, which shows its claims) and to `claim_work`, not to the
+    projects.
 
-  The others already answered so, unchanged: the outcome, lifecycle, spec, draft, sprint, learning-suite and work
-  tools. The forbidden list does not change: an outcome's verdict stays a person's (403 `human_only`).
+  The others already answered so: the outcome, lifecycle, spec, draft, sprint, learning-suite and work tools, now
+  each for all five statuses. The forbidden list does not change: an outcome's verdict stays a person's (403
+  `human_only`), and a verdict cannot be cleared (422 `invalid_status`).
 
 **Checks.**
 
