@@ -716,7 +716,10 @@ class Evaluation:
     allowed: bool
     failures: list[CheckResult]
     warnings: list[CheckResult]
-    results: list[CheckResult]
+    results: list[CheckResult]  # the column's own checks, as its policy names them
+    # canopy's own advice beside the checks, never blocking ({code, criteria, omitted, message};
+    # today only `must_criteria_unmet`, whose warning also stands in `warnings`).
+    advisories: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -725,6 +728,7 @@ class Evaluation:
             "failures": [r.to_dict() for r in self.failures],
             "warnings": [r.to_dict() for r in self.warnings],
             "results": [r.to_dict() for r in self.results],
+            "advisories": [dict(a) for a in self.advisories],
         }
 
 
@@ -942,9 +946,11 @@ def must_criteria_warning(refs: Sequence[str]) -> dict[str, Any]:
 
 def with_must_criteria_warning(result: Evaluation, open_refs: Sequence[str]) -> Evaluation:
     """A hand-off's evaluation with canopy's own warning, `must_criteria_unmet`, when must
-    criteria are still open (the M3 trials' finding 2). It never blocks. A policy that checks
-    `criteria_met` on the target already says it (passed: every criterion is met or waived;
-    failed: its own result), so then nothing is added. Pure."""
+    criteria are still open (the M3 trials' finding 2). It never blocks. It joins `warnings`
+    (which a hand-off's answer names) and `advisories` (its detail), never `results`, which
+    stay the column's own checks. A policy that checks `criteria_met` on the target already
+    says it (passed: every criterion is met or waived; failed: its own result), so then
+    nothing is added. Pure."""
     if not open_refs or any(r.check == "criteria_met" for r in result.results):
         return result
     warning = CheckResult(
@@ -953,7 +959,8 @@ def with_must_criteria_warning(result: Evaluation, open_refs: Sequence[str]) -> 
         message=must_criteria_message(open_refs), applies_to="agents",
     )
     return Evaluation(target=result.target, allowed=result.allowed, failures=result.failures,
-                      warnings=[*result.warnings, warning], results=[*result.results, warning])
+                      warnings=[*result.warnings, warning], results=result.results,
+                      advisories=[*result.advisories, must_criteria_warning(open_refs)])
 
 
 # --------------------------------------------------------------------------- #

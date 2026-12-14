@@ -101,23 +101,16 @@ const END_REASON_TEXT: Record<string, string> = {
   expired: "the session stopped checking in",
 };
 
-/**
- * Which attempt a claim is: "attempt 1 at Verify" — its place among the claims at its column —
- * or, for a claim made before canopy counted that, "claim 6 on the task".
- */
-export function claimAttempt(
-  claim: Pick<WorkClaim, "stage" | "attempt" | "stage_attempt">,
-): string {
-  return typeof claim.stage_attempt === "number"
-    ? `attempt ${claim.stage_attempt} at ${claim.stage}`
-    : `claim ${claim.attempt} on the task`;
+/** Which attempt a claim is: "attempt 1 at Verify", its place among the claims at its column. */
+export function claimAttempt(claim: Pick<WorkClaim, "stage" | "column_attempt">): string {
+  return `attempt ${claim.column_attempt} at ${claim.stage}`;
 }
 
 /** "implementer · attempt 1 at Review · handed off" — one line for a claim. */
 export function claimSummary(
   claim: Pick<
     WorkClaim,
-    "role" | "stage" | "attempt" | "stage_attempt" | "state" | "outcome" | "end_reason"
+    "role" | "stage" | "column_attempt" | "state" | "outcome" | "end_reason"
   >,
 ): string {
   const parts = [claim.role, claimAttempt(claim)];
@@ -225,11 +218,12 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
     case "components_changed":
       return "Components updated";
     case "claimed": {
+      // An event from before canopy counted the column's attempts says nothing of the attempt.
       const which =
-        typeof d.stage_attempt === "number"
-          ? `attempt ${d.stage_attempt} at ${str(d.stage)}, claim ${str(d.attempt)} on the task`
-          : `claim ${str(d.attempt)} on the task`;
-      return `Claimed as ${str(d.role)} in ${str(d.stage)} (${which})${
+        typeof d.column_attempt === "number"
+          ? ` (attempt ${d.column_attempt} at ${str(d.stage)})`
+          : "";
+      return `Claimed as ${str(d.role)} in ${str(d.stage)}${which}${
         d.pulled ? " — pulled into the column" : ""
       }`;
     }

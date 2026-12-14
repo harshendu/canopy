@@ -251,25 +251,49 @@ async def attempt_resets(session: AsyncSession, task_ids: Sequence[int]) -> dict
     return out
 
 
+def unfinished_at(claims: Sequence[ClaimFact], reset: datetime | None, stage_key: str) -> int:
+    """Unfinished attempts at one stage since the later of the last reset and the last time
+    that stage's work was finished."""
+    finished = [
+        c.claimed_at for c in claims
+        if c.stage.casefold() == stage_key and c.outcome in (
+            ClaimOutcome.advanced.value, ClaimOutcome.returned.value
+        )
+    ]
+    since_candidates = [d for d in (reset, max(finished, default=None)) if d is not None]
+    since = max(since_candidates) if since_candidates else None
+    return work_queue.unfinished_attempts(claims, stage_key, since)
+
+
 def stage_attempts(
     claims: Sequence[ClaimFact], reset: datetime | None, pipeline: Pipeline
 ) -> dict[str, int]:
-    """Unfinished attempts per stage since the later of the last reset and the last time that
-    stage's work was finished."""
-    out: dict[str, int] = {}
-    for stage in pipeline.stages:
-        if not stage.is_agent_stage:
-            continue
-        finished = [
-            c.claimed_at for c in claims
-            if c.stage.casefold() == stage.key and c.outcome in (
-                ClaimOutcome.advanced.value, ClaimOutcome.returned.value
-            )
-        ]
-        since_candidates = [d for d in (reset, max(finished, default=None)) if d is not None]
-        since = max(since_candidates) if since_candidates else None
-        out[stage.key] = work_queue.unfinished_attempts(claims, stage.key, since)
-    return out
+    """Unfinished attempts per agent stage (`unfinished_at`)."""
+    return {stage.key: unfinished_at(claims, reset, stage.key)
+            for stage in pipeline.stages if stage.is_agent_stage}
+
+
+def last_reset(gates: Sequence[Gate]) -> datetime | None:
+    """The last time a person said "retry with guidance" on one task's gates."""
+    return max((g.decided_at for g in gates if g.decision == GateDecision.retry.value
+                and g.decided_at is not None), default=None)
+
+
+async def column_attempts_of(
+    session: AsyncSession, claims: Sequence[WorkClaim]
+) -> dict[int, int]:
+    """Each claim's attempt at its column (`work_queue.column_attempts`), read from every claim
+    of their tasks — as a claim is read, never stored."""
+    task_ids = sorted({c.task_id for c in claims})
+    if not task_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(WorkClaim.id, WorkClaim.task_id, WorkClaim.stage)
+            .where(col(WorkClaim.task_id).in_(task_ids))
+        )
+    ).all()
+    return work_queue.column_attempts((int(r[0]), int(r[1]), str(r[2])) for r in rows)
 
 
 @dataclass
@@ -613,11 +637,6 @@ async def _try_claim(
     if won.rowcount != 1:  # type: ignore[attr-defined]
         await session.refresh(task)
         return None
-    earlier = (
-        await session.execute(
-            select(WorkClaim.attempt, WorkClaim.stage).where(WorkClaim.task_id == task.id)
-        )
-    ).all()
     # The profile the work is done under, while the learning suite is connected (§6.6). Only the
     # winner reads it, and with plain reads, which add no lock to the reservation's.
     from app.services.work_brief import claim_profile
@@ -627,9 +646,7 @@ async def _try_claim(
         task_id=task.id,
         role=role,
         stage=stage.status_name,
-        attempt=work_queue.next_attempt(row[0] for row in earlier),
-        stage_attempt=work_queue.next_stage_attempt((row[1] for row in earlier),
-                                                    stage.status_name),
+        attempt=1,  # set below, from the claims as committed now
         state=ClaimState.active.value,
         user_id=caller.user_id,
         agent_token_id=caller.token_id,
@@ -644,6 +661,47 @@ async def _try_claim(
         profile=profile,
     )
     session.add(claim)
+    await session.flush()
+    assert claim.id is not None
+    # What the claim decides on, read as committed now, not as the request first read it. At
+    # REPEATABLE READ (MySQL's and MariaDB's default) a plain SELECT reads the transaction's
+    # snapshot, which may predate a claim another session made and ended, or the attempt that
+    # parked the task; a locking read reads the latest committed rows, as PostgreSQL's READ
+    # COMMITTED does (SQLite ignores the lock). The claim row goes in first: the locks these
+    # reads take on the claims' index would otherwise stop another task's claim from going in
+    # while this one's waits on its own, a deadlock.
+    claims = list((await session.execute(
+        select(WorkClaim).where(WorkClaim.task_id == task.id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalars().all())
+    gates = list((await session.execute(
+        select(Gate).where(Gate.task_id == task.id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalars().all())
+    earlier = [claim_fact(c) for c in claims if c.id != claim.id]
+    parked = (
+        work_queue.REASON_GATE_OPEN if any(g.status == GateStatus.open.value for g in gates)
+        else work_queue.REASON_PARKED
+        if unfinished_at(earlier, last_reset(gates), stage.key) >= stage.max_attempts
+        else None
+    )
+    if parked is not None:
+        # Parked since the request first read it (the review's C23-6): give the task back.
+        await session.execute(
+            update(Task)
+            .where(col(Task.id) == task.id, col(Task.active_claim_id) == RESERVED)
+            .values(active_claim_id=None)
+            .execution_options(synchronize_session=False)
+        )
+        await session.delete(claim)
+        await session.flush()
+        await session.refresh(task)
+        raise WorkError("not_ready", f"Task isn't ready for {role}: {parked}", 409,
+                        reasons=[parked])
+    claim.attempt = work_queue.next_attempt(c.attempt for c in claims if c.id != claim.id)
+    column_attempt = work_queue.column_attempts(
+        (c.id, c.task_id, c.stage) for c in claims if c.id is not None
+    )[claim.id]
     await session.flush()
     await session.execute(
         update(Task)
@@ -679,7 +737,7 @@ async def _try_claim(
     record_event(session, kind=WorkEventKind.claimed, project_id=project.id or task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id,
                  data={"role": role, "stage": stage.status_name, "attempt": claim.attempt,
-                       "stage_attempt": claim.stage_attempt, "pulled": pull})
+                       "column_attempt": column_attempt, "pulled": pull})
     return claim
 
 
@@ -775,8 +833,13 @@ async def claim_work(
         stage = pipeline.stage(item.stage)
         if stage is None:
             continue
-        claim = await _try_claim(session, caller, item.task, item.project, stage, item.pull,
-                                 role=role, agent=agent, idempotency_key=key, now=now)
+        try:
+            claim = await _try_claim(session, caller, item.task, item.project, stage, item.pull,
+                                     role=role, agent=agent, idempotency_key=key, now=now)
+        except WorkError as refused:
+            if refused.code != "not_ready":  # parked since the queue was read: the next one
+                raise
+            continue
         if claim is not None:
             return claim
     return None
@@ -1738,7 +1801,7 @@ async def submit_work(
                             409, **({"criteria": criteria_not_kept(criteria)}
                                     if criteria is not None else {}))
         evaluation = {"target": target.status_name, "allowed": True, "failures": [],
-                      "warnings": [], "results": []}
+                      "warnings": [], "results": [], "advisories": []}
     else:
         if to_status is not None:
             target_or_none = pipeline.stage(to_status)

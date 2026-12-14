@@ -189,9 +189,12 @@ async def claim_reads(session: SessionDep, claims: Sequence[WorkClaim]) -> list[
     connected = (
         await learning_suite.is_connected(session) if any(c.profile for c in claims) else False
     )
+    column = await work_service.column_attempts_of(session, claims)
     out: list[ClaimRead] = []
     for claim in claims:
         read = ClaimRead.model_validate(claim)
+        assert claim.id is not None
+        read.column_attempt = column[claim.id]
         if not connected:
             read.profile = None
         out.append(read)
@@ -626,7 +629,9 @@ async def advance_check(
         pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
         ctx = dataclasses.replace(ctx, pull_request=fact)
     result = stage_policy.evaluate(target, ctx)
-    if with_handoff:  # as the hand-off itself is warned of an open must criterion
+    if with_handoff and current is not None and current.hands_off == ArtifactKind.handoff.value:
+        # As `submit_work` warns a hand-off (never a review or a QA report) of an open must
+        # criterion (the review's C23-2).
         result = stage_policy.with_must_criteria_warning(
             result, await work_service.must_criteria_open(session, task))
     return AdvanceCheckRead.model_validate({**result.to_dict(), "pr_link": pr_link})

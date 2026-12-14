@@ -921,7 +921,7 @@ shared profile cases (`backend/tests/data/profile_cases.json`) are the suite's o
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
 that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5, 0.8.0 with contract 2.2, 0.9.0 with C6, 0.9.1 with contract 2.3 (a
-patch: one tool's description). (The
+patch: two tools' descriptions, `connect_learning_suite`'s and `claim_work`'s). (The
 first draft of this section planned a whole copy of the file and a backend test of it against the server. Neither was
 needed while the calls are pinned against the tools. C6's `test_learning_suite_contract.py` checks the version
 instead, §8.)
@@ -3097,45 +3097,72 @@ equal to the newest pin, the handshake tool's text and CLAUDE.md's line, and a s
 connect (`tests/test_learning_suite_link.py`).
 
 **The M3 trials' canopy findings.** Three of the M3 trials' findings were canopy's; they ship with 2.3 and change no
-call, no argument and no status code. Each is pinned in `backend/tests/test_m3_trial_fixes.py`.
+call, no argument and no status code. Each is pinned in `backend/tests/test_m3_trial_fixes.py`, and the two that a
+second database session can race in `backend/tests/test_claim_race.py`, which CI runs on PostgreSQL, MySQL and
+MariaDB.
 
-- **2, a must criterion left open at a hand-off.** A hand-off whose task still has a criterion of priority `must`
-  (none counts as must) that is neither met nor waived in canopy's records is warned, never refused: the answer's
-  `evaluation.warnings` (and `results`) gains canopy's own warning, `check` `must_criteria_unmet`, `enforcement`
-  "warn", `passed` false, `fact` "attested", label "Must criteria met in canopy's records", message "Must criteria not
-  met in canopy's records: AC-1.2, …" (ten references at most, then "and N more"), and the answer's `warnings` names
-  `must_criteria_unmet`. The dry run of a hand-off (`check_advance`, which counts the hand-off by default) shows the
-  same. The card moves as it would have. The task's criteria are `specs.criteria_for_task` (its story's and the
-  feature-wide ones where the spec has stories). The warning is no check a policy can name, as a move's
-  `wip_limit_exceeded` is none: `stage_policy.CHECKS`, which the suite mirrors, is unchanged, and no entry check was
-  added. A column whose policy already evaluates `criteria_met` (every criterion, not the musts alone) keeps its own
-  check and gains no warning beside it. A review and a QA report get none (QA's cases set the criteria). The brief
-  says the same to the next session: for every role but the implementer, `intent.warnings` holds `{code:
-  "must_criteria_unmet", criteria: [the references, ten at most], omitted, message}` while a must criterion is open
-  (pure `stage_policy.must_criteria_open`, `must_criteria_message`, `must_criteria_warning`,
-  `with_must_criteria_warning`; `work_service.must_criteria_open`). A check a policy could block on for the musts
-  alone is left as a candidate for a later contract: it would add a name to the vocabulary the suite mirrors.
-- **17, an attempt counted across the task.** `claim.attempt` stays the task's nth claim across its columns; a claim
-  now also keeps `stage_attempt`, its nth at its column (`WorkClaim.stage_attempt`, set at claim time, nullable: a
-  claim made before has none, and no backfill guesses it), on the claim's answers, its `claimed` event and the brief's
-  claim block. The UI says "attempt 1 at Verify" (and "claim 6 on the task" where `stage_attempt` is null). Parking is
+- **2, a must criterion left open at a hand-off.** The warning covers what the task's sign-off covers,
+  `specs.criteria_for_task`: where the spec has stories, the criteria of the story whose task this is (a feature-wide
+  criterion, `AC-0.x`, is verify's, through its `S-0` story, never the build's); else every criterion of its spec. A
+  hand-off whose task still has one of priority `must` (none counts as must) that is neither met nor waived in
+  canopy's records is warned, never refused. The answer's `evaluation.warnings` gains canopy's own warning, `check`
+  `must_criteria_unmet`, `enforcement` "warn", `passed` false, `fact` "attested", label "Must criteria met in canopy's
+  records", message "Must criteria not met in canopy's records: AC-1.2, …" (ten references at most, then "and N
+  more"); the answer's top-level `warnings` names `must_criteria_unmet`; and a new, additive
+  `evaluation.advisories` holds its detail, `[{code: "must_criteria_unmet", criteria: [the references, ten at most],
+  omitted, message}]`. The warning is never in `evaluation.results`, which keeps the policy's own checks alone. The
+  card moves as it would have. The dry run of a hand-off (`check_advance`, which counts the hand-off by default)
+  carries the same warning and advisory only where the task's current column hands off a `handoff`
+  (`StageDef.hands_off`: the policy's artifact, else by role, a reviewer's column a review and QA's a QA report): a
+  reviewer's dry run says what its review will, which is nothing. The warning is no check a policy can name, as a
+  move's `wip_limit_exceeded` is none: `stage_policy.CHECKS`, which the suite mirrors, is unchanged, and no entry check
+  was added. A column whose policy already evaluates `criteria_met` (every criterion, not the musts alone) keeps its
+  own check and gains no warning beside it. A review and a QA report get none (QA's cases set the criteria). Once the
+  task has a recorded hand-off (a `TaskArtifact` of kind `handoff`), its brief says the same to every reader, whatever
+  the role: `intent.warnings` holds the advisory while a must criterion is open (pure
+  `stage_policy.must_criteria_open`, `must_criteria_message`, `must_criteria_warning`, `with_must_criteria_warning`;
+  `work_service.must_criteria_open`). A check a policy could block on for the musts alone is left as a candidate for a
+  later contract: it would add a name to the vocabulary the suite mirrors.
+- **17, an attempt counted across the task.** `claim.attempt` stays the task's nth claim across its columns. A claim
+  now also answers `column_attempt`: its place among the task's claims at the same column (the column's stored name,
+  case-folded), up to and including it, by id. It is never stored. canopy counts it on each read, in one place (pure
+  `work_queue.column_attempts`, read by `work_service.column_attempts_of`), wherever a claim is read: the claim's
+  answers, `GET /work/claims`, the execution panel, a gate's claim, the agents view, the brief's claim block and each
+  entry of the brief's `history.attempts`. A claim made before 2.3 has one too. The `claimed` event's data keeps the
+  number counted at claim time, under a locking read. The UI says "attempt 1 at Verify" everywhere. Parking is
   unchanged, and so is the brief's `stage.limits.stage_attempt` (the unfinished attempts since the column's last
-  reset, plus one).
+  reset, plus one). With it, a parked task is never claimed: once a claim has reserved the task, `_try_claim` reads
+  the task's claims and gates again with locking reads (`SELECT … FOR UPDATE`, which on MySQL and MariaDB reads the
+  latest committed rows where a plain read would keep the transaction's first snapshot), and refuses `409 not_ready`
+  (`parked`, or `gate_open`), undoing the reservation; the claim row is inserted before those reads, so two claims
+  never deadlock on the index's gap. The isolation level is unchanged.
 - **18, an address refused without saying why.** A hand-off whose `pr_url` is not a pull request's address still
   links nothing with `reason` `not_a_pull_request`, but the `message` (`ingest.NOT_A_PULL_REQUEST`) now names the
-  shape canopy accepts: `http(s)://<host>/<owner>/<repo>/pull/<number>` on any host, a port allowed, the owner and
-  repository in letters, digits, `.`, `_` or `-`, the number from 1 and up to nine digits, anything after it ignored,
-  at most 255 characters up to it, with an example.
+  shape canopy accepts, as the matcher reads it: the pull request's address on the repository's own host,
+  `http(s)://<host>/<owner>/<repo>/pull/<number>`, the host in letters, digits, dots and hyphens (a port allowed), the
+  owner and the repository each up to 100 letters, digits, `.`, `_` or `-`, the number from 1 and up to nine digits,
+  at most 255 characters up to it; a path, query or fragment after the number is ignored (`/pull/7/files`), but a
+  suffix on the number is not (`/pull/7.diff` is refused); with an example. **Follow-up:** the matcher reads the
+  owner and the repository and not the host, so an address on another host that names a mapped repository's owner
+  and name is linked; the message names the repository's own host, and matching on the host too is left for later.
+
+**The review of this adoption** (before it merged) changed four answers from its first build: the warning left
+`evaluation.results` for `evaluation.advisories`; the dry run carries it only at a hand-off's column; the brief shows
+it once a hand-off is recorded, to every reader, where it had shown it to every role but the implementer's; and a
+stored, nullable `WorkClaim.stage_attempt` (with its migration) gave way to the counted `column_attempt`, so no claim
+reads null. It also corrected which criteria the warning covers (the story's, not the feature-wide ones) and the
+refusal's text (no host is "any host").
 
 **What changed in canopy's answers**, for a stand-in that answers as canopy does:
 
 | Answer | Change |
 |---|---|
-| `submit_work` (`POST /work/claims/{id}/submit`, a hand-off) | `evaluation.warnings` and `evaluation.results` may gain the `must_criteria_unmet` warning above; `warnings` then names `must_criteria_unmet` |
-| `check_advance` (`GET /tasks/{id}/advance-check?with_handoff=true`, the tool's default) | `warnings` and `results` may gain the same `must_criteria_unmet` warning |
-| `get_work_brief`, `claim_work`'s brief | `intent.warnings` (a list of one `{code, criteria, omitted, message}`) for a role other than the implementer while a must criterion is open; `claim.stage_attempt` |
-| `claim_work`, `GET /work/claims`, a claim anywhere it is read | `stage_attempt` (an integer, or null on an older claim) beside `attempt` |
-| the `claimed` work event | `data.stage_attempt` |
+| `submit_work` (`POST /work/claims/{id}/submit`, a hand-off) | `evaluation.warnings` may gain the `must_criteria_unmet` warning above, `warnings` then names `must_criteria_unmet`, and `evaluation.advisories` (always present, else `[]`) holds `{code, criteria, omitted, message}`; `evaluation.results` never holds it |
+| `check_advance` (`GET /tasks/{id}/advance-check?with_handoff=true`, the tool's default) | where the current column hands off a `handoff`: `warnings` may gain the same warning and `advisories` its detail; `advisories` is always present (`[]` otherwise); `results` never holds it |
+| `get_work_brief`, `claim_work`'s brief | `intent.warnings` (a list of one `{code, criteria, omitted, message}`) once the task has a recorded hand-off and while a must criterion is open, for any reader; `claim.column_attempt`; `column_attempt` on each entry of `history.attempts` |
+| `claim_work`, `GET /work/claims`, a claim anywhere it is read | `column_attempt` (an integer from 1, on every claim) beside `attempt` |
+| the `claimed` work event | `data.column_attempt` |
+| `claim_work` on a parked task (or one whose gate opened) | `409 not_ready` with `reasons` `["parked"]` (or `["gate_open"]`), even when the queue was read before the task was parked; a request for the next ready task moves on |
 | `pr_link` on a hand-off (and its dry run) | `message` for `not_a_pull_request` is the text above; `reason`, `linked` and the status are unchanged |
 
 ## 17. Test plan
@@ -3177,7 +3204,8 @@ call, no argument and no status code. Each is pinned in `backend/tests/test_m3_t
 | `test_c6_review_fixes.py` | the review of C6's fixes (§16.16): the reviewers' backend repros, each named for its finding, and the fixes' own tests | C6 |
 | `plugin/mcp_server/tests/test_c6_review_fixes.py` | review B's plugin repros: the outcome tools' hints and dates, the work and sprint tools' refusals, the alert, retrospective and digest tools' refusals, the skill's learn row | C6 |
 | `test_learning_suite_contract.py` | the version canopy speaks equals the newest pin; each pin's name, version and major agree; the profile cases' major; the handshake tool and `CLAUDE.md` name the version | C6 |
-| `test_m3_trial_fixes.py` | the M3 trials' 2, 17 and 18 (§16.17): the must-criteria warning (never blocking, never doubled, in the brief but the implementer's), the attempt at a column, the refusal's text | 2.3 |
+| `test_m3_trial_fixes.py` | the M3 trials' 2, 17 and 18 (§16.17) and their review: the must-criteria warning (never blocking, never doubled, never in `results`, its `advisories`, the story's criteria alone, the dry run at a hand-off's column, the brief once a hand-off is recorded), the attempt at a column (counted per read, case-folded, in the brief's history), the refusal's text and that what it calls refused is | 2.3 |
+| `test_claim_race.py`, extended | with a second session: a claim counts the claims committed before it reserves (`column_attempt` 2, and on its event); a task parked after a request's first read is not claimed | 2.3 |
 | `plugin/mcp_server/tests/test_c6_tools.py` | what the two new tools send canopy and their refusals; `check_at` (set, cleared, left out); the tools that raised now answer refusals | C6 |
 | Vitest, C6 | `lifecycleMeasures.test.ts`, `featureTrace.test.ts`, `outcomes.test.ts`: the measures' and the trace's wording, the check date's | C6 |
 | `test_cascade_delete.py`, `test_demo_seed.py`, `test_proposal_preview.py`, extended | the new tables in the cascade and the seed; preview equals apply with the new entities staged | each |

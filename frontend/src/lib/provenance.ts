@@ -143,7 +143,7 @@ export function claimProfileText(profile: ClaimProfile | null | undefined): stri
 
 export interface ClaimRow {
   id: number;
-  /** "reviewer · attempt 1 · handed off", as claimSummary says it. */
+  /** "reviewer · attempt 1 at Review · handed off", as claimSummary says it. */
   summary: string;
   /** The profile it was made under, or null when it keeps none (standalone). */
   profile: string | null;

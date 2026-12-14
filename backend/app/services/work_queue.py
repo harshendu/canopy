@@ -248,8 +248,16 @@ def next_attempt(previous: Iterable[int]) -> int:
     return max(previous, default=0) + 1
 
 
-def next_stage_attempt(previous_stages: Iterable[str], stage: str) -> int:
-    """The nth claim on a task at `stage`: one more than the claims already made at that
-    column (names compared case-folded, as a stage's key is). Pure."""
-    key = stage.casefold()
-    return sum(1 for s in previous_stages if s.casefold() == key) + 1
+def column_attempts(claims: Iterable[tuple[int, int, str]]) -> dict[int, int]:
+    """Each claim's attempt at its column, from `(id, task_id, stage)` of every claim of the
+    tasks concerned: the claims of the same task at the same column (the column name each claim
+    stored, case-folded), up to and including this one, by id — "attempt 1 at Verify" (the M3
+    trials' finding 17). Computed per read, never stored; the stage's limit counts unfinished
+    attempts, not this. Pure."""
+    seen: dict[tuple[int, str], int] = {}
+    out: dict[int, int] = {}
+    for claim_id, task_id, stage in sorted(claims, key=lambda c: c[0]):
+        key = (task_id, stage.casefold())
+        seen[key] = seen.get(key, 0) + 1
+        out[claim_id] = seen[key]
+    return out

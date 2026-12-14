@@ -332,7 +332,7 @@ def register(mcp, client) -> None:
         `not_ready`, `same_actor`); a claim held in another role is another session's
         (`claim_limit`). canopy keeps every session that works under a claim, so the review
         must come from one that never did. `claim.attempt` is the task's nth claim across its
-        columns; `claim.stage_attempt` is its nth at this column ("attempt 1 at Verify"), the
+        columns; `claim.column_attempt` is its nth at this column ("attempt 1 at Verify"), the
         number to show a person. Connected to the learning suite,
         `claim.profile` is the development profile the claim was made under — {stage, effort,
         effective, violations} — kept for the measures. On a mirrored project the answer may

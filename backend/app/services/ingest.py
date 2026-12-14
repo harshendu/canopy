@@ -562,14 +562,17 @@ _PR_URL = re.compile(
 )
 # `PullRequest.url` is a plain string: VARCHAR(255) on MySQL.
 PR_URL_LIMIT = 255
-# What `_PR_URL` takes, said to a session whose address it refused (the M3 trials' finding 18).
+# What `_PR_URL` takes, said to a session whose address it refused (the M3 trials' finding 18,
+# its words corrected by the review's C23-5). It asks for the repository's own host, which is
+# stricter than the matcher: that matches a repository by owner and name alone (a follow-up).
 NOT_A_PULL_REQUEST = (
-    "Not a pull request's address, so nothing is linked. canopy links an address of the form "
-    "https://<host>/<owner>/<repo>/pull/<number>: http too, on any host (github.com, or a "
-    "GitHub Enterprise host, a port allowed); the owner and repository in letters, digits, '.', "
-    "'_' or '-'; a number from 1, up to nine digits; anything after the number (a path, query "
-    f"or fragment) is ignored; up to the number, at most {PR_URL_LIMIT} characters. For example "
-    "https://github.com/acme/payments/pull/42."
+    "Not a pull request's address, so nothing is linked. canopy links the pull request's "
+    "address on the repository's own host: https://<host>/<owner>/<repo>/pull/<number> (http "
+    "too), the host in letters, digits, dots and hyphens (a port allowed), the owner and the "
+    "repository each up to 100 letters, digits, '.', '_' or '-', and a number from 1, up to "
+    "nine digits. A path, query or fragment after the number is ignored (/pull/7/files), but a "
+    f"suffix on the number is not (/pull/7.diff is refused). Up to the number, at most "
+    f"{PR_URL_LIMIT} characters. For example https://github.com/acme/payments/pull/42."
 )
 # The state of a row a hand-off made from its address, until the sync sees the pull request.
 UNKNOWN_STATE = "unknown"

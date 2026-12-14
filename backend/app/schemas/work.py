@@ -35,8 +35,9 @@ class ClaimRead(BaseModel):
     role: str
     stage: str
     attempt: int  # the nth claim on the task, across its columns
-    # The nth claim on the task at this column (None for a claim made before contract 2.3).
-    stage_attempt: int | None = None
+    # Its attempt at its column ("attempt 1 at Verify"): the task's claims at this column up to
+    # and including this one, computed per read (`work_queue.column_attempts`), never stored.
+    column_attempt: int = 1
     state: str
     outcome: str | None = None
     end_reason: str | None = None
@@ -443,6 +444,16 @@ class PolicyCheckRead(BaseModel):
     applies_to: str = "agents"
 
 
+class AdvisoryRead(BaseModel):
+    """canopy's own advice beside a column's checks (`evaluation.advisories`): never a check a
+    policy names, never blocking — today only `must_criteria_unmet` (the M3 trials' finding 2)."""
+
+    code: str
+    criteria: list[str] = []
+    omitted: int = 0
+    message: str
+
+
 class AdvanceCheckRead(BaseModel):
     """`GET /tasks/{id}/advance-check`: could the task enter `target` now — the evaluation a
     hand-off or a move runs, written nowhere — and, for a `pr_url`, what linking it would do
@@ -453,6 +464,7 @@ class AdvanceCheckRead(BaseModel):
     failures: list[PolicyCheckRead]
     warnings: list[PolicyCheckRead]
     results: list[PolicyCheckRead]
+    advisories: list[AdvisoryRead] = []
     pr_link: PullRequestLinkRead | None = None
 
 

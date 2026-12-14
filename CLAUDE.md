@@ -251,10 +251,13 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   with a conditional UPDATE, *then* insert the claim — inserting first deadlocks on MySQL);
   `tests/test_claim_race.py` runs it on PostgreSQL/MySQL/MariaDB in CI
   (`CANOPY_TEST_DATABASE_URL`). Every claim-bound write renews the lease first (fencing → `409
-  claim_lost`); the reaper cron expires lapsed claims; 3 unfinished attempts park a task (a
-  claim keeps `attempt`, its nth on the task, and `stage_attempt`, its nth at its column). A
-  hand-off leaving a must criterion open is warned (`must_criteria_unmet`, never blocking;
-  `stage_policy.with_must_criteria_warning`), and the next brief says so. An agent
+  claim_lost`); the reaper cron expires lapsed claims; 3 unfinished attempts park a task, and
+  once reserved a claim re-reads the task's claims and gates with locking reads, so a parked
+  task is never claimed (a claim keeps `attempt`, its nth on the task; its `column_attempt`, its
+  nth at its column, is counted per read by `work_queue.column_attempts`, never stored). A
+  hand-off leaving a must criterion of its story open is warned (`must_criteria_unmet`, never
+  blocking, never in `results`; its detail in `evaluation.advisories`;
+  `stage_policy.with_must_criteria_warning`), and once a hand-off is recorded the brief says so. An agent
   token moving a delegated card gets `409 use_work_claim`; a person's move ends the claim.
   `WorkEvent` is the audit trail. API `app/api/v1/work.py` + `gates.py` (gate `ai.work_queue`);
   MCP `plugin/mcp_server/tools/work.py` (+ hook tools for `plugin/hooks/hooks.json`); skills

@@ -3140,9 +3140,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   takes a pull request another task has, or one whose title or branch, as the sync saw them,
   names another task's key (`linked_elsewhere`), and links nothing for an address that is not a
   pull request's (`not_a_pull_request`, whose `message` names the shape canopy accepts:
-  `http(s)://<host>/<owner>/<repo>/pull/<number>`, any host, a port allowed, the owner and
-  repository in letters, digits, `.`, `_` or `-`, the number from 1 and up to nine digits,
-  anything after it ignored, at most 255 characters up to it — the M3 trials' 18). **The sync's key match wins** (`link_basis`): a pull
+  the pull request's address on the repository's own host,
+  `http(s)://<host>/<owner>/<repo>/pull/<number>`, the host in letters, digits, dots and
+  hyphens (a port allowed), the owner and the repository each up to 100 letters, digits, `.`,
+  `_` or `-`, the number from 1 and up to nine digits, at most 255 characters up to it; a path,
+  query or fragment after the number is ignored (`/pull/7/files`), a suffix on the number is
+  not (`/pull/7.diff` is refused) — the M3 trials' 18). **The sync's key match wins** (`link_basis`): a pull
   request whose title or branch carries the task's key is linked by `keys`; one the hand-off
   only named is linked by `named` — the session's word for which pull request it is, never for
   its state. A `named` link satisfies a bare `pr_linked`; `pr_linked` with a state,
@@ -3196,35 +3199,50 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `skipped`, with `kept` on the whole: false in a refusal, whose `criteria` says what a report
   that passes would set and that nothing was kept. Standalone too.
 - **A hand-off that leaves a must criterion open is warned, never refused** (the M3 trials' 2).
-  When the task's criteria (its story's and the feature-wide ones where the spec has stories,
-  else every criterion of its spec) include one whose priority is `must` (a criterion without
-  one counts as must) and that is neither met nor waived in canopy's records, the hand-off's
-  `evaluation.warnings` (and `results`) gains canopy's own warning `must_criteria_unmet`
-  (`enforcement: warn`, `passed: false`, label "Must criteria met in canopy's records", message
-  "Must criteria not met in canopy's records: AC-1.2, …", at most ten references and how many
-  more) and `warnings` names `must_criteria_unmet`; the dry run with a hand-off counted
-  (`check_advance`, §AE2) shows the same. The card moves as it would have. It is no check a
-  policy names (like a move's `wip_limit_exceeded`), so the checks catalogue is unchanged; where
-  the column's own policy already evaluates `criteria_met`, that check stands alone. Reviews and
-  QA reports carry no such warning (QA's cases set the criteria themselves). The next session's
-  brief says the same: for every role but the implementer, `intent.warnings` holds
-  `{code: must_criteria_unmet, criteria: [refs, at most ten], omitted, message}` while a must
+  The warning covers what the task's sign-off covers (`specs.criteria_for_task`): where the spec
+  has stories, the criteria of the story whose task this is — a feature-wide criterion (`AC-0.x`)
+  is verify's, through its `S-0` story, never the build's — else every criterion of its spec.
+  When one of them has the priority `must` (a criterion without one counts as must) and is
+  neither met nor waived in canopy's records, the hand-off's `evaluation.warnings` gains canopy's
+  own warning `must_criteria_unmet` (`enforcement: warn`, `passed: false`, label "Must criteria
+  met in canopy's records", message "Must criteria not met in canopy's records: AC-1.2, …", at
+  most ten references and how many more), the top-level `warnings` names it, and
+  `evaluation.advisories` (additive) holds its detail, `{code: must_criteria_unmet, criteria:
+  [refs, at most ten], omitted, message}`. It is never in `evaluation.results`, which lists the
+  policy's own checks alone. The card moves as it would have. It is no check a policy names
+  (like a move's `wip_limit_exceeded`), so the checks catalogue is unchanged; where the column's
+  own policy already evaluates `criteria_met`, that check stands alone. Reviews and QA reports
+  carry no such warning (QA's cases set the criteria themselves). The dry run with a hand-off
+  counted (`check_advance`, §AE2) carries the same warning and advisory only where the task's
+  current column hands off a `handoff` (its policy's artifact, else by role: a reviewer's column
+  hands off a review, QA's a QA report, any other a hand-off) — a reviewer's dry run says what
+  its review will, and that is none. Once the task has a recorded hand-off, its brief says the
+  same for every reader, whatever the role: `intent.warnings` holds the advisory while a must
   criterion is open.
-- **Attempts are counted twice** (the M3 trials' 17): `claim.attempt` is the task's nth claim
-  across all its columns, and `claim.stage_attempt` its nth at this column — a first QA claim on
-  a task that went through build and review is "attempt 1 at Verify", never "attempt 6". Both
-  are kept on the claim and on its `claimed` event; the brief's claim block carries both. A
-  claim made before canopy counted the column's attempts has `stage_attempt: null`, and the UI
-  then says "claim 6 on the task". Parking is unchanged (below: unfinished attempts in one
-  column since its last reset), and so is the brief's `stage.limits.stage_attempt`.
+- **A claim's attempt is counted at its column** (the M3 trials' 17): `claim.attempt` is the
+  task's nth claim across all its columns, and `claim.column_attempt` its place among the task's
+  claims at this column (the column's stored name, case-folded, ordered by id), up to and
+  including this one — a first QA claim on a task that went through build and review is
+  "attempt 1 at Verify", never "attempt 6". `column_attempt` is never stored: canopy counts it
+  on each read, wherever a claim is read (the claim's answers, `GET /work/claims`, the execution
+  panel, a gate's claim, the agents view, the brief's claim block and each entry of its
+  `history.attempts`), so an older claim has one too. The `claimed` event keeps the number
+  counted at claim time, under a locking read. Parking is unchanged (below: unfinished attempts
+  in one column since its last reset), and so is the brief's `stage.limits.stage_attempt`.
   **UI:** the task panel's agent work reads "qa · attempt 1 at Verify · working", and a
-  `claimed` event "(attempt 1 at Verify, claim 6 on the task)".
+  `claimed` event "(attempt 1 at Verify)"; an event from before canopy counted it names no
+  attempt.
 - **Connected to the learning suite** (§LS5a), a claim keeps the development profile it was made
   under (`claim.profile`), and a plan, a hand-off, a review and a QA report carry the suite's
   `provenance` and `citations`.
 - **Unfinished attempts park the task.** After three attempts in one column ended unfinished
   (expired, released, failed) canopy stops offering it and opens an **escalation** gate with
-  each attempt's last progress note (shown as **parked**).
+  each attempt's last progress note (shown as **parked**). A parked task is never claimed, even
+  by a request that read the queue before it was parked: once a claim has reserved the task,
+  canopy reads the task's claims and gates again under a locking read (the latest committed
+  rows on every database) and refuses with `409 not_ready` (`parked`, or `gate_open` while a
+  gate is open), undoing the reservation; a request for the next ready task moves on to the
+  next one.
 
 ### AE4. A person decides: the Decisions inbox
 - **UI:** **Reviews** (sidebar; the badge counts staged changes **and** gates waiting on you;
@@ -3603,8 +3621,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `get_lifecycle_metrics`, and `check_at` on `update_outcome`; `add_outcome` stays a person's.
   No call or argument changed. `tests/test_contract_pin.py` pins all 61 calls of 2.3 against the
   tools, beside 2.2's 58 and 2.1's 48. With it come the M3 trials' canopy fixes (§AE3): a
-  hand-off warned while a must criterion is open, a claim's `stage_attempt`, and a
-  `not_a_pull_request` message that names the address canopy accepts. Plugin 0.9.1.
+  hand-off warned while a must criterion is open (`evaluation.advisories`), a claim's
+  `column_attempt`, counted per read, a parked task never claimed, and a `not_a_pull_request`
+  message that names the address canopy accepts. Plugin 0.9.1.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives

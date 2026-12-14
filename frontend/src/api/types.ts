@@ -2577,8 +2577,9 @@ export interface WorkClaim {
   stage: string;
   /** The task's nth claim, across its columns. */
   attempt: number;
-  /** The task's nth claim at this column ("attempt 1 at Verify"); null before contract 2.3. */
-  stage_attempt?: number | null;
+  /** Its place among the task's claims at this column ("attempt 1 at Verify"), counted on each
+   *  read from the claims themselves, so an older claim has one too. */
+  column_attempt: number;
   state: ClaimState;
   outcome: ClaimOutcome | null;
   end_reason: string | null;
