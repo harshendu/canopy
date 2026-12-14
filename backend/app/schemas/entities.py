@@ -1329,6 +1329,13 @@ class InitiativeDigest(BaseModel):
     open_decisions: int
     attention: list[str]  # the exception list
     outcomes: list[str]  # "statement (status)"
+    # The feature lifecycle's exceptions, also in `attention` (§8): features waiting on a
+    # person past their project's decision SLA, and features stalled past the team's P85.
+    features_waiting: list[str] = []
+    features_stalled: list[str] = []
+    # Outcomes of the initiative and its projects past their check date with no settled
+    # verdict (`outcome_check_due`), also in `attention`.
+    outcome_checks_due: list[str] = []
     markdown: str
 
 
@@ -2456,6 +2463,7 @@ class OutcomeCreate(BaseModel):
     status: OutcomeStatus = OutcomeStatus.pending
     target_date: date | None = None
     owner_engineer_id: int | None = None
+    check_at: date | None = None  # when to measure the bet and decide its verdict
 
 
 class OutcomeUpdate(BaseModel):
@@ -2468,6 +2476,7 @@ class OutcomeUpdate(BaseModel):
     status: OutcomeStatus | None = None
     target_date: date | None = None
     owner_engineer_id: int | None = None
+    check_at: date | None = None  # null clears it
 
 
 class OutcomeRead(BaseModel):
@@ -2484,6 +2493,7 @@ class OutcomeRead(BaseModel):
     status: OutcomeStatus
     target_date: date | None
     owner_engineer_id: int | None
+    check_at: date | None = None
     created_at: datetime
 
     @computed_field  # type: ignore[prop-decorator]

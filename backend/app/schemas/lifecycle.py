@@ -199,6 +199,7 @@ class FeatureOutcomeRead(BaseModel):
     id: int
     statement: str
     target_date: date | None = None
+    check_at: date | None = None  # when to measure the bet; the learn check reads it first
     status: str
 
 
@@ -396,3 +397,288 @@ class InitiativeFeatures(BaseModel):
     by_stage: dict[str, int]
     waiting_on_person: int
     features: list[FeatureCard]
+
+
+# --------------------------------------------------------------------------- #
+# The measures (§8): team-level, never a person
+# --------------------------------------------------------------------------- #
+
+
+class StageTime(BaseModel):
+    """The days features spent in a stage they left in the window (paused time left out)."""
+
+    stage: str
+    left: int  # the stays that ended in the window
+    features_left: int  # the distinct features those stays were (the percentiles' minimums)
+    p50_days: float | None = None
+    p85_days: float | None = None
+    now: int  # live features in the stage now
+
+
+class ApprovalWait(BaseModel):
+    """Approvals answered in the window, from asked to answered: a document's by the lifecycle
+    stage its kind belongs to (`doc_approval`), a gate's by its kind."""
+
+    kind: str
+    stage: str | None = None
+    answered: int
+    median_hours: float | None = None
+    p85_hours: float | None = None
+
+
+class LifecycleWaits(BaseModel):
+    by_kind: list[ApprovalWait]
+    answered: int
+    median_hours: float | None = None  # over every answered wait, from three
+    p85_hours: float | None = None  # from five
+    open_now: int  # live features waiting on a person now
+    oldest_open_hours: float | None = None
+
+
+class ReopenCount(BaseModel):
+    from_stage: str
+    to_stage: str
+    count: int
+
+
+class LifecycleRework(BaseModel):
+    features_reopened: int
+    features_reopened_share: float | None = None
+    reopens: list[ReopenCount]
+    reviews_failed: int  # review → build
+    qa_failed: int  # verify → build
+    stories_sent_back: int
+    stories_sent_back_share: float | None = None
+
+
+class WaiverCount(BaseModel):
+    check: str
+    label: str
+    stage: str | None = None
+    waived: int
+    went_on: int  # gone on past an approval at medium (`go_on`)
+
+
+class LifecycleWaivers(BaseModel):
+    total: int
+    by_check: list[WaiverCount]
+
+
+class StageWeek(BaseModel):
+    week_ending: str  # an ISO week's Sunday (UTC); the last is the current week
+    partial: bool = False  # the current week, so far
+    by_stage: dict[str, int]
+
+
+class FeatureCounts(BaseModel):
+    total: int
+    active: int
+    paused: int
+    closed: int
+    abandoned: int
+
+
+class LifecycleMetrics(BaseModel):
+    """How a project's, an initiative's or a team's features moved through the stages:
+    time per stage, waits on people, rework, waivers and the stages over time. Team-level only;
+    `sufficient` false (with the reason) when the times are thin."""
+
+    scope: Literal["project", "initiative", "team"]
+    scope_id: int
+    project_ids: list[int]
+    weeks: int
+    since: datetime
+    features: FeatureCounts
+    stages: list[StageTime]
+    waits: LifecycleWaits
+    rework: LifecycleRework
+    waivers: LifecycleWaivers
+    trend: list[StageWeek]
+    sufficient: bool
+    reason: str | None = None
+
+
+# --------------------------------------------------------------------------- #
+# A feature's traceability (§8): verdicts computed on each read
+# --------------------------------------------------------------------------- #
+
+
+class TraceTaskRead(BaseModel):
+    id: int
+    key: str | None = None
+    name: str
+    status: str | None = None
+    done: bool
+
+
+class TracePrRead(BaseModel):
+    repo: str
+    number: int
+    url: str | None = None
+    state: str
+    merged: bool
+
+
+class TraceCaseRead(BaseModel):
+    """A QA case's references and result — never its steps, expected or actual text."""
+
+    ref: str | None = None
+    criterion_ref: str | None = None
+    criterion_id: int | None = None
+    result: str
+
+
+class TraceReviewRead(BaseModel):
+    artifact_id: int
+    kind: str  # review | qa_report
+    revision: int
+    verdict: str | None = None
+    at: datetime
+    checked: int  # what the review says it checked the work against, as a count
+    # Only while the learning suite is connected (absent standalone).
+    citations: list[str] | None = None
+    citations_count: int | None = None
+    # A QA report's.
+    cases: list[TraceCaseRead] | None = None
+    cases_count: int | None = None
+    cases_failed: int | None = None
+
+
+class TraceCriterionRead(BaseModel):
+    id: int
+    ref: str | None = None
+    text: str
+    kind: str
+    status: str
+    evidence_url: str | None = None
+    evidence_note: str | None = None  # cut to 280 characters
+    evidence_note_cut: bool = False
+    case_refs_count: int = 0
+    verified_at: datetime | None = None
+
+
+class TraceStoryRead(BaseModel):
+    id: int
+    ref: str
+    title: str
+    priority: str
+    spec_id: int
+    spec_title: str | None = None
+    verdict: Literal["not_started", "failing", "verified", "reviewed", "built", "in_progress"]
+    reason: str
+    task: TraceTaskRead | None = None
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+    criteria: list[TraceCriterionRead]
+
+
+class TraceSpecTask(BaseModel):
+    """A task of a spec without stories: a unit of the trace, with the spec's criteria (as its
+    sign-off reads them) and a verdict by a story's rule."""
+
+    spec_id: int
+    spec_title: str | None = None
+    verdict: Literal["not_started", "failing", "verified", "reviewed", "built", "in_progress"]
+    reason: str
+    task: TraceTaskRead
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+    criteria: list[TraceCriterionRead]
+
+
+class TraceOtherTask(BaseModel):
+    task: TraceTaskRead
+    prs: list[TracePrRead]
+    reviews: list[TraceReviewRead]
+    qa_reports: list[TraceReviewRead]
+
+
+class TraceFitnessRead(BaseModel):
+    id: int
+    kind: str
+    source: str
+    target: str
+    violated: bool
+
+
+class TraceCheckRead(BaseModel):
+    """A decision check the suite's knowledge index lists: a title and a link, never text."""
+
+    id: int
+    ref: str
+    title: str
+    level: str | None = None
+    shown_state: str
+    home_url: str | None = None
+    personal: bool = False
+
+
+class TraceDecisionRead(BaseModel):
+    adr_id: int
+    number: int
+    title: str
+    status: str
+    verdict: str
+    reason: str
+    tasks: int
+    implementing: int
+    done: int
+    prs: int
+    merged: int
+    fitness: int
+    violated: int
+    reviews_checked: int
+    cited: int
+    open_drift: int
+    fitness_rules: list[TraceFitnessRead]
+    checks: list[TraceCheckRead] | None = None  # only while the checks are shown
+
+
+class TraceSpecRead(BaseModel):
+    id: int
+    title: str
+    status: str
+
+
+class TraceTotals(BaseModel):
+    stories: int
+    spec_tasks: int
+    by_verdict: dict[str, int]  # the stories' and the spec tasks' verdicts
+    criteria: int
+    met: int
+    unmet: int
+    open: int
+    waived: int
+    tasks: int
+    prs: int
+    merged: int
+    reviews: int
+    reviews_failed: int
+    qa_reports: int
+    qa_failed: int
+    decisions: int
+    decisions_honored: int
+
+
+class FeatureTrace(BaseModel):
+    """From each story to its task, pull requests, reviews, QA reports and criteria; each task
+    of a spec without stories as a unit of its own (`spec_tasks`); the feature-wide criteria;
+    the tasks no story or such spec owns; the decisions with their fitness rules and
+    (connected) decision checks. Verdicts are computed on each read."""
+
+    feature_id: int
+    key: str
+    title: str
+    stage: str
+    state: str
+    connected: bool
+    checks_shown: bool
+    specs: list[TraceSpecRead]
+    stories: list[TraceStoryRead]
+    spec_tasks: list[TraceSpecTask]
+    feature_criteria: list[TraceCriterionRead]
+    other_tasks: list[TraceOtherTask]
+    decisions: list[TraceDecisionRead]
+    totals: TraceTotals

@@ -110,8 +110,8 @@ def gate_hint(gate: str) -> str:
     """What to do when the gate the route reported is off: named, since the same tools reach
     several gates (a spec's `governance.specs`, a decision's `architecture`, a feature's
     `planning.lifecycle`)."""
-    return (f"An admin switched {gate} off in canopy: carry on without it, and tell the user "
-            "if the work needs it.")
+    return (f"An admin switched {gate} off in canopy, and only an admin switches it back on "
+            "(Admin, Features): carry on without it, and tell the user if the work needs it.")
 
 
 async def answer(coro, hints: dict[str, str] | None = None,
@@ -147,6 +147,13 @@ async def feature_id_for(client, feature: str | int | None) -> int | dict | None
 def _waivers(waive: dict | None) -> list[dict]:
     return [{"check": str(check), "reason": str(reason)}
             for check, reason in (waive or {}).items()]
+
+
+# The measures' scope is a project, an initiative or a team, never a feature.
+METRICS_HINTS: dict[str, str] = {
+    "not_found": ("No such project, initiative or team: list_projects and list_initiatives "
+                  "show their ids, and an initiative its team_id."),
+}
 
 
 def register(mcp, client) -> None:
@@ -302,3 +309,49 @@ def register(mcp, client) -> None:
         if reason:
             body["reason"] = reason
         return await _call(client.post(f"/lifecycle/features/{feature}/state", body))
+
+    @mcp.tool
+    async def get_feature_traceability(feature: str) -> dict:
+        """A feature's trace, by its key (`PAY-F3`) or id: each story with its `verdict`
+        (not_started, failing, verified, reviewed, built or in_progress — computed on this
+        read) and `reason`, its task, pull requests, reviews (`citations` only while the
+        learning suite is connected), QA reports (each case's references and result, never
+        its text) and criteria with their verdicts and evidence (a link, the note cut to 280
+        characters, the case references as a count); `spec_tasks`, each task of a spec
+        without stories as a unit with the same verdicts and the spec's criteria; the
+        feature-wide criteria; the other tasks no story owns; the decisions with their ledger
+        verdict, fitness rules and — connected —
+        the decision checks you may see (titles and links); and `totals`. Use it to show what
+        is proven and what is not before a release, or to find the story that holds a
+        feature back."""
+        return await _call(client.get(f"/lifecycle/features/{feature}/traceability"))
+
+    @mcp.tool
+    async def get_lifecycle_metrics(
+        project_id: int | None = None,
+        initiative_id: int | None = None,
+        team_id: int | None = None,
+        weeks: int = 12,
+    ) -> dict:
+        """How a project's, an initiative's or a team's features moved through the stages in
+        the last `weeks` weeks (1 to 52) — team-level, never per person: `stages` (the days a
+        feature spent in each stage it left, P50 and P85, time paused left out; and how many
+        are in each now), `waits` (approvals answered, from asked to answered, by document
+        stage or gate kind; the features waiting on a person now), `rework` (features
+        reopened, and stories sent back by a failed review or QA report), `waivers` (the exit
+        checks waived or gone on past, by check) and `trend` (the live features per stage at
+        each week's end). `sufficient: false` with a `reason` means the times are too thin to
+        read a percentile from: say so rather than draw a conclusion."""
+        params = {"weeks": weeks}
+        if team_id is not None:
+            path = f"/teams/{team_id}/lifecycle/metrics"
+        elif initiative_id is not None:
+            path = f"/initiatives/{initiative_id}/lifecycle/metrics"
+        elif project_id is not None:
+            path = f"/projects/{project_id}/lifecycle/metrics"
+        else:
+            path = ""
+        if path:
+            return await answer(client.get(path, params=params), METRICS_HINTS,
+                                fallback="`weeks` is 1 to 52 (12 by default).")
+        return {"ok": False, "error": "Name a project_id, an initiative_id or a team_id."}

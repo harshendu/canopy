@@ -298,10 +298,12 @@ _ONEPAGE = ProjectSpec(
                        "Fatou Ndiaye", True),
     ),
     outcomes=(
+        # Faster checkout is measured again after the next release; the failed-payments bet
+        # was due for its check four days ago and nobody has decided it (outcome_check_due).
         OutcomeSpec("Faster checkout", "median time to place an order", "s",
-                    210.0, 90.0, 140.0, "on_track", "Rahul Verma"),
+                    210.0, 90.0, 140.0, "on_track", "Rahul Verma", check_days=24),
         OutcomeSpec("Fewer failed payments", "payment failure rate", "%",
-                    4.2, 2.0, 3.6, "at_risk", "Priya Shah"),
+                    4.2, 2.0, 3.6, "at_risk", "Priya Shah", check_days=-4),
     ),
     docs=(
         DocSpec("prd", "One-page checkout PRD", f"{_WIKI}/checkout/one-page-prd"),

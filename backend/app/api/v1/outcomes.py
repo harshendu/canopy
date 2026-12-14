@@ -3,7 +3,8 @@
 An `Outcome` is the hypothesis + a success metric tracked baseline→target→current with a verdict.
 Scope is polymorphic (project | initiative), validated at the route (no FK), mirroring the risk
 register. See `docs/AI_NATIVE_EXECUTION.md` §1/§5. The verdict (`status`) is a person's: an
-agent token that sets or changes it gets 403 `human_only` (its numbers stay a planner's).
+agent token that sets or changes it gets 403 `human_only` (its numbers stay a planner's). A
+verdict cannot be cleared: an explicit null status is 422 `invalid_status`, whoever sends it.
 """
 
 from fastapi import APIRouter, HTTPException, status
@@ -105,6 +106,19 @@ async def update_outcome(
     outcome = await session.get(Outcome, outcome_id)
     if outcome is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outcome not found")
+    if "status" in payload.model_fields_set and payload.status is None:
+        # Not a verdict change: a verdict cannot be cleared, whoever asks.
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_status", "field": "status",
+                    "message": "A verdict cannot be cleared; set it to pending."},
+        )
+    if "statement" in payload.model_fields_set and payload.statement is None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_field", "field": "statement",
+                    "message": "An outcome needs its statement: it cannot be cleared."},
+        )
     if payload.status is not None:
         _check_verdict(scope, outcome.status, payload.status)
     for field, value in payload.model_dump(exclude_unset=True).items():

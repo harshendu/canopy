@@ -41,12 +41,18 @@ import time
 
 import httpx
 
+from tools.lifecycle import gate_hint
 from tools.proposals import _dashboard_base
 
 RUNNERS = frozenset({"interactive", "loop", "headless", "cloud", "sdk", "action"})
 
 # What to do about each refusal — appended to the error the tool returns.
 HINTS: dict[str, str] = {
+    "not_found": "No such record: check the id (list_projects lists the projects, get_board "
+    "a project's tasks).",
+    # A missing claim (`not_found`, "Claim not found"): not a project's or a board's.
+    "claim_not_found": "No such claim, or not this token's: get_task_execution shows a task's "
+    "current claim and its id; claim_work claims the next ready task.",
     "claim_lost": "Stop work on this task now: your claim ended (a person took it over, it "
     "expired, or the task left the queue). Do not push more commits for it.",
     "checks_failed": "The next column's checks failed and nothing was saved — your claim is "
@@ -162,7 +168,12 @@ def _refusal(exc: httpx.HTTPStatusError) -> dict:
         detail = exc.response.text
     out: dict = {"ok": False, "status_code": exc.response.status_code, "error": detail}
     code = detail.get("code") if isinstance(detail, dict) else None
-    if code in HINTS:
+    message = str(detail.get("message", "")) if isinstance(detail, dict) else str(detail or "")
+    if code == "feature_disabled" and isinstance(detail, dict) and detail.get("feature"):
+        out["what_to_do"] = gate_hint(str(detail["feature"]))
+    elif code == "not_found" and "claim" in message.lower():
+        out["what_to_do"] = HINTS["claim_not_found"]
+    elif code in HINTS:
         out["what_to_do"] = HINTS[code]
     return out
 
@@ -246,7 +257,7 @@ def register(mcp, client) -> None:
         try:
             return await coro
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (403, 404, 409, 422):
+            if exc.response.status_code in (400, 403, 404, 409, 422):
                 return _refusal(exc)
             raise
 
@@ -669,7 +680,8 @@ def register(mcp, client) -> None:
         project, each with its origin; `kind` guidance (advice) or attestation (a
         Definition-of-Done item a hand-off attests, with its enforcement); `stale` when the
         decision it came from was superseded. Your brief already carries the ones that apply to
-        your task and role. Read-only here."""
+        your task and role. Read-only here. With `ai.stage_policy` off it answers 403
+        `feature_disabled`, and its what_to_do names the gate."""
         return await _call(client.get("/rules/effective", params={"project_id": project_id}))
 
     @mcp.tool

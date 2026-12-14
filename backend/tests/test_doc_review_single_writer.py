@@ -13,7 +13,8 @@ from app.schemas.entities import DocReferenceCreate, DocReferenceUpdate
 APP = Path(__file__).resolve().parent.parent / "app"
 WRITER = APP / "services" / "design_docs.py"
 SEED = APP / "services" / "seed"  # demo data is built as-of a moment; it is not a write path
-_APPROVAL_FIELDS = {"approved_version", "approved_by_user_id", "approved_at"}
+_APPROVAL_FIELDS = {"approved_version", "approved_by_user_id", "approved_at",
+                    "answered_request_at"}
 
 
 def _modules() -> list[Path]:
@@ -102,3 +103,20 @@ def test_only_request_review_stamps_when_a_review_was_asked() -> None:
             ), f"{path.relative_to(APP)}:{node.lineno} stamps a review's request"
     for schema in (DocReferenceCreate, DocReferenceUpdate, DocRegisterIn, DocRevisionIn):
         assert "review_requested_at" not in schema.model_fields, schema.__name__
+
+
+def test_the_answered_request_is_only_set_by_approve() -> None:
+    """The request an approval answered (the lifecycle's measures read a document's wait from
+    it) is written by `approve` alone, inside the one writer."""
+    tree = ast.parse(WRITER.read_text())
+    setters: list[str] = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Attribute) and t.attr == "answered_request_at"
+                for t in node.targets
+            ):
+                setters.append(fn.name)
+    assert setters == ["approve"], setters

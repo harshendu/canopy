@@ -19,7 +19,7 @@ def register(mcp, client) -> None:
         try:
             return await coro
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (403, 404, 409, 422):
+            if exc.response.status_code in (400, 403, 404, 409, 422):
                 return await _refusal(exc)
             raise
 
@@ -29,7 +29,7 @@ def register(mcp, client) -> None:
         both (`effective_method` is kanban while the sprints feature is off), sprint length,
         estimate unit (points | days | count), the active sprint, and whether the caller may
         change it (`can_manage`). Check this before planning sprints or reading velocity."""
-        return await client.get(f"/teams/{team_id}/delivery")
+        return await _call(client.get(f"/teams/{team_id}/delivery"))
 
     @mcp.tool
     async def set_team_delivery(

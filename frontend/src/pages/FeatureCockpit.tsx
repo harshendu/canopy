@@ -10,6 +10,7 @@ import DevProfileEditor from "../components/learning/DevProfileEditor";
 import FeatureHistory from "../components/lifecycle/FeatureHistory";
 import FeatureIdea from "../components/lifecycle/FeatureIdea";
 import FeatureMoves from "../components/lifecycle/FeatureMoves";
+import FeatureTraceability from "../components/lifecycle/FeatureTraceability";
 import FeatureWork from "../components/lifecycle/FeatureWork";
 import RunRecipesLine from "../components/knowledge/RunRecipesLine";
 import {
@@ -38,7 +39,8 @@ const STATE_TONE: Record<Cockpit["state"], string> = {
  * The feature cockpit (docs/LEARNING_SUITE.md §4.8, USER_FLOWS §FL2): the stage strip with each
  * stage's exit checks and their evidence, the next step in words a person or a session can act
  * on, the waits on people, the moves, the idea and what it serves, the requirements, design,
- * plan and delivery it rests on, its documents, its development profile (connected) and its
+ * plan and delivery it rests on, its traceability (each story to its pull requests, reviews,
+ * QA reports and criteria), its documents, its development profile (connected) and its
  * history. `/projects/:projectId/features/:featureKey`.
  */
 export default function FeatureCockpit() {
@@ -127,6 +129,7 @@ export default function FeatureCockpit() {
           />
           <FeatureMoves feature={f} boardPath={boardPath} />
           <FeatureWork feature={f} mayPlan={mayPlan} />
+          <FeatureTraceability featureKey={f.key} />
         </div>
         <div className="space-y-6">
           <FeatureIdea feature={f} />

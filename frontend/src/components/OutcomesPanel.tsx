@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
 import type { Outcome, OutcomeScope, OutcomeStatus } from "../api/types";
+import { checkDue, checkText, todayIso } from "../lib/outcomes";
 import DocsToggle from "./DocsToggle";
 
 const STATUSES: OutcomeStatus[] = [
@@ -27,7 +28,8 @@ function clampPct(ratio: number | null): number {
 }
 
 /** Outcomes over output: the measurable bet(s) a project / initiative is making — hypothesis +
- *  success metric tracked baseline→target→current with a verdict. */
+ *  success metric tracked baseline→target→current with a verdict, and the date to check it by
+ *  (past it with no settled verdict, the alerts and the digest say the check is due). */
 export default function OutcomesPanel({
   scope,
   scopeId,
@@ -58,6 +60,7 @@ export default function OutcomesPanel({
   });
 
   const items = outcomes.data ?? [];
+  const today = todayIso();
 
   return (
     <div className="space-y-3">
@@ -134,6 +137,25 @@ export default function OutcomesPanel({
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 {o.target_date && <span>by {o.target_date}</span>}
+                {!mayWrite && checkText(o, today) && (
+                  <span className={checkDue(o, today) ? "font-medium text-amber-700" : ""}>{checkText(o, today)}</span>
+                )}
+                {mayWrite && (
+                  <label className={`flex items-center gap-1 ${checkDue(o, today) ? "font-medium text-amber-700" : ""}`}>
+                    {checkDue(o, today) ? "check was due" : "check by"}
+                    <input
+                      type="date"
+                      aria-label="Check by"
+                      defaultValue={o.check_at ?? ""}
+                      onBlur={(e) => {
+                        const v = e.target.value;
+                        if (v === (o.check_at ?? "")) return;
+                        patch.mutate({ id: o.id, body: { check_at: v === "" ? null : v } });
+                      }}
+                      className="rounded border border-slate-300 px-1.5 py-0.5 font-normal text-slate-600"
+                    />
+                  </label>
+                )}
                 {mayWrite && (
                   <label className="flex items-center gap-1">
                     record current
@@ -190,6 +212,7 @@ function AddOutcomeForm({
   const [baseline, setBaseline] = useState("");
   const [target, setTarget] = useState("");
   const [targetDate, setTargetDate] = useState("");
+  const [checkAt, setCheckAt] = useState("");
 
   const num = (v: string) => (v === "" ? null : Number(v));
 
@@ -204,6 +227,7 @@ function AddOutcomeForm({
         baseline_value: num(baseline),
         target_value: num(target),
         target_date: targetDate || null,
+        ...(checkAt ? { check_at: checkAt } : {}),
       }),
     onSuccess: onDone,
   });
@@ -255,6 +279,15 @@ function AddOutcomeForm({
             type="date"
             value={targetDate}
             onChange={(e) => setTargetDate(e.target.value)}
+            className="rounded border border-slate-300 px-2 py-1"
+          />
+        </label>
+        <label className="flex items-center gap-1 text-xs text-slate-500">
+          check by
+          <input
+            type="date"
+            value={checkAt}
+            onChange={(e) => setCheckAt(e.target.value)}
             className="rounded border border-slate-300 px-2 py-1"
           />
         </label>

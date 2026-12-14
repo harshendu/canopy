@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client";
 import type { DeliveryMetrics } from "../api/types";
+import { featureOn, useFeatures } from "../lib/useFeatures";
+import LifecycleMeasures from "./lifecycle/LifecycleMeasures";
 
 const WEEKS_OPTIONS = [4, 8, 12, 26];
 
@@ -26,8 +28,9 @@ function Stat({
   );
 }
 
-/** DORA + flow delivery metrics for a project or initiative. Team-level by design — there is
- *  deliberately no per-engineer breakdown (a Goodhart trap). */
+/** DORA + flow delivery metrics for a project or initiative, and the feature lifecycle's
+ *  measures while `planning.lifecycle` is on. Team-level by design — there is deliberately no
+ *  per-engineer breakdown (a Goodhart trap). */
 export default function DeliveryView({
   scope,
   id,
@@ -36,6 +39,7 @@ export default function DeliveryView({
   id: number;
 }) {
   const [weeks, setWeeks] = useState(12);
+  const lifecycleOn = featureOn(useFeatures(), "planning.lifecycle");
   const q = useQuery({
     queryKey: ["delivery", scope, id, weeks],
     queryFn: () => api.get<DeliveryMetrics>(`/${scope}s/${id}/delivery?weeks=${weeks}`),
@@ -123,6 +127,8 @@ export default function DeliveryView({
           </p>
         )}
       </div>
+
+      {lifecycleOn && <LifecycleMeasures scope={scope} id={id} weeks={weeks} />}
 
       {q.data.notes.length > 0 && (
         <ul className="space-y-1 border-t border-slate-100 pt-3 text-xs text-slate-400">

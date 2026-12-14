@@ -27,6 +27,9 @@ class RetroInputs:
     # Agent work in the retro's window (Phase 4: gate latency, rework, parking — see
     # `agent_work_lines`); empty when no agent worked on the project.
     agent_work: list[str] = field(default_factory=list)
+    # The feature lifecycle in the retro's window (docs/LEARNING_SUITE.md §8, see
+    # `lifecycle_lines`); empty when the project has no features or the lifecycle is off.
+    lifecycle: list[str] = field(default_factory=list)
     # design docs that moved on after they were approved: "Title (approved r12, now r14)" (§V9)
     docs_changed_after_approval: list[str] = field(default_factory=list)
 
@@ -106,6 +109,73 @@ def agent_work_lines(
     return lines
 
 
+_WAIT_WORDS = {"doc_approval": "document approvals", **_GATE_WORDS}
+
+
+def _days(value: object) -> str:
+    return f"{float(value):g} d" if isinstance(value, int | float) else "—"
+
+
+def lifecycle_lines(
+    metrics: dict[str, object], closed: list[str] | None = None,
+    abandoned: list[str] | None = None,
+) -> list[str]:
+    """The retro's feature-lifecycle section from the project's lifecycle measures (pure,
+    `lifecycle_metrics.compute`): the features closed and abandoned in the window, the days
+    per stage, the waits on people, the rework and the checks waived. Team-level: it names
+    features and checks, never a person. Empty when the project has no features."""
+    counts = metrics.get("features") if isinstance(metrics.get("features"), dict) else {}
+    assert isinstance(counts, dict)
+    if not counts.get("total"):
+        return []
+    weeks = metrics.get("weeks")
+    lines = [f"{counts.get('total')} feature(s): {counts.get('active', 0)} active, "
+             f"{counts.get('paused', 0)} paused, {counts.get('closed', 0)} closed, "
+             f"{counts.get('abandoned', 0)} abandoned."]
+    if closed:
+        lines.append(f"Closed in the last {weeks} weeks: {'; '.join(closed)}.")
+    if abandoned:
+        lines.append(f"Abandoned in the last {weeks} weeks: {'; '.join(abandoned)}.")
+    raw = metrics.get("stages")
+    stages = [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+    timed = [s for s in stages if s.get("p50_days") is not None]
+    if timed:
+        lines.append("Days in a stage (median / 85th percentile): " + ", ".join(
+            f"{s['stage']} {_days(s['p50_days'])} / {_days(s.get('p85_days'))}"
+            for s in timed) + ".")
+    waits = metrics.get("waits") if isinstance(metrics.get("waits"), dict) else {}
+    assert isinstance(waits, dict)
+    rows = [r for r in waits.get("by_kind") or [] if isinstance(r, dict)]
+    if rows:
+        lines.append("Waits on people, asked to answered (median): " + ", ".join(
+            f"{_WAIT_WORDS.get(str(r['kind']), str(r['kind']))}"
+            f"{' (' + str(r['stage']) + ')' if r.get('stage') else ''} "
+            f"{_hours(r.get('median_hours'))} ({r.get('answered')} answered)" for r in rows) + ".")
+    if waits.get("open_now"):
+        lines.append(f"Waiting on a person now: {waits.get('open_now')} feature(s), the oldest "
+                     f"{_hours(waits.get('oldest_open_hours'))}.")
+    rework = metrics.get("rework") if isinstance(metrics.get("rework"), dict) else {}
+    assert isinstance(rework, dict)
+    reopens = [r for r in rework.get("reopens") or [] if isinstance(r, dict)]
+    if reopens:
+        lines.append(f"Reopened: {rework.get('features_reopened')} feature(s) (" + ", ".join(
+            f"{r['from_stage']} → {r['to_stage']}: {r['count']}" for r in reopens) + ").")
+    if rework.get("stories_sent_back"):
+        lines.append(f"Stories sent back: {rework.get('stories_sent_back')} "
+                     f"({rework.get('reviews_failed', 0)} failed review(s), "
+                     f"{rework.get('qa_failed', 0)} failed QA report(s)).")
+    waivers = metrics.get("waivers") if isinstance(metrics.get("waivers"), dict) else {}
+    assert isinstance(waivers, dict)
+    checks = [r for r in waivers.get("by_check") or [] if isinstance(r, dict)][:5]
+    if checks:
+        lines.append("Checks waived or gone on past: " + ", ".join(
+            f"{r['label']} ({int(r.get('waived') or 0) + int(r.get('went_on') or 0)})"
+            for r in checks) + ".")
+    if not metrics.get("sufficient") and metrics.get("reason"):
+        lines.append(f"_Thin data: {metrics.get('reason')}_")
+    return lines
+
+
 def _churn_pct(superseded: int, total: int) -> int:
     return round(100 * superseded / total) if total else 0
 
@@ -142,6 +212,12 @@ def generate_project_retro(inputs: RetroInputs) -> str:
             ["## Agent work", *(f"- {line}" for line in inputs.agent_work),
              "- _Which gate or rule should change? Decide it here, change it in canopy._", ""]
             if inputs.agent_work else []
+        ),
+        *(
+            ["## Feature lifecycle", *(f"- {line}" for line in inputs.lifecycle),
+             "- _Which stage held features longest, and which check do we keep waiving? "
+             "Decide it here._", ""]
+            if inputs.lifecycle else []
         ),
         "## Schedule variance",
         f"- {inputs.drifted_tasks} task(s) ended off their baseline.",

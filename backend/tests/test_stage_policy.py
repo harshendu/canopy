@@ -567,3 +567,15 @@ async def test_recurring_review_notes_become_a_rule_a_person_accepts(
         "scope_level": "project", "scope_id": w.project_id, "title": "Again",
         "items": [rule_item]})
     assert again.status_code == 400 and "already has a rule" in again.text
+
+
+@pytest.mark.asyncio
+async def test_a_missing_rule_scope_answers_a_code(client: Any, db_session: Any) -> None:
+    """The rules' 404s carry `not_found`, so a session's tool can say what to do (C6)."""
+    w = await _world(client, db_session)
+    missing = await client.get(f"{API}/rules/effective", params={"project_id": 99999},
+                               headers=w.arch)
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == {"code": "not_found", "message": "Project not found"}
+    gone = await client.delete(f"{API}/rules/99999", headers=w.arch)
+    assert gone.status_code == 404 and gone.json()["detail"]["code"] == "not_found"

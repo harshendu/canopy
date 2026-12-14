@@ -85,7 +85,7 @@ from app.services import (
     lifecycle,
     stage_policy,
 )
-from app.services.alerts import AlertFeature
+from app.services.alerts import AlertFeature, feature_alerts
 from app.services.features import feature_enabled
 from app.services.work_service import Caller
 
@@ -712,6 +712,9 @@ class Loaded:
     owner: Engineer | None = None
     profile: dict[str, Any] | None = None  # the feature's resolved profile, connected
     prs: dict[int, list[PullRequest]] = field(default_factory=dict)
+    # Its tasks' hand-offs, reviews and QA reports, every revision, by task id — read once here
+    # for the checks; the measures and the trace reuse them rather than read them again.
+    artifacts: dict[int, list[TaskArtifact]] = field(default_factory=dict)
 
 
 def _group(rows: Iterable[Any], key: str) -> dict[int, list[Any]]:
@@ -932,7 +935,8 @@ async def load_many(
             owner_name=owner.name if owner is not None else None,
             idea=feature.idea, for_whom=feature.for_whom,
             outcome=lifecycle.OutcomeInput(int(outcome.id or 0), outcome.statement,
-                                           outcome.target_date) if outcome is not None else None,
+                                           outcome.target_date, outcome.check_at)
+            if outcome is not None else None,
             no_outcome=feature.no_outcome,
             epic_key=(epic.key or epic.name) if epic is not None else None,
             docs=[_doc_input(doc, catalog) for doc in feature_docs],
@@ -988,6 +992,8 @@ async def load_many(
             decisions=feature_decisions, plans=[p for p in plans if p.feature_id == fid],
             outcome=outcome, epic=epic, owner=owner, profile=profile,
             prs={int(t.id or 0): prs.get(int(t.id or 0), []) for t in feature_tasks_},
+            artifacts={int(t.id or 0): artifacts.get(int(t.id or 0), [])
+                       for t in feature_tasks_},
         ))
     return out
 
@@ -1556,7 +1562,8 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         "project_name": project.name, "initiative_id": project.initiative_id,
         "outcome": (
             {"id": loaded.outcome.id, "statement": loaded.outcome.statement,
-             "target_date": loaded.outcome.target_date, "status": str(loaded.outcome.status)}
+             "target_date": loaded.outcome.target_date, "check_at": loaded.outcome.check_at,
+             "status": str(loaded.outcome.status)}
             if loaded.outcome is not None else None
         ),
         "epic": (
@@ -1708,7 +1715,7 @@ async def stall_thresholds(session: AsyncSession, project: Project) -> dict[str,
         .where(col(ProductFeature.project_id).in_(project_ids))
     )).all()
     moves = [lifecycle.StageMove(int(r[0]), r[1], r[2], str(r[3]), r[4], r[5]) for r in rows]
-    return lifecycle.stall_thresholds(lifecycle.stage_durations(moves))
+    return lifecycle.stall_thresholds(lifecycle.stays(moves))
 
 
 async def alert_facts(session: AsyncSession, project: Project) -> list[AlertFeature]:
@@ -1743,6 +1750,27 @@ async def alert_facts(session: AsyncSession, project: Project) -> list[AlertFeat
             sla_hours=float(project.decision_sla_hours or 72),
         ))
     return out
+
+
+async def features_attention(
+    session: AsyncSession, project_ids: Sequence[int]
+) -> tuple[list[str], list[str]]:
+    """The projects' features waiting on a person past the decision SLA and those stalled
+    past the team's P85: the `feature_waiting` and `feature_stalled` alerts themselves
+    (`alert_facts` + `alerts.feature_alerts`), so the initiative digest and the project alerts
+    never disagree. Empty while `planning.lifecycle` is off."""
+    waiting: list[str] = []
+    stalled: list[str] = []
+    projects = (await session.execute(
+        select(Project).where(col(Project.id).in_(list(project_ids))).order_by(col(Project.key))
+    )).scalars().all() if project_ids else []
+    for project in projects:
+        for alert in feature_alerts(await alert_facts(session, project)):
+            if alert.kind == "feature_waiting":
+                waiting.append(alert.message)
+            elif alert.kind == "feature_stalled":
+                stalled.append(alert.message)
+    return waiting, stalled
 
 
 def feature_url(project_id: int, key: str) -> str:

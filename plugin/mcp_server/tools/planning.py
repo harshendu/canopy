@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import httpx
 
+from tools.lifecycle import answer
+
+
+# What to do when canopy refuses a blocker (its 404 and 403 name no code).
+BLOCKER_FALLBACK = (
+    "Check the task id (get_board shows a project's tasks) and that you may contribute to its "
+    "project (a viewer raises no blocker); `category` is dependency, resource, decision, "
+    "external or technical, `severity` low, medium, high or critical, `needed_by` YYYY-MM-DD."
+)
+
 
 async def _refusal(exc: httpx.HTTPStatusError) -> dict:
     """A refused board write as data (owner, url, limit...) instead of an opaque failure."""
@@ -83,7 +93,7 @@ def register(mcp, client) -> None:
         is low|medium|high|critical (high/critical escalate the digest alert to an error);
         `owner_engineer_id` is who must clear it; `needed_by` is the YYYY-MM-DD date it's needed by.
         """
-        return await client.post(
+        return await answer(client.post(
             f"/tasks/{task_id}/blockers",
             {
                 "reason": reason,
@@ -94,7 +104,7 @@ def register(mcp, client) -> None:
                 "owner_engineer_id": owner_engineer_id,
                 "needed_by": needed_by,
             },
-        )
+        ), fallback=BLOCKER_FALLBACK)
 
     @mcp.tool
     async def list_blockers(project_id: int | None = None, open_only: bool = True) -> list[dict]:
@@ -294,8 +304,16 @@ def register(mcp, client) -> None:
 
     @mcp.tool
     async def list_alerts(project_id: int) -> dict:
-        """Get the project's alerts digest: deadline misses, overdue milestones, over-allocations."""
-        return await client.get(f"/projects/{project_id}/alerts")
+        """Get the project's alerts digest: deadline misses, overdue milestones,
+        over-allocations, blockers, the agent work's gates and claims, documents needing
+        attention, and the feature lifecycle's `feature_waiting` (a person's decision past the
+        SLA), `feature_stalled` (past the team's P85 for its stage) and
+        `criteria_unmet_at_release`, and `outcome_check_due` (an outcome's check date has come
+        with no settled verdict; only while outcomes are on). Each has `kind`, `severity`,
+        `message` and the entity it is about. A refusal answers {ok: false, status_code,
+        error, what_to_do}."""
+        return await answer(client.get(f"/projects/{project_id}/alerts"),
+                            {"not_found": "No such project: list_projects shows the ids."})
 
     @mcp.tool
     async def get_risk(project_id: int) -> dict:
@@ -344,10 +362,16 @@ def register(mcp, client) -> None:
         project_id: int, kind: str = "project_retro", title: str | None = None
     ) -> dict:
         """Open a retrospective (kind=project_retro auto-seeds its body from project state:
-        milestones, schedule variance, drift, ADR churn) or an incident_postmortem."""
-        return await client.post(
+        outcomes and their check dates, milestones, schedule variance, drift, ADR churn, the
+        agent work and a "Feature lifecycle" section: the features closed or abandoned, the
+        days per stage, the waits on people, the rework and the checks waived) or an
+        incident_postmortem. A
+        refusal (retros switched off, no such project, a bad kind) answers {ok: false,
+        status_code, error, what_to_do}."""
+        return await answer(client.post(
             f"/projects/{project_id}/retrospectives", {"kind": kind, "title": title}
-        )
+        ), {"not_found": "No such project: list_projects shows the ids."},
+            fallback="kind is project_retro or incident_postmortem.")
 
     @mcp.tool
     async def comment_retrospective(project_id: int, retro_id: int, body: str) -> dict:

@@ -58,7 +58,7 @@ from app.schemas.entities import (
     ReplanResult,
     WhatIfRequest,
 )
-from app.services import design_docs, lifecycle_service
+from app.services import design_docs, lifecycle_service, outcomes_service
 from app.services.access import ensure_project_editable, project_can_edit
 from app.services.alerts import (
     AgentWorkFacts,
@@ -671,6 +671,8 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         await lifecycle_service.alert_facts(session, project_row)
         if project_row is not None else []
     )
+    # Outcomes whose check date has come (docs/LEARNING_SUITE.md §8).
+    alert_outcomes = await outcomes_service.check_facts(session, project_ids=[project_id])
     computed = compute_alerts(
         date.today(),
         alert_tasks,
@@ -685,6 +687,8 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         agent_work=flow_facts,
         doc_flags=doc_flags,
         features=alert_features,
+        outcomes=alert_outcomes,
+        outcomes_on=outcomes_service.check_day(),
     )
     return AlertsResponse(
         project_id=project_id,

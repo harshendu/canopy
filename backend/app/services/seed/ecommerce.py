@@ -994,6 +994,30 @@ FEATURES: tuple[FeatureSpec, ...] = (
                             go_on=True, followed_days_ago=(29, 23.1, 23)),
         ),
     ),
+    # Being built through the agent work queue while the learning suite is connected: its
+    # 3-D Secure story was planned, built, reviewed and QA'd by sessions, each artifact citing
+    # the vault decision, and waits on a person's sign-off. Its trace shows each task with its
+    # pull request, review and QA report (docs/LEARNING_SUITE.md §8).
+    FeatureSpec(
+        "PAYMENTS", "Tokenized card payments",
+        "Card numbers pass through our services today. Tokenize them in the browser with the "
+        "provider's vault, so our systems only ever see tokens.",
+        _email("priya"), 75, "build",
+        for_whom="Every card-paying shopper, and the payments team (PCI scope).",
+        why_now="The provider migration needs it, and the one-page checkout builds on it.",
+        size="l", owner="Priya Shah", outcome="Lower payment processing cost",
+        specs=("Tokenized card payments",),
+        decisions=("Tokenize cards through the provider vault",),
+        docs=("Tokenization API design",),
+        moves=(
+            # PCI scope made its requirements and design the longest the team has had.
+            FeatureMoveSpec("requirements", 72),
+            FeatureMoveSpec("design", 52, "The migration brief stands in for a PRD.",
+                            go_on=True),
+            FeatureMoveSpec("plan", 31, "The vault decision and the API design were reviewed "
+                            "together.", go_on=True, followed_days_ago=(26,)),
+        ),
+    ),
     # Stalled: an idea for five weeks, where the team's ideas usually move on within a week.
     FeatureSpec(
         "PAYMENTS", "Payment orchestration layer",

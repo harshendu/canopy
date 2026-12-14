@@ -3,6 +3,15 @@ GitHub/Drive reads."""
 
 from __future__ import annotations
 
+from tools.lifecycle import answer
+
+# What to do when canopy refuses record_activity (its 404 and 403 name no code).
+ACTIVITY_FALLBACK = (
+    "Check the project id (list_projects); a planner (an architect, a manager or an admin) "
+    "records activity; "
+    "`kind` is deploy, build_failure, incident_open or incident_close."
+)
+
 
 def register(mcp, client) -> None:
     @mcp.tool
@@ -107,7 +116,7 @@ def register(mcp, client) -> None:
         """Record a CI/observability event. kind: deploy | build_failure | incident_open |
         incident_close. An incident_open auto-opens a postmortem; build failures and open
         incidents feed the quality-risk family."""
-        return await client.post(
+        return await answer(client.post(
             f"/projects/{project_id}/activity",
             {
                 "kind": kind,
@@ -116,7 +125,7 @@ def register(mcp, client) -> None:
                 "reference": reference,
                 "source": "agent",
             },
-        )
+        ), fallback=ACTIVITY_FALLBACK)
 
     @mcp.tool
     async def ingest_work_items(

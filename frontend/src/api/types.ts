@@ -135,6 +135,11 @@ export interface InitiativeDigest {
   open_decisions: number;
   attention: string[];
   outcomes: string[];
+  /** features waiting on a person, and stalled past the team's P85 (C6) */
+  features_waiting?: string[];
+  features_stalled?: string[];
+  /** outcomes past their check date without a settled verdict (C6) */
+  outcome_checks_due?: string[];
   markdown: string;
 }
 
@@ -1577,6 +1582,8 @@ export interface Outcome {
   owner_engineer_id: number | null;
   created_at: string;
   progress_ratio: number | null;
+  /** when to measure it and decide the verdict (`outcome_check_due` once past) */
+  check_at?: string | null;
 }
 
 // --- Specs (spec-driven development) ---
@@ -3350,7 +3357,14 @@ export interface FeatureCockpit extends FeatureCard {
   source_url: string | null;
   project_name: string;
   initiative_id: number | null;
-  outcome: { id: number; statement: string; target_date: string | null; status: string } | null;
+  outcome: {
+    id: number;
+    statement: string;
+    target_date: string | null;
+    /** when to measure the bet (the learn check passes on it or the target date) */
+    check_at: string | null;
+    status: string;
+  } | null;
   epic: { id: number; key: string | null; name: string } | null;
   stages: StageView[];
   docs: FeatureDoc[];
@@ -3518,4 +3532,207 @@ export interface RuleSuggestion {
   examples: { source: string; source_id: number; task_key: string | null; text: string }[];
   /** connected: `code` (the suite's Inbox takes it) or `process` (a delivery rule); null standalone */
   kind: "code" | "process" | null;
+}
+
+// --- The feature lifecycle's measures (docs/LEARNING_SUITE.md §8, C6) ---
+// GET /projects|initiatives|teams/{id}/lifecycle/metrics — team-level only, never per person.
+
+export interface StageTime {
+  stage: LifecycleStage;
+  /** the stays that ended in the window (a feature reopened into a stage leaves it again) */
+  left: number;
+  /** the distinct features among them: the median needs 3, the P85 5 */
+  features_left: number;
+  p50_days: number | null;
+  p85_days: number | null;
+  /** live features in the stage now */
+  now: number;
+}
+
+export interface ApprovalWait {
+  kind: string;
+  stage: LifecycleStage | null;
+  answered: number;
+  median_hours: number | null;
+  p85_hours: number | null;
+}
+
+export interface LifecycleMetrics {
+  scope: "project" | "initiative" | "team";
+  scope_id: number;
+  project_ids: number[];
+  weeks: number;
+  since: string;
+  features: { total: number; active: number; paused: number; closed: number; abandoned: number };
+  stages: StageTime[];
+  waits: {
+    by_kind: ApprovalWait[];
+    answered: number;
+    /** over every answer in the window: the median needs 3, the P85 5, else null */
+    median_hours: number | null;
+    p85_hours: number | null;
+    open_now: number;
+    oldest_open_hours: number | null;
+  };
+  rework: {
+    features_reopened: number;
+    features_reopened_share: number | null;
+    reopens: { from_stage: LifecycleStage; to_stage: LifecycleStage; count: number }[];
+    reviews_failed: number;
+    qa_failed: number;
+    stories_sent_back: number;
+    stories_sent_back_share: number | null;
+  };
+  waivers: {
+    total: number;
+    by_check: { check: string; label: string; stage: LifecycleStage | null; waived: number; went_on: number }[];
+  };
+  /** at each ISO week's end (Sunday, UTC); the last one is the current week so far (`partial`) */
+  trend: { week_ending: string; partial: boolean; by_stage: Partial<Record<LifecycleStage, number>> }[];
+  sufficient: boolean;
+  reason: string | null;
+}
+
+// --- A feature's traceability (GET /lifecycle/features/{ref}/traceability, C6) ---
+
+export type StoryVerdict = "not_started" | "failing" | "verified" | "reviewed" | "built" | "in_progress";
+
+export interface TraceTask {
+  id: number;
+  key: string | null;
+  name: string;
+  status: string | null;
+  done: boolean;
+}
+
+export interface TracePr {
+  repo: string;
+  number: number;
+  url: string | null;
+  state: string;
+  merged: boolean;
+}
+
+export interface TraceReview {
+  artifact_id: number;
+  kind: "review" | "qa_report" | string;
+  revision: number;
+  verdict: string | null;
+  at: string;
+  checked: number;
+  /** only while the learning suite is connected */
+  citations?: string[] | null;
+  citations_count?: number | null;
+  cases?: { ref: string | null; criterion_ref: string | null; criterion_id: number | null; result: string }[] | null;
+  cases_count?: number | null;
+  cases_failed?: number | null;
+}
+
+export interface TraceCriterion {
+  id: number;
+  ref: string | null;
+  text: string;
+  kind: string;
+  status: CriterionStatus;
+  evidence_url: string | null;
+  evidence_note: string | null;
+  evidence_note_cut: boolean;
+  case_refs_count: number;
+  verified_at: string | null;
+}
+
+export interface TraceStory {
+  id: number;
+  ref: string;
+  title: string;
+  priority: string;
+  spec_id: number;
+  spec_title: string | null;
+  verdict: StoryVerdict;
+  reason: string;
+  task: TraceTask | null;
+  prs: TracePr[];
+  reviews: TraceReview[];
+  qa_reports: TraceReview[];
+  criteria: TraceCriterion[];
+}
+
+export interface TraceDecision {
+  adr_id: number;
+  number: number;
+  title: string;
+  status: string;
+  verdict: TraceVerdict;
+  reason: string;
+  tasks: number;
+  implementing: number;
+  done: number;
+  prs: number;
+  merged: number;
+  fitness: number;
+  violated: number;
+  reviews_checked: number;
+  cited: number;
+  open_drift: number;
+  fitness_rules: { id: number; kind: string; source: string; target: string; violated: boolean }[];
+  /** the suite's decision checks, only while they are shown */
+  checks?: {
+    id: number;
+    ref: string;
+    title: string;
+    level: string | null;
+    shown_state: string;
+    home_url: string | null;
+    personal: boolean;
+  }[] | null;
+}
+
+/** A task of a spec without stories: a unit of the trace, with the spec's criteria and a verdict
+ * by a story's rule. */
+export interface TraceSpecTask {
+  spec_id: number;
+  spec_title: string | null;
+  verdict: StoryVerdict;
+  reason: string;
+  task: TraceTask;
+  prs: TracePr[];
+  reviews: TraceReview[];
+  qa_reports: TraceReview[];
+  criteria: TraceCriterion[];
+}
+
+export interface FeatureTrace {
+  feature_id: number;
+  key: string;
+  title: string;
+  stage: LifecycleStage;
+  state: FeatureState;
+  connected: boolean;
+  checks_shown: boolean;
+  specs: { id: number; title: string; status: string }[];
+  stories: TraceStory[];
+  spec_tasks: TraceSpecTask[];
+  feature_criteria: TraceCriterion[];
+  other_tasks: { task: TraceTask; prs: TracePr[]; reviews: TraceReview[]; qa_reports: TraceReview[] }[];
+  decisions: TraceDecision[];
+  totals: {
+    stories: number;
+    spec_tasks: number;
+    /** the stories' and the spec tasks' verdicts */
+    by_verdict: Partial<Record<StoryVerdict, number>>;
+    criteria: number;
+    met: number;
+    unmet: number;
+    open: number;
+    waived: number;
+    tasks: number;
+    prs: number;
+    merged: number;
+    reviews: number;
+    reviews_failed: number;
+    qa_reports: number;
+    qa_failed: number;
+    decisions: number;
+    decisions_honored: number;
+  };
 }

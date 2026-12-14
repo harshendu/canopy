@@ -29,3 +29,7 @@ class Outcome(TimestampMixin, table=True):
     status: OutcomeStatus = Field(default=OutcomeStatus.pending)
     target_date: date | None = None
     owner_engineer_id: int | None = Field(default=None, foreign_key="engineer.id")
+    # When to look at the bet again: measure it and decide the verdict (a planner's or a
+    # session's to set, a two-way door). Past it with no settled verdict, the project alerts
+    # and the initiative digest say so (`outcome_check_due`).
+    check_at: date | None = None

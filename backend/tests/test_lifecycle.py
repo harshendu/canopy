@@ -429,10 +429,10 @@ def test_stall_threshold_needs_five_features() -> None:
         moves.append(StageMove(fid, start + timedelta(days=days), "idea", "requirements"))
     durations = lifecycle.stage_durations(moves)
     assert sorted(durations["idea"]) == [1.0, 2.0, 3.0, 4.0, 10.0]
-    thresholds = lifecycle.stall_thresholds(durations)
+    thresholds = lifecycle.stall_thresholds(lifecycle.stays(moves))
     assert "idea" in thresholds and thresholds["idea"] >= 4.0
     assert "requirements" not in thresholds  # nobody left it yet
-    assert lifecycle.stall_thresholds(lifecycle.stage_durations(moves[:8])) == {}
+    assert lifecycle.stall_thresholds(lifecycle.stays(moves[:8])) == {}  # four features
     # A pause within a stage does not end the stay.
     paused = [StageMove(9, start, None, "idea"), StageMove(9, start + timedelta(1), "idea", "idea"),
               StageMove(9, start + timedelta(3), "idea", "requirements")]

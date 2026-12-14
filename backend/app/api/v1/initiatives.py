@@ -46,7 +46,7 @@ from app.schemas.entities import (
     ProjectSummary,
 )
 from app.schemas.leadership import InitiativeAccess, InitiativeLeadIn, InitiativeLeadRead
-from app.services import design_docs, doc_graph
+from app.services import design_docs, doc_graph, lifecycle_service, outcomes_service
 from app.services import digest as digest_service
 from app.services.access import (
     directed_team_ids,
@@ -455,6 +455,9 @@ async def initiative_digest(
     gates_waiting, parked_tasks = await _agent_work_waiting(
         session, [p.id for p in rollup.projects]
     )
+    features_waiting, features_stalled = await lifecycle_service.features_attention(session, pids)
+    outcome_checks_due = [a.message for a in await outcomes_service.checks_due(
+        session, project_ids=pids, initiative_ids=[initiative_id])]
     inputs = digest_service.DigestInputs(
         name=rollup.initiative.name,
         generated_on=date.today(),
@@ -477,6 +480,9 @@ async def initiative_digest(
         doc_attention=await doc_graph.doc_attention_messages(
             session, DocScope.initiative, initiative_id
         ),
+        features_waiting=features_waiting,
+        features_stalled=features_stalled,
+        outcome_checks_due=outcome_checks_due,
     )
     attention = digest_service.attention_items(inputs)
     return InitiativeDigest(
@@ -492,6 +498,9 @@ async def initiative_digest(
         open_decisions=rollup.open_decisions,
         attention=attention,
         outcomes=inputs.outcomes,
+        features_waiting=features_waiting,
+        features_stalled=features_stalled,
+        outcome_checks_due=outcome_checks_due,
         markdown=digest_service.render_markdown(inputs, attention),
     )
 

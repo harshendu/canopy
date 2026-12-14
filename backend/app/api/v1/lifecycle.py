@@ -15,12 +15,14 @@ from app.api.deps import (
     AgentTokenDep,
     CurrentUser,
     FeatureGate,
+    Impersonator,
     SessionDep,
     TokenScopeDep,
 )
 from app.core.events import publish
 from app.models.base import ClientRefEntity, TokenScope
 from app.models.lifecycle import ProductFeature
+from app.models.org import Team
 from app.models.project import Initiative, Project
 from app.schemas.lifecycle import (
     FeatureAdvance,
@@ -32,11 +34,21 @@ from app.schemas.lifecycle import (
     FeatureMoveRead,
     FeatureReopen,
     FeatureStateChange,
+    FeatureTrace,
     FeatureUpdate,
     InitiativeFeatures,
+    LifecycleMetrics,
     LifecycleSummary,
 )
-from app.services import client_refs, lifecycle, lifecycle_service, work_service
+from app.services import (
+    client_refs,
+    lifecycle,
+    lifecycle_metrics,
+    lifecycle_metrics_service,
+    lifecycle_service,
+    lifecycle_trace_service,
+    work_service,
+)
 from app.services.lifecycle_service import LifecycleError, MoveResult
 from app.services.work_service import Caller
 
@@ -218,6 +230,21 @@ async def feature_history(session: SessionDep, _: CurrentUser, ref: str) -> list
     return await lifecycle_service.history(session, await _feature(session, ref))
 
 
+@router.get("/lifecycle/features/{ref}/traceability", response_model=FeatureTrace)
+async def feature_traceability(
+    session: SessionDep, user: CurrentUser, impersonator: Impersonator, ref: str
+) -> FeatureTrace:
+    """From each story to its task, pull requests, reviews (their citations only while the
+    learning suite is connected) and QA reports (each case's references and result), and its
+    criteria with their verdicts and evidence; where a spec has no stories, each of its tasks
+    as a unit with the spec's criteria; the feature-wide criteria; the tasks no story or such
+    spec owns; and the decisions with their fitness rules and, connected, the decision checks you
+    may see. Every verdict is computed on this read."""
+    feature = await _feature(session, ref)
+    data = await lifecycle_trace_service.trace_for(session, feature, user, impersonator)
+    return FeatureTrace.model_validate(data)
+
+
 @router.post("/lifecycle/features/{ref}/advance", response_model=FeatureMoveRead)
 async def advance_feature(
     session: SessionDep, caller: CallerDep, ref: str, payload: FeatureAdvance
@@ -335,3 +362,51 @@ async def lifecycle_summary(session: SessionDep, user: CurrentUser) -> dict[str,
         ],
         "waiting_for_you": await lifecycle_service.waiting_for(session, user, ids, limit=5),
     }
+
+
+# --------------------------------------------------------------------------- #
+# The measures (§8): team-level, never a person
+# --------------------------------------------------------------------------- #
+
+Weeks = Annotated[int, Query(ge=1, le=lifecycle_metrics.WEEKS_MAX)]
+
+
+async def _metrics(
+    session: SessionDep, scope: str, scope_id: int, weeks: int
+) -> LifecycleMetrics:
+    data = await lifecycle_metrics_service.metrics_for(session, scope, scope_id, weeks)
+    return LifecycleMetrics.model_validate(data)
+
+
+@router.get("/projects/{project_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def project_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, project_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    """How the project's features moved through the stages in the last `weeks` weeks: days
+    per stage (P50/P85, paused time left out), waits on people, rework, waivers by check and
+    the features per stage each week. Team-level only — never per person."""
+    await _project(session, project_id)
+    return await _metrics(session, "project", project_id, weeks)
+
+
+@router.get("/initiatives/{initiative_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def initiative_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, initiative_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    if await session.get(Initiative, initiative_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Initiative not found"})
+    return await _metrics(session, "initiative", initiative_id, weeks)
+
+
+@router.get("/teams/{team_id}/lifecycle/metrics", response_model=LifecycleMetrics)
+async def team_lifecycle_metrics(
+    session: SessionDep, _: CurrentUser, team_id: int,
+    weeks: Weeks = lifecycle_metrics.WEEKS_DEFAULT,
+) -> LifecycleMetrics:
+    if await session.get(Team, team_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "not_found", "message": "Team not found"})
+    return await _metrics(session, "team", team_id, weeks)

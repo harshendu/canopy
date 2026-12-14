@@ -238,6 +238,9 @@ class OutcomeSpec:
     status: str  # pending | on_track | at_risk | validated | invalidated
     owner: str | None = None
     target_weeks: int = 12
+    # When to measure it and decide the verdict, in days from today (negative: past, so the
+    # `outcome_check_due` alert and the digest show it). None: no check date.
+    check_days: int | None = None
 
 
 @dataclass(frozen=True)

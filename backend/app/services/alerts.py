@@ -158,6 +158,40 @@ class Alert:
     entity_id: int | None = None
 
 
+@dataclass
+class AlertOutcome:
+    """An outcome with a check date (docs/LEARNING_SUITE.md §8): when to measure the bet and
+    decide its verdict."""
+
+    id: int
+    statement: str
+    status: str  # OutcomeStatus
+    check_at: date | None = None
+
+
+# The verdicts that settle a bet: no check is due once one of them is set.
+SETTLED_OUTCOMES = frozenset({"validated", "invalidated"})
+
+
+def outcome_alerts(outcomes: list[AlertOutcome], today: date) -> list[Alert]:
+    """`outcome_check_due`: an outcome whose check date has come while its verdict is not
+    settled — measure it (current_value) and let a person decide the verdict."""
+    alerts: list[Alert] = []
+    for o in outcomes:
+        if o.check_at is None or o.check_at > today or o.status in SETTLED_OUTCOMES:
+            continue
+        statement = o.statement if len(o.statement) <= 120 else o.statement[:119] + "…"
+        alerts.append(Alert(
+            kind="outcome_check_due",
+            severity="warning",
+            message=(f"Outcome '{statement}' was due for a check on {o.check_at}: measure it "
+                     "and decide the verdict"),
+            entity_type="outcome",
+            entity_id=o.id,
+        ))
+    return alerts
+
+
 # Blocker severities that escalate the alert from a warning to an error.
 _ERROR_BLOCKER_SEVERITIES = {"high", "critical"}
 
@@ -176,10 +210,15 @@ def compute_alerts(
     agent_work: AgentWorkFacts | None = None,
     doc_flags: list[AlertDocFlag] | None = None,
     features: list[AlertFeature] | None = None,
+    outcomes: list[AlertOutcome] | None = None,
+    outcomes_on: date | None = None,
 ) -> list[Alert]:
+    """The project's alerts as of `today`. An outcome's check comes due by `outcomes_on`
+    (the UTC date, `outcomes_service.check_day`), `today` when not given."""
     alerts: list[Alert] = []
     alerts.extend(agent_work_alerts(gates or [], claims or [], claim_overrun_hours))
     alerts.extend(feature_alerts(features or []))
+    alerts.extend(outcome_alerts(outcomes or [], outcomes_on or today))
     if agent_work is not None:
         alerts.extend(agent_flow_alerts(agent_work))
 
