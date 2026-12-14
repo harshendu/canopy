@@ -135,7 +135,7 @@ from app.models.spec import Spec, SpecCriterion
 from app.models.sprint import Sprint
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.models.user import User
-from app.models.work import WorkClaim
+from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import (
     client_refs,
     doc_kinds,
@@ -1640,6 +1640,7 @@ async def _build_one_suite_run(
         approver is None
     ):
         return
+    began = utcnow()
     await work_service.set_delegation(session, task, person, Delegation.agent.value)
     comps = (await session.execute(
         select(ArchitectureComponent).where(ArchitectureComponent.project_id == project.id)
@@ -1684,13 +1685,9 @@ async def _build_one_suite_run(
     })
     if planned.gate is not None:
         # The plan waited three hours for the approver (the lifecycle's and the agent flow's
-        # time to answer read it).
-        waited = timedelta(hours=3)
-        planned.gate.created_at -= waited
-        if planned.gate.remind_at is not None:
-            planned.gate.remind_at -= waited
-        if planned.gate.escalate_at is not None:
-            planned.gate.escalate_at -= waited
+        # time to answer read it): the run so far moves back with its gate, so the claim still
+        # comes before the plan and the plan before the gate it opened.
+        await _backdate_run(session, task, since=began, by=timedelta(hours=3))
         signer = await work_service.caller_for(session, approver, None, is_agent=False)
         await gates.decide(session, planned.gate, signer, decision="approve",
                            note="Tokens only, behind the flag: go ahead.")
@@ -1751,6 +1748,54 @@ async def _build_one_suite_run(
             "provenance": _suite_provenance(link, claim, distinct="token"),
             "citations": [*cited, *run.cites],
         })
+
+
+async def _backdate_run(
+    session: AsyncSession, task: Task, *, since: datetime, by: timedelta
+) -> None:
+    """Move back by `by` what the queue recorded for `task` from `since` on — its delegation,
+    its claims, their artifacts and events, the card's moves and the gates — all together, so
+    their order stays the order they happened in."""
+    assert task.id is not None
+
+    def back(value: datetime | None) -> datetime | None:
+        return value - by if value is not None else None
+
+    if task.delegated_at is not None and task.delegated_at >= since:
+        task.delegated_at -= by
+    for claim in (await session.execute(select(WorkClaim).where(
+        WorkClaim.task_id == task.id, col(WorkClaim.claimed_at) >= since,
+    ))).scalars().all():
+        claim.claimed_at -= by
+        claim.heartbeat_at -= by
+        claim.lease_expires_at -= by
+        claim.finished_at = back(claim.finished_at)
+    for artifact in (await session.execute(select(TaskArtifact).where(
+        TaskArtifact.task_id == task.id, col(TaskArtifact.created_at) >= since,
+    ))).scalars().all():
+        artifact.created_at -= by
+        artifact.updated_at -= by
+    for event in (await session.execute(select(WorkEvent).where(
+        WorkEvent.task_id == task.id, col(WorkEvent.at) >= since,
+    ))).scalars().all():
+        event.at -= by
+        event.created_at -= by
+        event.updated_at -= by
+    for moved in (await session.execute(select(TaskStatusHistory).where(
+        TaskStatusHistory.task_id == task.id, col(TaskStatusHistory.changed_at) >= since,
+    ))).scalars().all():
+        moved.changed_at -= by
+        moved.created_at -= by
+        moved.updated_at -= by
+    for gate in (await session.execute(select(Gate).where(
+        Gate.task_id == task.id, col(Gate.created_at) >= since,
+    ))).scalars().all():
+        gate.created_at -= by
+        gate.updated_at -= by
+        gate.remind_at = back(gate.remind_at)
+        gate.escalate_at = back(gate.escalate_at)
+        gate.routed_at = back(gate.routed_at)
+    await session.flush()
 
 
 async def _build_suite_runs(session: AsyncSession, refs: _Refs) -> None:

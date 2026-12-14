@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 
 import pytest
 from sqlmodel import select
@@ -269,6 +270,16 @@ async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_se
         "build", "build", "review", "verify"]
     assert [(c.profile or {}).get("effort") for c in claims] == [
         "medium", "medium", "heavy", "heavy"]
+    # The plan waited three hours for its approver, and the run moved back with its gate: the
+    # claim came first, then its plan, then the gate the plan opened, then the approval.
+    plan_gate = (await db_session.execute(select(Gate).where(
+        Gate.task_id == task.id, Gate.kind == "plan_approval"))).scalars().one()
+    plan = await db_session.get(TaskArtifact, plan_gate.subject_artifact_id)
+    assert plan is not None and plan_gate.decided_at is not None
+    assert claims[0].claimed_at <= plan.created_at <= plan_gate.created_at
+    assert plan_gate.requested_by_claim_id == claims[0].id
+    assert plan_gate.decided_at - plan_gate.created_at >= timedelta(hours=3)
+    assert plan_gate.decided_at <= claims[1].claimed_at
 
     pr = (await db_session.execute(select(PullRequest).where(
         PullRequest.number == run.pr_number))).scalars().one()

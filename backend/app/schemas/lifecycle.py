@@ -408,7 +408,8 @@ class StageTime(BaseModel):
     """The days features spent in a stage they left in the window (paused time left out)."""
 
     stage: str
-    left: int
+    left: int  # the stays that ended in the window
+    features_left: int  # the distinct features those stays were (the percentiles' minimums)
     p50_days: float | None = None
     p85_days: float | None = None
     now: int  # live features in the stage now
@@ -428,6 +429,8 @@ class ApprovalWait(BaseModel):
 class LifecycleWaits(BaseModel):
     by_kind: list[ApprovalWait]
     answered: int
+    median_hours: float | None = None  # over every answered wait, from three
+    p85_hours: float | None = None  # from five
     open_now: int  # live features waiting on a person now
     oldest_open_hours: float | None = None
 
@@ -462,7 +465,8 @@ class LifecycleWaivers(BaseModel):
 
 
 class StageWeek(BaseModel):
-    week_ending: str
+    week_ending: str  # an ISO week's Sunday (UTC); the last is the current week
+    partial: bool = False  # the current week, so far
     by_stage: dict[str, int]
 
 

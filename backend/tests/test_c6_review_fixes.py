@@ -577,3 +577,72 @@ def test_a_storiless_specs_tasks_are_units_of_the_trace() -> None:
     assert totals["stories"] == 1 and totals["spec_tasks"] == 2
     assert sum(totals["by_verdict"].values()) == 3
     assert totals["criteria"] == 5  # every criterion still counted once
+
+
+async def test_the_measures_answer_every_field_the_service_gives(
+    client: Any, db_session: Any
+) -> None:
+    """The response model kept the fields the measures had before the fixes: the API dropped
+    `features_left`, the waits' `median_hours` and `p85_hours` over every answer and the
+    trend's `partial`, which the cards and the suite read. Every key the service computes is
+    in the answer."""
+    import json
+    from collections.abc import Iterator
+
+    from tests.test_lifecycle_api import API, _idea, _setup
+
+    def paths(value: Any, at: str = "") -> Iterator[str]:
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                yield f"{at}.{key}"
+                yield from paths(inner, f"{at}.{key}")
+        elif isinstance(value, list):
+            for inner in value:
+                yield from paths(inner, f"{at}[]")
+
+    s = await _setup(client, db_session)
+    await _idea(client, s)
+    resp = await client.get(f"{API}/projects/{s['pay']}/lifecycle/metrics", headers=s["arch"])
+    assert resp.status_code == 200, resp.text
+    answer = resp.json()
+    computed = json.loads(json.dumps(await lifecycle_metrics_service.metrics_for(
+        db_session, "project", s["pay"], 12), default=str))
+    assert set(paths(computed)) - set(paths(answer)) == set()
+    assert {"median_hours", "p85_hours"} <= set(answer["waits"])
+    assert all("features_left" in stage for stage in answer["stages"])
+    assert answer["trend"][-1]["partial"] is True
+    assert not any(week["partial"] for week in answer["trend"][:-1])
+
+
+
+# --- The seed (B11) -----------------------------------------------------------------------
+
+
+async def test_b11_the_seeded_plan_gate_opens_after_its_plan(db_session: Any) -> None:
+    """B11's repro as written: the seed moves the suite run back with its plan gate, so the
+    gate opens after the plan it approves and after the claim that asked for it."""
+    from sqlmodel import select
+
+    from app.core.security import hash_password
+    from app.models.base import UserRole
+    from app.models.user import User
+    from app.models.work import TaskArtifact, WorkClaim
+    from app.services import seed
+
+    admin = User(email="admin@e.com", hashed_password=hash_password("secret123"),
+                 role=UserRole.admin, full_name="Ada Admin")
+    db_session.add(admin)
+    await db_session.commit()
+    await seed.load_seed_data(db_session, {admin.id})
+    gates = (await db_session.execute(
+        select(Gate).where(Gate.kind == "plan_approval",
+                           Gate.subject_artifact_id.is_not(None)))).scalars().all()  # type: ignore[union-attr]
+    assert gates
+    for gate in gates:
+        plan = await db_session.get(TaskArtifact, gate.subject_artifact_id)
+        claim = (await db_session.get(WorkClaim, gate.requested_by_claim_id)
+                 if gate.requested_by_claim_id else None)
+        assert plan is not None
+        assert gate.created_at >= plan.created_at, (gate.created_at, plan.created_at)
+        if claim is not None:
+            assert gate.created_at >= claim.claimed_at, (gate.created_at, claim.claimed_at)

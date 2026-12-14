@@ -236,8 +236,9 @@ async def feature_traceability(
 ) -> FeatureTrace:
     """From each story to its task, pull requests, reviews (their citations only while the
     learning suite is connected) and QA reports (each case's references and result), and its
-    criteria with their verdicts and evidence; the feature-wide criteria; the tasks no story
-    owns; and the decisions with their fitness rules and, connected, the decision checks you
+    criteria with their verdicts and evidence; where a spec has no stories, each of its tasks
+    as a unit with the spec's criteria; the feature-wide criteria; the tasks no story or such
+    spec owns; and the decisions with their fitness rules and, connected, the decision checks you
     may see. Every verdict is computed on this read."""
     feature = await _feature(session, ref)
     data = await lifecycle_trace_service.trace_for(session, feature, user, impersonator)
