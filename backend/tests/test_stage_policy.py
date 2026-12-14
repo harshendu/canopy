@@ -143,6 +143,7 @@ async def test_policy_endpoints_and_the_template(client: Any, db_session: Any) -
     assert stages["Building"]["worked_by"] == "implementer"
     signoff = stages["Sign-off"]["policy"]["decision"]
     assert signoff["on_changes"] == "Building"
+    await db_session.commit()  # a new snapshot (REPEATABLE READ on MariaDB and MySQL)
     rows = (await db_session.execute(select(StagePolicy))).scalars().all()
     assert "In Progress" not in {r.status_name for r in rows}
 

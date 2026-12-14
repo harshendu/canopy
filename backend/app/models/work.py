@@ -26,6 +26,8 @@ class WorkClaim(TimestampMixin, table=True):
     role: str  # the agent role claimed as (implementer | reviewer | qa | a team's own key)
     stage: str  # the column the task was in (or moved into) when claimed
     attempt: int = 1  # the nth claim on this task, across roles — an ordering
+    # A claim's attempt at its column ("attempt 1 at Verify") is never stored: it is computed
+    # per read from the task's claims (`work_queue.column_attempts`, the M3 trials' finding 17).
     state: str = Field(default=ClaimState.active.value, index=True)
     outcome: str | None = None  # ClaimOutcome, once the claim ends
     user_id: int = Field(foreign_key="app_user.id", index=True)  # the issuer the token acts as

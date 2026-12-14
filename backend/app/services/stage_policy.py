@@ -716,7 +716,10 @@ class Evaluation:
     allowed: bool
     failures: list[CheckResult]
     warnings: list[CheckResult]
-    results: list[CheckResult]
+    results: list[CheckResult]  # the column's own checks, as its policy names them
+    # canopy's own advice beside the checks, never blocking ({code, criteria, omitted, message};
+    # today only `must_criteria_unmet`, whose warning also stands in `warnings`).
+    advisories: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -725,6 +728,7 @@ class Evaluation:
             "failures": [r.to_dict() for r in self.failures],
             "warnings": [r.to_dict() for r in self.warnings],
             "results": [r.to_dict() for r in self.results],
+            "advisories": [dict(a) for a in self.advisories],
         }
 
 
@@ -896,6 +900,67 @@ def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Eva
         (failures if blocking else warnings).append(result)
     return Evaluation(target=target.status_name, allowed=not failures, failures=failures,
                       warnings=warnings, results=results)
+
+
+MUST = "must"
+_SETTLED_CRITERIA = ("met", "waived")
+MUST_WARNING_REFS = 10
+# canopy's own warning, never a check a policy names: `CHECKS` (the vocabulary the suite
+# mirrors) is unchanged, as `wip_limit_exceeded` is a move's warning and no check.
+MUST_CRITERIA_UNMET = "must_criteria_unmet"
+
+
+@dataclass(frozen=True)
+class CriterionFact:
+    """One acceptance criterion as canopy's records hold it: its reference (or `#<id>`), its
+    status and its effective priority (its own, else its story's; None when it has neither)."""
+
+    ref: str
+    status: str
+    priority: str | None
+
+
+def must_criteria_open(criteria: Sequence[CriterionFact]) -> list[str]:
+    """The references of the must criteria that are neither met nor waived. A criterion with
+    no priority of its own or its story's counts as must: canopy's default priority is must
+    (docs/LEARNING_SUITE.md §16.17). Pure."""
+    return [c.ref for c in criteria
+            if (c.priority or MUST) == MUST and c.status not in _SETTLED_CRITERIA]
+
+
+def must_criteria_message(refs: Sequence[str]) -> str:
+    """What canopy says of must criteria still open: their references, at most ten named."""
+    named = ", ".join(refs[:MUST_WARNING_REFS])
+    more = len(refs) - MUST_WARNING_REFS
+    return (f"Must criteria not met in canopy's records: {named}"
+            + (f" and {more} more" if more > 0 else ""))
+
+
+def must_criteria_warning(refs: Sequence[str]) -> dict[str, Any]:
+    """The brief's form of the same warning: its code, the references (at most ten) and the
+    message. Pure."""
+    return {"code": MUST_CRITERIA_UNMET, "criteria": list(refs[:MUST_WARNING_REFS]),
+            "omitted": max(0, len(refs) - MUST_WARNING_REFS),
+            "message": must_criteria_message(refs)}
+
+
+def with_must_criteria_warning(result: Evaluation, open_refs: Sequence[str]) -> Evaluation:
+    """A hand-off's evaluation with canopy's own warning, `must_criteria_unmet`, when must
+    criteria are still open (the M3 trials' finding 2). It never blocks. It joins `warnings`
+    (which a hand-off's answer names) and `advisories` (its detail), never `results`, which
+    stay the column's own checks. A policy that checks `criteria_met` on the target already
+    says it (passed: every criterion is met or waived; failed: its own result), so then
+    nothing is added. Pure."""
+    if not open_refs or any(r.check == "criteria_met" for r in result.results):
+        return result
+    warning = CheckResult(
+        check=MUST_CRITERIA_UNMET, label="Must criteria met in canopy's records",
+        enforcement="warn", fact=ATTESTED, passed=False,
+        message=must_criteria_message(open_refs), applies_to="agents",
+    )
+    return Evaluation(target=result.target, allowed=result.allowed, failures=result.failures,
+                      warnings=[*result.warnings, warning], results=result.results,
+                      advisories=[*result.advisories, must_criteria_warning(open_refs)])
 
 
 # --------------------------------------------------------------------------- #

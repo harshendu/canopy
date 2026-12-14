@@ -228,7 +228,20 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   credential rule `reset_password` already honored, now consistent across every credential/authority
   path). Everything else (creating/updating tasks, proposing/refining decisions, accepting *two-way*
   doors, specs, blockers, risks, draft authoring, **staging + withdrawing proposals**) stays open.
-  Enforced in `app/api/deps.py` (`require_human` / `HumanOnly`; a person's judgment where its route
+  **Every such refusal answers `403 {code: "human_only", message, what_to_do}`** (the M4 trials'
+  finding 9, LEARNING_SUITE.md §16.17: a proposal's apply and reject answered a bare sentence
+  that named no way on). The routes with a way of their own say it — a proposal's review, apply
+  and reject (`ProposalReviewHuman`: "A proposal is reviewed, applied or rejected by a planner
+  in canopy's Reviews queue. While it is open, a session may change it (revise_proposal) or
+  withdraw it (withdraw_proposal): tell the user it is waiting for their review."), a gate's
+  decide and reassign (`GateHuman`), a delivery rule's create, edit and delete (`RuleHuman`:
+  stage it as a `rule` proposal item), a draft plan's finalise (`DraftFinaliseHuman`) and a
+  document's approval (`DocApprovalHuman`: ask with `request_design_doc_review`); every other
+  route keeps the general one (`HUMAN_ONLY_WHAT_TO_DO`), its `message` the sentence it answered
+  before. The plugin's refusal carries canopy's `what_to_do` for a `human_only` when canopy gives
+  one, else the tool's own hint.
+  Enforced in `app/api/deps.py` (`require_human` / `HumanOnly`, `human_only(what_to_do)` for a
+  route's own words; a person's judgment where its route
   or its writer knows the change: `_agent_author`, `_check_verdict`, `specs.check_waiver`,
   `specs.check_waived_edit`, `specs.check_delete`, `drafts.check_delete`); the scope rides in
   the JWT (`app/core/security.py`), and
@@ -490,7 +503,10 @@ message}`.
 ### R5. Initiative digest — manage-by-exception weekly roll-up **[updated — now in the UI]**
 - A synthesized health digest that **leads with what needs attention** (roadmap gap #6 / `PF L-R2`;
   37signals/Cagan: green is silent, surface exceptions). Reuses the **rollup** (§R3) + **forecast**
-  (§C8) and adds **open blockers** (across the initiative's projects) + **outcomes** (§Y). Returns
+  (§C8) and adds **open blockers** (across the initiative's projects) + **outcomes** (§Y: the
+  initiative's own and its projects', each line `statement (status) — the initiative` or `—
+  project KEY`, the initiative's first, then by project; "No outcomes defined" only when neither
+  level has one — the M4 trials' finding 5, `docs/LEARNING_SUITE.md` §16.17). Returns
   a `headline`, an `attention` exception list (behind target, P85 past target, elevated risk/drift,
   open blockers, decisions awaiting, at-risk sub-projects, and — with `ai.work_queue` on — agent
   decisions waiting on a person past their reminder and parked agent tasks; with
@@ -1997,6 +2013,18 @@ items, GitHub→PRs); invalid rows are reported and skipped (a bad row never abo
   the plugin) · **MCP:** `get_activity`, `record_activity` (a refusal comes back as `{ok:
   false, status_code, error, what_to_do}`). Datadog / Sentry / GitHub Actions can be
   layered on this substrate.
+- **When it happened** (the M4 trials' finding 4, `docs/LEARNING_SUITE.md` §16.17): the API,
+  the webhook and `record_activity` take an optional **`occurred_at`** — an ISO 8601 date and
+  time (an offset is converted to UTC, none is read as UTC; stored as naive UTC on
+  `ActivityEvent.occurred_at`). Absent, the event happened at the call (`created_at`). Not a date
+  and time (a date alone included), before 1970, or more than 5 minutes ahead answers `422
+  {code: "invalid_occurred_at", message, field: "occurred_at"}` before anything is saved. Every
+  reader of an event's time goes through one helper (`services.activity.event_time` /
+  `event_time_column`: `occurred_at`, else `created_at`): the feed's order (newest happened
+  first), a feature's `deployed` release check (§FL) and DORA's window, deploy frequency and
+  recovery time (§X). The feed shows the day it happened, with when it was recorded on hover.
+- **Known UI gap:** the Activity tab's record form takes no time (a person recording a deploy
+  after the fact uses the API or a session's `record_activity`).
 
 ### J9. Link tracker items (Jira tickets) to a project / initiative **[updated]**
 - **What:** instead of mirroring a whole Jira project (§J3), the architect links one or more
@@ -2625,7 +2653,8 @@ owners and no team keeps the plain role rules.
 
 The quantitative backbone of [`AI_NATIVE_EXECUTION.md`](./AI_NATIVE_EXECUTION.md) (roadmap gap #3):
 DORA + flow metrics computed from canopy's own signal — the §J8 activity substrate (deploys /
-incidents) and `TaskStatusHistory` (throughput / cycle time) + the board (WIP / aging). Logic is
+incidents, each at the time it happened: `occurred_at` where given, else when recorded) and
+`TaskStatusHistory` (throughput / cycle time) + the board (WIP / aging). Logic is
 pure in `app/services/flow_metrics.py` (unit-tested); the endpoint reuses `build_board`,
 `weekly_throughput`, and the status **categories** stamped on history so the numbers match the
 board / forecast / burndown.
@@ -2938,7 +2967,8 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
 
 ### AA3. Where it's enforced / wired
 - Feature gate **`ai.proposals`** (§A10) on the router + the sidebar entry + banners.
-- Human-only via `HumanOnly` (§A6) on apply/reject/item-review; roles via
+- Human-only via `ProposalReviewHuman` (§A6: `403 human_only` with a `what_to_do` naming
+  revise and withdraw) on apply/reject/item-review; roles via
   `ContributorWriter`/`PlannerWriter` (§A3a). `GET /api/v1/auth/session` now reports the
   token's `scope` so a session can see its own limits.
 - Revise is `ContributorWriter` + author-or-planner and **open to agent tokens** (it is
@@ -3139,7 +3169,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (`reason: repository_not_in_project`; a person maps it with `link_repository`). It never
   takes a pull request another task has, or one whose title or branch, as the sync saw them,
   names another task's key (`linked_elsewhere`), and links nothing for an address that is not a
-  pull request's (`not_a_pull_request`). **The sync's key match wins** (`link_basis`): a pull
+  pull request's (`not_a_pull_request`, whose `message` names the shape canopy accepts:
+  the pull request's address on the repository's own host,
+  `http(s)://<host>/<owner>/<repo>/pull/<number>`, the host in letters, digits, dots and
+  hyphens (a port allowed), the owner and the repository each up to 100 letters, digits, `.`,
+  `_` or `-`, the number from 1 and up to nine digits, at most 255 characters up to it; a path,
+  query or fragment after the number is ignored (`/pull/7/files`), a suffix on the number is
+  not (`/pull/7.diff` is refused) — the M3 trials' 18). **The sync's key match wins** (`link_basis`): a pull
   request whose title or branch carries the task's key is linked by `keys`; one the hand-off
   only named is linked by `named` — the session's word for which pull request it is, never for
   its state. A `named` link satisfies a bare `pr_linked`; `pr_linked` with a state,
@@ -3172,7 +3208,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   column the work came from (**rework**, with the review in the next brief); past the column's
   `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
 - **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id
-  | criterion_ref, ref, steps, expected, actual, result: pass|fail|skipped}])`). A case names its
+  | criterion_ref, ref, steps, expected, actual, result: pass|fail|skipped, evidence_url}])`). A
+  case's **`evidence_url`** (the M4 trials' finding 1, `docs/LEARNING_SUITE.md` §16.17: the field
+  was dropped at the request's schema, so every criterion kept a null link) is checked as the
+  evidence route checks it (`specs.check_evidence_url`: http(s), up to 2048 characters, else
+  `422 invalid_field`, `field: evidence_url`, before anything is saved), kept stripped on the
+  case, and dropped when empty; the criterion keeps the first deciding case's link, in the
+  report's order (`work_service.qa_evidence_url`). A case names its
   criterion by id or by its reference in the spec (`AC-1.2`, any case), or both when they agree;
   canopy stores both on the case. Where the spec has stories, a case may name the task's story's
   criteria and the spec's feature-wide ones; where it has none, every criterion of the spec is
@@ -3185,19 +3227,59 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   report, the criterion's evidence or a person can change it. Each verdict goes through the
   criterion's one writer (`source: qa_report`, the QA session as the actor, with its claim) with
   an evidence note from the cases that decided it ("QA report r1 on PAY-1: met", then each
-  case's ref, steps, expected and actual) and their `ref`s; the report is the evidence now, so
-  an earlier evidence link goes (the history keeps it, §W2). It runs on any verdict, before the
+  case's ref, steps, expected and actual), their `ref`s and the first deciding case's link; the
+  report is the evidence now, so an earlier evidence link goes when no deciding case carries
+  one (the history keeps it, §W2). It runs on any verdict, before the
   checks, so the Sign-off column's `criteria_met` reads what QA found: a `pass` whose case
   failed is refused there (`409 checks_failed`), and a refusal undoes the verdicts with
   everything else. The answer's `criteria` lists `updated` (from, to, `changed`, `kept`) and
   `skipped`, with `kept` on the whole: false in a refusal, whose `criteria` says what a report
   that passes would set and that nothing was kept. Standalone too.
+- **A hand-off that leaves a must criterion open is warned, never refused** (the M3 trials' 2).
+  The warning covers what the task's sign-off covers (`specs.criteria_for_task`): where the spec
+  has stories, the criteria of the story whose task this is — a feature-wide criterion (`AC-0.x`)
+  is verify's, through its `S-0` story, never the build's — else every criterion of its spec.
+  When one of them has the priority `must` (a criterion without one counts as must) and is
+  neither met nor waived in canopy's records, the hand-off's `evaluation.warnings` gains canopy's
+  own warning `must_criteria_unmet` (`enforcement: warn`, `passed: false`, label "Must criteria
+  met in canopy's records", message "Must criteria not met in canopy's records: AC-1.2, …", at
+  most ten references and how many more), the top-level `warnings` names it, and
+  `evaluation.advisories` (additive) holds its detail, `{code: must_criteria_unmet, criteria:
+  [refs, at most ten], omitted, message}`. It is never in `evaluation.results`, which lists the
+  policy's own checks alone. The card moves as it would have. It is no check a policy names
+  (like a move's `wip_limit_exceeded`), so the checks catalogue is unchanged; where the column's
+  own policy already evaluates `criteria_met`, that check stands alone. Reviews and QA reports
+  carry no such warning (QA's cases set the criteria themselves). The dry run with a hand-off
+  counted (`check_advance`, §AE2) carries the same warning and advisory only where the task's
+  current column hands off a `handoff` (its policy's artifact, else by role: a reviewer's column
+  hands off a review, QA's a QA report, any other a hand-off) — a reviewer's dry run says what
+  its review will, and that is none. Once the task has a recorded hand-off, its brief says the
+  same for every reader, whatever the role: `intent.warnings` holds the advisory while a must
+  criterion is open.
+- **A claim's attempt is counted at its column** (the M3 trials' 17): `claim.attempt` is the
+  task's nth claim across all its columns, and `claim.column_attempt` its place among the task's
+  claims at this column (the column's stored name, case-folded, ordered by id), up to and
+  including this one — a first QA claim on a task that went through build and review is
+  "attempt 1 at Verify", never "attempt 6". `column_attempt` is never stored: canopy counts it
+  on each read, wherever a claim is read (the claim's answers, `GET /work/claims`, the execution
+  panel, a gate's claim, the agents view, the brief's claim block and each entry of its
+  `history.attempts`), so an older claim has one too. The `claimed` event keeps the number
+  counted at claim time, under a locking read. Parking is unchanged (below: unfinished attempts
+  in one column since its last reset), and so is the brief's `stage.limits.stage_attempt`.
+  **UI:** the task panel's agent work reads "qa · attempt 1 at Verify · working", and a
+  `claimed` event "(attempt 1 at Verify)"; an event from before canopy counted it names no
+  attempt.
 - **Connected to the learning suite** (§LS5a), a claim keeps the development profile it was made
   under (`claim.profile`), and a plan, a hand-off, a review and a QA report carry the suite's
   `provenance` and `citations`.
 - **Unfinished attempts park the task.** After three attempts in one column ended unfinished
   (expired, released, failed) canopy stops offering it and opens an **escalation** gate with
-  each attempt's last progress note (shown as **parked**).
+  each attempt's last progress note (shown as **parked**). A parked task is never claimed, even
+  by a request that read the queue before it was parked: once a claim has reserved the task,
+  canopy reads the task's claims and gates again under a locking read (the latest committed
+  rows on every database) and refuses with `409 not_ready` (`parked`, or `gate_open` while a
+  gate is open), undoing the reservation; a request for the next ready task moves on to the
+  next one.
 
 ### AE4. A person decides: the Decisions inbox
 - **UI:** **Reviews** (sidebar; the badge counts staged changes **and** gates waiting on you;
@@ -3570,6 +3652,15 @@ means standalone. With the link off, canopy behaves as if this section did not e
   from them. The backend's `tests/test_learning_suite_contract.py` holds the version canopy
   speaks equal to the newest pin, the profile cases' major, the handshake tool's text and
   `CLAUDE.md`. Plugin 0.9.0.
+- **Contract 2.3** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.17): canopy speaks 2.3 since
+  the suite's L-9, so a suite at 2.0, 2.1 or 2.2 still connects. 2.3 takes what C6 built:
+  `set_feature_state` (the suite sends `close` alone), `get_feature_traceability`,
+  `get_lifecycle_metrics`, and `check_at` on `update_outcome`; `add_outcome` stays a person's.
+  No call or argument changed. `tests/test_contract_pin.py` pins all 61 calls of 2.3 against the
+  tools, beside 2.2's 58 and 2.1's 48. With it come the M3 trials' canopy fixes (§AE3): a
+  hand-off warned while a must criterion is open (`evaluation.advisories`), a claim's
+  `column_attempt`, counted per read, a parked task never claimed, and a `not_a_pull_request`
+  message that names the address canopy accepts. Plugin 0.9.1.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -3890,6 +3981,14 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   reference (`n/a` without criteria). An approval of a document not registered yet (the PRD's,
   the design's) starts with the document: its `todo` and the next step (`action: fix`) say to
   register it, then ask for the approval (LEARNING_SUITE.md §16.4).
+- **Release asks that every story's task is done** (the M4 trials' finding 2: a feature went
+  through release and closed while its story's task waited in Sign-off, LEARNING_SUITE.md
+  §16.17): `stories_done`, "Every story's task is done", a record before `deployed` — shown at
+  light and medium, blocking at heavy, waivable by a person. Its detail names each story that is
+  not done, and where it is: "1 of 2 done; not done: S-1 (CAN-2) in Sign-off, S-2 with no task
+  yet." (the first five, then "and N more"), its evidence each such task or story. `deployed`
+  reads each deploy at the time it happened (§J8's `occurred_at`, else when it was recorded),
+  so a deploy recorded after the stories' merges that went out before them is not theirs.
 
 ### FL3. Moving a feature
 - **Forward:** **Advance** in the cockpit (a target, a note, a reason for each check waived, and

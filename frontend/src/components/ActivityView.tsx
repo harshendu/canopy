@@ -106,7 +106,9 @@ export default function ActivityView({ projectId }: { projectId: number }) {
               <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-slate-400">
                 {e.reference && <span>{e.reference}</span>}
                 <span>{e.source}</span>
-                <span>{new Date(e.created_at).toLocaleDateString()}</span>
+                <span title={e.occurred_at ? `recorded ${new Date(e.created_at).toLocaleString()}` : undefined}>
+                  {new Date(e.occurred_at ?? e.created_at).toLocaleDateString()}
+                </span>
               </span>
             </li>
           ))}

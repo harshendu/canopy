@@ -79,6 +79,7 @@ from app.models.user import User
 from app.models.work import TaskArtifact
 from app.services import (
     access,
+    activity,
     dev_profile_service,
     doc_kinds,
     learning_suite,
@@ -866,7 +867,7 @@ async def load_many(
     deploys = _group((await session.execute(
         select(ActivityEvent).where(col(ActivityEvent.project_id).in_(pids),
                                     ActivityEvent.kind == ActivityKind.deploy.value,
-                                    col(ActivityEvent.created_at) >= since)
+                                    activity.event_time_column() >= since)
     )).scalars().all(), "project_id")
     retros = _group((await session.execute(
         select(Retrospective).where(col(Retrospective.project_id).in_(pids),
@@ -965,7 +966,7 @@ async def load_many(
             plans=[lifecycle.PlanInput(int(p.id or 0), p.title, p.status)
                    for p in plans if p.feature_id == fid],
             stories=stories,
-            deploys=[e.created_at for e in deploys.get(feature.project_id, [])],
+            deploys=[activity.event_time(e) for e in deploys.get(feature.project_id, [])],
             retros=[lifecycle.RetroInput(int(r.id or 0), r.title, r.created_at)
                     for r in retros.get(feature.project_id, [])],
             release_entered_at=released.get(fid),
@@ -1032,13 +1033,14 @@ def _story(
     handoffs = [a.created_at for a in artifacts if a.kind == ArtifactKind.handoff.value]
     open_since = [g.created_at for g in signoffs if g.status == GateStatus.open.value]
     # A pull request's last activity canopy saw: first seen, updated on the host, merged.
-    activity = [
+    pr_seen = [
         at for pr in prs
         for at in (pr.created_at, pr.merged_at, parse_remote_time(pr.remote_updated))
         if at is not None
     ]
     return lifecycle.StoryInput(
         id=int(task.id or 0), key=task.key, name=task.name, category=category_of_task(task),
+        status=task.status,
         has_pr=bool(prs), merged_at=max(merges) if merges else None,
         has_handoff=any(a.kind == ArtifactKind.handoff.value for a in artifacts),
         review_verdict=reviews[-1].verdict if reviews else None,
@@ -1047,7 +1049,7 @@ def _story(
         signoff_open_since=min(open_since) if open_since else None,
         component_ids=[c.component_id for c in components],
         status_at=status_at,
-        pr_at=max(activity) if activity else None,
+        pr_at=max(pr_seen) if pr_seen else None,
         handoff_at=max(handoffs) if handoffs else None,
         review_at=reviews[-1].created_at if reviews else None,
     )

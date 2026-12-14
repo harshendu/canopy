@@ -196,6 +196,8 @@ CHECKS: tuple[CheckDef, ...] = (
              "Record each criterion's verdict: met, or waived with a reason."),
     CheckDef("qa_signed_off", "verify", CheckClass.approval, "QA is signed off",
              "Ask for the validation report's approval, or the sign-off, in canopy."),
+    CheckDef("stories_done", "release", CheckClass.record, "Every story's task is done",
+             "Take each story's task to done: its sign-off, and its pull request seen merged."),
     CheckDef("deployed", "release", CheckClass.record, "It is deployed",
              "Record the deploy (a deploy in the activity feed after the stories' merges)."),
     CheckDef("release_notes", "release", CheckClass.record, "The release notes are written",
@@ -306,6 +308,7 @@ class StoryInput:
     key: str | None
     name: str
     category: str | None = None  # the status's category
+    status: str | None = None  # its column's name, for the words (`stories_done`)
     has_pr: bool = False
     merged_at: datetime | None = None  # the latest merge of its pull requests
     has_handoff: bool = False
@@ -538,6 +541,19 @@ def _names(stories: Sequence[StoryInput], limit: int = 5) -> str:
     return ", ".join(labels) + (f" and {more} more" if more > 0 else "")
 
 
+def _not_done(stories: Sequence[StoryInput], limit: int = 5) -> str:
+    """Each story not done, with where its task is ("S-1 (CAN-2) in Sign-off"), or that it has
+    no task yet. Pure."""
+    def words(story: StoryInput) -> str:
+        if not story.has_task:
+            return f"{story.label} with no task yet"
+        return f"{story.label} in {story.status}" if story.status else story.label
+
+    shown = [words(s) for s in stories[:limit]]
+    more = len(stories) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
 def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
     """(status, detail, evidence) of one check."""
     ok, no, na = CheckStatus.passed.value, CheckStatus.failed.value, CheckStatus.na.value
@@ -713,6 +729,16 @@ def _check(inputs: FeatureInputs, key: str) -> tuple[str, str, list[Evidence]]:
         if asked or any(s.signoff_open_since for s in tasks):
             return no, "The sign-off waits on a person.", _doc_evidence(asked)
         return no, "Not signed off, and no sign-off is asked yet.", []
+    if key == "stories_done":
+        # The M4 trials' finding 2: a feature went through release and closed while its story's
+        # task waited short of done. A record, so it acts by effort (shown, blocking at heavy).
+        if not stories:
+            return no, f"No {'stories' if inputs.has_stories else 'tasks'} yet.", []
+        left = [s for s in stories if not s.done]
+        if left:
+            return no, (f"{len(stories) - len(left)} of {len(stories)} done; not done: "
+                        f"{_not_done(left)}."), [s.evidence() for s in left]
+        return ok, f"All {len(stories)} done.", []
     if key == "deployed":
         merges = [s.merged_at for s in tasks if s.merged_at is not None]
         since = max(merges) if merges else (inputs.release_entered_at or inputs.stage_entered_at)

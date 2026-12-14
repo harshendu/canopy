@@ -34,7 +34,10 @@ class ClaimRead(BaseModel):
     task_id: int
     role: str
     stage: str
-    attempt: int
+    attempt: int  # the nth claim on the task, across its columns
+    # Its attempt at its column ("attempt 1 at Verify"): the task's claims at this column up to
+    # and including this one, computed per read (`work_queue.column_attempts`), never stored.
+    column_attempt: int = 1
     state: str
     outcome: str | None = None
     end_reason: str | None = None
@@ -247,7 +250,10 @@ class QACase(BaseModel):
     §6.5): a fail makes it unmet, else a pass met; skipped cases leave it as it was. It names
     the criterion by `criterion_id` or by `criterion_ref` (`AC-1.2`, within the task's spec);
     both, only when they are the same criterion. `ref` is the case's own reference, kept in the
-    criterion's evidence."""
+    criterion's evidence. `evidence_url` is the case's link (a CI run, a screenshot): the
+    criterion it decides keeps the first deciding case's (the M4 trials' finding 1), checked
+    by `specs.check_evidence_url` as the evidence route checks it (http(s), up to 2048
+    characters, else 422 `invalid_field`), so no length is set here."""
 
     criterion_id: int | None = None
     criterion_ref: str | None = Field(default=None, max_length=32)
@@ -256,6 +262,7 @@ class QACase(BaseModel):
     expected: str = Field(default="", max_length=2000)
     actual: str = Field(default="", max_length=2000)
     result: Literal["pass", "fail", "skipped"] = "pass"
+    evidence_url: str | None = None
 
 
 class ReviewIn(BaseModel):
@@ -441,6 +448,16 @@ class PolicyCheckRead(BaseModel):
     applies_to: str = "agents"
 
 
+class AdvisoryRead(BaseModel):
+    """canopy's own advice beside a column's checks (`evaluation.advisories`): never a check a
+    policy names, never blocking — today only `must_criteria_unmet` (the M3 trials' finding 2)."""
+
+    code: str
+    criteria: list[str] = []
+    omitted: int = 0
+    message: str
+
+
 class AdvanceCheckRead(BaseModel):
     """`GET /tasks/{id}/advance-check`: could the task enter `target` now — the evaluation a
     hand-off or a move runs, written nowhere — and, for a `pr_url`, what linking it would do
@@ -451,6 +468,7 @@ class AdvanceCheckRead(BaseModel):
     failures: list[PolicyCheckRead]
     warnings: list[PolicyCheckRead]
     results: list[PolicyCheckRead]
+    advisories: list[AdvisoryRead] = []
     pr_link: PullRequestLinkRead | None = None
 
 

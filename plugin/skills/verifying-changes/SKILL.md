@@ -35,7 +35,8 @@ make only those; with none named (QA, until the suite's verify ships), verify as
 ## 3. File the report — `submit_review(kind="qa_report")`
 
 `submit_review(claim_id, kind="qa_report", verdict=…, cases=[{criterion_id or criterion_ref,
-ref, steps, expected, actual, result: pass|fail|skipped}], findings=[…], head_sha=…, body=…)`
+ref, steps, expected, actual, result: pass|fail|skipped, evidence_url}], findings=[…],
+head_sha=…, body=…)`
 
 - **pass** — every criterion met. **concerns** — met, with issues worth a person's eye: it
   moves on to sign-off with your findings attached, and the person who signs off decides.
@@ -47,7 +48,9 @@ ref, steps, expected, actual, result: pass|fail|skipped}], findings=[…], head_
   task's QA report found (`skipped`, `unmet_by_another_task`, with that task's key): say so in
   the report. Your report is the criterion's evidence: it replaces the earlier link and note
   (the history keeps them). `ref` is the case's own reference (`QA-3DS-1`), kept with the
-  criterion's evidence. The answer's `criteria` lists what was set, `kept: true`. A refused
+  criterion's evidence, and `evidence_url` the case's link (the run, the screenshot): an
+  http(s) link of up to 2048 characters, or the report is refused (`invalid_field`); the
+  criterion keeps the first deciding case's. The answer's `criteria` lists what was set, `kept: true`. A refused
   report (`checks_failed`) answers it with `kept: false`: nothing was kept, every criterion
   stays as it was, and `updated` is what a report that passes would set. A criterion the task
   doesn't have, or a reference its spec doesn't hold, is refused (`invalid_criterion`) and

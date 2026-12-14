@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 from app.api.deps import (
     AdminUser,
     CurrentUser,
-    HumanOnly,
+    DocApprovalHuman,
     Impersonator,
     PlannerWriter,
     SessionDep,
@@ -645,7 +645,7 @@ async def request_review(
 
 @router.post("/docs/{doc_id}/approve", response_model=DesignDocRead)
 async def approve_doc(
-    session: SessionDep, user: CurrentUser, _human: HumanOnly, doc_id: int,
+    session: SessionDep, user: CurrentUser, _human: DocApprovalHuman, doc_id: int,
     payload: DocReviewIn,
 ) -> DesignDocRead:
     """Approve a version — a human act by a planner on the doc's home (an agent token is

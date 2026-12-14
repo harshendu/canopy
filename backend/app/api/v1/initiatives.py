@@ -23,7 +23,6 @@ from app.models.base import (
 from app.models.integration import TrackerBinding
 from app.models.leadership import InitiativeLead
 from app.models.org import Pod, Team
-from app.models.outcome import Outcome
 from app.models.project import (
     Blocker,
     Dependency,
@@ -408,7 +407,8 @@ async def initiative_digest(
     session: SessionDep, user: CurrentUser, initiative_id: int
 ) -> InitiativeDigest:
     """A manage-by-exception weekly health roll-up (leads with what needs attention). Reuses the
-    rollup + forecast and adds open blockers + outcomes. Delivery (Slack/email) is a hook over
+    rollup + forecast and adds open blockers + outcomes (the initiative's and its projects',
+    each named with its scope). Delivery (Slack/email) is a hook over
     this output, not built here (same posture as the alerts digest §I)."""
     rollup = await initiative_rollup(session, user, initiative_id)
     forecast = await initiative_forecast(session, user, initiative_id)
@@ -437,15 +437,9 @@ async def initiative_digest(
                 )
             )
 
-    outcomes = list(
-        (
-            await session.execute(
-                select(Outcome).where(
-                    Outcome.scope_level == "initiative", Outcome.scope_id == initiative_id
-                )
-            )
-        ).scalars()
-    )
+    # The initiative's outcomes and its projects', each named with its scope.
+    outcome_lines = await outcomes_service.digest_outcomes(
+        session, initiative_id, [(p.id, p.key) for p in rollup.projects])
     at_risk = [
         p.name
         for p in rollup.projects
@@ -474,7 +468,7 @@ async def initiative_digest(
         open_decisions=rollup.open_decisions,
         open_blockers=open_blockers,
         at_risk_projects=at_risk,
-        outcomes=[f"{o.statement} ({o.status})" for o in outcomes],
+        outcomes=outcome_lines,
         gates_waiting=gates_waiting,
         parked_tasks=parked_tasks,
         doc_attention=await doc_graph.doc_attention_messages(

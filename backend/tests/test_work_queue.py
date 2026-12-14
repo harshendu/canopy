@@ -273,7 +273,9 @@ async def test_claim_plan_and_hand_off(client: Any, db_session: Any) -> None:
                               headers=w.agent)
     assert again.status_code == 200 and again.json()["evaluation"] == {"replayed": True}
 
-    # Status history is attributed to the agent and the claim.
+    # Status history is attributed to the agent and the claim (read in a new transaction: at
+    # REPEATABLE READ, MariaDB's and MySQL's default, the earlier read's snapshot predates it).
+    await db_session.commit()
     rows = (await db_session.execute(
         select(TaskStatusHistory).where(TaskStatusHistory.task_id == tid)
         .order_by(col(TaskStatusHistory.id))

@@ -101,11 +101,19 @@ const END_REASON_TEXT: Record<string, string> = {
   expired: "the session stopped checking in",
 };
 
-/** "implementer · attempt 2 · handed off" — one line for a claim. */
+/** Which attempt a claim is: "attempt 1 at Verify", its place among the claims at its column. */
+export function claimAttempt(claim: Pick<WorkClaim, "stage" | "column_attempt">): string {
+  return `attempt ${claim.column_attempt} at ${claim.stage}`;
+}
+
+/** "implementer · attempt 1 at Review · handed off" — one line for a claim. */
 export function claimSummary(
-  claim: Pick<WorkClaim, "role" | "attempt" | "state" | "outcome" | "end_reason">,
+  claim: Pick<
+    WorkClaim,
+    "role" | "stage" | "column_attempt" | "state" | "outcome" | "end_reason"
+  >,
 ): string {
-  const parts = [claim.role, `attempt ${claim.attempt}`];
+  const parts = [claim.role, claimAttempt(claim)];
   if (claim.state === "active") parts.push("working");
   else if (claim.outcome) {
     const reason = claim.end_reason ? END_REASON_TEXT[claim.end_reason] : undefined;
@@ -209,10 +217,16 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
       return `Agent intake switched ${str(d.from)} → ${str(d.to)}`;
     case "components_changed":
       return "Components updated";
-    case "claimed":
-      return `Claimed as ${str(d.role)} in ${str(d.stage)} (attempt ${str(d.attempt)})${
+    case "claimed": {
+      // An event from before canopy counted the column's attempts says nothing of the attempt.
+      const which =
+        typeof d.column_attempt === "number"
+          ? ` (attempt ${d.column_attempt} at ${str(d.stage)})`
+          : "";
+      return `Claimed as ${str(d.role)} in ${str(d.stage)}${which}${
         d.pulled ? " — pulled into the column" : ""
       }`;
+    }
     case "claim_ended": {
       const outcome = str(d.outcome) as ClaimOutcome;
       const reason = d.reason ? END_REASON_TEXT[str(d.reason)] : undefined;

@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, HumanOnly, SessionDep
+from app.api.deps import CurrentUser, GateHuman, SessionDep
 from app.api.v1.work import (
     CallerDep,
     artifact_read,
@@ -136,7 +136,7 @@ async def get_gate(session: SessionDep, caller: CallerDep, gate_id: int) -> Gate
 
 @router.post("/gates/{gate_id}/decide", response_model=GateRead)
 async def decide_gate(
-    session: SessionDep, caller: CallerDep, _human: HumanOnly, gate_id: int,
+    session: SessionDep, caller: CallerDep, _human: GateHuman, gate_id: int,
     payload: GateDecideRequest,
 ) -> GateRead:
     """Respond to a gate (human-only). The decision routes the task; nothing is ever approved
@@ -159,7 +159,7 @@ async def decide_gate(
 
 @router.post("/gates/{gate_id}/reassign", response_model=GateRead)
 async def reassign_gate(
-    session: SessionDep, caller: CallerDep, _human: HumanOnly, gate_id: int,
+    session: SessionDep, caller: CallerDep, _human: GateHuman, gate_id: int,
     payload: GateReassignRequest,
 ) -> GateRead:
     """Hand the decision to named engineers (planners who may edit the project; human-only)."""

@@ -40,7 +40,7 @@ from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
-from app.services.stage_policy import Pipeline, StageDef
+from app.services.stage_policy import Pipeline, StageDef, must_criteria_warning
 from app.services.workflow import category_of_task
 
 POLICY = "policy"
@@ -290,9 +290,11 @@ async def build_brief(
             ),
         }
     if claim is not None:
+        assert claim.id is not None
         brief["claim"] = {
             "id": claim.id,
             "attempt": claim.attempt,
+            "column_attempt": (await work_service.column_attempts_of(session, [claim]))[claim.id],
             "role": claim.role,
             "lease_expires_at": claim.lease_expires_at.isoformat(),
             "heartbeat_interval_s": work_queue.heartbeat_interval_s(claim.lease_minutes),
@@ -302,6 +304,13 @@ async def build_brief(
     spec = await session.get(Spec, task.spec_id) if task.spec_id else None
     if spec is not None:
         brief["intent"] = await _intent(session, task, spec)
+        # Once a hand-off is recorded, the must criteria canopy's records show open, as the
+        # hand-off's warning said (the M3 trials' finding 2), for every reader: keyed on the
+        # hand-off, not on a role's name, so the build's own brief has none before it hands off.
+        if await work_service.latest_artifact(session, task.id, ArtifactKind.handoff) is not None:
+            open_refs = await work_service.must_criteria_open(session, task)
+            if open_refs:
+                brief["intent"]["warnings"] = [must_criteria_warning(open_refs)]
     else:
         brief["intent"] = {"trust": CONTENT, "missing": True,
                            "note": "No spec: there are no recorded acceptance criteria."}
@@ -470,6 +479,9 @@ async def build_brief(
                                                    ArtifactKind.qa_report.value)]
     notes = [a for a in artifacts if a.kind == ArtifactKind.note.value]
     handoff = next((a for a in reversed(artifacts) if a.kind == ArtifactKind.handoff.value), None)
+    column_attempts = work_queue.column_attempts(
+        (c.id, c.task_id, c.stage) for c in claims if c.id is not None
+    )
     prs = (
         await session.execute(
             select(PullRequest).where(PullRequest.task_id == task.id)
@@ -505,7 +517,8 @@ async def build_brief(
             if handoff is not None else None
         ),
         "attempts": [
-            {"attempt": c.attempt, "role": c.role, "stage": c.stage, "state": c.state,
+            {"attempt": c.attempt, "column_attempt": column_attempts.get(c.id or 0, 1),
+             "role": c.role, "stage": c.stage, "state": c.state,
              "outcome": c.outcome, "progress_note": cut(c.progress_note, 400)[0] or None,
              "claimed_at": c.claimed_at.isoformat()}
             for c in claims[-CAPS["attempts"]:]

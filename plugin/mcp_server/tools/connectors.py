@@ -11,6 +11,12 @@ ACTIVITY_FALLBACK = (
     "records activity; "
     "`kind` is deploy, build_failure, incident_open or incident_close."
 )
+ACTIVITY_HINTS = {
+    "invalid_occurred_at": "`occurred_at` is when the event happened, as an ISO 8601 date and "
+    "time in UTC (2026-12-14T10:08:00Z; an offset is converted, none is read as UTC), no more "
+    "than 5 minutes ahead. Ask the user for the time if they did not say it, or leave it out "
+    "for an event happening now.",
+}
 
 
 def register(mcp, client) -> None:
@@ -112,20 +118,26 @@ def register(mcp, client) -> None:
         summary: str,
         component_id: int | None = None,
         reference: str | None = None,
+        occurred_at: str | None = None,
     ) -> dict:
         """Record a CI/observability event. kind: deploy | build_failure | incident_open |
         incident_close. An incident_open auto-opens a postmortem; build failures and open
-        incidents feed the quality-risk family."""
-        return await answer(client.post(
-            f"/projects/{project_id}/activity",
-            {
-                "kind": kind,
-                "summary": summary,
-                "component_id": component_id,
-                "reference": reference,
-                "source": "agent",
-            },
-        ), fallback=ACTIVITY_FALLBACK)
+        incidents feed the quality-risk family. `occurred_at` is when it happened, for an
+        event recorded after the fact (a deploy the user says went out at 10:08): an ISO 8601
+        date and time, UTC unless it carries an offset, no more than 5 minutes ahead. A
+        feature's `deployed` check, DORA and the feed read that time; left out, the event
+        happened now."""
+        body: dict = {
+            "kind": kind,
+            "summary": summary,
+            "component_id": component_id,
+            "reference": reference,
+            "source": "agent",
+        }
+        if occurred_at is not None:
+            body["occurred_at"] = occurred_at
+        return await answer(client.post(f"/projects/{project_id}/activity", body),
+                            ACTIVITY_HINTS, fallback=ACTIVITY_FALLBACK)
 
     @mcp.tool
     async def ingest_work_items(

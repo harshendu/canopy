@@ -115,20 +115,82 @@ async def current_agent_token(
 AgentTokenDep = Annotated[AgentTokenRecord | None, Depends(current_agent_token)]
 
 
+HUMAN_ONLY_MESSAGE = (
+    "This is a one-way-door or external-write action reserved for a human; the agent token is "
+    "bounded to reversible (two-way-door) actions."
+)
+HUMAN_ONLY_WHAT_TO_DO = (
+    "This is a person's act in canopy: tell the user what you would do and why, and they do it "
+    "in canopy. Reversible (two-way-door) actions stay open to the agent token."
+)
+
+
+def human_only_refusal(what_to_do: str = HUMAN_ONLY_WHAT_TO_DO,
+                       message: str = HUMAN_ONLY_MESSAGE) -> HTTPException:
+    """The answer an agent token gets for a person's act: 403 `human_only`, with what to do
+    instead (the shape every person's-judgment refusal has). Pure."""
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": "human_only", "message": message, "what_to_do": what_to_do},
+    )
+
+
+def human_only(what_to_do: str = HUMAN_ONLY_WHAT_TO_DO,
+               message: str = HUMAN_ONLY_MESSAGE) -> Callable[[TokenScope], Awaitable[None]]:
+    """A dependency that refuses an agent token with 403 `human_only` and this `what_to_do`
+    — for a route whose person's act has a way on of its own (a proposal is revised or
+    withdrawn, a gate is asked)."""
+
+    async def _require(scope: TokenScopeDep) -> None:
+        if scope == TokenScope.agent:
+            raise human_only_refusal(what_to_do, message)
+
+    return _require
+
+
 async def require_human(scope: TokenScopeDep) -> None:
     """Gate a one-way-door / external-write action: an `agent`-scoped token is rejected (these
-    actions are reserved for a human). Two-way-door actions stay open to agents."""
+    actions are reserved for a human) with 403 `human_only` and a `what_to_do`. Two-way-door
+    actions stay open to agents."""
     if scope == TokenScope.agent:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "This is a one-way-door or external-write action reserved for a human; the "
-                "agent token is bounded to reversible (two-way-door) actions."
-            ),
-        )
+        raise human_only_refusal()
 
 
 HumanOnly = Annotated[None, Depends(require_human)]
+
+PROPOSAL_REVIEW_WHAT_TO_DO = (
+    "A proposal is reviewed, applied or rejected by a planner in canopy's Reviews queue. While it "
+    "is open, a session may change it (revise_proposal) or withdraw it (withdraw_proposal): tell "
+    "the user it is waiting for their review."
+)
+# A proposal's review, its apply and its reject: a person's, said with the way on.
+ProposalReviewHuman = Annotated[None, Depends(human_only(
+    PROPOSAL_REVIEW_WHAT_TO_DO,
+    "A proposal's review, apply and reject are a person's, in canopy's Reviews queue."))]
+GATE_WHAT_TO_DO = (
+    "A gate is decided (or handed to someone else) by a person in canopy. Tell the user what it "
+    "waits on; wait_for_gate waits for their answer, and ask_human puts a question to them."
+)
+GateHuman = Annotated[None, Depends(human_only(
+    GATE_WHAT_TO_DO, "A gate's decision, and who decides it, are a person's."))]
+RULE_WHAT_TO_DO = (
+    "Delivery rules are written by people. Stage the rule with propose_changes (a `rule` item) "
+    "for a planner to apply in canopy's Reviews queue."
+)
+RuleHuman = Annotated[None, Depends(human_only(
+    RULE_WHAT_TO_DO, "A delivery rule is a person's to write."))]
+DRAFT_FINALISE_WHAT_TO_DO = (
+    "Finalising a draft plan turns it into work, and is a person's. Tell the user the plan is "
+    "ready (get_draft_plan shows it); they finalise it in canopy."
+)
+DraftFinaliseHuman = Annotated[None, Depends(human_only(
+    DRAFT_FINALISE_WHAT_TO_DO, "Finalising a draft plan is a person's."))]
+DOC_APPROVAL_WHAT_TO_DO = (
+    "A document's approval is a planner's. Ask for it with request_design_doc_review; the "
+    "planner approves it in canopy."
+)
+DocApprovalHuman = Annotated[None, Depends(human_only(
+    DOC_APPROVAL_WHAT_TO_DO, "A document's approval is a person's."))]
 
 
 async def require_admin(user: CurrentUser) -> User:

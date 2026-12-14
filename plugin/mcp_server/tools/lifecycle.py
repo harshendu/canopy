@@ -99,6 +99,10 @@ def _refusal(exc: httpx.HTTPStatusError, hints: dict[str, str] | None = None,
     table = {**HINTS, **(hints or {})}
     if code == "feature_disabled" and isinstance(detail, dict) and detail.get("feature"):
         out["what_to_do"] = gate_hint(str(detail["feature"]))
+    elif code == "human_only" and isinstance(detail, dict) and detail.get("what_to_do"):
+        # A person's act: canopy says what to do for the route it refused (a proposal's
+        # review, a gate, a draft's finalise...), which a tool's own hint cannot know.
+        out["what_to_do"] = str(detail["what_to_do"])
     elif code in table:
         out["what_to_do"] = table[code]
     elif fallback:

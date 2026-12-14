@@ -143,14 +143,17 @@ def test_gate_status_and_decision_are_only_written_by_the_gate_service() -> None
 
 
 def test_no_route_decides_a_gate_for_an_agent_token() -> None:
-    """The decide and reassign endpoints depend on `HumanOnly`; deciding has no MCP tool."""
+    """The decide and reassign endpoints depend on `GateHuman` (`HumanOnly` with the gate's
+    own `what_to_do`, the M4 trials' finding 9); deciding has no MCP tool."""
+    deps = (APP / "api" / "deps.py").read_text()
+    assert "GateHuman = Annotated[None, Depends(human_only(" in deps
     source = (APP / "api" / "v1" / "gates.py").read_text()
     tree = ast.parse(source)
     human_only: dict[str, bool] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.AsyncFunctionDef):
             human_only[node.name] = any(
-                isinstance(a.annotation, ast.Name) and a.annotation.id == "HumanOnly"
+                isinstance(a.annotation, ast.Name) and a.annotation.id in {"HumanOnly", "GateHuman"}
                 for a in node.args.args
             )
     assert human_only["decide_gate"] and human_only["reassign_gate"]

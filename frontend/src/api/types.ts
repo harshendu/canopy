@@ -837,7 +837,8 @@ export interface ActivityEvent {
   component_id: number | null;
   source: string;
   reference: string | null;
-  created_at: string;
+  occurred_at: string | null; // when it happened, where the caller said so (UTC)
+  created_at: string; // when it was recorded
 }
 
 export type RetrospectiveKind = "project_retro" | "incident_postmortem";
@@ -2575,7 +2576,11 @@ export interface WorkClaim {
   task_id: number;
   role: string;
   stage: string;
+  /** The task's nth claim, across its columns. */
   attempt: number;
+  /** Its place among the task's claims at this column ("attempt 1 at Verify"), counted on each
+   *  read from the claims themselves, so an older claim has one too. */
+  column_attempt: number;
   state: ClaimState;
   outcome: ClaimOutcome | null;
   end_reason: string | null;

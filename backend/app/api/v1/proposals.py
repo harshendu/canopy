@@ -2,8 +2,10 @@
 
 The bounded-agency posture (§A6) is structural here: **staging** is a reversible
 two-way-door action open to contributors and agent tokens, while **apply / reject /
-per-item review** are `HumanOnly` planner actions — an agent token gets 403, so the
-change can only land through a person in the review queue. Withdraw and **revise** stay
+per-item review** are a person's planner actions (`ProposalReviewHuman`) — an agent token
+gets 403 `human_only` with a `what_to_do` that names the way on (revise or withdraw it, and
+tell the user it waits for their review), so the change can only land through a person in
+the review queue. Withdraw and **revise** stay
 open to the author (the agent cleaning up after itself, or amending its own staged set
 while the human reviews it, is reversible — nothing lands until a person applies).
 
@@ -19,8 +21,8 @@ from sqlmodel import col, select
 from app.api.deps import (
     ContributorWriter,
     CurrentUser,
-    HumanOnly,
     PlannerWriter,
+    ProposalReviewHuman,
     SessionDep,
     is_planner,
 )
@@ -339,7 +341,7 @@ async def revise_proposal(
 async def review_items_bulk(
     session: SessionDep,
     _: PlannerWriter,
-    __: HumanOnly,
+    __: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalItemsBulkPatch,
 ) -> ProposalDetail:
@@ -366,7 +368,7 @@ async def review_items_bulk(
 async def review_item(
     session: SessionDep,
     user: PlannerWriter,
-    __: HumanOnly,
+    __: ProposalReviewHuman,
     proposal_id: int,
     item_id: int,
     payload: ProposalItemPatch,
@@ -431,7 +433,7 @@ async def review_item(
 
 @router.post("/{proposal_id}/apply", response_model=ProposalApplyResult)
 async def apply_proposal(
-    session: SessionDep, user: PlannerWriter, _: HumanOnly, proposal_id: int
+    session: SessionDep, user: PlannerWriter, _: ProposalReviewHuman, proposal_id: int
 ) -> ProposalApplyResult:
     """Commit every included item to canopy (all-or-nothing), then replan the affected
     projects. Human-only: an agent token cannot apply its own staged changes."""
@@ -480,7 +482,7 @@ async def apply_proposal(
 async def reject_proposal(
     session: SessionDep,
     user: PlannerWriter,
-    _: HumanOnly,
+    _: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalRejectRequest,
 ) -> ProposalRead:

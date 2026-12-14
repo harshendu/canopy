@@ -223,7 +223,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`pull_request_moved`); the checks read `policy_service.checked_pull_request`. A QA report's
   cases set the criteria they name (by id or `criterion_ref`) through
   `specs.set_criterion_status` (`source` `qa_report`; `work_service.criteria_from_qa`; a pass
-  never overturns another task's failed verdict). Both happen before the checks, are undone by
+  never overturns another task's failed verdict), with the first deciding case's
+  `evidence_url` (checked by `specs.check_evidence_url`, as the evidence route checks it). Both happen before the checks, are undone by
   a refusal (`kept` false), and work standalone too.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
@@ -251,7 +252,13 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   with a conditional UPDATE, *then* insert the claim — inserting first deadlocks on MySQL);
   `tests/test_claim_race.py` runs it on PostgreSQL/MySQL/MariaDB in CI
   (`CANOPY_TEST_DATABASE_URL`). Every claim-bound write renews the lease first (fencing → `409
-  claim_lost`); the reaper cron expires lapsed claims; 3 unfinished attempts park a task. An agent
+  claim_lost`); the reaper cron expires lapsed claims; 3 unfinished attempts park a task, and
+  once reserved a claim re-reads the task's claims and gates with locking reads, so a parked
+  task is never claimed (a claim keeps `attempt`, its nth on the task; its `column_attempt`, its
+  nth at its column, is counted per read by `work_queue.column_attempts`, never stored). A
+  hand-off leaving a must criterion of its story open is warned (`must_criteria_unmet`, never
+  blocking, never in `results`; its detail in `evaluation.advisories`;
+  `stage_policy.with_must_criteria_warning`), and once a hand-off is recorded the brief says so. An agent
   token moving a delegated card gets `409 use_work_claim`; a person's move ends the claim.
   `WorkEvent` is the audit trail. API `app/api/v1/work.py` + `gates.py` (gate `ai.work_queue`);
   MCP `plugin/mcp_server/tools/work.py` (+ hook tools for `plugin/hooks/hooks.json`); skills
@@ -308,15 +315,17 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   naming the suite's kits or lenses) or `process`; a `code_binding` proposal item brings
   learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal
-  is a planning write on its scope. canopy speaks contract 2.2 (`suite_vocabulary.CONTRACT_VERSION`;
-  a suite at 2.0 or 2.1 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
-  all 58 calls of 2.2 against the tools beside 2.1's 48 (`tests/data/contract-<v>-calls.json`,
-  from the suite's `tools/canopy/contract.json`), and `backend/tests/test_learning_suite_contract.py`
-  holds the version equal to the newest pin, the profile cases' major, the handshake tool and
-  this line — raising it means a new pin and each of these in one change; what 2.2 adds for the suite's L-8 is
-  `docs/LEARNING_SUITE.md` §16.7, §16.10 and §16.13; the review of C4 and
-  its fixes are §16.9. Features are C2 (below); stories are C3; the measures and a feature's
-  traceability are C6 (as built §16.14, with what contract 2.3 should list).
+  is a planning write on its scope. canopy speaks contract 2.3 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0, 2.1 or 2.2 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
+  all 61 calls of 2.3 against the tools beside 2.2's 58 and 2.1's 48
+  (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
+  `backend/tests/test_learning_suite_contract.py` holds the version equal to the newest pin, the
+  profile cases' major, the handshake tool and this line — raising it means a new pin and each
+  of these in one change; what 2.2 adds for the suite's L-8 is `docs/LEARNING_SUITE.md` §16.7,
+  §16.10 and §16.13; the review of C4 and its fixes are §16.9; what 2.3 adds for the suite's
+  L-9 (the close, the trace, the measures, `check_at`, `record_activity`'s `occurred_at`),
+  with the M3 and M4 trials' canopy fixes, is §16.17. Features are C2 (below); stories are C3; the measures and a feature's traceability
+  are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
@@ -521,7 +530,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `record_criterion_evidence`/`link_task_to_spec` (skill: `spec-driven-development`). Vision +
   roadmap in `docs/AI_NATIVE_EXECUTION.md`; USER_FLOWS §W.
 - **Delivery metrics (DORA + flow):** `GET /projects|initiatives/{id}/delivery` computes DORA
-  (deploy freq, change-fail rate, recovery time from the §J8 activity feed) + flow (throughput,
+  (deploy freq, change-fail rate, recovery time from the §J8 activity feed, each event at the
+  time it happened: its optional `occurred_at`, else `created_at`, read only through
+  `services.activity.event_time`/`event_time_column`, as a feature's `deployed` check and the
+  feed's order read it) + flow (throughput,
   cycle time started→done, lead time, WIP = in-progress category, aging from
   `TaskStatusHistory` + the board) — pure in `app/services/flow_metrics.py`, reusing
   `build_board`/`weekly_throughput` and the stamped status categories.
@@ -548,7 +560,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   PM/UX/staff/director/exec first-class and drives the **default landing** (`frontend/src/lib/persona.ts`),
   not CRUD (reads stay open; writes gated by `role`). `GET /initiatives/{id}/digest` synthesizes a
   **manage-by-exception** weekly roll-up (pure `app/services/digest.py`, reusing the rollup +
-  forecast + blockers + outcomes + the feature and outcome-check alerts; leads with the
+  forecast + blockers + outcomes (the initiative's and its projects', each named with its
+  scope, `outcomes_service.digest_outcomes`) + the feature and outcome-check alerts; leads with the
   `attention` exception list) — MCP
   `get_initiative_digest`, skill `daily-standup`. Slack/email **delivery is a hook** over the digest
   (not built, like the alerts digest §I). USER_FLOWS §A7/§R5; roadmap gap #6 in AI_NATIVE_EXECUTION.md.
@@ -564,7 +577,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   Two-way-door actions stay open — the reversibility distinction is the human-in-the-loop
   policy.
   Enforced via `require_human`/`HumanOnly` in `app/api/deps.py` (scope in `app/core/security.py`),
-  a person's judgment at its route or its writer.
+  a person's judgment at its route or its writer. Every such refusal is 403 `{code: human_only,
+  message, what_to_do}`: `human_only(what_to_do)` gives a route its own way on (a proposal's
+  review/apply/reject `ProposalReviewHuman`, a gate's `GateHuman`, a rule's `RuleHuman`, a
+  draft's finalise, a doc's approval), the rest `HumanOnly`'s general one.
   Minted tokens are **persisted as metadata** (`AgentTokenRecord`, `app/services/agent_tokens.py` —
   never the secret) so they can be listed (`GET /auth/agent-tokens`) and revoked
   (`DELETE /auth/agent-tokens/{id}`): the JWT carries a `jti` and `get_current_user` rejects it once

@@ -331,7 +331,9 @@ def register(mcp, client) -> None:
         this session (a session that built the work is never handed its review: 409
         `not_ready`, `same_actor`); a claim held in another role is another session's
         (`claim_limit`). canopy keeps every session that works under a claim, so the review
-        must come from one that never did. Connected to the learning suite,
+        must come from one that never did. `claim.attempt` is the task's nth claim across its
+        columns; `claim.column_attempt` is its nth at this column ("attempt 1 at Verify"), the
+        number to show a person. Connected to the learning suite,
         `claim.profile` is the development profile the claim was made under — {stage, effort,
         effective, violations} — kept for the measures. On a mirrored project the answer may
         carry `tracker_transition`: move that ticket to that status in its tracker yourself."""
@@ -529,7 +531,7 @@ def register(mcp, client) -> None:
         on, findings attached) | fail (back to the work column for rework, with your findings
         in the next brief). `findings`: [{severity: blocker|major|minor|nit, path, line,
         note}]; `cases` (QA): [{criterion_id or criterion_ref (AC-1.2), ref, steps, expected,
-        actual, result: pass|fail|skipped}]; `checked`: what you looked at. Review against the
+        actual, result: pass|fail|skipped, evidence_url}]; `checked`: what you looked at. Review against the
         brief — spec, plan, binding decisions, rules — and don't fix what you find: the
         author's session does.
 
@@ -538,7 +540,10 @@ def register(mcp, client) -> None:
         leave it as it was; a person's waiver stays, and a pass doesn't overturn an unmet
         another task's QA report found (skipped, `unmet_by_another_task`). The QA report is
         the evidence: it replaces the criterion's earlier link and note (its history keeps
-        them). `ref` is the case's own reference, kept with the criterion's evidence. The
+        them). `ref` is the case's own reference, kept with the criterion's evidence, and a
+        case's `evidence_url` (an http(s) link of up to 2048 characters, else the report is
+        refused, `invalid_field`) is the link the criterion keeps — the first deciding
+        case's, in the report's order. The
         answer's `criteria` lists what was updated and skipped, `kept: true`; a refused
         report answers it with `kept: false` — nothing was kept, every criterion stays as it
         was. A criterion the task doesn't have, or a criterion_ref its spec doesn't hold, is

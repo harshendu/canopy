@@ -17,7 +17,7 @@ from sqlmodel import col, select
 
 from app.models.base import OutcomeScope, utcnow
 from app.models.outcome import Outcome
-from app.services import features
+from app.services import digest, features
 from app.services.alerts import Alert, AlertOutcome, outcome_alerts
 
 GATE = "portfolio.outcomes"
@@ -49,6 +49,41 @@ async def check_facts(
     )).scalars().all()
     return [AlertOutcome(int(o.id), o.statement, str(getattr(o.status, "value", o.status)),
                          o.check_at) for o in rows if o.id is not None]
+
+
+async def digest_outcomes(
+    session: AsyncSession, initiative_id: int, projects: Sequence[tuple[int, str]],
+) -> list[str]:
+    """The initiative digest's outcomes: the initiative's own, then each of its projects'
+    (in the order given, `(id, key)`), each line naming its scope
+    (`digest.outcome_line`)."""
+    keys = dict(projects)
+    clauses = [(col(Outcome.scope_level) == OutcomeScope.initiative)
+               & (col(Outcome.scope_id) == initiative_id)]
+    if keys:
+        clauses.append((col(Outcome.scope_level) == OutcomeScope.project)
+                       & col(Outcome.scope_id).in_(list(keys)))
+    rows = (await session.execute(
+        select(Outcome).where(or_(*clauses)).order_by(col(Outcome.id))
+    )).scalars().all()
+    order = {pid: i for i, (pid, _key) in enumerate(projects)}
+
+    def place(o: Outcome) -> tuple[int, int]:
+        if _level(o) == OutcomeScope.initiative.value:
+            return (-1, int(o.id or 0))
+        return (order.get(o.scope_id, len(order)), int(o.id or 0))
+
+    return [
+        digest.outcome_line(
+            o.statement, str(getattr(o.status, "value", o.status)),
+            digest.outcome_scope(_level(o), keys.get(o.scope_id)),
+        )
+        for o in sorted(rows, key=place)
+    ]
+
+
+def _level(o: Outcome) -> str:
+    return str(getattr(o.scope_level, "value", o.scope_level))
 
 
 async def checks_due(

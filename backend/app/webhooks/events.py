@@ -4,8 +4,8 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from app.core.config import settings
 from app.core.db import async_session_factory
-from app.models.base import ActivityKind
-from app.services.activity import record_activity
+from app.models.base import ActivityKind, utcnow
+from app.services.activity import ActivityError, parse_occurred_at, record_activity
 from app.webhooks.security import require_valid_signature
 
 router = APIRouter()
@@ -16,7 +16,8 @@ _KINDS = {k.value for k in ActivityKind}
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def events_webhook(request: Request) -> dict[str, Any]:
     """Generic CI/observability receiver. Body: {project_id, kind|type, summary?,
-    component_id?, reference?}. kind is deploy|build_failure|incident_open|incident_close.
+    component_id?, reference?, occurred_at?}. kind is deploy|build_failure|incident_open|
+    incident_close; `occurred_at` is when it happened, as `POST /projects/{id}/activity` takes it.
     Lightweight enough to record inline (an `incident_open` auto-opens a postmortem)."""
     body = await request.body()
     signature = request.headers.get("X-Hub-Signature-256")
@@ -32,6 +33,11 @@ async def events_webhook(request: Request) -> dict[str, Any]:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="project_id (int) and a valid kind/type are required",
         )
+    raw_time = payload.get("occurred_at")
+    try:
+        occurred_at = parse_occurred_at(None if raw_time is None else str(raw_time), utcnow())
+    except ActivityError as exc:
+        raise HTTPException(status_code=422, detail=exc.detail()) from exc
     async with async_session_factory() as session:
         await record_activity(
             session,
@@ -41,5 +47,6 @@ async def events_webhook(request: Request) -> dict[str, Any]:
             component_id=payload.get("component_id"),
             source="webhook",
             reference=payload.get("reference"),
+            occurred_at=occurred_at,
         )
     return {"recorded": True}
