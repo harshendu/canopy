@@ -3069,6 +3069,32 @@ now describe the code as fixed.
 
 ---
 
+### 16.17 Contract 2.3, for the suite's L-9, with the M3 trials' canopy fixes
+
+canopy speaks contract 2.3: `suite_vocabulary.CONTRACT_VERSION` is "2.3", and the handshake answers with it. 2.3 is a
+minor version over 2.2, so a suite at 2.0, 2.1 or 2.2 still connects (the handshake compares majors) and makes every
+call it knows unchanged. The suite's side is the learning repository's L-9 (its `tools/canopy/contract.json` at 2.3,
+its release 0.26.0), which takes a feature through release and learn to its close.
+
+**What 2.3 adds** is what §16.14 said it should list, as built in C6 and unchanged by its review (§16.16):
+
+- three calls: `set_feature_state` (the suite sends `close` alone; `waive` and the action `abandon` stay a person's),
+  `get_feature_traceability` and `get_lifecycle_metrics` (reads, by project, never per person);
+- one optional argument on a call of 2.2: `check_at` on `update_outcome` (a planner's session sets it; any other gets
+  403 with the route to stage it, §16.14);
+- `add_outcome` stays out of the suite's reach: the bet is a person's.
+
+No tool changed for 2.3: C6 built every call and argument, and its review changed none of them.
+
+**The pin.** `plugin/mcp_server/tests/data/contract-2.3-calls.json` holds the 61 calls of 2.3, each marked as the
+suite's file marks it (`added` 2.3 for a new call, `added` 2.2 kept on 2.2's, `args_added` for a 2.2 call's new
+argument), copied from the learning repository's `tools/canopy/contract.json` at 2.3. `tests/test_contract_pin.py`
+pins every one against the tools beside 2.2's 58 and 2.1's 48: every call of 2.2 is in 2.3 with the same required
+arguments, what 2.3 adds is the three calls and `update_outcome`'s `check_at`, and every call of 2.3 is a tool that
+takes its arguments and adds only optional ones. `backend/tests/test_learning_suite_contract.py` holds the version
+equal to the newest pin, the handshake tool's text and CLAUDE.md's line, and a suite at 2.0, 2.1 or 2.2 is seen to
+connect (`tests/test_learning_suite_link.py`).
+
 ## 17. Test plan
 
 | Test | What it pins | PR |

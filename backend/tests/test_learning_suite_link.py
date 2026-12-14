@@ -128,18 +128,19 @@ async def test_another_major_is_standalone_and_names_both_versions(client, db_se
 
 @pytest.mark.asyncio
 async def test_a_suite_at_an_older_minor_still_connects(client, db_session) -> None:
-    """Contracts 2.1 and 2.2 are minor versions: the handshake compares majors, so a suite that
-    speaks 2.0 or 2.1 connects to canopy at 2.2, and the link keeps the suite's own version."""
-    assert suite_vocabulary.CONTRACT_VERSION == "2.2"
+    """Contracts 2.1, 2.2 and 2.3 are minor versions: the handshake compares majors, so a suite
+    that speaks 2.0, 2.1 or 2.2 connects to canopy at 2.3, and the link keeps the suite's own
+    version."""
+    assert suite_vocabulary.CONTRACT_VERSION == "2.3"
     s = await _setup(client, db_session)
     await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
                      headers=s["admin"])
-    for theirs in ("2.0", "2.1"):
+    for theirs in ("2.0", "2.1", "2.2"):
         resp = await client.post(f"{API}/integrations/learning-suite/handshake",
                                  json=_handshake(contract=theirs), headers=s["dev"])
         assert resp.status_code == 200, resp.text
         answer = resp.json()
-        assert answer["mode"] == "connected" and answer["contract"] == "2.2"
+        assert answer["mode"] == "connected" and answer["contract"] == "2.3"
         assert "reason" not in answer
         link = await _link(db_session)
         assert link is not None and link.contract_version == theirs

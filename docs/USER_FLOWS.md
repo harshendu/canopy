@@ -3570,6 +3570,12 @@ means standalone. With the link off, canopy behaves as if this section did not e
   from them. The backend's `tests/test_learning_suite_contract.py` holds the version canopy
   speaks equal to the newest pin, the profile cases' major, the handshake tool's text and
   `CLAUDE.md`. Plugin 0.9.0.
+- **Contract 2.3** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.17): canopy speaks 2.3 since
+  the suite's L-9, so a suite at 2.0, 2.1 or 2.2 still connects. 2.3 takes what C6 built:
+  `set_feature_state` (the suite sends `close` alone), `get_feature_traceability`,
+  `get_lifecycle_metrics`, and `check_at` on `update_outcome`; `add_outcome` stays a person's.
+  No tool changed. `tests/test_contract_pin.py` pins all 61 calls of 2.3 against the tools,
+  beside 2.2's 58 and 2.1's 48.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives

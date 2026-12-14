@@ -33,7 +33,7 @@ NS = lifecycle.CLIENT_NAMESPACE
 # engineer itself. A minor version: a suite at 2.0 still connects (the handshake compares
 # majors). canopy speaks 2.2 since the suite's L-8 (docs/LEARNING_SUITE.md §16.13): what it adds
 # is pinned with every other call in tests/test_contract_pin.py; this file's calls are 2.2's too.
-CONTRACT_VERSION = "2.2"
+CONTRACT_VERSION = "2.3"
 CONTRACT_ARGS = {
     "create_feature": {"project_id", "title", "idea", "for_whom", "why_now", "size",
                        "no_outcome", "client_ref"},

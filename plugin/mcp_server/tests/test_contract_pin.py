@@ -1,9 +1,10 @@
 """Every call of the learning suite's contract, pinned against canopy's tools
-(docs/LEARNING_SUITE.md §16.7, §16.9, §16.13; B11): each call is a tool, each argument the
-contract names is still accepted, and every argument a tool adds is optional. canopy speaks 2.2,
-and 2.1's pin stays beside it: a suite at 2.1 makes every call it knows against canopy at 2.2.
-`tests/data/contract-2.1-calls.json` and `contract-2.2-calls.json` are the calls of the learning
-repository's tools/canopy/contract.json at each version; every one of them is built."""
+(docs/LEARNING_SUITE.md §16.7, §16.9, §16.13, §16.17; B11): each call is a tool, each argument
+the contract names is still accepted, and every argument a tool adds is optional. canopy speaks
+2.3, and the pins of 2.1 and 2.2 stay beside it: a suite at 2.1 or 2.2 makes every call it knows
+against canopy at 2.3. `tests/data/contract-2.1-calls.json`, `contract-2.2-calls.json` and
+`contract-2.3-calls.json` are the calls of the learning repository's tools/canopy/contract.json
+at each version; every one of them is built."""
 
 from __future__ import annotations
 
@@ -50,6 +51,13 @@ ARGS_NEW_IN_2_2 = {
     "push_knowledge_index": {"scope_level", "scope_label", "source_version", "complete",
                              "retired", "home_doc_id"},
 }
+PIN_2_3 = json.loads((DATA / "contract-2.3-calls.json").read_text())
+CALLS_2_3: dict[str, dict] = PIN_2_3["calls"]
+# What 2.3 adds (the umbrella's L-9, from canopy's C6; docs/LEARNING_SUITE.md §16.14 and
+# §16.17): the feature's close, its traceability and the lifecycle measures, and the outcome's
+# check date on a call of 2.2.
+NEW_IN_2_3 = {"set_feature_state", "get_feature_traceability", "get_lifecycle_metrics"}
+ARGS_NEW_IN_2_3 = {"update_outcome": {"check_at"}}
 MODULES = (projects, proposals, planning, connectors, team, architecture, drafts, scenarios,
            metadata, docs, specs, delivery, outcomes, sprints, tracking, work, learning_suite,
            lifecycle)
@@ -107,6 +115,36 @@ def test_the_pin_of_2_2_is_2_1_and_what_2_2_adds() -> None:
 def test_every_call_of_2_2_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
     assert name in TOOLS, name
     call = CALLS_2_2[name]
+    parameters = inspect.signature(TOOLS[name]).parameters
+    accepted = set(parameters)
+    assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))
+    required = {p for p, spec in parameters.items() if spec.default is inspect.Parameter.empty}
+    assert required <= set(call["required"]), (name, sorted(required - set(call["required"])))
+
+
+def test_the_pin_of_2_3_is_2_2_and_what_2_3_adds() -> None:
+    """2.3 is a minor version: every call of 2.2 is in it with the same required arguments,
+    and what it adds is three calls and one optional argument."""
+    assert PIN_2_3["contract"] == "2.3"
+    assert len(CALLS_2_3) == 61
+    assert set(CALLS_2_3) - set(CALLS_2_2) == NEW_IN_2_3
+    assert {name for name, call in CALLS_2_3.items() if call.get("added") == "2.3"} == NEW_IN_2_3
+    assert {name for name, call in CALLS_2_3.items() if call.get("added") == "2.2"} == NEW_IN_2_2
+    for name, call in CALLS_2_2.items():
+        assert set(call["args"]) <= set(CALLS_2_3[name]["args"]), name
+        assert set(call["required"]) == set(CALLS_2_3[name]["required"]), name
+    added = {name: set(CALLS_2_3[name]["args"]) - set(call["args"])
+             for name, call in CALLS_2_2.items()}
+    assert {name: args for name, args in added.items() if args} == ARGS_NEW_IN_2_3
+    for name, args in ARGS_NEW_IN_2_3.items():
+        assert set(CALLS_2_3[name]["args_added"]) == args, name
+        assert not args & set(CALLS_2_3[name]["required"]), name
+
+
+@pytest.mark.parametrize("name", sorted(CALLS_2_3))
+def test_every_call_of_2_3_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
+    assert name in TOOLS, name
+    call = CALLS_2_3[name]
     parameters = inspect.signature(TOOLS[name]).parameters
     accepted = set(parameters)
     assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))

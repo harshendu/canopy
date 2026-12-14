@@ -308,15 +308,17 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   naming the suite's kits or lenses) or `process`; a `code_binding` proposal item brings
   learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal
-  is a planning write on its scope. canopy speaks contract 2.2 (`suite_vocabulary.CONTRACT_VERSION`;
-  a suite at 2.0 or 2.1 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
-  all 58 calls of 2.2 against the tools beside 2.1's 48 (`tests/data/contract-<v>-calls.json`,
-  from the suite's `tools/canopy/contract.json`), and `backend/tests/test_learning_suite_contract.py`
-  holds the version equal to the newest pin, the profile cases' major, the handshake tool and
-  this line — raising it means a new pin and each of these in one change; what 2.2 adds for the suite's L-8 is
-  `docs/LEARNING_SUITE.md` §16.7, §16.10 and §16.13; the review of C4 and
-  its fixes are §16.9. Features are C2 (below); stories are C3; the measures and a feature's
-  traceability are C6 (as built §16.14, with what contract 2.3 should list).
+  is a planning write on its scope. canopy speaks contract 2.3 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0, 2.1 or 2.2 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
+  all 61 calls of 2.3 against the tools beside 2.2's 58 and 2.1's 48
+  (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
+  `backend/tests/test_learning_suite_contract.py` holds the version equal to the newest pin, the
+  profile cases' major, the handshake tool and this line — raising it means a new pin and each
+  of these in one change; what 2.2 adds for the suite's L-8 is `docs/LEARNING_SUITE.md` §16.7,
+  §16.10 and §16.13; the review of C4 and its fixes are §16.9; what 2.3 adds for the suite's
+  L-9 (the close, the trace, the measures, `check_at`), with the M3 trials' canopy fixes, is
+  §16.17. Features are C2 (below); stories are C3; the measures and a feature's traceability
+  are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
