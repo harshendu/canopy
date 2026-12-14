@@ -211,11 +211,14 @@ def compute_alerts(
     doc_flags: list[AlertDocFlag] | None = None,
     features: list[AlertFeature] | None = None,
     outcomes: list[AlertOutcome] | None = None,
+    outcomes_on: date | None = None,
 ) -> list[Alert]:
+    """The project's alerts as of `today`. An outcome's check comes due by `outcomes_on`
+    (the UTC date, `outcomes_service.check_day`), `today` when not given."""
     alerts: list[Alert] = []
     alerts.extend(agent_work_alerts(gates or [], claims or [], claim_overrun_hours))
     alerts.extend(feature_alerts(features or []))
-    alerts.extend(outcome_alerts(outcomes or [], today))
+    alerts.extend(outcome_alerts(outcomes or [], outcomes_on or today))
     if agent_work is not None:
         alerts.extend(agent_flow_alerts(agent_work))
 

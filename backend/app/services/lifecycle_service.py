@@ -85,7 +85,7 @@ from app.services import (
     lifecycle,
     stage_policy,
 )
-from app.services.alerts import AlertFeature
+from app.services.alerts import AlertFeature, feature_alerts
 from app.services.features import feature_enabled
 from app.services.work_service import Caller
 
@@ -1750,6 +1750,27 @@ async def alert_facts(session: AsyncSession, project: Project) -> list[AlertFeat
             sla_hours=float(project.decision_sla_hours or 72),
         ))
     return out
+
+
+async def features_attention(
+    session: AsyncSession, project_ids: Sequence[int]
+) -> tuple[list[str], list[str]]:
+    """The projects' features waiting on a person past the decision SLA and those stalled
+    past the team's P85: the `feature_waiting` and `feature_stalled` alerts themselves
+    (`alert_facts` + `alerts.feature_alerts`), so the initiative digest and the project alerts
+    never disagree. Empty while `planning.lifecycle` is off."""
+    waiting: list[str] = []
+    stalled: list[str] = []
+    projects = (await session.execute(
+        select(Project).where(col(Project.id).in_(list(project_ids))).order_by(col(Project.key))
+    )).scalars().all() if project_ids else []
+    for project in projects:
+        for alert in feature_alerts(await alert_facts(session, project)):
+            if alert.kind == "feature_waiting":
+                waiting.append(alert.message)
+            elif alert.kind == "feature_stalled":
+                stalled.append(alert.message)
+    return waiting, stalled
 
 
 def feature_url(project_id: int, key: str) -> str:

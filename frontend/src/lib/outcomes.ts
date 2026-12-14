@@ -5,10 +5,11 @@ import type { Outcome, OutcomeStatus } from "../api/types";
 
 const SETTLED: readonly OutcomeStatus[] = ["validated", "invalidated"];
 
-/** Today as YYYY-MM-DD in local time — the form `check_at` and `<input type="date">` use. */
+/** Today as YYYY-MM-DD by the UTC date: the backend decides "due" by it (canopy keeps its
+ * times in UTC), so the panel and the alerts agree whatever the browser's zone. */
 export function todayIso(now: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
 }
 
 /** Whether the check has come (on or after its date) while the verdict is not settled. */

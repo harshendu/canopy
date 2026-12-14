@@ -25,7 +25,8 @@ describe("an outcome's check date", () => {
     expect(checkText({ check_at: null, status: "at_risk" }, today)).toBeNull();
   });
 
-  it("writes today as a local date", () => {
-    expect(todayIso(new Date(2026, 0, 5, 23, 30))).toBe("2026-01-05");
+  it("writes today as the UTC date, as the backend decides due", () => {
+    expect(todayIso(new Date(Date.UTC(2026, 0, 5, 23, 30)))).toBe("2026-01-05");
+    expect(todayIso(new Date(Date.UTC(2026, 0, 6, 0, 30)))).toBe("2026-01-06");
   });
 });

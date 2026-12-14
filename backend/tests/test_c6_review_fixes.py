@@ -327,3 +327,202 @@ def test_the_reopened_share_counts_the_features_live_in_the_window() -> None:
         moves=moves), now)
     assert out["rework"]["features_reopened"] == 1
     assert out["rework"]["features_reopened_share"] == 1.0
+
+
+# --------------------------------------------------------------------------- #
+# The check date and the outcome alerts
+# --------------------------------------------------------------------------- #
+
+
+async def test_a3_no_outcome_check_due_with_outcomes_off(client: Any, db_session: Any) -> None:
+    """An admin turns `portfolio.outcomes` off: the outcomes' routes answer 403, yet the
+    project alerts and the initiative digest still ask people to measure an outcome and decide
+    its verdict — on a page they cannot open. The agent-work and feature alerts read their gates
+    (`ai.work_queue`, `planning.lifecycle`); the outcome alert, new in C6, reads none."""
+    from tests.test_lifecycle_api import API, _setup
+
+    s = await _setup(client, db_session)
+    past = (date.today() - timedelta(days=3)).isoformat()
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day",
+        "check_at": past}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    off = await client.patch(f"{API}/admin/features/portfolio.outcomes",
+                             json={"enabled": False}, headers=s["admin"])
+    assert off.status_code == 200, off.text
+    gated = await client.get(f"{API}/outcomes/{made.json()['id']}", headers=s["arch"])
+    assert gated.status_code == 403  # the outcomes are off
+
+    alerts = (await client.get(f"{API}/projects/{s['pay']}/alerts",
+                               headers=s["arch"])).json()["alerts"]
+    digest = (await client.get(f"{API}/initiatives/{s['initiative']}/digest",
+                               headers=s["arch"])).json()
+    assert [a["kind"] for a in alerts if a["kind"] == "outcome_check_due"] == []
+    assert digest["outcome_checks_due"] == []
+
+
+async def test_a4_a_check_is_due_by_the_utc_date(client: Any, db_session: Any) -> None:
+    """canopy keeps time in naive UTC. The alerts and the digest decide "due" against
+    `date.today()`, the server's local date: on a server whose zone is not UTC, a check comes
+    due a day early or a day late. The test picks a zone whose date differs from UTC's right
+    now and shows the alert follow the local date."""
+    import os
+    import time
+
+    from tests.test_lifecycle_api import API, _setup
+
+    s = await _setup(client, db_session)
+    utc_today = utcnow().date()
+    ahead = utcnow().hour >= 12  # UTC+14 is a day ahead now; else UTC-12 is a day behind
+    zone = "Etc/GMT-14" if ahead else "Etc/GMT+12"
+    check_at = utc_today + timedelta(days=1) if ahead else utc_today
+    due_in_utc = check_at <= utc_today
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day",
+        "check_at": check_at.isoformat()}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    saved = os.environ.get("TZ")
+    os.environ["TZ"] = zone
+    time.tzset()
+    try:
+        assert date.today() != utc_today
+        alerts = (await client.get(f"{API}/projects/{s['pay']}/alerts",
+                                   headers=s["arch"])).json()["alerts"]
+        digest = (await client.get(f"{API}/initiatives/{s['initiative']}/digest",
+                                   headers=s["arch"])).json()
+    finally:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+    shown = any(a["kind"] == "outcome_check_due" for a in alerts)
+    assert shown == due_in_utc, (zone, check_at.isoformat(), utc_today.isoformat())
+    # The digest decides by the same date (added by the fix).
+    assert bool(digest["outcome_checks_due"]) == due_in_utc
+
+
+async def test_b1_the_learn_check_reads_the_check_date(client: Any, db_session: Any) -> None:
+    """§8: with `check_at`, "the learn stage then knows when to measure the bet", and the
+    suite's plan has L-9 set the check date (update_outcome's target_date is forbidden to it,
+    its B3). The learn exit check `outcome_check_set` ("The date to read the outcome is set")
+    still reads only `target_date`, and the cockpit's outcome carries no `check_at`: an outcome
+    with a check date and no target date fails the check, "The outcome has no target date.",
+    and its todo says to set the target date."""
+    from tests.test_lifecycle_api import API, _idea, _setup
+
+    s = await _setup(client, db_session)
+    check = (date.today() + timedelta(days=30)).isoformat()
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day",
+        "check_at": check}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    feature = await _idea(client, s, outcome_id=made.json()["id"])
+    cockpit = (await client.get(f"{API}/lifecycle/features/{feature['key']}",
+                                headers=s["arch"])).json()
+    learn = next(st for st in cockpit["stages"] if st["stage"] == "learn")
+    dated = next(c for c in learn["checks"] if c["key"] == "outcome_check_set")
+    assert dated["status"] == "pass", (dated["detail"], dated["todo"])
+    assert cockpit["outcome"].get("check_at") == check
+
+
+async def test_b10_no_outcome_check_due_while_outcomes_are_off(
+    client: Any, db_session: Any
+) -> None:
+    """Outcomes sit behind `portfolio.outcomes` (their routes, the panel). With it off, the
+    project's alerts still raise `outcome_check_due` ("measure it and decide the verdict"), an
+    act the person can no longer take: the outcome routes answer 403."""
+    from tests.test_lifecycle_api import API, _setup
+
+    s = await _setup(client, db_session)
+    past = (date.today() - timedelta(days=3)).isoformat()
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day",
+        "check_at": past}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    off = await client.patch(f"{API}/admin/features/portfolio.outcomes",
+                             json={"enabled": False}, headers=s["admin"])
+    assert off.status_code == 200, off.text
+    gone = await client.get(f"{API}/outcomes/{made.json()['id']}", headers=s["arch"])
+    assert gone.status_code == 403
+    alerts = (await client.get(f"{API}/projects/{s['pay']}/alerts",
+                               headers=s["arch"])).json()["alerts"]
+    due = [a for a in alerts if a["kind"] == "outcome_check_due"]
+    assert due == [], due
+
+
+async def test_the_alert_comes_back_with_outcomes_on(client: Any, db_session: Any) -> None:
+    """The same outcome raises its check once outcomes are on again: the gate hides the alert,
+    it does not forget the date."""
+    from tests.test_lifecycle_api import API, _setup
+
+    s = await _setup(client, db_session)
+    past = (utcnow().date() - timedelta(days=3)).isoformat()
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "initiative", "scope_id": s["initiative"],
+        "statement": "Checkout in one step", "check_at": past}, headers=s["arch"])
+    assert made.status_code == 201, made.text
+    for enabled, expect in ((False, 0), (True, 1)):
+        flip = await client.patch(f"{API}/admin/features/portfolio.outcomes",
+                                  json={"enabled": enabled}, headers=s["admin"])
+        assert flip.status_code == 200, flip.text
+        digest = (await client.get(f"{API}/initiatives/{s['initiative']}/digest",
+                                   headers=s["arch"])).json()
+        assert len(digest["outcome_checks_due"]) == expect, digest["outcome_checks_due"]
+
+
+async def test_a_verdict_cannot_be_cleared(client: Any, db_session: Any) -> None:
+    """The pre-existing 500: an explicit null status answers 422 `invalid_status` for every
+    caller, a person and a session alike, before the person-only check; nothing changes."""
+    from tests.test_lifecycle_api import API, _setup
+
+    s = await _setup(client, db_session)
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day"},
+        headers=s["arch"])
+    assert made.status_code == 201, made.text
+    oid = made.json()["id"]
+    for who in ("arch", "arch_agent"):
+        cleared = await client.patch(f"{API}/outcomes/{oid}", json={"status": None},
+                                     headers=s[who])
+        assert cleared.status_code == 422, (who, cleared.text)
+        assert cleared.json()["detail"]["code"] == "invalid_status"
+    after = (await client.get(f"{API}/outcomes/{oid}", headers=s["arch"])).json()
+    assert after["status"] == "pending"
+    # The same 500 on an explicit null statement (found while fixing): 422 too.
+    blank = await client.patch(f"{API}/outcomes/{oid}", json={"statement": None},
+                               headers=s["arch"])
+    assert blank.status_code == 422, blank.text
+    assert blank.json()["detail"]["field"] == "statement"
+    # Leaving status out is still fine, and a session may set the check date.
+    dated = await client.patch(f"{API}/outcomes/{oid}", json={"check_at": "2027-01-05"},
+                               headers=s["arch_agent"])
+    assert dated.status_code == 200 and dated.json()["check_at"] == "2027-01-05"
+
+
+async def test_b2_an_engineers_session_stages_the_check_date(
+    client: Any, db_session: Any
+) -> None:
+    """Outcomes stay a planner's write: an engineer's session gets 403 on the outcome, stages
+    `check_at` as an `outcome` update item, and a planner applies it."""
+    from tests.test_lifecycle_api import API, _agent, _setup
+
+    s = await _setup(client, db_session)
+    made = await client.post(f"{API}/outcomes", json={
+        "scope_level": "project", "scope_id": s["pay"], "statement": "Refunds in a day"},
+        headers=s["arch"])
+    oid = made.json()["id"]
+    dev_agent = await _agent(client, s["dev"])
+    refused = await client.patch(f"{API}/outcomes/{oid}", json={"check_at": "2027-02-01"},
+                                 headers=dev_agent)
+    assert refused.status_code == 403, refused.text
+    staged = await client.post(f"{API}/proposals", json={
+        "scope_level": "project", "scope_id": s["pay"], "title": "Check the refunds bet",
+        "items": [{"entity_type": "outcome", "action": "update", "entity_id": oid,
+                   "payload": {"check_at": "2027-02-01"}}]}, headers=dev_agent)
+    assert staged.status_code == 201, staged.text
+    applied = await client.post(f"{API}/proposals/{staged.json()['id']}/apply",
+                                headers=s["arch"])
+    assert applied.status_code == 200, applied.text
+    after = (await client.get(f"{API}/outcomes/{oid}", headers=s["arch"])).json()
+    assert after["check_at"] == "2027-02-01" and after["status"] == "pending"

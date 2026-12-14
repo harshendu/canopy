@@ -1,8 +1,6 @@
-from collections.abc import Sequence
 from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -60,7 +58,7 @@ from app.schemas.entities import (
     ReplanResult,
     WhatIfRequest,
 )
-from app.services import design_docs, lifecycle_service
+from app.services import design_docs, lifecycle_service, outcomes_service
 from app.services.access import ensure_project_editable, project_can_edit
 from app.services.alerts import (
     AgentWorkFacts,
@@ -69,7 +67,6 @@ from app.services.alerts import (
     AlertDocFlag,
     AlertGate,
     AlertMilestone,
-    AlertOutcome,
     AlertRiskItem,
     AlertSprintTask,
     AlertTask,
@@ -374,32 +371,6 @@ def _is_open(task: Task) -> bool:
     )
 
 
-async def outcome_alert_facts(
-    session: SessionDep, *, project_ids: Sequence[int] = (),
-    initiative_ids: Sequence[int] = (),
-) -> list[AlertOutcome]:
-    """The outcomes of these projects and initiatives that carry a check date — what
-    `alerts.outcome_alerts` reads (the project alerts, the initiative digest)."""
-    from app.models.base import OutcomeScope
-    from app.models.outcome import Outcome
-
-    clauses = []
-    if project_ids:
-        clauses.append((col(Outcome.scope_level) == OutcomeScope.project)
-                       & col(Outcome.scope_id).in_(list(project_ids)))
-    if initiative_ids:
-        clauses.append((col(Outcome.scope_level) == OutcomeScope.initiative)
-                       & col(Outcome.scope_id).in_(list(initiative_ids)))
-    if not clauses:
-        return []
-    rows = (await session.execute(
-        select(Outcome).where(or_(*clauses), col(Outcome.check_at).is_not(None))
-        .order_by(col(Outcome.check_at), col(Outcome.id))
-    )).scalars().all()
-    return [AlertOutcome(int(o.id), o.statement, str(getattr(o.status, "value", o.status)),
-                         o.check_at) for o in rows if o.id is not None]
-
-
 async def agent_flow_alert_facts(
     session: AsyncSession, project_id: int, task_names: dict[int, str]
 ) -> AgentWorkFacts | None:
@@ -701,7 +672,7 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         if project_row is not None else []
     )
     # Outcomes whose check date has come (docs/LEARNING_SUITE.md §8).
-    alert_outcomes = await outcome_alert_facts(session, project_ids=[project_id])
+    alert_outcomes = await outcomes_service.check_facts(session, project_ids=[project_id])
     computed = compute_alerts(
         date.today(),
         alert_tasks,
@@ -717,6 +688,7 @@ async def alerts(session: SessionDep, _: CurrentUser, project_id: int) -> Alerts
         doc_flags=doc_flags,
         features=alert_features,
         outcomes=alert_outcomes,
+        outcomes_on=outcomes_service.check_day(),
     )
     return AlertsResponse(
         project_id=project_id,

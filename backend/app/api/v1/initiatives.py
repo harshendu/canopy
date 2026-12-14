@@ -8,7 +8,6 @@ from sqlalchemy import delete as sa_delete
 from sqlmodel import col, select
 
 from app.api.deps import ArchitectWriter, CurrentUser, FeatureGate, SessionDep
-from app.api.v1.gantt import outcome_alert_facts
 from app.api.v1.projects import open_project_risk_counts, summarize_project
 from app.models.activity import ActivityEvent
 from app.models.architecture import ArchitectureDecision, DriftEvent
@@ -47,7 +46,7 @@ from app.schemas.entities import (
     ProjectSummary,
 )
 from app.schemas.leadership import InitiativeAccess, InitiativeLeadIn, InitiativeLeadRead
-from app.services import design_docs, doc_graph
+from app.services import design_docs, doc_graph, lifecycle_service, outcomes_service
 from app.services import digest as digest_service
 from app.services.access import (
     directed_team_ids,
@@ -56,7 +55,6 @@ from app.services.access import (
     led_initiative_ids,
     owned_project_ids,
 )
-from app.services.alerts import outcome_alerts
 from app.services.board import completion_dates, history_points, leaves_of
 from app.services.capacity import AvailabilitySpan
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
@@ -405,30 +403,6 @@ async def _agent_work_waiting(session: SessionDep, project_ids: list[int]) -> tu
     return len(waiting), len(parked)
 
 
-async def _features_attention(
-    session: SessionDep, project_ids: list[int]
-) -> tuple[list[str], list[str]]:
-    """The projects' features waiting on a person past the decision SLA and those stalled
-    past the team's P85 — the `feature_waiting` / `feature_stalled` alerts themselves
-    (`lifecycle_service.alert_facts` + `alerts.feature_alerts`), so the digest and the project
-    alerts never disagree. Empty while `planning.lifecycle` is off."""
-    from app.services import lifecycle_service
-    from app.services.alerts import feature_alerts
-
-    waiting: list[str] = []
-    stalled: list[str] = []
-    projects = (await session.execute(
-        select(Project).where(col(Project.id).in_(project_ids)).order_by(col(Project.key))
-    )).scalars().all() if project_ids else []
-    for project in projects:
-        for alert in feature_alerts(await lifecycle_service.alert_facts(session, project)):
-            if alert.kind == "feature_waiting":
-                waiting.append(alert.message)
-            elif alert.kind == "feature_stalled":
-                stalled.append(alert.message)
-    return waiting, stalled
-
-
 @router.get("/{initiative_id}/digest", response_model=InitiativeDigest)
 async def initiative_digest(
     session: SessionDep, user: CurrentUser, initiative_id: int
@@ -481,10 +455,9 @@ async def initiative_digest(
     gates_waiting, parked_tasks = await _agent_work_waiting(
         session, [p.id for p in rollup.projects]
     )
-    features_waiting, features_stalled = await _features_attention(session, pids)
-    outcome_checks_due = [a.message for a in outcome_alerts(
-        await outcome_alert_facts(session, project_ids=pids, initiative_ids=[initiative_id]),
-        date.today())]
+    features_waiting, features_stalled = await lifecycle_service.features_attention(session, pids)
+    outcome_checks_due = [a.message for a in await outcomes_service.checks_due(
+        session, project_ids=pids, initiative_ids=[initiative_id])]
     inputs = digest_service.DigestInputs(
         name=rollup.initiative.name,
         generated_on=date.today(),
