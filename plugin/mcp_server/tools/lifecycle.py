@@ -110,8 +110,8 @@ def gate_hint(gate: str) -> str:
     """What to do when the gate the route reported is off: named, since the same tools reach
     several gates (a spec's `governance.specs`, a decision's `architecture`, a feature's
     `planning.lifecycle`)."""
-    return (f"An admin switched {gate} off in canopy: carry on without it, and tell the user "
-            "if the work needs it.")
+    return (f"An admin switched {gate} off in canopy, and only an admin switches it back on "
+            "(Admin, Features): carry on without it, and tell the user if the work needs it.")
 
 
 async def answer(coro, hints: dict[str, str] | None = None,

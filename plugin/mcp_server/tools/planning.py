@@ -304,8 +304,16 @@ def register(mcp, client) -> None:
 
     @mcp.tool
     async def list_alerts(project_id: int) -> dict:
-        """Get the project's alerts digest: deadline misses, overdue milestones, over-allocations."""
-        return await client.get(f"/projects/{project_id}/alerts")
+        """Get the project's alerts digest: deadline misses, overdue milestones,
+        over-allocations, blockers, the agent work's gates and claims, documents needing
+        attention, and the feature lifecycle's `feature_waiting` (a person's decision past the
+        SLA), `feature_stalled` (past the team's P85 for its stage) and
+        `criteria_unmet_at_release`, and `outcome_check_due` (an outcome's check date has come
+        with no settled verdict; only while outcomes are on). Each has `kind`, `severity`,
+        `message` and the entity it is about. A refusal answers {ok: false, status_code,
+        error, what_to_do}."""
+        return await answer(client.get(f"/projects/{project_id}/alerts"),
+                            {"not_found": "No such project: list_projects shows the ids."})
 
     @mcp.tool
     async def get_risk(project_id: int) -> dict:
@@ -354,10 +362,16 @@ def register(mcp, client) -> None:
         project_id: int, kind: str = "project_retro", title: str | None = None
     ) -> dict:
         """Open a retrospective (kind=project_retro auto-seeds its body from project state:
-        milestones, schedule variance, drift, ADR churn) or an incident_postmortem."""
-        return await client.post(
+        outcomes and their check dates, milestones, schedule variance, drift, ADR churn, the
+        agent work and a "Feature lifecycle" section: the features closed or abandoned, the
+        days per stage, the waits on people, the rework and the checks waived) or an
+        incident_postmortem. A
+        refusal (retros switched off, no such project, a bad kind) answers {ok: false,
+        status_code, error, what_to_do}."""
+        return await answer(client.post(
             f"/projects/{project_id}/retrospectives", {"kind": kind, "title": title}
-        )
+        ), {"not_found": "No such project: list_projects shows the ids."},
+            fallback="kind is project_retro or incident_postmortem.")
 
     @mcp.tool
     async def comment_retrospective(project_id: int, retro_id: int, body: str) -> dict:

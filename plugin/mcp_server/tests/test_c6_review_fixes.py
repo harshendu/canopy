@@ -102,3 +102,97 @@ def test_b13_a_session_does_not_rewrite_the_bet() -> None:
     assert "check_at" in learn and "the outcome's target date" not in learn
     assert "change them only when they ask" in learn
 
+
+# --------------------------------------------------------------------------- #
+# The plugin's refusals
+# --------------------------------------------------------------------------- #
+
+
+def test_b5_a_missing_claims_hint_is_not_about_projects_and_the_board() -> None:
+    """C6's work HINTS["not_found"] answers every work tool's 404, a missing claim included
+    (work_service.get_claim: `not_found`, "Claim not found"), with "list_projects lists the
+    projects, get_board a project's tasks" — neither shows a claim."""
+    import tools.work as work
+
+    client = FakeClient({("POST", "/work/claims/999/release"):
+                         _status(404, {"code": "not_found", "message": "Claim not found"})})
+    refused: Any = run(_tools(client, work)["release_work"](claim_id=999, reason="done"))
+    assert refused["ok"] is False and refused["status_code"] == 404
+    assert "get_board" not in refused.get("what_to_do", ""), refused["what_to_do"]
+    # Added by the fix: it names the tools that do show a claim (decision D2).
+    assert "get_task_execution" in refused["what_to_do"]
+    assert "claim_work" in refused["what_to_do"]
+
+
+def test_b5_other_not_founds_keep_the_project_hint() -> None:
+    import tools.work as work
+
+    client = FakeClient({("GET", "/tasks/77/execution"):
+                         _status(404, {"code": "not_found", "message": "Task not found"})})
+    refused: Any = run(_tools(client, work)["get_task_execution"](task_id=77))
+    assert "get_board" in refused["what_to_do"]
+
+
+def test_b6_list_rules_with_its_gate_off_says_what_to_do() -> None:
+    """§16.14: "`list_rules` gains `what_to_do`". The rules router sits behind
+    `ai.stage_policy`; with it off, list_rules answers 403 `feature_disabled` with no
+    what_to_do (work's _refusal has no gate hint, where tools.lifecycle.answer names the
+    gate)."""
+    import tools.work as work
+
+    client = FakeClient({("GET", "/rules/effective"):
+                         _status(403, {"code": "feature_disabled",
+                                       "feature": "ai.stage_policy"})})
+    refused: Any = run(_tools(client, work)["list_rules"](project_id=3))
+    assert refused["ok"] is False and refused["status_code"] == 403
+    assert "ai.stage_policy" in refused.get("what_to_do", ""), refused
+    assert "admin" in refused["what_to_do"]  # who switches it back on (the decisions' B6)
+
+
+def test_b7_the_calls_2_3_should_take_answer_refusals_as_the_rest_do() -> None:
+    """§16.14 lists `create_retrospective(kind="project_retro")` (and `list_alerts`,
+    `get_initiative_digest`) for contract 2.3, but these still raise on canopy's 4xx: with
+    `governance.retros` off, create_retrospective raises httpx.HTTPStatusError instead of
+    answering `{ok: false, status_code, error, what_to_do}`."""
+    import tools.planning as planning
+
+    client = FakeClient({("POST", "/projects/3/retrospectives"):
+                         _status(403, {"code": "feature_disabled",
+                                       "feature": "governance.retros"})})
+    refused: Any = run(_tools(client, planning)["create_retrospective"](project_id=3))
+    assert refused["ok"] is False
+    assert "governance.retros" in refused["what_to_do"]  # added by the fix
+
+
+def test_b7_alerts_and_the_digest_answer_refusals_too() -> None:
+    import tools.planning as planning
+    import tools.projects as projects
+
+    client = FakeClient({
+        ("GET", "/projects/9/alerts"): _status(404, "Project not found"),
+        ("GET", "/initiatives/4/digest"): _status(403, {"code": "feature_disabled",
+                                                        "feature": "portfolio.initiatives"}),
+    })
+    tools = _tools(client, planning, projects)
+    alerts: Any = run(tools["list_alerts"](project_id=9))
+    digest: Any = run(tools["get_initiative_digest"](initiative_id=4))
+    assert alerts["ok"] is False and alerts["status_code"] == 404
+    assert digest["ok"] is False and "portfolio.initiatives" in digest["what_to_do"]
+    for name in ("list_alerts", "get_initiative_digest", "create_retrospective"):
+        assert "{ok: false" in " ".join((tools[name].__doc__ or "").split()), name
+    assert "outcome_check_due" in (tools["list_alerts"].__doc__ or "")
+    assert "Feature lifecycle" in (tools["create_retrospective"].__doc__ or "")
+    assert "features_stalled" in (tools["get_initiative_digest"].__doc__ or "")
+
+
+def test_b7_the_work_and_sprint_tools_answer_a_400() -> None:
+    """§16.14 says the work and sprint tools answer all five statuses: a 400 too."""
+    import tools.sprints as sprints
+    import tools.work as work
+
+    bad = _status(400, {"code": "bad_request", "message": "No"})
+    client = FakeClient({("GET", "/rules/effective"): bad, ("GET", "/teams/2/delivery"): bad})
+    tools = _tools(client, work, sprints)
+    for out in (run(tools["list_rules"](project_id=3)),
+                run(tools["get_team_delivery"](team_id=2))):
+        assert out["ok"] is False and out["status_code"] == 400

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tools.lifecycle import answer
+
 
 def register(mcp, client) -> None:
     @mcp.tool
@@ -86,11 +88,16 @@ def register(mcp, client) -> None:
     async def get_initiative_digest(initiative_id: int) -> dict:
         """A manage-by-exception weekly digest for an initiative: a `headline`, the `attention`
         list (what's off-track / blocked / awaiting a decision), status (progress, forecast P85,
-        risk, drift, open blockers/decisions), outcomes, and a ready-to-send `markdown` rendering.
+        risk, drift, open blockers/decisions), outcomes, `features_waiting` (features waiting
+        on a person past the SLA), `features_stalled` (past the team's P85 for their stage),
+        `outcome_checks_due` (outcomes whose check date has come; only while outcomes are on),
+        and a ready-to-send `markdown` rendering.
 
         Use this as the spine of the `daily-standup` skill / a weekly leadership update — it leads
-        with exceptions (green is silent). Delivery to Slack/email is a hook over this output."""
-        return await client.get(f"/initiatives/{initiative_id}/digest")
+        with exceptions (green is silent). Delivery to Slack/email is a hook over this output. A
+        refusal answers {ok: false, status_code, error, what_to_do}."""
+        return await answer(client.get(f"/initiatives/{initiative_id}/digest"),
+                            {"not_found": "No such initiative: list_initiatives shows the ids."})
 
     @mcp.tool
     async def set_project_initiative(project_id: int, initiative_id: int | None = None) -> dict:
