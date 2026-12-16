@@ -1,10 +1,11 @@
 """Rule suggestions hand code themes to the learning suite (docs/LEARNING_SUITE.md §7, C5).
-Connected, a note or finding citing a house rule (`[ORG:…]`) is left out — the suite already
-holds it — and each theme is classed `code` (its notes name the suite's kits or lenses: the
-suite's Inbox takes it) or `process` (a delivery rule), process when unsure: a path, a date or
-a list of environments never makes a theme code (review A7). Standalone nothing changes and no
-theme has a class. The Phase 4 behaviour itself is pinned in test_work_policy.py and
-test_stage_policy.py."""
+Connected, a note or finding citing a rule with `[ORG:…]` is left out — a house rule the suite
+holds, or canopy's own rule as the suite cites it (`[ORG:canopy.<project>.<slug>]`) — and each
+theme is classed `code` (its notes name the suite's kits or lenses, or carry a kit's finding id:
+a proposal for one of the suite's knowledge packs, curated in the suite) or `process` (a
+delivery rule), process when unsure: a path, a date or a list of environments never makes a
+theme code (review A7). Standalone nothing changes and no theme has a class. The Phase 4
+behaviour itself is pinned in test_work_policy.py and test_stage_policy.py."""
 
 from __future__ import annotations
 
@@ -37,6 +38,16 @@ def _note(i: int, task: int, text: str, path: str | None = None) -> rs.NoteRow:
     ("lens: copy asks for plain words on the button", None, True),
     ("Run ux-first-principles on the new flow", None, True),
     ("kit:pythonic wants the amounts as integers", None, True),
+    # A kit's finding id, as the suite's notes start: `<kit>.F-<n>` (a kit's review) or
+    # `<kit>.P-<n>` (a kit's pass), case-folded (FEAT-6).
+    ("pythonic.F-3: refund amounts rounded wrong in the export", None, True),
+    ("ux.P-2: the button label says Submit", "web/src/checkout/Pay.tsx", True),
+    # A reviewer that is not a kit, a kit the suite does not know, an item's check id.
+    ("holistic.F-1: the export has no retry", None, False),
+    ("context.F-2: the plan skips the ledger", None, False),
+    ("blind.F-4: refunds are not idempotent", None, False),
+    ("billing.F-3: refunds are not idempotent", None, False),
+    ("pythonic.ERR-12 asks for a narrower except", None, False),
     # A path, a date or a list of environments is not the suite's word for a convention.
     ("Refund amounts must be integers", "services/refunds/export.py", False),
     ("Refund amounts in services/refunds/export.py must be integers", None, False),
@@ -80,9 +91,36 @@ def test_connected_a_theme_has_a_class_and_house_rule_notes_are_left_out() -> No
     assert theme.kind == "process"
 
 
+def test_reviewers_are_never_kits() -> None:
+    """`context.`, `holistic.` and `blind.` name the suite's reviewers, not kits: even a
+    vocabulary carrying one of those names as a kit does not make their findings code."""
+    odd = rs.SuiteNames(kits=frozenset({"context", "holistic", "blind"}))
+    for reviewer in ("context", "holistic", "blind"):
+        assert not rs.names_code(_note(1, 1, f"{reviewer}.F-1: refunds are not idempotent"), odd)
+    assert rs.names_code(_note(1, 1, "kit:context asks for the plan"), odd)
+
+
+def test_a_suite_finding_citing_a_rule_already_held_is_left_out() -> None:
+    """The suite's notes are `<finding id>: <title>` (PV-2). A finding raised from a house rule
+    of the suite's, or from canopy's own rule as the suite cites it (FEAT-4), is left out when
+    its note carries the `[ORG:…]` reference: either way the lesson is already a rule. The same
+    finding without the reference is a code theme, by its kit's finding id."""
+    house = _three("frontend.P-3 [ORG:pay.web.clickable-roles]: a div with a click handler "
+                   "has no role")
+    canopy = _three("pythonic.F-2 [ORG:canopy.pay.no-raw-sql]: raw SQL built by hand in the "
+                    "refunds export query", start=10)
+    bare = _three("pythonic.F-2: raw SQL built by hand in the refunds export query", start=20)
+    [theme] = rs.suggest(house + canopy + bare, suite=SUITE)
+    assert theme.kind == "code" and len(theme.notes) == 3
+    assert all("[ORG:" not in n.text for n in theme.notes)
+    # Standalone nothing is left out.
+    assert sum(len(t.notes) for t in rs.suggest(house + canopy + bare)) == 9
+
+
 def test_a_process_lesson_told_about_files_and_dates_stays_process() -> None:
-    """Review A7: dates, environments and paths made a process theme `code`, which would send
-    it to the suite's Inbox and hide it from the person who drafts delivery rules."""
+    """Review A7: dates, environments and paths made a process theme `code`, which would hand
+    it to the suite as a proposal for one of its knowledge packs and hide it from the person
+    who drafts delivery rules."""
     notes = [
         _note(1, 1, "Release needs QA sign-off before deploy, missed again on 12/03/2026"),
         _note(2, 2, "Release needs QA sign-off before deploy", "deploy/release.yml"),

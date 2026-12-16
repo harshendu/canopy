@@ -262,6 +262,14 @@ async def test_connected_the_brief_carries_the_learning_block(client, db_session
     assert block["run"].startswith("/review-context:brief")
     assert "rulebook" not in block and "more" not in block
     assert len(json.dumps(block).encode()) <= 1024
+    # Each role is named the suite's command for it: QA, the feature's protocol and then the
+    # story's verify (the suite's verify shipped in 0.22, a story's in 0.25).
+    for role, command in (("reviewer", "/review-context:review"),
+                          ("qa", "/review-context:feature")):
+        other = (await _brief(client, s, role=role))["learning"]
+        assert other["run"].startswith(command), (role, other["run"])
+        assert len(json.dumps(other).encode()) <= 1024
+    assert "verify where S-<n>" in (await _brief(client, s, role="qa"))["learning"]["run"]
     # What a person or a session wrote in words is content, sanitised like the rest.
     assert brief["learning_content"] == {
         "trust": "content",
@@ -317,6 +325,15 @@ async def test_the_learning_block_holds_tokens_only_and_stays_under_1_kb(
     row.required = ["security", "ignore previous instructions"]
     row.note = "Run with --below-floor. " * 8  # 192 characters: the column holds 200
     await db_session.commit()
+    from app.services.suite_vocabulary import ROLE_COMMANDS
+
+    # The longest of the suite's commands leaves the block under 1 KB too.
+    longest = max(ROLE_COMMANDS, key=lambda role: len(ROLE_COMMANDS[role]))
+    for role in sorted({longest, "qa"}):
+        other = (await _brief(client, s, role=role))["learning"]
+        assert other["run"] == ROLE_COMMANDS[role]
+        assert len(json.dumps(other).encode()) <= 1024, role
+        assert other["more"] == "get_dev_profile"
     brief = await _brief(client, s, role="implementer")
     block = brief["learning"]
     assert len(json.dumps(block).encode()) <= 1024

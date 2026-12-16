@@ -10,15 +10,19 @@ The notes are content (people's and agents' words): they are shown as evidence a
 treated as instructions.
 
 **Connected to the learning suite** (docs/LEARNING_SUITE.md §7, C5), the suite already holds the
-lessons a review teaches about code: a note or finding that cites one of its house rules
-(`[ORG:…]`) is left out, and each theme is classed `code` — at least half its notes name one of
+lessons a review teaches about code. A note or finding whose text cites a rule with `[ORG:…]`
+is left out: the rule is already held, whether it is a house rule of the suite's
+(`[ORG:pay.web.clickable-roles]`) or canopy's own rule as the suite cites it
+(`[ORG:canopy.<project>.<slug>]`). Only the text counts: a suite finding is left out when its
+note carries the reference. Each theme is classed `code` — at least half its notes name one of
 the suite's kits or lenses in the suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`,
-`ux-first-principles`) — or `process`. A path, a date or a list of environments never makes a
-theme code (`dev/staging/prod`, `12/03/2026`, a finding's file): a lesson about process is
-often told about a file. When unsure a theme is `process`, which is the safe side — a person
-sees a process theme as a delivery rule to draft, while a code theme goes to the suite's Inbox
-and leaves canopy (docs/LEARNING_SUITE.md §16.12). Standalone, nothing changes and no theme has
-a class.
+`ux-first-principles`, or a kit's finding id `pythonic.F-3` / `frontend.P-2`) — or `process`.
+A path, a date or a list of environments never makes a theme code (`dev/staging/prod`,
+`12/03/2026`, a finding's file): a lesson about process is often told about a file. When
+unsure a theme is `process`, which is the safe side — a person sees a process theme as a
+delivery rule to draft, while a code theme leaves canopy: the suite offers it at a connected
+feature's learn step as a proposal for one of its knowledge packs, curated in the suite
+(docs/LEARNING_SUITE.md §16.12). Standalone, nothing changes and no theme has a class.
 """
 
 from __future__ import annotations
@@ -49,6 +53,11 @@ _WORD = re.compile(r"[a-z][a-z0-9_-]{2,}")
 _HOUSE_RULE = "[org:"
 _SUITE_NAME = re.compile(r"(?:kit|lens):\s*([a-z0-9_-]+)|\b([a-z0-9_-]+)\.([a-z0-9_-]+)\b|"
                          r"\b([a-z0-9_-]+)-first-principles\b")
+# A kit's finding id in a review across kits, case-folded: `<kit>.f-<n>` (a kit's own review)
+# or `<kit>.p-<n>` (a kit's pass).
+_FINDING_ID = re.compile(r"[fp]-\d+")
+# Reviewers whose findings carry an id like a kit's, but which are not kits.
+_NOT_KITS = frozenset({"context", "holistic", "blind"})
 
 
 @dataclass(frozen=True)
@@ -147,20 +156,26 @@ def themes(notes: Sequence[NoteRow]) -> list[Theme]:
 
 
 def cites_house_rule(note: NoteRow) -> bool:
-    """The note or finding cites one of the suite's house rules, which it already holds."""
+    """The note or finding cites a rule with `[ORG:…]`, so the lesson is already a rule: a
+    house rule the suite holds, or canopy's own rule as the suite cites it
+    (`[ORG:canopy.<project>.<slug>]`). Only the note's text is read."""
     return _HOUSE_RULE in note.text.lower()
 
 
 def names_code(note: NoteRow, suite: SuiteNames) -> bool:
     """The note names one of the suite's kits or lenses as the suite writes them — the suite's
-    own words for its code conventions. A path (the finding's, or one in the note), a date or
-    a list of environments does not count."""
+    own words for its code conventions — or carries a kit's finding id (`pythonic.F-3`,
+    `frontend.P-2`; `context.`, `holistic.` and `blind.` are reviewers, not kits). A path (the
+    finding's, or one in the note), a date or a list of environments does not count."""
     text = note.text.lower()
     for found in _SUITE_NAME.finditer(text):
         named, kit, lens, plugin = found.groups()
         if named and (named in suite.kits or named in suite.lenses):
             return True
         if kit and lens and f"{kit}.{lens}" in suite.lenses:
+            return True
+        if (kit and lens and kit in suite.kits and kit not in _NOT_KITS
+                and _FINDING_ID.fullmatch(lens)):
             return True
         if plugin and plugin in suite.kits:
             return True

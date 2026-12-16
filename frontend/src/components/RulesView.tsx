@@ -315,9 +315,9 @@ export default function RulesView({ target }: { target: RulesTarget }) {
 /**
  * Themes that keep coming back in people's request-changes notes and reviewers' findings with
  * no rule covering them yet (Phase 4). Standalone each is a candidate rule a person drafts;
- * connected to the learning suite, a theme about code goes to the suite's Inbox — the next
- * session there picks it up — and only process themes become delivery rules here
- * (docs/LEARNING_SUITE.md §7).
+ * connected to the learning suite, a theme about code becomes a proposal for one of the suite's
+ * knowledge packs — offered at a connected feature's learn step and curated in the suite — and
+ * only process themes become delivery rules here (docs/LEARNING_SUITE.md §7).
  */
 function RuleSuggestions({
   projectId,
@@ -350,7 +350,7 @@ function RuleSuggestions({
         <p className="text-xs text-slate-500">
           Recurring themes in request-changes notes and review findings over the last twelve weeks
           that no rule covers yet.
-          {connected && " Notes that cite a house rule are left out."}
+          {connected && " Notes that cite a rule already held — a house rule of the suite’s, or one of these rules as the suite cites it — are left out."}
         </p>
       </div>
       <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white px-3">
@@ -373,9 +373,9 @@ function RuleSuggestions({
             s,
             <span
               className="rounded bg-sky-50 px-1.5 py-0.5 text-xs text-sky-700"
-              title="About code: the learning suite's Inbox takes it, and the next session there picks it up"
+              title="About code: the learning suite offers it at a connected feature’s learn step as a proposal for one of its knowledge packs, curated in the suite"
             >
-              for the suite's Inbox
+              for the suite’s knowledge packs
             </span>,
           ),
         )}

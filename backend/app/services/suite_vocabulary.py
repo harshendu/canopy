@@ -19,7 +19,9 @@ Pure (no database, no I/O):
 * `carries_names(vocabulary)` — whether a checked vocabulary holds any name; a handshake
   without one keeps the stored vocabulary.
 * `ROLE_COMMANDS` — the suite's command for each work role, which the brief's learning block
-  names (`run`). Verify arrives with the suite's verify release, so QA has none yet.
+  names (`run`): the brief and the check for the implementer, the review for the reviewer, and
+  for QA the feature's protocol, then the story's verify (the suite's verify since 0.22, a
+  story's verify under a canopy claim since 0.25).
 * `ROLE_STAGES` — the lifecycle stage each work role works, whose effort a claim records with
   the profile it was made under (§6.6).
 * `check_provenance(raw)` / `check_citations(raw)` — what an artifact's `provenance` and
@@ -40,11 +42,12 @@ CONTRACT_VERSION = "2.3"
 VOCABULARY_LIMIT = 16 * 1024
 SEVERITIES: tuple[str, ...] = ("blocker", "major", "minor", "nit")
 ROLES: tuple[str, ...] = ("implementer", "reviewer", "qa")
-ROLE_COMMANDS: dict[str, str | None] = {
+ROLE_COMMANDS: dict[str, str] = {
     "implementer": "/review-context:brief before writing the code, then /review-context:check "
                    "before handing off",
     "reviewer": "/review-context:review <the pull request>",
-    "qa": None,
+    "qa": "/review-context:feature <the feature's key>, then the story's verify: verify where "
+          "S-<n>, vplan draft S-<n>, verify start S-<n>, verify report",
 }
 ROLE_STAGES: dict[str, str] = {"implementer": "build", "reviewer": "review", "qa": "verify"}
 # One name in a vocabulary: a kit, lens, mode, concern, dimension, source, level or stage.
@@ -308,8 +311,13 @@ class CitationsCheck:
 
 def check_citations(raw: Any) -> CitationsCheck:
     """Keep an artifact's citations (§6.3): at most 100, each of 1 to 300 printable characters — an
-    entry's reference as the suite prints it (`ADR-0012`, `DR:migrations-reversible`,
-    `PAY-F3:AC-1.2`, `CTX:services/refunds/export.py`, `[ORG:a1b2]`). Repeats are kept once."""
+    entry's reference as the suite prints it. The suite sends a knowledge pack's item as
+    `[ORG:<pack>.<item>]` (`[ORG:pay.web.clickable-roles]`; canopy's own rules arrive the same
+    way, as `[ORG:canopy.<project>.<slug>]`), a decision as `ADR-<n>`, a criterion as
+    `<feature>:AC-<n>.<m>` (`PAY-F3:AC-1.2`), a proposed decision as `<feature>:D-<n>` and a
+    file it read as `CTX:<path>`. `DR:<key>` is the agreed form for canopy's own rules, which
+    the suite does not send yet. No form is required: any printable reference is kept. Repeats
+    are kept once."""
     result = CitationsCheck()
     if raw is None:
         return result

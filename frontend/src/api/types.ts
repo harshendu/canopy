@@ -3556,7 +3556,8 @@ export interface RuleSuggestion {
   count: number;
   tasks: string[];
   examples: { source: string; source_id: number; task_key: string | null; text: string }[];
-  /** connected: `code` (the suite's Inbox takes it) or `process` (a delivery rule); null standalone */
+  /** connected: `code` (a proposal for one of the suite's knowledge packs, curated in the suite) or
+   *  `process` (a delivery rule); null standalone */
   kind: "code" | "process" | null;
 }
 

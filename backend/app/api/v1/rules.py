@@ -15,7 +15,7 @@ from sqlmodel import col, select
 from app.api.deps import ContributorWriter, CurrentUser, RuleHuman, SessionDep, TokenScopeDep
 from app.core.events import publish
 from app.models.architecture import ArchitectureDecision
-from app.models.base import RuleScope, TokenScope, UserRole, utcnow
+from app.models.base import RuleKind, RuleScope, TokenScope, UserRole, utcnow
 from app.models.org import Team
 from app.models.policy import DeliveryRule
 from app.models.project import Project
@@ -107,13 +107,26 @@ async def list_rules(
     return await rules_service.scope_rules(session, scope_level, scope_id)
 
 
+def _checked_enforcement(effective: rules_service.EffectiveRule) -> str:
+    """What canopy enforces of an effective rule: an attestation's merged enforcement; nothing
+    (`off`) for guidance, whatever its stored value (the UI saves guidance as `warn`)."""
+    if effective.rule.kind == RuleKind.attestation.value:
+        return effective.enforcement
+    return "off"
+
+
 @router.get("/rules/effective", response_model=list[EffectiveRuleRead])
 async def effective_rules(
     session: SessionDep, user: CurrentUser, scope: TokenScopeDep, project_id: int
 ) -> list[EffectiveRuleRead]:
     """A project's resolved rules — workspace, then team, then project; nearest wins unless a
     rule is locked; for attestations the stricter enforcement wins — each with its origin and
-    whether its source decision moved on (stale)."""
+    whether its source decision moved on (stale; a stale rule still applies).
+
+    The item's `enforcement` is what canopy checks: the merged value for an attestation, and
+    `off` for guidance, which canopy delivers in the brief and never checks (the rule's own
+    `rule.enforcement` keeps what was saved). Connected, the learning suite reads this answer
+    as a read-only review pack, so guidance reads there as context, not as a fix to make."""
     project = await session.get(Project, project_id)
     if project is None:
         raise _not_found("Project")
@@ -123,7 +136,7 @@ async def effective_rules(
             session, user, e.rule.scope_level, e.rule.scope_id)
         out.append(EffectiveRuleRead(
             rule=RuleRead.model_validate(e.rule), origin=e.origin, overrides=e.overrides,
-            enforcement=e.enforcement, stale=e.stale, stale_reason=e.stale_reason,
+            enforcement=_checked_enforcement(e), stale=e.stale, stale_reason=e.stale_reason,
             can_edit=can_edit,
         ))
     return out
@@ -257,8 +270,10 @@ async def rule_suggestions(
 ) -> list[RuleSuggestionRead]:
     """Recurring themes in people's request-changes notes and reviewers' findings that no rule
     covers yet — candidates a session can stage as a `rule` proposal for a person to accept.
-    Connected to the learning suite, notes citing a house rule are left out and each theme has
-    a `kind`: `code` (for the suite's Inbox) or `process` (a delivery rule)."""
+    Connected to the learning suite, notes citing a rule already held (`[ORG:…]`: a house rule
+    of the suite's, or canopy's own rule as the suite cites it) are left out and each theme has
+    a `kind`: `code` (a proposal for one of the suite's knowledge packs, curated in the suite)
+    or `process` (a delivery rule)."""
     from datetime import timedelta
 
     from app.models.base import ArtifactKind, utcnow
@@ -299,7 +314,8 @@ async def rule_suggestions(
                                         path=str(path)[:500] if path else None))
     existing = [(e.key, e.rule.title, e.rule.body)
                 for e in await rules_service.effective_rules(session, project)]
-    # Connected, the suite holds what its house rules say, and takes the code themes (§7).
+    # Connected, the suite holds what its house rules say, and a code theme becomes a
+    # proposal for one of its knowledge packs (§7).
     suite = (rs.SuiteNames.from_vocabulary(await learning_suite.vocabulary(session))
              if await learning_suite.is_connected(session) else None)
     return [
