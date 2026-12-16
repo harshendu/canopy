@@ -298,6 +298,20 @@ async def test_connected_the_brief_carries_the_learning_block(client, db_session
     assert (await _brief(client, s, role="qa"))["learning"]["run"] is None
     await client.patch(f"{API}/admin/features/planning.lifecycle", json={"enabled": True},
                        headers=s["admin"])
+    assert (await _brief(client, s, role="qa"))["learning"]["run"] is not None
+    # The command and the brief's intent name the same story of the same feature: once the
+    # task implements another spec, one with no feature, its old story is not the brief's
+    # (`intent.story` is gone), so no command either, though the task still reaches the
+    # feature through that story.
+    other_spec = await client.post(f"{API}/specs", headers=s["admin"], json={
+        "project_id": s["pid"], "title": "Refund ledger", "problem": "Refunds drift"})
+    assert other_spec.status_code == 201, other_spec.text
+    moved = await client.patch(f"{API}/tasks/{s['tid']}", headers=s["admin"],
+                               json={"spec_id": other_spec.json()["id"]})
+    assert moved.status_code == 200, moved.text
+    qa_brief = await _brief(client, s, role="qa")
+    assert qa_brief["intent"].get("feature") is not None and not qa_brief["intent"].get("story")
+    assert qa_brief["learning"]["run"] is None
     # What a person or a session wrote in words is content, sanitised like the rest.
     assert brief["learning_content"] == {
         "trust": "content",

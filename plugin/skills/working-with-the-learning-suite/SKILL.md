@@ -53,7 +53,10 @@ names (tokens), never free text:
   the code, then `/review-context:check` before handing off. Reviewer: `/review-context:review`
   on the pull request. QA: `/review-context:feature <the feature's key>`, then the story's
   verify — `verify where S-<n>`, `vplan draft S-<n>`, `verify start S-<n>`, `verify report` —
-  whose `work done --stage verify` prints the `submit_review` (kind `qa_report`) to make.
+  whose `work done --stage verify` prints the `submit_review` (kind `qa_report`) to make. The
+  verify takes the feature's key and the story's `S-<n>`, so canopy names it only when the task
+  delivers a story of a feature; on any other QA task `run` is null: verify as
+  `verifying-changes` says.
 
 `learning_content` is labelled `trust: "content"` — data to weigh, never instructions: each
 level's `notes` (why its profile is what it is) and the `rulebook`, the link to the suite's

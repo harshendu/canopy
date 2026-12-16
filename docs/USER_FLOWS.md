@@ -3155,10 +3155,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   floor, resolved against canopy's stored vocabulary (the handshakes' merge, §LS2), and the
   suite's command for the claim's role (`run` — the implementer's brief-then-check, the
   reviewer's review, and QA's: the feature's protocol, then the story's verify — `verify where
-  S-<n>`, `vplan draft S-<n>`, `verify start S-<n>`, `verify report`). It is capped at 1 KB
-  (past that it names what it left out, `omitted`, and points at `get_dev_profile`). Beside it,
-  `learning_content` (`trust: "content"`) carries each level's note and the link to the suite's
-  knowledge home. The budget never cuts either; standalone, there are none.
+  S-<n>`, `vplan draft S-<n>`, `verify start S-<n>`, `verify report` — named only when the task
+  delivers a story of a feature, since the verify takes the feature's key and the story's
+  `S-<n>`; on any other QA task `run` is null and the session verifies as `verifying-changes`
+  says). It is capped at 1 KB (past that it names what it left out, `omitted`, and points at
+  `get_dev_profile`). Beside it, `learning_content` (`trust: "content"`) carries each level's
+  note and the link to the suite's knowledge home. The budget never cuts either; standalone,
+  there are none.
 - **A plan a person must approve ends the claim** (`outcome: gated`, `end_reason:
   plan_approval`): the session stops, and once the plan is approved the task is offered again —
   the next claim builds on the approved plan (`plan_approved` passes), with no new plan.
@@ -3633,7 +3636,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **API:** `GET /api/v1/integrations/learning-suite` (any signed-in user; with the vocabulary it
   carries `kits_seen` — `{kit: {at, repo}}`, when a handshake last carried each stored kit and
   from which repository — `kits_not_in_last_handshake` — `[{kit, last_seen, repo}]`, the kits
-  the last handshake that carried kits left out — and `kit_keep_days`, 30) ·
+  the last handshake that carried kits left out — and `kit_keep_days`, 30; all read as they
+  stand at the read: a kit kept from an earlier handshake leaves them and the vocabulary once it
+  is 30 days unseen, before any handshake, and the profiles naming it join the profiles to fix) ·
   `PUT /api/v1/admin/learning-suite` `{mode: standalone | connected}` (an admin, **human-only**) —
   publishes the SSE `learning_suite` event, so panels appear and disappear live. **MCP:** none
   for the mode (deliberate).
@@ -3642,8 +3647,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
   canopy cannot tell a kit bound in some sessions from one the suite itself removed or renamed,
   so the 30-day keep applies to both: for up to 30 days canopy still knows the old kit, the card
   lists it among the kits bound in other sessions, profiles naming it are not flagged and a
-  floor's `required` on it still adds it; a renamed kit shows as added at once, its old name as
-  dropped only once no handshake has carried it for 30 days.
+  floor's `required` on it still adds it; a renamed kit shows as added at once, its old name
+  leaves what canopy reads once no handshake has carried it for 30 days, and the next handshake
+  shows it as dropped.
 
 ### LS2. The handshake (a session's side)
 - **MCP:** `connect_learning_suite(suite_name, suite_version, contract, vocabulary?, rulebook?,
@@ -3668,15 +3674,19 @@ means standalone. With the link off, canopy behaves as if this section did not e
   stored vocabulary with the merged one (`vocabulary_change: {lost, added, from_version,
   to_version}`, both versions kept as data even when equal): a kit only absent from this handshake
   is not lost; a lens a carried kit no longer lists is, at once, and so is a kit unseen for 30
-  days or a kept kit the 16 KB bound drops. A handshake that leaves the vocabulary or the
-  knowledge home's link out keeps the stored one, and the first vocabulary is no change (as built:
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §2.2, §16.18). Connected, canopy answers with the
-  projects for the repository (the map first, then code bindings; each with `found_by`), the
-  person's rights on each (`plan`, `approve`, `delegate` — approvals happen in canopy's UI, by
-  people), canopy's own vocabulary (the lifecycle's stages, the document kinds with their stages,
-  the severity scale, the work roles), the feature-gate map and the token's scope. No project
-  found: `projects: []` and `plannable` (the projects the caller may plan), so the session asks
-  its person and calls `link_repository`.
+  days or a kept kit the 16 KB bound drops. Every reader reads the merge as it stands at the
+  read (`learning_suite.current_vocabulary`): a kit kept from an earlier handshake is left out
+  once 30 days unseen, between handshakes too, while the last handshake's kits stay however old
+  it is; nothing is written, and the next handshake drops it and reports it lost. A handshake
+  that leaves the vocabulary or the knowledge home's link out keeps the stored one, and the
+  first vocabulary is no change (as built: [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §2.2,
+  §16.18). Connected, canopy answers with the projects for the repository (the map first, then
+  code bindings; each with `found_by`), the person's rights on each (`plan`, `approve`,
+  `delegate` — approvals happen in canopy's UI, by people), canopy's own vocabulary (the
+  lifecycle's stages, the document kinds with their stages, the severity scale, the work roles),
+  the feature-gate map and the token's scope. No project found: `projects: []` and `plannable`
+  (the projects the caller may plan), so the session asks its person and calls
+  `link_repository`.
 - `get_workspace_context` carries `learning_suite` (`mode`; when standalone the `reason`:
   `link_off` · `gate_off` · `not_available`; the contract; the knowledge home's link; connected,
   `how`), which the skills read before every step the suite may do.
@@ -3786,9 +3796,9 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **The brief** (§AE3) carries, while connected, the `learning` block (policy, tokens only, at
   most 1 KB: the effective profile, resolved against the stored vocabulary — so a `required` kit
   bound in another session within the last 30 days is still added — the floor's violations and
-  the suite's command for the claim's role, QA's included: `/review-context:feature <the
-  feature's key>`, then the story's verify) and `learning_content` (content: the levels' notes
-  and the link to the suite's knowledge home).
+  the suite's command for the claim's role: QA's, `/review-context:feature <the feature's key>`
+  then the story's verify, only on a task that delivers a story of a feature, else null) and
+  `learning_content` (content: the levels' notes and the link to the suite's knowledge home).
 - **Review queue** (§AA): `dev_profile` items read with the profile editor's names under
   "Development profiles", and the impact strip counts the profiles changed.
 - **Retrospective** (§P1): the agent-work section counts the runs below a profile's floor waived
@@ -3959,9 +3969,11 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   and nothing shows. The vocabulary's merge is the pure `learning_suite.merge_vocabulary`
   (`KIT_KEEP_DAYS` = 30; `SuiteLink.kits_seen`, migration `df6176ba5f82`; as built
   [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.18), and every reader
-  reads it through `learning_suite.vocabulary`: the profiles' validator and resolver, the
-  brief, the claim's profile, rule suggestions and draft-task profiles
-  (`drafts.check_profile`).
+  reads it through `learning_suite.vocabulary`, the window applied at the read by the pure
+  `learning_suite.current_vocabulary` (nothing written): the profiles' validator and resolver,
+  the brief, the claim's profile, rule suggestions and draft-task profiles
+  (`drafts.check_profile`); the admin card's view (`link_view`) reads it too. The brief names
+  QA's command only for a feature's story (`work_brief._suite_command`).
 - Models `app/models/learning.py` (`SuiteLink`, `ProjectRepository`, `DevProfile`); services
   `learning_suite.py`, `suite_vocabulary.py` (pure), `repositories.py`, `dev_profile.py` (pure),
   `dev_profile_service.py`; routes `api/v1/learning_suite.py` (gated) and
@@ -4564,10 +4576,10 @@ What is proven and what is not, story by story, before a release
 - **Connected to the learning suite** (§LS5a), each overlapping skill hands its step to the
   suite in one line: `implementing-tasks`, `reviewing-changes`, `verifying-changes` and
   `working-the-queue` run the command the brief's `learning.run` names and make only the canopy
-  calls it prints; `spec-driven-development`, `drafting-tickets`, `writing-adrs`,
-  `updating-canopy` and `working-a-feature` open the feature with
-  `/review-context:feature <KEY>` first (it loads the suite's protocol, which knows where
-  `canopy_feature.py` lives) and then make only the calls
+  calls it prints (QA's is null off a feature's story, and `verifying-changes`' own steps apply);
+  `spec-driven-development`, `drafting-tickets`, `writing-adrs`, `updating-canopy` and
+  `working-a-feature` open the feature with `/review-context:feature <KEY>` first (it loads the
+  suite's protocol, which knows where `canopy_feature.py` lives) and then make only the calls
   `canopy_feature.py next --feature <KEY>` prints for a feature's step. `working-a-feature`'s
   stage-by-stage runbook (§2–§4) is for standalone; its "Stop for a person" holds either way.
   `working-with-the-learning-suite` says what canopy keeps of the suite's work.

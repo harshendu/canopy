@@ -106,7 +106,7 @@ absence means standalone, as an absent `IntegrationSetting` means the default po
 | `mode` | `standalone` or `connected` (a `SuiteMode` StrEnum, stored as VARCHAR) |
 | `enabled_by_user_id`, `enabled_at` | who turned it on, and when |
 | `suite_name`, `suite_version`, `contract_version` | from the last handshake |
-| `vocabulary` (JSON) | the suite's levels, stages, concerns, risk dimensions and sources from the last handshake that carried a vocabulary, and its kits with their lenses and modes: every kit a handshake carried within the last 30 days (`learning_suite.KIT_KEEP_DAYS`), less any the 16 KB bound trims (§2.2) |
+| `vocabulary` (JSON) | the suite's levels, stages, concerns, risk dimensions and sources from the last handshake that carried a vocabulary, and its kits with their lenses and modes: every kit a handshake carried in the 30 days up to the last one (`learning_suite.KIT_KEEP_DAYS`), less any the 16 KB bound trims; read, a kit kept from an earlier handshake goes once it is 30 days unseen (§2.2) |
 | `kits_seen` (JSON) | when a handshake last carried each stored kit, and from which repository: `{kit: {at, repo}}`, `at` a naive UTC ISO time and `repo` `owner/name` or null; NULL until the first handshake that carries a vocabulary after migration `df6176ba5f82` (§16.18) |
 | `vocabulary_changed_at` | when a handshake's merge last lost or added a name |
 | `rulebook_url` | the link to the suite's knowledge home, meant as its review store's knowledge sheet, shown, never read. The handshake's key stays `rulebook`: a suite before 0.29 sent its rulebook catalog's link, and 0.34.1 still sends that frozen catalog's link, or none (§18, ask 7) |
@@ -148,10 +148,16 @@ sessions at one suite version can therefore send different kits. So canopy merge
   the vocabulary stored is past 16 KB (§16.18, `7247883`). The suite sends both keys for every kit, so only a
   hand-made client meets this.
 
-Every reader of the vocabulary reads the merge (`learning_suite.vocabulary`): the profile's validator and resolver,
-`get_dev_profile`'s effective, raised and unknown values, the brief's learning block, the claim's profile, the
-lifecycle's profiles, the rule suggestions' code and process classes, and draft tasks' profiles. The admin card lists
-the kits kept from earlier handshakes as "bound in other sessions".
+Every reader of the vocabulary reads the merge as it stands at the read (`learning_suite.vocabulary`, through the
+pure `learning_suite.current_vocabulary`): the profile's validator and resolver, `get_dev_profile`'s effective,
+raised and unknown values, the brief's learning block, the claim's profile, the lifecycle's profiles, the rule
+suggestions' code and process classes, draft tasks' profiles, and the admin card (`link_view`: the vocabulary,
+`kits_seen`, the kits not in the last handshake and the profiles to fix). So the window holds between handshakes too:
+a kit kept from an earlier handshake (stamped before the newest `kits_seen` stamp) and unseen for more than 30 days
+is left out when read, before any handshake drops it. The last handshake's kits stay however long ago it was, and so
+does a kit with no stamp (stored before the merge existed). Nothing is written: `record_handshake` stays the one
+writer, and the next handshake drops the kit from the stored vocabulary and reports it lost. The admin card lists the
+kits kept from earlier handshakes as "bound in other sessions".
 
 **Vocabulary drift** is what the merge loses: a lens a carried kit no longer lists (at once), a list's name no longer
 sent, a kit no handshake has carried for 30 days, or a kept kit the 16 KB bound trims. A kit one handshake leaves out
@@ -161,11 +167,12 @@ are always kept as data, the same one when only the session differs, and the UI 
 naming a lost name report it in their `unknown` list, and the admin page and profile editors flag it. Nothing is
 rewritten.
 
-The window has a cost, which canopy accepts until the suite says where a kit comes from (§18, ask 13): a kit the suite
-itself removes or renames is still known for up to 30 days. The admin card lists it among the kits bound in other
-sessions, profiles naming it are not flagged, and a floor's `required` on it still adds it to the effective profile. A
-renamed kit shows as added at once; its old name is reported lost only once it has gone 30 days unseen. Two handshakes
-at the same moment each merge from the same stored row, so the last write wins (§18, open point 5).
+The window has a cost, which canopy accepts until the suite says where a kit comes from (§18, ask 13): a kit the
+suite itself removes or renames is still known for up to 30 days. The admin card lists it among the kits bound in
+other sessions, profiles naming it are not flagged, and a floor's `required` on it still adds it to the effective
+profile. A renamed kit shows as added at once; its old name drops out of what canopy reads once it has gone 30 days
+unseen, and the next handshake reports it lost. Two handshakes at the same moment each merge from the same stored
+row, so the last write wins (§18, open point 5).
 
 ### 2.3 The repository map
 
@@ -304,11 +311,16 @@ required kit bound in another session, kept from an earlier handshake, is still 
 ```
 
 `run` comes from the contract's map of roles to the suite's commands (`suite_vocabulary.ROLE_COMMANDS`): the
-implementer's brief and check, the reviewer's review, and QA's "`/review-context:feature <the feature's key>`, then the
-story's verify: verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify since
-0.22, a story's verify under a canopy claim since 0.25; §16.18). The `learning` block is capped at 1 KB: past that
-it leaves out the skips and the kits first, then the rest of the detail, names what it left out (`omitted`) and
-points at `get_dev_profile` (`"more"`). `fit_to_budget` never cuts either section.
+implementer's brief and check, the reviewer's review, and QA's "`/review-context:feature <the feature's key>`, then
+the story's verify: verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify
+since 0.22, a story's verify under a canopy claim since 0.25; §16.18). The verify takes the feature's key and the
+story's `S-<n>`, so QA's is named only for a task that delivers a story of a feature, and only when that story and
+feature are the brief's own: the task delivers a story of the spec it implements (`specs.story_of_task`, the brief's
+`intent.story`), and that spec belongs to the feature the brief names (`lifecycle_service.feature_for_profile`, its
+`intent.feature`; none while `planning.lifecycle` is off). Any other QA task gets `run` null, and the session verifies as canopy's `verifying-changes` skill says
+(`work_brief._suite_command`). The `learning` block is capped at 1 KB: past that it leaves out the skips and the kits
+first, then the rest of the detail, names what it left out (`omitted`) and points at `get_dev_profile` (`"more"`).
+`fit_to_budget` never cuts either section.
 
 ---
 
@@ -813,7 +825,7 @@ every new table (§17).
 
 | Module | Pure | What it does |
 |---|---|---|
-| `learning_suite.py` | no | the link: `get_link`, `is_connected`, `set_mode`, `record_handshake`; the vocabulary's merge (`merge_vocabulary`, `kits_not_in_last_handshake`, pure, §16.18) and comparison |
+| `learning_suite.py` | no | the link: `get_link`, `is_connected`, `set_mode`, `record_handshake`; the vocabulary's merge (`merge_vocabulary`, `current_vocabulary`, `kits_not_in_last_handshake`, pure, §16.18) and comparison |
 | `suite_vocabulary.py` | yes | canopy's own vocabulary for the handshake (stages, check keys, kinds, severities, roles); the shape checks of provenance and citations |
 | `repositories.py` | no | the repository map; `work_service.projects_for_repo` reads it before the code bindings |
 | `dev_profile.py` | yes | `validate` and `resolve` (§3.2) |
@@ -919,12 +931,12 @@ date; null clears it), which `OutcomeRead` answers; `GET /projects/{id}/alerts` 
 `GET /initiatives/{id}/digest` answers `features_waiting`, `features_stalled` and `outcome_checks_due`; a project
 retrospective's seeded body gains a "Feature lifecycle" section; and the rules routes' 404s answer
 `{code: "not_found", message}`. For the suite's 0.29 to 0.34.1 (§16.18), with no route added:
-`GET /integrations/learning-suite` answers `kits_seen`, `kits_not_in_last_handshake` and `kit_keep_days`;
-`GET /rules/effective` answers `enforcement` `off` for a guidance rule (`rule.enforcement` keeps what was saved);
-`GET /knowledge`'s summary answers `rule_counts_sent`; `PATCH /draft-tasks/{id}` refuses only the profile problems
-the write adds; and a QA brief's `learning.run` names the suite's story verify. Shapes are Pydantic schemas in
-`app/schemas/` (`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and
-`work.py`).
+`GET /integrations/learning-suite` answers `kits_seen`, `kits_not_in_last_handshake` and `kit_keep_days`, and reads
+the vocabulary with the 30-day window as it stands at the read; `GET /rules/effective` answers `enforcement` `off`
+for a guidance rule (`rule.enforcement` keeps what was saved); `GET /knowledge`'s summary answers `rule_counts_sent`;
+`PATCH /draft-tasks/{id}` refuses only the profile problems the write adds; and a QA brief's `learning.run` names the
+suite's story verify on a feature's story, else null. Shapes are Pydantic schemas in `app/schemas/`
+(`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and `work.py`).
 
 ---
 
@@ -1244,8 +1256,9 @@ to do next; nothing is rewritten behind a person's back.
 - `run` names the suite's commands per role, without options. The implementer gets "`/review-context:brief` before
   writing the code, then `/review-context:check` before handing off"; the reviewer gets "`/review-context:review`
   <the pull request>". QA gets none until the suite's verify ships, and `verifying-changes` applies meanwhile. (From
-  §16.18 QA gets the suite's story verify.) The skill tells a session to pass the effective profile as
-  options (`--effort`, `--kits`, `--skip`) only to a suite that does not read canopy's profile itself yet.
+  §16.18 QA gets the suite's story verify on a task that delivers a story of a feature; any other QA task still gets
+  none.) The skill tells a session to pass the effective profile as options (`--effort`, `--kits`, `--skip`) only to
+  a suite that does not read canopy's profile itself yet.
 - `from` reads as a level and a key ("project PAY", "task PAY-43"), as §3.4's example does.
 - The block keeps trust `policy` and holds only tokens and canopy's own words: the effective values, `from` as a
   level and a key, the violations whose values are tokens (three at most), the role's command and `more`. A stored
@@ -3343,7 +3356,8 @@ canopy at 2.3 was built against the suite's 0.26.0 (§16.17). From 0.27.0 to 0.3
 canopy and how it reads canopy back, without a new contract: it still speaks 2.3. This section records what canopy
 changed to keep working with it. The suite's side is its `main` at 0.34.1 (`9c78134`), with its
 `docs/plans/kits-and-knowledge-packs.md` (§13.1 to §13.8, 0.28.0 to 0.34.1) and `docs/plans/pluggable-kits.md`.
-canopy's base was `9c8b149`; the changes are the commits `2cd7475` to `7247883`.
+canopy's base was `9c8b149`; the changes are the commits `2cd7475` to `7247883`, and the review's three fixes after
+them (below).
 
 **What the suite changed that canopy reads.**
 
@@ -3431,7 +3445,8 @@ was flagged.
 - `vocabulary_change` compares the stored vocabulary with the merged one. A kit only left out is not lost; a lens a
   carried kit no longer lists is, at once, and so is a kit unseen past the window. `from_version` and `to_version`
   are always kept, equal when only the session differs.
-- `learning_suite.vocabulary()` serves the merge, so every reader reads it (§2.2).
+- `learning_suite.vocabulary()` serves the merge as it stands at the read (`current_vocabulary`, the review's fixes
+  below), so every reader reads it (§2.2).
 - `link_view`, and so `GET /integrations/learning-suite`, adds `kits_seen`, `kits_not_in_last_handshake`
   (`[{kit, last_seen, repo}]`, from the pure `kits_not_in_last_handshake`: the kits stamped before the newest stamp)
   and `kit_keep_days` (schemas `KitSeen`, `KitKept`).
@@ -3487,8 +3502,9 @@ read-only pack `canopy.<project>`.
 
 - `suite_vocabulary.ROLE_COMMANDS["qa"]` is "/review-context:feature <the feature's key>, then the story's verify:
   verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify since 0.22, a story's
-  verify under a canopy claim since 0.25). `ROLE_COMMANDS` is now `dict[str, str]`; an unknown role still gets
-  `run` null. The learning block stays within `work_brief.LEARNING_LIMIT` (1024 bytes). Tests:
+  verify under a canopy claim since 0.25), which the brief names only on a feature's story (the review's fixes
+  below). `ROLE_COMMANDS` is now `dict[str, str]`; an unknown role still gets `run` null. The learning block stays
+  within `work_brief.LEARNING_LIMIT` (1024 bytes). Tests:
   `test_learning_suite_isolation.py` (`test_connected_the_brief_carries_the_learning_block`,
   `test_the_learning_block_holds_tokens_only_and_stays_under_1_kb`).
 - `check_citations`' docstring lists the forms of §6.3. The UI's `citationKind` (`lib/provenance.ts`) reads
@@ -3517,8 +3533,9 @@ read-only pack `canopy.<project>`.
   `python3 tools/canopy/live_check.py --pushes-only > <canopy>/backend/tests/data/suite-knowledge-pushes-<version>.json`.
 - The wording of `tools/learning_suite.py` (its module, `connect_learning_suite`, `push_knowledge_index`, `HINTS`,
   `KNOWLEDGE_HINTS`), `knowledge_index.py`, `schemas/knowledge.py` and the models' comments speaks the review store:
-  no rulebook scope, register or Inbox; the `rulebook` field is the link to the suite's knowledge home, and a rulebook
-  catalog is named only as what an older suite sent there. `push_knowledge_index` no longer offers `stale`.
+  no rulebook scope, register or Inbox; the `rulebook` field is the link to the suite's knowledge home, meant as its
+  knowledge sheet, and a rulebook catalog is named only as what the suite still sends there (0.34.1 its frozen
+  catalog's link, or none; the review's fixes below). `push_knowledge_index` no longer offers `stale`.
   `DocKind.rulebook` is kept for a pre-0.29 catalog; `DocKind.knowledge` is the knowledge sheet. Plugin test:
   `test_knowledge_tools.py`.
 - **The demo seed** has the 0.34 shape (`seed/ecommerce.py`, `KNOWLEDGE_SHEET` in `seed/ecommerce_projects.py`):
@@ -3529,6 +3546,42 @@ read-only pack `canopy.<project>`.
   sheet rows; one shared home document of kind `knowledge`, "Review context — knowledge"; no rule counts. The
   decision check keeps its `adr` and the run recipe stays, though the suite sends neither yet. `test_demo_seed.py`
   pins it.
+
+**The review's fixes.** A review of the changes above found three things to fix. None changes a call, an argument,
+a status code or a pin.
+
+- **QA's command only on a feature's story** (`work_brief._suite_command`). The suite's verify takes the feature's
+  key and the story's `S-<n>`, so the brief's `learning.run` names `ROLE_COMMANDS["qa"]` only when the task delivers
+  a story of a feature, the same story and feature the brief's intent shows: the story of the spec the task
+  implements (`specs.story_of_task`, `intent.story`), on a spec whose `feature_id` is the feature
+  `lifecycle_service.feature_for_profile(task)` finds (`intent.feature`; None with the `planning.lifecycle` gate
+  off). A story the task delivers on another spec, or a feature reached another way (an epic, a plan, another
+  spec), names nothing. Any other QA task gets `run` null, and the session
+  verifies as canopy's `verifying-changes` skill says, as it did before the suite had a verify. The implementer's and
+  the reviewer's commands are unchanged. Tests: `test_learning_suite_isolation.py`
+  (`test_connected_the_brief_carries_the_learning_block`: QA's `run` null on a task that delivers no story, named
+  once the helper `_feature_story` makes the task a feature's story, null again with the lifecycle gate off, and
+  null once the task implements another spec, one with no feature, so that its story is no longer the brief's;
+  `test_the_learning_block_holds_tokens_only_and_stays_under_1_kb`: QA's command, on a feature's story, within 1 KB).
+- **The knowledge home's link, as the suite sends it.** canopy calls `rulebook` the suite's knowledge home, meant
+  as the review store's knowledge sheet, but 0.34.1 still sends its rulebook catalog's link, frozen since 0.29, or
+  none (§18, ask 7). The comments on `SuiteLink.rulebook_url`, `LearningSuiteRead.rulebook_url` and
+  `HandshakeRequest.rulebook`, the seed's (`LearningSuiteSpec`, `LEARNING_SUITE`), the plugin's `invalid_rulebook`
+  hint and `connect_learning_suite`'s description, the admin card's tooltip on "The suite's knowledge home"
+  (`LearningSuiteCard.tsx`: the link the suite last sent, kept until a handshake sends another, since a handshake
+  without one keeps the stored link) and `LearningSuiteLink.rulebook_url` in `api/types.ts` now say so; before,
+  they said only a suite before 0.29 sent a catalog. Wording only.
+- **The 30-day window on read** (`learning_suite.current_vocabulary(vocab, seen, now)`, pure). Before, a kept kit
+  went only at the next handshake, so while no handshake came it stayed known past the window. Now a kept kit
+  (stamped before the newest `kits_seen` stamp) unseen for more than `KIT_KEEP_DAYS` is left out when read; the last
+  handshake's kits stay however old it is, and so does a kit with no stamp. Nothing is written: `record_handshake`
+  stays the one writer, and the next handshake still drops the kit from the stored vocabulary and reports it lost.
+  `learning_suite.vocabulary()` reads it (every profile check, the brief, rule suggestions' `SuiteNames`, the
+  lifecycle), and so does `link_view` (`vocabulary`, `kits_seen`, `kits_not_in_last_handshake`,
+  `profiles_with_unknown_names`). Tests: `test_learning_suite_link.py`
+  (`test_a_kit_bound_in_another_session_is_kept_until_unseen_for_the_window`, with a new step: aged past the window,
+  the kit is gone from the link's view and from `vocabulary()` before any handshake, the profiles naming it are
+  listed to fix, and the stored row still holds it; `test_the_window_holds_between_handshakes`).
 
 **The contract stays 2.3.** No call, argument or status code changed and no pin moved:
 `plugin/mcp_server/tests/data/contract-2.3-calls.json` and `backend/tests/data/profile_cases.json` are as they
@@ -3588,11 +3641,11 @@ What canopy asks of the suite in return is §18.
 | Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts`; `provenance.ts` and the templates in `policy.ts` | C1 to C4 |
 | Vitest | `knowledge.test.ts` (the knowledge index's pure helpers: recipes by `repo_key`, targets' wording); `c5Review.test.ts` (review B's B10 and B11, and the targets on the Repositories tab and at verify) | C5 |
 | Vitest | `c6ReviewFixes.test.ts` (review B's B3, B8 and B9: the time to answer, an unsynced pull request, the heading's counts) | C6 |
-| `test_learning_suite_link.py`, extended | the vocabulary's merge (§16.18): a kit bound in another session kept until unseen for 30 days, a carried kit losing a lens, kits stored before the merge seen at the last handshake, the 16 KB bound, and kept kits staying when the handshake's own checked vocabulary is past it | 0.34.1 |
+| `test_learning_suite_link.py`, extended | the vocabulary's merge (§16.18): a kit bound in another session kept until unseen for 30 days, and left out on read once past it, before any handshake (`current_vocabulary`); a carried kit losing a lens, kits stored before the merge seen at the last handshake, the 16 KB bound, and kept kits staying when the handshake's own checked vocabulary is past it | 0.34.1 |
 | `test_draft_records_api.py`, extended | a draft task's profile refused only for the problems a write adds | 0.34.1 |
 | `test_stage_policy.py`, extended | `GET /rules/effective` gives guidance `enforcement` `off`, and nothing canopy checks changes | 0.34.1 |
 | `test_rule_suggestions.py`, extended | a kit's finding id names code, a reviewer's never; a note citing a rule already held left out; findings sharing only their id are no theme | 0.34.1 |
-| `test_learning_suite_isolation.py`, extended | QA's command in the learning block, which stays within 1 KB | 0.34.1 |
+| `test_learning_suite_isolation.py`, extended | QA's command in the learning block, named only on a task that delivers a story of a feature (null otherwise, and with `planning.lifecycle` off), which stays within 1 KB | 0.34.1 |
 | `test_knowledge_index.py`, extended | `rule_counts_sent`; the suite's 0.34.1 pushes (`data/suite-knowledge-pushes-0.34.1.json`) taken as sent and read back | 0.34.1 |
 | `test_demo_seed.py`, extended | the seed's knowledge index in the 0.34 shape | 0.34.1 |
 | `plugin/mcp_server/tests/test_knowledge_tools.py`, extended | the push's forms; no knowledge hint or description says "the register", "register's", personal rulebook, rulebook scope, `[ORG:a1b2]`, Inbox or "as its catalog lists them"; a `duplicate_ref` names its ref | 0.34.1 |
@@ -3622,11 +3675,12 @@ Still open, on canopy's side:
    the same stored link, and the later write keeps its own merge. A kit newly bound in the earlier session can be
    overwritten; that session's next handshake adds it back and reports it as added. It is rare and left as it is:
    the fix is a locking read of the link in `record_handshake`.
-6. **The last handshake, inferred.** `kits_not_in_last_handshake` takes the newest `kits_seen` stamp as the last
-   handshake. A handshake that carried lists but no kits would leave the previous one's kits reading as current.
-   The suite always sends its kits, so it should not happen.
-7. **A kit the suite removes or renames** is known for up to 30 days (§2.2): the admin card lists it among the kits
-   bound in other sessions, and profiles naming it are not flagged until then. Ask 13's `origin` would end it.
+6. **The last handshake, inferred.** `kits_not_in_last_handshake` and `current_vocabulary` take the newest
+   `kits_seen` stamp as the last handshake. A handshake that carried lists but no kits would leave the previous one's
+   kits reading as current, and kept on read however old. The suite always sends its kits, so it should not happen.
+7. **A kit the suite removes or renames** is known for up to 30 days unseen (§2.2), and no longer, as the window
+   holds on read between handshakes too (§16.18): the admin card lists it among the kits bound in other sessions,
+   and profiles naming it are not flagged until then. Ask 13's `origin` would end it.
 8. **The knowledge home's link cannot be cleared.** A handshake without `rulebook`, or with an empty one, keeps the
    stored link (`learning_suite._rulebook` reads empty as absent), so a frozen catalog's link stays on the admin
    card and in the brief until a handshake sends another (ask 7). Letting a handshake's empty `rulebook`, or an

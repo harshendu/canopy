@@ -36,7 +36,7 @@ from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
 from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARGET
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
-from app.models.spec import Spec, SpecCriterion, SpecStory
+from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
@@ -632,16 +632,23 @@ def _learning_size(block: dict[str, Any]) -> int:
 async def _suite_command(session: AsyncSession, task: Task, role: str | None) -> str | None:
     """The suite's command for the role (`suite_vocabulary.ROLE_COMMANDS`). QA's works through
     a feature's story — the suite's verify takes the feature's key and the story's `S-<n>` — so
-    a task that delivers no story of a feature gets none, and the session verifies as canopy's
+    it is named only when the brief's intent shows both and they agree: the task delivers a
+    story of the spec it implements (`specs.story_of_task`, the brief's `intent.story`), and
+    that spec belongs to the feature the brief names (`feature_for_profile`, its
+    `intent.feature`). Any other QA task gets none, and the session verifies as canopy's
     `verifying-changes` skill says, as it did before the suite had a verify."""
     from app.services import lifecycle_service, suite_vocabulary
+    from app.services import specs as spec_service
 
     command = suite_vocabulary.ROLE_COMMANDS.get(role or "")
     if role != "qa" or command is None:
         return command
-    story = (await session.execute(
-        select(SpecStory.id).where(col(SpecStory.task_id) == task.id).limit(1))).first()
-    if story is None or await lifecycle_service.feature_for_profile(session, task) is None:
+    story = await spec_service.story_of_task(session, task)
+    if story is None:
+        return None
+    spec = await session.get(Spec, story.spec_id)
+    feature = await lifecycle_service.feature_for_profile(session, task)
+    if spec is None or feature is None or spec.feature_id != feature.id:
         return None
     return command
 

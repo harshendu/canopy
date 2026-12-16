@@ -279,21 +279,24 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   connected, it merges the suite's vocabulary (names only, ≤16 KB as sent; pure
   `learning_suite.merge_vocabulary`: the lists replaced, a kit left out kept until unseen for
   `KIT_KEEP_DAYS` = 30, `SuiteLink.kits_seen`, the oldest kept kits dropped past 16 KB unless the
-  handshake's own checked vocabulary is over it already; every reader reads the merge) and
-  answers with the repository's projects, the person's rights and canopy's own vocabulary; its
-  `rulebook` is the knowledge home's link, shown, never read. The **repository map**
-  (`ProjectRepository`, core, `services/repositories.py`) is what `work_service.projects_for_repo`
-  reads before code bindings. **Development profiles** (`DevProfile`, project | task scope)
+  handshake's own checked vocabulary is over it already; every reader reads the merge through
+  `learning_suite.vocabulary`, the window applied at the read by pure `current_vocabulary`,
+  nothing written) and answers with the repository's projects, the person's rights and canopy's
+  own vocabulary; its `rulebook` is the knowledge home's link, shown, never read. The
+  **repository map** (`ProjectRepository`, core, `services/repositories.py`) is what
+  `work_service.projects_for_repo` reads before code bindings. **Development profiles**
+  (`DevProfile`, project | task scope)
   resolve through pure `services/dev_profile.py`, which must pass every case in
   `backend/tests/data/profile_cases.json` — the suite runs the same file, so never change a
   case's answer to make a test pass; `dev_profile_service.py` writes with the floor's checks (a
   project's profile and every floor are people-only — an agent token stages a `dev_profile`
   proposal item; 422 `below_floor`); every value of a profile is a token (`models/learning.py`
   forms). Connected, the work brief carries a `learning` block (`work_brief.learning_sections`:
-  policy, tokens only, capped at 1 KB; `run` is the role's suite command, QA's the feature's
-  protocol then the story's verify — `suite_vocabulary.ROLE_COMMANDS`) and `learning_content`
-  (content: notes, the knowledge home's link); with the link or the gate off nothing shows or
-  is stored (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
+  policy, tokens only, capped at 1 KB; `run` is the role's suite command,
+  `suite_vocabulary.ROLE_COMMANDS` — QA's, the feature's protocol then the story's verify, only on
+  a feature's story, else null: `work_brief._suite_command`) and `learning_content` (content:
+  notes, the knowledge home's link); with the link or the gate off nothing shows or is stored
+  (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
   `record_profile_waiver`; skill `working-with-the-learning-suite`. **The queue, connected**
   (C4, USER_FLOWS §LS5a): connected, a claim keeps the profile it was made under
