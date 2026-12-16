@@ -427,6 +427,27 @@ def test_the_merged_vocabulary_stays_within_the_handshakes_bound() -> None:
     assert kits_seen["pythonic"] == {"at": now.isoformat(), "repo": "acme/pay"}
 
 
+def test_kept_kits_stay_when_dropping_them_cannot_bring_the_vocabulary_under_the_bound() -> None:
+    """A handshake under 16 KB as sent can pass it once checked, which fills in each kit's
+    `lenses` and `modes`. Dropping kept kits could not bring that under the bound, so none goes
+    and none is reported lost."""
+    now = utcnow()
+    limit = suite_vocabulary.VOCABULARY_LIMIT
+    raw = {"levels": ["light"], "kits": {f"k{i:04d}": {} for i in range(700)}}
+    assert len(json.dumps(raw, separators=(",", ":")).encode()) <= limit
+    check = suite_vocabulary.check_vocabulary(raw)
+    assert not check.problems
+    carried = check.vocabulary
+    assert len(json.dumps(carried, separators=(",", ":")).encode()) > limit
+    stored = {"kits": {"shell": {"lenses": ["quoting"], "modes": []}}}
+    seen = {"shell": {"at": (now - timedelta(days=1)).isoformat(), "repo": "acme/tools"}}
+    merged, kits_seen = learning_suite.merge_vocabulary(stored, seen, carried, now=now,
+                                                       repo="acme/pay", fallback=None)
+    assert merged["kits"]["shell"] == {"lenses": ["quoting"], "modes": []}
+    assert kits_seen["shell"]["repo"] == "acme/tools"
+    assert suite_vocabulary.compare(stored, merged)["lost"] == []
+
+
 @pytest.mark.asyncio
 async def test_a_handshake_carries_names_only_within_bounds(client, db_session) -> None:
     s = await _setup(client, db_session)

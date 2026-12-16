@@ -180,7 +180,9 @@ def merge_vocabulary(
     kept with its lenses and modes while it was last seen within `KIT_KEEP_DAYS` — one with no
     `seen` entry (stored before kits were merged) counts as seen at `fallback`, the link's last
     handshake, or `now` — and dropped after that. The whole stays within a handshake's 16 KB:
-    past it, the kept kits go, the one seen longest ago first."""
+    past it, the kept kits go, the one seen longest ago first. When the handshake's own
+    vocabulary is past it already (its checked form, which fills in each kit's `lenses` and
+    `modes`, can outgrow what was sent), dropping kept kits cannot help, and none goes."""
     merged: dict[str, Any] = {key: value for key, value in carried.items() if key != "kits"}
     carried_kits = carried.get("kits")
     kits: dict[str, Any] = dict(carried_kits) if isinstance(carried_kits, dict) else {}
@@ -201,11 +203,12 @@ def merge_vocabulary(
         kept.append((at, kit))
     if isinstance(carried_kits, dict) or kits:
         merged["kits"] = kits
-    for _, kit in sorted(kept):  # the oldest first, while the whole is over the bound
-        if _size(merged) <= suite_vocabulary.VOCABULARY_LIMIT:
-            break
-        del kits[kit]
-        del kits_seen[kit]
+    if _size(carried) <= suite_vocabulary.VOCABULARY_LIMIT:  # else no trim could bring it under
+        for _, kit in sorted(kept):  # the oldest first, while the whole is over the bound
+            if _size(merged) <= suite_vocabulary.VOCABULARY_LIMIT:
+                break
+            del kits[kit]
+            del kits_seen[kit]
     return merged, kits_seen
 
 
