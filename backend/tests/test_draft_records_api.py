@@ -202,3 +202,57 @@ async def test_client_references_on_plans_features_and_decisions(
     r2 = await client.post(f"{API}/architecture/adrs", json=adr, headers=s["arch"])
     assert (r1.status_code, r2.status_code) == (201, 200), r1.text
     assert r2.json()["existing"] is True and r2.json()["number"] == r1.json()["number"]
+
+
+_VOCABULARY: dict[str, Any] = {
+    "levels": ["light", "medium", "heavy"],
+    "kits": {"pythonic": {"lenses": ["typing"], "modes": ["review"]},
+             "shell": {"lenses": ["quoting"], "modes": ["review"]}},
+}
+
+
+async def _handshake(client: Any, s: dict[str, Any], vocabulary: dict[str, Any]) -> None:
+    resp = await client.post(f"{API}/integrations/learning-suite/handshake", json={
+        "suite": {"name": "review-context", "version": "0.34.1"}, "contract": "2.3",
+        "vocabulary": vocabulary, "repo": "acme/pay"}, headers=s["arch"])
+    assert resp.status_code == 200 and resp.json()["mode"] == "connected", resp.text
+
+
+async def test_a_draft_profile_is_refused_only_for_what_a_write_adds(
+    client: Any, db_session: Any,
+) -> None:
+    """A draft task's profile is checked as a scope's own is: only the problems a write adds
+    over the draft task's current profile are refused. Re-sending a profile unchanged after
+    the suite's vocabulary lost a name it uses saves; a create, or a new unknown name, does
+    not. A kit bound in another session (left out of the last handshake) is still known."""
+    s = await _setup(client, db_session)
+    on = await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                          headers=s["admin"])
+    assert on.status_code == 200, on.text
+    await _handshake(client, s, _VOCABULARY)
+    plan = (await _plan(client, s)).json()["id"]
+    profile = {"kits": ["pythonic"], "skip": ["pythonic.typing"]}
+    created = await _task(client, s, plan, "Export", profile=profile)
+    assert created.status_code == 201, created.text
+    draft = created.json()["id"]
+
+    # A session whose `pythonic` lists no lens, and without the bound `shell` kit.
+    await _handshake(client, s, {**_VOCABULARY, "kits": {
+        "pythonic": {"lenses": [], "modes": ["review"]}}})
+    resent = await client.patch(f"{API}/draft-tasks/{draft}",
+                                json={"name": "Export v2", "profile": profile},
+                                headers=s["arch"])
+    assert resent.status_code == 200, resent.text
+    assert resent.json()["profile"] == profile
+    worse = await client.patch(f"{API}/draft-tasks/{draft}", json={"profile": {
+        **profile, "skip": ["pythonic.typing", "pythonic.nope"]}}, headers=s["arch"])
+    assert worse.status_code == 422
+    assert worse.json()["detail"]["problems"] == [
+        {"field": "skip", "value": "pythonic.nope", "problem": "unknown"}]
+    fresh = await _task(client, s, plan, "Email", profile=profile)
+    assert fresh.status_code == 422
+    assert fresh.json()["detail"]["problems"] == [
+        {"field": "skip", "value": "pythonic.typing", "problem": "unknown"}]
+    bound = await _task(client, s, plan, "Deploy script",
+                        profile={"kits": ["pythonic", "shell"], "skip": ["shell.quoting"]})
+    assert bound.status_code == 201, bound.text

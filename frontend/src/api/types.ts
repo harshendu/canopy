@@ -3072,11 +3072,32 @@ export interface LearningSuiteLink {
   enabled_by: string | null;
   suite: { name: string | null; version: string | null; contract: string | null } | null;
   last_handshake: { at: string; by: string | null; session: string | null } | null;
+  /** the last handshake's lists, and every kit a handshake carried within kit_keep_days */
   vocabulary: Record<string, unknown>;
+  /** each stored kit's last handshake: when, and from which repository */
+  kits_seen?: Record<string, KitSeen>;
+  /** kits the last handshake left out, kept from earlier ones (bound in other sessions) */
+  kits_not_in_last_handshake?: KitKept[];
+  /** how long a kit no handshake carries is kept */
+  kit_keep_days?: number;
   vocabulary_changed_at: string | null;
   vocabulary_change: { lost?: string[]; added?: string[]; from_version?: string | null; to_version?: string | null };
+  /** the link to the suite's knowledge home (its knowledge sheet; an older suite's rulebook catalog) */
   rulebook_url: string | null;
   profiles_with_unknown_names: UnknownInProfile[];
+}
+
+/** When a handshake last carried a kit, and from which repository (owner/name). */
+export interface KitSeen {
+  at: string | null;
+  repo: string | null;
+}
+
+/** A kit the last handshake left out, kept from an earlier one until kit_keep_days unseen. */
+export interface KitKept {
+  kit: string;
+  last_seen: string;
+  repo: string | null;
 }
 
 export interface ProjectRepository {

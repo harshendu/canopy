@@ -59,13 +59,21 @@ class SuiteLink(TimestampMixin, table=True):
     suite_version: str | None = Field(default=None, max_length=32)
     contract_version: str | None = Field(default=None, max_length=16)
     # The suite's kits (with their lenses and modes), concerns, risk dimensions, sources,
-    # levels and stages: names only, at most 16 KB.
+    # levels and stages: names only, at most 16 KB. The lists are the last handshake's; the
+    # kits are every kit a handshake carried within `learning_suite.KIT_KEEP_DAYS` (a kit bound
+    # on one machine, repository or session only is kept while other sessions shake hands).
     vocabulary: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    # When each kit of `vocabulary` was last carried by a handshake, and from which repository:
+    # {kit: {"at": ISO-8601 naive UTC, "repo": "owner/name" | None}}. NULL before the first
+    # handshake that merged kits (each stored kit then counts as seen at the last handshake).
+    kits_seen: dict | None = Field(default=None, sa_column=Column(JSON))
     vocabulary_changed_at: datetime | None = None
     # What the last change of vocabulary lost and added ({"lost": [...], "added": [...],
     # "from_version", "to_version"}), for the admin page and the profile editors.
     vocabulary_change: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    rulebook_url: str | None = Field(default=None, sa_column=Column(Text))  # shown, never read
+    # The link to the suite's knowledge home (the review store's knowledge sheet; a suite
+    # before 0.29 sent its rulebook catalog): shown, never read.
+    rulebook_url: str | None = Field(default=None, sa_column=Column(Text))
     last_handshake_at: datetime | None = None
     last_handshake_user_id: int | None = None
     last_handshake_session: str | None = Field(default=None, max_length=200)

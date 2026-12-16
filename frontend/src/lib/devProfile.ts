@@ -6,6 +6,7 @@ import type {
   ProfileRaised,
   ProfileViolation,
 } from "../api/types";
+import { timeAgo } from "./proposals";
 
 /**
  * Pure helpers for development profiles (docs/LEARNING_SUITE.md §3): a profile for display,
@@ -268,17 +269,45 @@ export function raisedText(r: ProfileRaised, read?: Pick<EffectiveProfileRead, "
   return `${what} raised from ${shown(r.value)} to ${shown(r.to)} by the floor at ${at}.`;
 }
 
-/** The vocabulary's change since the last handshake, in a line ("" when there is none). */
+/**
+ * The vocabulary's last change, in a line ("" when there is none). A kit a handshake leaves out
+ * is kept (bound in other sessions), so what was dropped is a lens a kit no longer lists, a list
+ * name, or a kit no handshake has carried for the keep window. The versions show only when they
+ * differ: two sessions at the same version can carry different kits.
+ */
 export function vocabularyChangeText(change: LearningSuiteLink["vocabulary_change"]): string {
   const lost = change.lost ?? [];
   const added = change.added ?? [];
   if (!lost.length && !added.length) return "";
   const parts = [];
-  if (lost.length) parts.push(`no longer has ${lost.join(", ")}`);
+  if (lost.length) parts.push(`dropped ${lost.join(", ")}`);
   if (added.length) parts.push(`added ${added.join(", ")}`);
   const versions =
-    change.from_version && change.to_version ? ` (${change.from_version} → ${change.to_version})` : "";
-  return `The suite ${parts.join("; ")}${versions}.`;
+    change.from_version && change.to_version && change.from_version !== change.to_version
+      ? ` (${change.from_version} → ${change.to_version})`
+      : "";
+  return `The suite's vocabulary ${parts.join("; ")}${versions}.`;
+}
+
+/** How long canopy keeps a kit no handshake carries, when the API does not say. */
+export const KIT_KEEP_DAYS = 30;
+
+/**
+ * The kits kept from earlier handshakes, in a line ("" when there are none): a kit bound in some
+ * sessions only (on one machine, in one repository) stays in canopy's vocabulary until no
+ * handshake has carried it for the keep window.
+ */
+export function keptKitsText(
+  link: Pick<LearningSuiteLink, "kits_not_in_last_handshake" | "kit_keep_days">,
+  now: Date = new Date()
+): string {
+  const kept = link.kits_not_in_last_handshake ?? [];
+  if (!kept.length) return "";
+  const days = link.kit_keep_days ?? KIT_KEEP_DAYS;
+  const kits = kept.map(
+    (k) => `${k.kit} (last seen ${timeAgo(k.last_seen, now)}${k.repo ? `, in ${k.repo}` : ""})`
+  );
+  return `Kits bound in other sessions, kept until ${days} days unseen: ${kits.join(", ")}.`;
 }
 
 /** A count of each kind of name the suite's vocabulary carries, for the admin card. */
