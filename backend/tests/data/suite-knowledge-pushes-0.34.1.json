@@ -1,0 +1,173 @@
+[
+ {
+  "name": "first",
+  "pushes": [
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "component:payments",
+      "kind": "component_profile",
+      "title": "Payments: what the suite knows of it",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=0&range=A2",
+      "components": [
+       "Payments"
+      ],
+      "counts": {
+       "facts": 1,
+       "lessons": 1
+      }
+     },
+     {
+      "ref": "pay.exports-replica",
+      "kind": "decision_check",
+      "title": "Exports read the ledger's replica",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A3",
+      "components": [
+       "Payments"
+      ]
+     },
+     {
+      "ref": "pay.retry-budget",
+      "kind": "house_rule",
+      "title": "Retries stay inside the provider's budget",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A4",
+      "components": [
+       "Payments"
+      ]
+     },
+     {
+      "ref": "pay.webhook-idempotency",
+      "kind": "house_rule",
+      "title": "Webhook handlers are idempotent on the event id",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A2",
+      "components": [
+       "Payments"
+      ]
+     },
+     {
+      "ref": "lesson:pay.lesson-replay",
+      "kind": "lesson",
+      "title": "A replayed webhook charged twice: key the handler on the event id",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A6",
+      "components": [
+       "Payments"
+      ]
+     }
+    ],
+    "scope_level": "project",
+    "scope_label": "acme/pay",
+    "source_version": "21624049900f",
+    "complete": true
+   },
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "house.no-print",
+      "kind": "house_rule",
+      "title": "Services log, never print",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A7",
+      "components": []
+     }
+    ],
+    "scope_level": "workspace",
+    "scope_label": "Global",
+    "source_version": "c77bb9e56053",
+    "complete": true
+   }
+  ]
+ },
+ {
+  "name": "changed",
+  "pushes": [
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "component:payments",
+      "kind": "component_profile",
+      "title": "Payments: what the suite knows of it",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=0&range=A2",
+      "components": [
+       "Payments"
+      ],
+      "counts": {
+       "facts": 1,
+       "lessons": 0
+      }
+     },
+     {
+      "ref": "pay.exports-replica",
+      "kind": "decision_check",
+      "title": "Exports read the ledger's replica",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A3",
+      "components": [
+       "Payments"
+      ]
+     },
+     {
+      "ref": "pay.retry-budget",
+      "kind": "house_rule",
+      "title": "Retries stay inside the provider's budget",
+      "level": "should-fix",
+      "state": "retired",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A4",
+      "components": [
+       "Payments"
+      ]
+     },
+     {
+      "ref": "pay.webhook-idempotency",
+      "kind": "house_rule",
+      "title": "Webhook handlers are idempotent on the provider's event id",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A2",
+      "components": [
+       "Payments"
+      ]
+     }
+    ],
+    "scope_level": "project",
+    "scope_label": "acme/pay",
+    "source_version": "b9e88abd75b3",
+    "complete": true
+   },
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "house.no-print",
+      "kind": "house_rule",
+      "title": "Services log, never print",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A6",
+      "components": []
+     }
+    ],
+    "scope_level": "workspace",
+    "scope_label": "Global",
+    "source_version": "58c2dc7ad252",
+    "complete": true
+   }
+  ]
+ }
+]

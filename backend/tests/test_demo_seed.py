@@ -175,10 +175,12 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 
 @pytest.mark.asyncio
 async def test_seed_knowledge_index_fills_its_surfaces(db_session):
-    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), every push taken through the
-    index's one writer: the workspace rulebook (one rule stale after a partial push, one in
-    the Inbox), the payments knowledge sheet (a complete push retired a profile), and a
-    personal lesson its pusher alone sees."""
+    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), in the suite's 0.34 shape (item
+    ids, `component:<name>`, `lesson:<item id>`, links to the knowledge sheet's rows), every
+    push taken through the index's one writer: the library's Global (one rule stale after a
+    partial push, one proposed: to verify in the suite's review store), the checkout
+    repository's packs (a complete push retired a profile), no rule counts (the suite sends
+    none yet), and a personal lesson its pusher alone sees."""
     from app.models.architecture import ArchitectureComponent
     from app.models.project import Project
     from app.models.user import User
@@ -197,36 +199,47 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     states = {s.entry.ref: s.shown_state for s in shown}
     pushed = {e.ref for push in ds.knowledge if push.by == rahul.email for e in push.entries}
     assert set(states) == pushed  # every entry of every push was taken
-    assert states["[ORG:a1b2]"] == "active" and states["[ORG:g7h8]"] == "proposed"
-    assert states["[ORG:e5f6]"] == "stale"  # the r41 push left it at r40
-    assert states["profile:fraud-screening"] == "retired"  # the complete push left it out
-    assert "me:priya-1" not in states
+    assert states["house.money-minor-units"] == "active"
+    assert states["house.refunds-through-ledger"] == "proposed"
+    assert states["house.log-identifiers"] == "stale"  # the next list's first part left it out
+    assert states["component:fraud-screening"] == "retired"  # the complete push left it out
+    priyas = "lesson:checkout.payment-provider.sandbox-off-peak"
+    assert priyas not in states
     mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
-    assert "me:priya-1" in {s.entry.ref for s in mine}
+    assert priyas in {s.entry.ref for s in mine}
     assert all(not s.personal for s in shown)
+    # The suite's forms: no reference of the old rulebook's, every link a knowledge-sheet row.
+    assert not [ref for ref in states if ref.startswith(("[ORG:", "profile:", "me:", "LES-"))]
+    assert all(s.entry.home_url and s.entry.home_url.startswith(
+        "https://docs.google.com/spreadsheets/d/") for s in shown)
+    globals_ = {s.entry.scope_label for s in shown if s.entry.scope_level == "workspace"}
+    assert globals_ == {"Global"}
 
     live = await knowledge_index.list_entries(db_session, rahul, project_id=pid)
     tab = await knowledge_index.summary(db_session, pid, live)
-    assert [b["ref"] for b in tab["rules_never_cited"]] == ["[ORG:e5f6]"]
-    assert [b["ref"] for b in tab["rules_often_waived"]] == ["[ORG:c3d4]"]
+    # the suite sends no citation or waiver counts for its rules: the tab says so
+    assert tab["rule_counts_sent"] is False
+    assert tab["rules_never_cited"] == [] and tab["rules_often_waived"] == []
     assert {c["name"] for c in tab["components_without_profile"]} == {
         "fraud-screening", "payment-provider", "token-vault"}
     assert [(r["repo"], r["repo_key"], r["mapped"]) for r in tab["run_recipes"]] == [
         ("example-shop/checkout", "example-shop/checkout", True)]
     assert [(t["name"], t["on"]) for t in tab["run_recipes"][0]["targets"]] == [
         ("compose", "machine:workstation"), ("processes", "anywhere")]
-    # a decision check is a house rule of kind decision: the rule's id, the ADR it checks
-    check = next(s for s in live if s.entry.ref == "[ORG:k1m2]")
+    # a decision check is an item of kind decision: the item's id, the ADR it checks
+    check = next(s for s in live if s.entry.ref == "checkout.payments-service.vault-only")
     assert check.entry.kind == "decision_check"
-    assert check.entry.adr_id is not None and len(check.component_ids) == 2
+    assert check.entry.adr_id is not None and len(check.component_ids) == 1
 
     service = (await db_session.execute(select(ArchitectureComponent).where(
         ArchitectureComponent.project_id == pid,
         ArchitectureComponent.name == "payments-service"))).scalars().one()
     known = await knowledge_index.component_knowledge(db_session, rahul, None, service)
-    assert [s.entry.ref for s in known["component_profile"]] == ["profile:payments-service"]
-    assert {s.entry.ref for s in known["house_rule"]} == {"[ORG:a1b2]"}
-    assert [s.entry.ref for s in known["lesson"]] == ["LES-0003"]
+    assert [s.entry.ref for s in known["component_profile"]] == ["component:payments-service"]
+    assert {s.entry.ref for s in known["house_rule"]} == {
+        "checkout.payments-service.webhook-idempotency"}
+    assert [s.entry.ref for s in known["lesson"]] == [
+        "lesson:checkout.payments-service.idempotency-key-ttl"]
 
 
 @pytest.mark.asyncio
@@ -461,7 +474,7 @@ async def test_seed_shows_the_measures_the_trace_and_the_checks_due(client, db_s
     vault = next(d for d in trace["decisions"]
                  if d["title"] == "Tokenize cards through the provider vault")
     assert vault["verdict"] == "at_risk"
-    assert [c["ref"] for c in vault["checks"]] == ["[ORG:k1m2]"]
+    assert [c["ref"] for c in vault["checks"]] == ["checkout.payments-service.vault-only"]
     assert trace["totals"]["criteria"] == 4 and trace["totals"]["met"] >= 2
 
     onepage = (await client.get(f"{api}/projects/{projects['ONEPAGE'].id}/features",
@@ -743,7 +756,8 @@ async def test_seed_proposals_are_reviewable(db_session):
 async def test_seed_reviews_keep_coming_back(db_session):
     """The Payments reviews that raised concerns cluster into two rule suggestions while the
     suite is connected (C5, §16.10): one for the code — it names the suite's security lens, so
-    it belongs in the suite's Inbox — and one for the process, a rule canopy keeps."""
+    it becomes a proposal for one of the suite's knowledge packs — and one for the process, a
+    rule canopy keeps."""
     from sqlmodel import select
 
     from app.api.v1 import rules

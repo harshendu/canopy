@@ -478,7 +478,8 @@ class ProfileSpec:
 class LearningSuiteSpec:
     """The learning-suite link (docs/LEARNING_SUITE.md §2): connected by an admin
     (``enabled_by_email``), with the last handshake a session made — the suite's name, version,
-    vocabulary and rulebook — and the profiles planners set while it was connected."""
+    vocabulary and the link to its knowledge home (``rulebook_url``: the review store's
+    knowledge sheet) — and the profiles planners set while it was connected."""
 
     enabled_by_email: str
     suite_name: str
@@ -492,10 +493,11 @@ class LearningSuiteSpec:
 
 @dataclass(frozen=True)
 class KnowledgeEntrySpec:
-    """One entry of a knowledge push (docs/LEARNING_SUITE.md §7): a title and a link to where
-    it lives in the suite, never its text. ``adr`` names a decision of the push's project by
-    title; ``components`` its components by name; ``counts`` are pairs (name, count); ``targets``
-    a run recipe's targets."""
+    """One entry of a knowledge push (docs/LEARNING_SUITE.md §7): the suite's reference (an
+    item's id, ``component:<name>`` or ``lesson:<item id>``), a title and a link to its row in
+    the suite's knowledge sheet, never its text. ``adr`` names a decision of the push's project
+    by title; ``components`` its components by name; ``counts`` are pairs (name, count);
+    ``targets`` a run recipe's targets."""
 
     ref: str
     kind: str  # house_rule | decision_check | component_profile | lesson | run_recipe

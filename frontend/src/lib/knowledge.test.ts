@@ -6,6 +6,7 @@ import {
   draftFromSuggestion,
   groupByKind,
   recipesFor,
+  ruleListEmpty,
   scopeText,
   splitSuggestions,
   stateBadge,
@@ -18,7 +19,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
   return {
     id: 1,
     source: "learning-suite",
-    ref: "[ORG:a1b2]",
+    ref: "house.money-minor-units",
     kind: "house_rule",
     title: "Money is an integer number of cents",
     level: "must-fix",
@@ -31,7 +32,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
     home_url: null,
     home_provider: null,
     home_doc_id: null,
-    source_version: "r1",
+    source_version: "9d41c07ab2e5",
     counts: {},
     personal: false,
     component_ids: [],
@@ -62,8 +63,24 @@ describe("stateBadge", () => {
   it("marks stale, proposed and retired entries and leaves a live one bare", () => {
     expect(stateBadge({ shown_state: "active" })).toBeNull();
     expect(stateBadge({ shown_state: "stale" })?.label).toBe("stale");
-    expect(stateBadge({ shown_state: "proposed" })?.title).toMatch(/Inbox/);
+    expect(stateBadge({ shown_state: "proposed" })?.label).toBe("proposed");
     expect(stateBadge({ shown_state: "retired" })?.label).toBe("retired");
+  });
+
+  it("says what each state means in the suite's review store, never its old rulebook", () => {
+    expect(stateBadge({ shown_state: "proposed" })?.title).toBe("To verify, or disputed, in the suite's review store");
+    expect(stateBadge({ shown_state: "stale" })?.title).toBe("The suite has pushed a newer list for this scope");
+    expect(stateBadge({ shown_state: "retired" })?.title).toBe("No longer in the suite's knowledge");
+    for (const state of ["proposed", "stale", "retired"] as const) {
+      expect(stateBadge({ shown_state: state })?.title).not.toMatch(/Inbox|rulebook|register/i);
+    }
+  });
+});
+
+describe("ruleListEmpty", () => {
+  it("tells no counts sent from an empty list", () => {
+    expect(ruleListEmpty({ rule_counts_sent: true })).toBe("None.");
+    expect(ruleListEmpty({ rule_counts_sent: false })).toBe("The suite has sent no citation counts yet.");
   });
 });
 
@@ -99,7 +116,7 @@ describe("repositories", () => {
 });
 
 describe("scopeText", () => {
-  it("says where an entry's rulebook is", () => {
+  it("says where an entry's scope is", () => {
     expect(scopeText(entry({}))).toBe("workspace");
     expect(scopeText(entry({ scope_label: "Payments guild" }))).toBe("workspace · Payments guild");
     expect(scopeText(entry({ scope_level: "project", scope_id: 4, scope_label: "acme/pay", personal: true }))).toBe(
@@ -114,7 +131,7 @@ describe("rule suggestions", () => {
     expect(splitSuggestions(all, false)).toEqual({ process: all, code: [] });
   });
 
-  it("hands code themes to the suite's Inbox while connected", () => {
+  it("hands code themes to the suite, as proposals for its knowledge packs, while connected", () => {
     const process = suggestion({ key: "a", kind: "process" });
     const code = suggestion({ key: "b", kind: "code" });
     const split = splitSuggestions([process, code], true);

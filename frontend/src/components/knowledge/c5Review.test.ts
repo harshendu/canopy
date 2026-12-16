@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   ComponentKnowledge,
+  KnowledgeBrief,
   KnowledgeEntry,
   KnowledgeList,
   LearningSuiteLink,
@@ -12,11 +13,13 @@ import type {
 } from "../../api/types";
 import RepositoriesPanel from "../learning/RepositoriesPanel";
 import ComponentKnowledgePanel from "./ComponentKnowledgePanel";
+import KnowledgeTab from "./KnowledgeTab";
 import RunRecipesLine from "./RunRecipesLine";
 
 // The knowledge index's screens, from the review of C5 (docs/LEARNING_SUITE.md §16.12): review
 // B's repros B10 and B11, with the fields the fixes added to the fixtures, and the run targets
-// (S3) on the Repositories tab and at the verify stage.
+// (S3) on the Repositories tab and at the verify stage; and the Knowledge tab's rule cards while
+// the suite sends no rule counts (suite 0.34.1, KN-6).
 
 const LINK: LearningSuiteLink = {
   mode: "standalone",
@@ -49,6 +52,7 @@ const RECIPES: KnowledgeList = {
     by_kind: { run_recipe: 1 },
     stale: 0,
     components_without_profile: [],
+    rule_counts_sent: false,
     rules_never_cited: [],
     rules_often_waived: [],
     run_recipes: [
@@ -76,7 +80,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
   return {
     id: 1,
     source: "learning-suite",
-    ref: "profile:refunds",
+    ref: "component:refunds",
     kind: "component_profile",
     title: "refunds",
     level: null,
@@ -89,7 +93,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
     home_url: null,
     home_provider: null,
     home_doc_id: null,
-    source_version: "r1",
+    source_version: "21624049900f",
     counts: { facts: 14 },
     personal: false,
     component_ids: [4],
@@ -110,6 +114,15 @@ function repositories(link: LearningSuiteLink): string {
   qc.setQueryData(["project-repositories", 7], [REPO]);
   qc.setQueryData(["knowledge", 7, "run_recipe"], RECIPES);
   return render(qc, createElement(RepositoriesPanel, { projectId: 7, mayPlan: false }));
+}
+
+function knowledgeTab(list: KnowledgeList): string {
+  const qc = new QueryClient();
+  qc.setQueryData(["features"], { features: {} });
+  qc.setQueryData(["knowledge", 7, "", false], list);
+  qc.setQueryData(["components", 7], []);
+  qc.setQueryData(["adrs", 7], []);
+  return render(qc, createElement(KnowledgeTab, { projectId: 7 }));
 }
 
 describe("the knowledge index's screens", () => {
@@ -133,6 +146,35 @@ describe("the knowledge index's screens", () => {
     const html = render(qc, createElement(RunRecipesLine, { projectId: 7 }));
     expect(html).toContain("https://github.com/Acme/Pay.git");
     expect(html).toContain("compose, on workstation, services/pay");
+  });
+
+  it("says the suite has sent no citation counts rather than None when no rule carries one (KN-6)", () => {
+    // The suite's 0.34.1 pushes carry no rule counts: two empty lists are no news at all.
+    const html = knowledgeTab(RECIPES);
+    expect(html).toContain("Rules never cited");
+    expect(html).toContain("Rules often waived");
+    expect(html.split("The suite has sent no citation counts yet.").length - 1).toBe(2);
+    expect(html).not.toContain("None.");
+  });
+
+  it("lists the rules never cited and says None once the suite has sent counts", () => {
+    const never: KnowledgeBrief = {
+      id: 3,
+      ref: "house.log-identifiers",
+      kind: "house_rule",
+      title: "Log identifiers, never card or personal data",
+      counts: { citations: 0 },
+      home_url: null,
+    };
+    const summary = RECIPES.summary;
+    if (!summary) throw new Error("the fixture has a summary");
+    const html = knowledgeTab({
+      ...RECIPES,
+      summary: { ...summary, rule_counts_sent: true, rules_never_cited: [never] },
+    });
+    expect(html).toContain("Log identifiers, never card or personal data");
+    expect(html).toContain("None.");
+    expect(html).not.toContain("The suite has sent no citation counts yet.");
   });
 
   it("marks a stale profile as stale in What reviewers know (B11)", () => {

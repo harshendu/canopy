@@ -3529,6 +3529,8 @@ export interface KnowledgeSummary {
   by_kind: Partial<Record<KnowledgeKind, number>>;
   stale: number;
   components_without_profile: { id: number; name: string }[];
+  /** Whether any rule shown carries a citation or waiver count: the suite sends none for its rules yet. */
+  rule_counts_sent: boolean;
   rules_never_cited: KnowledgeBrief[];
   rules_often_waived: KnowledgeBrief[];
   run_recipes: RunRecipe[];

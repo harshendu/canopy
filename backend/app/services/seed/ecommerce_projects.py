@@ -58,6 +58,9 @@ _LEO = "leo@shop.example.com"  # a demo user (see ecommerce.py) — owns the per
 _RAHUL = "rahul@shop.example.com"  # a demo user: drafted the fast-follows plan
 _WIKI = "https://wiki.example.com"
 _DRIVE = "https://drive.google.com/file/d"
+# The learning suite's knowledge sheet: its review store's packs and items, one row each (a
+# fictional sheet id: it opens nothing). The knowledge pushes in ecommerce.py link its rows.
+KNOWLEDGE_SHEET = "https://docs.google.com/spreadsheets/d/1ExampleShopKnowledgeSheetDemo000000"
 
 # =========================================================================== #
 # CHECKOUT MODERNIZATION
@@ -634,14 +637,14 @@ _PAYMENTS = ProjectSpec(
                 summary="Replay, reconciliation and failure-injection results for the ledger "
                         "in staging.",
                 review_asked_days_ago=1.1),
-        # Where the learning suite keeps what it knows (docs/LEARNING_SUITE.md §7): the
-        # workspace's rulebook and this repository's knowledge sheet. The knowledge index
-        # links to both; canopy never holds their text.
-        DocSpec("rulebook", "Engineering rulebook", "https://docs.example.com/engineering/rulebook",
-                summary="The house rules every review applies, each with its level."),
-        DocSpec("knowledge", "Payments knowledge sheet", f"{_REPO}/.claude/knowledge/payments.md",
-                "repo",
-                summary="Component profiles, decision checks and lessons for the payments code."),
+        # Where the learning suite keeps what it knows (docs/LEARNING_SUITE.md §7): its review
+        # store's knowledge sheet, registered as a document of kind `knowledge` so the team's
+        # knowledge pushes are shared from it. The knowledge index links each entry to its row
+        # there; canopy never holds the text. (A fictional sheet id: it opens nothing.)
+        DocSpec("knowledge", "Review context — knowledge", f"{KNOWLEDGE_SHEET}/edit", "drive",
+                summary="The learning suite's review store: its packs and items, one row each "
+                        "— the house rules reviews apply, decision checks, what it knows of "
+                        "each component, and its lessons."),
     ),
     blockers=(
         BlockerSpec("Card tokenization API",

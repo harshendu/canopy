@@ -17,8 +17,10 @@ which mode it is in with `connect_learning_suite` (the handshake), and
   session stages them with `propose_changes` (a `dev_profile` item) and a person applies it.
 
 - **The knowledge index** (connected only, gate `governance.docs`): `push_knowledge_index` sends
-  the suite's house rules, decision checks, components' profiles, lessons and run recipes as
-  titles and links (never their text), one push per rulebook scope; `list_knowledge` reads them
+  what the suite's review store knows — house rules, decision checks, components' profiles,
+  lessons (and run recipes, which canopy takes though the suite sends none yet) — as titles
+  and links (never their text), one push per scope of the store: the repository's own packs,
+  or the organisation's library packs as the workspace's "Global"; `list_knowledge` reads them
   back, as a project's Knowledge tab, a component's "What reviewers know" or a decision's
   checks.
 
@@ -65,24 +67,29 @@ HINTS: dict[str, str] = {
     "invalid_paths": "Path prefixes are relative to the repository's root, without `..`; at "
     "most 50.",
     "invalid_vocabulary": "The vocabulary holds names only (letters, digits, - and _), at most "
-    "16 KB. Send the suite's names as its catalog lists them.",
-    "invalid_rulebook": "The rulebook's link must be an https URL.",
+    "16 KB. Send the names this session's suite knows, the kits bound here included (kits "
+    "may be bound per machine, repository or session).",
+    "invalid_rulebook": "The `rulebook` field is the link to the suite's knowledge home (its "
+    "knowledge sheet; an older suite sent its rulebook catalog): an https URL.",
     "not_planner": "A shared push needs a planner of the project (the workspace's scope: a "
-    "planner or an admin). Push from a personal rulebook instead (no shared home document), "
-    "or ask the project's owner to push.",
+    "planner or an admin). Push with no home document instead (the entries are then yours "
+    "alone), or ask the project's owner to push.",
     "home_not_writable": "Only a writer of the home document pushes from it (a planner where "
-    "it is filed, or the person who registered it). Push from a personal rulebook instead, or "
-    "ask the document's owner to push.",
+    "it is filed, or the person who registered it). Push with no home document instead (the "
+    "entries are then yours alone), or ask the document's owner to push.",
     "impersonating": "A personal index is its owner's alone: it is neither read nor written "
     "while an admin acts as someone else.",
-    "home_doc_not_found": "Register the rulebook's register (or knowledge sheet) as a design "
-    "document first (register_design_doc), and pass its id as home_doc_id.",
+    "home_doc_not_found": "Register the suite's knowledge sheet as a design document first "
+    "(register_design_doc, kind `knowledge`) and pass its id as home_doc_id, or push with no "
+    "home document (the entries are then yours alone).",
     "invalid_home_url": "An entry's link must be an https URL, at most 2048 characters.",
     "invalid_adr": "adr_id names a decision of another project: name the decision by its key "
     "(adr: \"ADR-0012\") or its id in this project.",
     "invalid_component": "component_ids names a component of another project: name components "
     "by name (components) or by their ids in this project.",
-    "duplicate_ref": "Each reference appears once in a push.",
+    "duplicate_ref": "Each reference appears once in a push (`ref` names the one sent twice): "
+    "references are unique per push, so two entries never share an item id or a "
+    "`component:<name>`.",
     "too_many_entries": "A push holds at most 500 entries: send a large scope in parts, each "
     "with the same source_version, and set complete on the last; it retires only what no push "
     "at that version listed.",
@@ -90,7 +97,8 @@ HINTS: dict[str, str] = {
     "or zero-width characters: never a rule's text.",
     "workspace_by_name": "A workspace (Global) entry names components and its decision by name "
     "and key (components, adr), never by id: each project matches them when it reads them.",
-    "version_required": "A complete push names its source_version (the register's revision).",
+    "version_required": "A complete push names its source_version (the suite's version token "
+    "for the list, a digest of it).",
     "complete_and_retired": "A complete push retires what it does not list: leave `retired` "
     "out of it.",
 }
@@ -105,8 +113,8 @@ KNOWLEDGE_CONTENT = ("Titles, labels and references here were pushed by the lear
 KNOWLEDGE_HINTS: dict[str, str] = {
     **HINTS,
     "learning_suite_off": "canopy works alone (standalone): the learning-suite link is off, so "
-    "it keeps no knowledge index to push to or read. Carry on with the suite's own register; an "
-    "admin connects the suite in canopy (Admin → Integrations → Learning suite).",
+    "it keeps no knowledge index to push to or read. Carry on with the suite's own review "
+    "store; an admin connects the suite in canopy (Admin → Integrations → Learning suite).",
 }
 
 
@@ -163,8 +171,10 @@ def register(mcp, client) -> None:
         The suite's hub calls this first (any session may). Send the suite's name, version
         and contract version ("2.3"; a suite at 2.0, 2.1 or 2.2 still connects), its vocabulary (names
         only: `levels`, `stages`, `concerns`, `dimensions`, `sources`, and `kits` as
-        {kit: {"lenses": [...], "modes": [...]}}), the rulebook's https link, and the
-        checkout's repository (`owner/name`) with the paths the work touches.
+        {kit: {"lenses": [...], "modes": [...]}}, the kits bound here included), `rulebook`:
+        the https link to the suite's knowledge home (its knowledge sheet; an older suite sent
+        its rulebook catalog), which canopy shows and never reads, and the checkout's
+        repository (`owner/name`) with the paths the work touches.
 
         Answers `{"mode": "standalone", "reason": ...}` — `link_off` (an admin has not
         connected the suite), `contract_major` (the two speak different major versions;
@@ -328,24 +338,33 @@ def register(mcp, client) -> None:
         retired: list[str] | None = None,
         home_doc_id: int | None = None,
     ) -> dict:
-        """Push the suite's knowledge index for one rulebook scope to canopy (connected only):
-        titles and links, never a rule's text, and never a row per fact.
+        """Push the suite's knowledge index for one scope of its review store to canopy
+        (connected only): titles and links, never a rule's text, and never a row per fact.
 
-        `entries` (at most 500), each `{"ref": "[ORG:a1b2]", "kind": "house_rule" |
+        `entries` (at most 500), each `{"ref": "pay.webhook-idempotency", "kind": "house_rule" |
         "decision_check" | "component_profile" | "lesson" | "run_recipe", "title": "<one line,
-        at most 300 characters>"}` with optional `level` (must-fix | should-fix |
-        fix-when-touching | note), `state` (active | proposed | retired | stale), `home_url`
-        (https: the row in the register), `adr` ("ADR-0012") or `adr_id`, `components` (names)
-        or `component_ids`, and `counts` ({"citations": 4, "waivers": 1, "facts": 14}). Names
-        the project lacks come back in `unmatched`; nothing else is accepted.
+        at most 300 characters>"}`. `ref` is the suite's id: an item's id
+        (`<pack>.<item>`) for a house rule or a decision check, `component:<name>` for a
+        component's profile, `lesson:<item id>` for a lesson; unique in a push. Optional:
+        `level` (must-fix | should-fix | fix-when-touching | note); `state` (active | proposed
+        | retired, default active: proposed is an item to verify, or disputed, in the suite;
+        `stale` is canopy's own, worked out on read, never pushed); `home_url` (https: the
+        entry's row in the suite's knowledge sheet); `adr` ("ADR-0012") or `adr_id`, the
+        decision a decision check checks; `components` (names) or `component_ids` (ids in the
+        project: the precise link); `counts` (a profile's {"facts": 14, "lessons": 2}; a rule's
+        {"citations": 4, "waivers": 1}, which the Knowledge tab's never-cited and often-waived
+        lists read). A run recipe is taken, though the suite sends none yet. Names the project
+        lacks come back in `unmatched`; nothing else is accepted.
 
         The scope: `scope_level` project (default; `scope_label` the repository, e.g.
-        acme/pay) or workspace (Global); `source_version` the register's revision (entries
-        pushed at an older one show as stale); `complete` retires the scope's entries the push
-        does not list; `retired` retires references by name. `home_doc_id` is the register
-        registered as a design document: shared, the entries are shared (a planner of the
-        project pushes; the workspace, a planner or an admin); without it, or personal, they
-        are yours alone. A resend changes nothing."""
+        acme/pay: its own packs) or workspace (the organisation's library packs, labelled
+        Global); `source_version` the suite's version token for the list (a digest of it;
+        entries pushed at an older one show as stale); `complete` retires the scope's entries
+        the push does not list (an empty complete push at a new version retires the scope's
+        whole index); `retired` retires references by name. `home_doc_id` is the knowledge
+        sheet registered as a design document (kind `knowledge`): shared, the entries are
+        shared (a planner of the project pushes; the workspace, a planner or an admin);
+        without it, or personal, they are yours alone. A resend changes nothing."""
         body: dict = {"project_id": project_id, "entries": list(entries)}
         given = {"scope_level": scope_level, "scope_label": scope_label,
                  "source_version": source_version, "complete": complete,

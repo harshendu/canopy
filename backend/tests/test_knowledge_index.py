@@ -1,12 +1,14 @@
 """The knowledge index (docs/LEARNING_SUITE.md §7, C5): pushing by reference, a complete push
 retiring what it does not list, stale entries, visibility that follows the home document (a
-personal rulebook's entries are its pusher's alone: not an admin's, not under impersonation),
-who may push what (§15), the reads (a project's Knowledge tab, a component, a decision), and
-`knowledge_index.apply_push` as the only writer of the index (§10.2)."""
+personal index's entries are its pusher's alone: not an admin's, not under impersonation),
+who may push what (§15), the reads (a project's Knowledge tab, a component, a decision),
+`knowledge_index.apply_push` as the only writer of the index (§10.2), and the suite's own
+pushes (0.34.1, `tests/data/suite-knowledge-pushes-0.34.1.json`) taken as sent."""
 
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,7 @@ from app.models.user import User
 
 API = "/api/v1"
 APP = Path(__file__).resolve().parent.parent / "app"
+DATA = Path(__file__).resolve().parent / "data"
 
 
 async def _world(client, session) -> dict[str, Any]:
@@ -585,6 +588,7 @@ async def test_the_knowledge_tab_a_component_and_a_decision(client, db_session) 
     assert summary["by_kind"] == {"house_rule": 3, "decision_check": 1, "component_profile": 1,
                                   "lesson": 1, "run_recipe": 1}
     assert summary["components_without_profile"] == [{"id": w["ledger"], "name": "Ledger"}]
+    assert summary["rule_counts_sent"] is True
     assert [r["ref"] for r in summary["rules_never_cited"]] == ["[ORG:never]"]
     assert [r["ref"] for r in summary["rules_often_waived"]] == ["[ORG:waived]"]
     assert [(r["repo"], r["mapped"]) for r in summary["run_recipes"]] == [("acme/pay", True)]
@@ -627,6 +631,169 @@ async def test_a_decision_check_is_a_rule_cited_and_waived_as_one(client, db_ses
     assert [(r["ref"], r["kind"]) for r in summary["rules_never_cited"]] == [
         ("[ORG:dc1]", "decision_check")]
     assert [r["ref"] for r in summary["rules_often_waived"]] == ["[ORG:dc2]"]
+    assert summary["rule_counts_sent"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_summary_tells_no_rule_counts_from_an_empty_list(client, db_session) -> None:
+    """The suite sends no citation or waiver counts for its rules yet (0.34.1: only a profile's
+    facts and lessons): the never-cited and often-waived lists are then empty for want of
+    counts, and `rule_counts_sent` says so — a profile's counts, a retired rule's or a count
+    that is not a number make no difference."""
+    w = await _world(client, db_session)
+    entries = [
+        _rule("pay.webhook-idempotency", components=["Refunds"]),
+        {"ref": "pay.exports-replica", "kind": "decision_check", "title": "Exports read the "
+         "ledger's replica", "level": "should-fix", "components": ["Refunds"]},
+        {"ref": "component:refunds", "kind": "component_profile",
+         "title": "Refunds: what the suite knows of it", "components": ["Refunds"],
+         "counts": {"facts": 4, "lessons": 1}},
+        _rule("pay.old", state="retired", counts={"citations": 0, "waivers": 9}),
+    ]
+    pushed = await _push(client, w, "arch", entries, home_doc_id=w["shared"],
+                         source_version="21624049900f")
+    assert pushed.status_code == 200, pushed.text
+    summary = (await _list(client, w, "eng"))["summary"]
+    assert summary["rule_counts_sent"] is False
+    assert summary["rules_never_cited"] == [] and summary["rules_often_waived"] == []
+
+    # One rule with a count is enough: the lists then mean what they say.
+    counted = await _push(client, w, "arch", [*entries[:3], _rule("pay.cited", counts={
+        "citations": 2})], home_doc_id=w["shared"], source_version="21624049900f")
+    assert counted.status_code == 200, counted.text
+    summary = (await _list(client, w, "eng"))["summary"]
+    assert summary["rule_counts_sent"] is True
+    assert summary["rules_never_cited"] == [] and summary["rules_often_waived"] == []
+
+
+# --------------------------------------------------------------------------- #
+# The suite's own pushes (0.34.1): the canopy-side twin of the suite's live_check
+# --------------------------------------------------------------------------- #
+
+SUITE_PUSHES = DATA / "suite-knowledge-pushes-0.34.1.json"
+
+
+@pytest.mark.asyncio
+async def test_the_suites_own_pushes_are_taken_as_sent(client, db_session) -> None:
+    """The learning suite's hub makes these pushes (`python3 tools/canopy/live_check.py
+    --pushes-only` in the learning repository, 0.34.1, kept verbatim): a repository's packs
+    (acme/pay) and the organisation's library (Global), each complete at a digest version and
+    with no home document, then again after a change in its review store (an item superseded,
+    a lesson gone, a title changed). The suite's `live_check` runs the same pushes against
+    canopy's backend with these fixtures (`client`, `db_session`), these model paths and these
+    routes: a change to any of them breaks the suite's pushes unless this test moves with it.
+
+    As PAY's planner, connected: every push is taken at its scope and version with its
+    components found; each entry reads back as sent (kind, title, level, state, link, counts,
+    its component) and personal (no home document); a complete push retires what it no longer
+    lists; none of canopy's own rules (`canopy.<project>`) comes back; the suite sends no rule
+    counts, and the summary says so; and an empty complete push at a new version retires the
+    scope's whole index."""
+    steps = json.loads(SUITE_PUSHES.read_text(encoding="utf-8"))
+    assert [step["name"] for step in steps] == ["first", "changed"]
+    admin = User(email="admin@e.com", hashed_password=hash_password("secret123"),
+                 role=UserRole.admin)
+    arch = User(email="arch@e.com", hashed_password=hash_password("secret123"),
+                role=UserRole.architect)
+    db_session.add_all([admin, arch])
+    await db_session.flush()
+    owner = Engineer(name="Arch", user_id=arch.id)
+    db_session.add(owner)
+    await db_session.flush()
+    pay = Project(key="PAY", name="Payments", owner_engineer_id=owner.id)
+    db_session.add(pay)
+    await db_session.flush()
+    assert pay.id is not None
+    payments = ArchitectureComponent(project_id=pay.id, name="Payments")
+    db_session.add_all([payments, ProjectRepository(project_id=pay.id, repo="acme/pay")])
+    await db_session.commit()
+    headers: dict[str, dict[str, str]] = {}
+    for name in ("admin", "arch"):
+        resp = await client.post(f"{API}/auth/login",
+                                 data={"username": f"{name}@e.com", "password": "secret123"})
+        headers[name] = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    linked = await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                              headers=headers["admin"])
+    assert linked.status_code == 200, linked.text
+
+    async def index() -> dict[str, Any]:
+        listing = await client.get(f"{API}/knowledge", params={
+            "project_id": pay.id, "include_retired": True}, headers=headers["arch"])
+        assert listing.status_code == 200, listing.text
+        return listing.json()
+
+    before: dict[str, set[str]] = {}  # each scope's references at the previous step
+    for step in steps:
+        sent: dict[str, dict[str, Any]] = {}
+        for args in step["pushes"]:
+            assert args["project_id"] == 0  # the suite's placeholder: canopy's side puts PAY's
+            assert args["complete"] is True and "home_doc_id" not in args
+            label = args["scope_label"]
+            refs = {e["ref"] for e in args["entries"]}
+            resp = await client.post(f"{API}/knowledge/push", json={**args, "project_id": pay.id},
+                                     headers=headers["arch"])
+            assert resp.status_code == 200, (step["name"], label, resp.text)
+            answer = resp.json()
+            workspace = args["scope_level"] == "workspace"
+            assert answer["scope"] == {
+                "level": args["scope_level"], "id": None if workspace else pay.id,
+                "label": label, "version": args["source_version"], "complete": True}, answer
+            assert answer["visibility"] == "personal", answer
+            assert answer["unmatched"] == {"components": [], "adrs": []}, answer
+            gone = before.get(label, set()) - refs
+            assert answer["added"] == len(refs - before.get(label, set())), answer
+            assert answer["added"] + answer["updated"] + answer["unchanged"] == len(refs), answer
+            assert answer["retired"] == len(gone), answer
+            before[label] = refs
+            sent.update({e["ref"]: e for e in args["entries"]})
+
+        listing = await index()
+        by_ref = {e["ref"]: e for e in listing["entries"]}
+        for ref, entry in sent.items():
+            got = by_ref.get(ref)
+            assert got is not None, (step["name"], ref, "not in canopy's index")
+            for key in ("kind", "title", "level", "home_url"):
+                assert got[key] == entry.get(key), (step["name"], ref, key, got[key])
+            assert got["state"] == entry.get("state", "active"), (ref, got["state"])
+            assert got["shown_state"] == got["state"], (ref, "a complete push leaves no stale")
+            assert got["counts"] == entry.get("counts", {}), (ref, got["counts"])
+            assert got["personal"] is True, (ref, "pushed with no home document: personal")
+            assert got["home_provider"] == "gdrive", (ref, got["home_provider"])
+            if entry.get("components"):
+                assert got["component_ids"] == [payments.id], (ref, "its component not found")
+        retired = {ref for ref, e in by_ref.items() if e["state"] == "retired"}
+        assert retired == {ref for ref, e in sent.items() if e.get("state") == "retired"} | (
+            set(by_ref) - set(sent)), (step["name"], "a complete push retires what it left out")
+        assert not [ref for ref in by_ref if ref.startswith("canopy.")], (
+            "canopy's own rules came back to it")
+        assert listing["summary"]["rule_counts_sent"] is False, "the suite sends no rule counts"
+
+    # The changed step: the lesson the store lost is retired, the superseded item is sent as
+    # retired, the profile's lesson count follows, and the changed title is the one shown.
+    by_ref = {e["ref"]: e for e in (await index())["entries"]}
+    assert by_ref["lesson:pay.lesson-replay"]["state"] == "retired"
+    assert by_ref["pay.retry-budget"]["state"] == "retired"
+    assert by_ref["component:payments"]["counts"] == {"facts": 1, "lessons": 0}
+    assert by_ref["pay.webhook-idempotency"]["title"] == (
+        "Webhook handlers are idempotent on the provider's event id")
+    assert (by_ref["house.no-print"]["scope_level"], by_ref["house.no-print"]["scope_label"]) == (
+        "workspace", "Global")
+    panel = await client.get(f"{API}/architecture/components/{payments.id}/knowledge",
+                             headers=headers["arch"])
+    assert panel.status_code == 200, panel.text
+    assert [e["ref"] for e in panel.json()["house_rules"]] == ["pay.webhook-idempotency"]
+    assert [e["ref"] for e in panel.json()["decision_checks"]] == ["pay.exports-replica"]
+
+    # An empty complete push at a new version retires the scope's whole index (how the suite
+    # clears a scope it no longer fills).
+    emptied = await client.post(f"{API}/knowledge/push", json={
+        "project_id": pay.id, "entries": [], "scope_level": "workspace", "scope_label": "Global",
+        "source_version": "000000000000", "complete": True}, headers=headers["arch"])
+    assert emptied.status_code == 200, emptied.text
+    assert emptied.json()["retired"] == 1
+    by_ref = {e["ref"]: e for e in (await index())["entries"]}
+    assert by_ref["house.no-print"]["state"] == "retired"
+    assert by_ref["pay.webhook-idempotency"]["state"] == "active"  # another scope: untouched
 
 
 @pytest.mark.asyncio
