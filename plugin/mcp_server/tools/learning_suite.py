@@ -383,7 +383,9 @@ def register(mcp, client) -> None:
         """Read the knowledge index you may see (connected only): a project's entries (its own
         scope's and the workspace's) with the Knowledge tab's summary (entries by kind, the
         components without a profile, the rules never cited and those often waived, each
-        repository's run recipe); or what reviewers know about a component (`component_id`),
+        repository's run recipe; `rule_counts_sent` false means no rule carries a citation or
+        waiver count, so those two lists are empty for want of counts, not because every rule
+        is cited); or what reviewers know about a component (`component_id`),
         or a decision's checks (`adr_id`). Each entry's `shown_state` is stale while its
         scope has a newer version. Retired entries only with `include_retired`: a component
         with them comes as the list of its entries, retired ones included, not by kind.

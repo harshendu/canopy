@@ -823,21 +823,21 @@ LEARNING_SUITE = LearningSuiteSpec(
 
 
 # The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite's review store knows,
-# pushed by the architect's sessions after the suite's learn step — titles and links, never the
-# text. The suite pushes one scope of its store at a time, each the scope's whole list at a
-# digest of it: the checkout repository's own packs (`checkout.<component>`), and the
-# organisation's library packs (`house`) as the workspace's Global. A reference is the suite's
-# id: an item's (`<pack>.<item>`), `component:<name>` for a profile, `lesson:<item id>`; a link
-# is the entry's row in the suite's knowledge sheet (Packs is tab 0, Items tab 1, Settings tab
-# 4). The suite pushes with no home document, so its entries are personal to the pusher; here
-# the team has registered the knowledge sheet as a design document of kind `knowledge` and
-# pushes from it, so everyone sees them. The library's next list came in parts at a new
-# version and its last part is still to come, so the rule no part has listed yet shows as
-# stale. The repository's second push was complete and left out the fraud-screening pack the
-# store had retired, which retired its profile. The suite sends no citation or waiver counts
-# for its rules yet, so the Knowledge tab says so; a decision check names its ADR (`adr`),
-# which canopy's push takes though the suite sends none yet. Priya's own session pushed from
-# her own store, with no home document: her lesson is seen by her alone.
+# pushed by the architect's sessions once the store changed (after a curate, a research or a
+# feature's learn step) — titles and links, never the text. The suite pushes one scope of its
+# store at a time, each the scope's whole list at a digest of it: the checkout repository's own
+# packs (`checkout.<component>`), and the organisation's library packs (`house`) as the
+# workspace's Global. A reference is the suite's id: an item's (`<pack>.<item>`),
+# `component:<name>` for a profile, `lesson:<item id>`; a link is the entry's row in the suite's
+# knowledge sheet (Packs is tab 0, Items tab 1, Settings tab 4). The suite pushes with no home
+# document, so its entries are personal to the pusher; here the team has registered the knowledge
+# sheet as a design document of kind `knowledge` and pushes from it, so everyone sees them. The
+# library's next list came in parts at a new version and its last part is still to come, so the
+# rule no part has listed yet shows as stale. The repository's second push was complete and left
+# out the fraud-screening pack the store had retired, which retired its profile. The suite sends
+# no citation or waiver counts for its rules yet, so the Knowledge tab says so; a decision check
+# names its ADR (`adr`), which canopy's push takes though the suite sends none yet. Priya's own
+# session pushed from her own store, with no home document: her lesson is seen by her alone.
 _PRIYA_SHEET = "https://docs.google.com/spreadsheets/d/1ExamplePriyaKnowledgeSheetDemo00000"
 _PACKS, _ITEMS, _SETTINGS = 0, 1, 4  # the knowledge sheet's tabs
 

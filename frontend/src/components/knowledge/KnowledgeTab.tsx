@@ -136,7 +136,8 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
           {groups.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">
               Nothing in the index yet. A session in one of this project's repositories pushes it
-              after the suite's learn step (MCP <code>push_knowledge_index</code>).
+              once the suite's review store changes, after a curate, a research or a feature's learn
+              step (MCP <code>push_knowledge_index</code>).
             </p>
           ) : (
             groups.map((g) => (

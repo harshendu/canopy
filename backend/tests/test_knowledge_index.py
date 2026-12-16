@@ -638,8 +638,8 @@ async def test_a_decision_check_is_a_rule_cited_and_waived_as_one(client, db_ses
 async def test_the_summary_tells_no_rule_counts_from_an_empty_list(client, db_session) -> None:
     """The suite sends no citation or waiver counts for its rules yet (0.34.1: only a profile's
     facts and lessons): the never-cited and often-waived lists are then empty for want of
-    counts, and `rule_counts_sent` says so — a profile's counts, a retired rule's or a count
-    that is not a number make no difference."""
+    counts, and `rule_counts_sent` says so — a profile's counts, a retired rule's and a rule's
+    count canopy does not read (only `citations` and `waivers`) make no difference."""
     w = await _world(client, db_session)
     entries = [
         _rule("pay.webhook-idempotency", components=["Refunds"]),
@@ -649,6 +649,7 @@ async def test_the_summary_tells_no_rule_counts_from_an_empty_list(client, db_se
          "title": "Refunds: what the suite knows of it", "components": ["Refunds"],
          "counts": {"facts": 4, "lessons": 1}},
         _rule("pay.old", state="retired", counts={"citations": 0, "waivers": 9}),
+        _rule("pay.given", counts={"given": 5}),
     ]
     pushed = await _push(client, w, "arch", entries, home_doc_id=w["shared"],
                          source_version="21624049900f")
