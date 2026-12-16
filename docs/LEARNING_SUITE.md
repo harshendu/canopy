@@ -1,7 +1,8 @@
 # Learning suite — the feature lifecycle, development profiles and connected mode
 
 > **Status: C1 to C6 are built (as built: §16.1, §16.3, §16.5, §16.7, §16.10 and §16.14, with their local runs;
-> the review of C6 and its fixes: §16.16).**
+> the review of C6 and its fixes: §16.16). canopy follows the suite to 0.34.1 (the review store, packs and bound
+> kits) at contract 2.3: §16.18, with what canopy asks of the suite in §18.**
 > This document designs canopy's side of working with the learning suite: a
 > feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
 > task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
@@ -10,11 +11,13 @@
 > lands, its flows move there (`CLAUDE.md` → "Keeping USER_FLOWS.md in sync").
 >
 > Companions: the learning repository's `docs/plans/suite-and-canopy.md` (the umbrella across both products: the
-> shared compact, the nine stages, the profile, the phases in both repositories) and
-> `docs/plans/review-context-lifecycle.md` (the suite's lifecycle in detail), both on the branch
-> `claude/laughing-faraday-asofqd`; [`EXECUTION_PHILOSOPHY.md`](./EXECUTION_PHILOSOPHY.md) §4, §5 and §10 ("guardrails,
-> not gates", quality defined explicitly, the intent spine); [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md), whose queue,
-> stage policies and gates this builds on.
+> shared compact, the nine stages, the profile, the phases in both repositories),
+> `docs/plans/review-context-lifecycle.md` (the suite's lifecycle in detail), `docs/plans/kits-and-knowledge-packs.md`
+> (the review store that replaced the rulebook: packs and items, the outcome loop, canopy's rules as a read-only pack;
+> its §13.8 records the 0.34.1 check against canopy itself) and `docs/plans/pluggable-kits.md` (kits bound from other
+> marketplaces), all on its `main` at 0.34.1 (`9c78134`); [`EXECUTION_PHILOSOPHY.md`](./EXECUTION_PHILOSOPHY.md)
+> §4, §5 and §10 ("guardrails, not gates", quality defined explicitly, the intent spine);
+> [`AGENT_EXECUTION.md`](./AGENT_EXECUTION.md), whose queue, stage policies and gates this builds on.
 
 ---
 
@@ -48,9 +51,9 @@ lifecycle board, a cockpit per feature, the waits on people, and the measures.
    recorded waiver, heavy waits. One-way doors stay people-only at every effort (§4.3).
 7. **The queue, connected**, gets a lifecycle template, distinctness by session for one person, provenance on every
    artifact, the pull request linked from a hand-off, and QA cases that set their criteria (§6).
-8. **A knowledge index** links the suite's house rules, decision checks, components' profiles, lessons and run
-   recipes to canopy's components, decisions and projects: titles and links, never content, never a row per fact
-   (§7).
+8. **A knowledge index** links what the suite's review store knows (house rules, decision checks, components'
+   profiles, lessons, and run recipes, which the suite does not send yet) to canopy's components, decisions and
+   projects: titles and links, never content, never a row per fact (§7).
 9. **Six pull requests**, each behind a gate or the link, each with its flows, migrations on all three dialects, demo
    data and tests (§16).
 
@@ -58,11 +61,17 @@ lifecycle board, a cockpit per feature, the waits on people, and the measures.
 
 ## 1. The learning suite, from canopy's side
 
-The learning suite is a set of Claude Code plugins built from the learning repository: a hub, `review-context`, which
-holds a team's house review rules and the knowledge anchored to its code (both on the user's Google Drive), and six
-kits (`pythonic`, `design`, `ux`, `frontend`, `agent`, `hr`) that carry a discipline's best practice. With its
-lifecycle plan built, it takes a feature from its request to a verified change: requirements, design, build, a
-cross-validated review, and an end-to-end verification against the running application.
+The learning suite is a set of Claude Code plugins built from the learning repository: a hub, `review-context`, and
+the review kits. The hub holds a team's house review rules and the knowledge anchored to its code in its review store
+on the user's Google Drive: since the suite's 0.29.0, one knowledge sheet (Packs, Items, Map, Questions, Settings), a
+log sheet a year and a Runs folder, the knowledge kept as packs and their items (a rule is cited `[ORG:<pack>.<item>]`).
+The old rulebook (catalog, registers, area docs, Ledger, Inbox) was frozen at 0.29.0 and its code taken out of every
+path a session runs at 0.34.0.
+Six kits are built in (`pythonic`, `design`, `ux`, `frontend`, `agent`, `hr`), each carrying a discipline's best
+practice, its lenses written as cards of the same ids (kit contract 2.0, 0.30.0). From 0.27.0 a team may bind more: a
+kit from another marketplace, or one made with `kit-builder`, bound on one machine, in one repository or for one
+session. With its lifecycle plan built, the suite takes a feature from its request to a verified change: requirements,
+design, build, a cross-validated review, and an end-to-end verification against the running application.
 
 What matters to canopy:
 
@@ -76,6 +85,11 @@ What matters to canopy:
   stage, as the document graph already does (USER_FLOWS §V).
 - **It speaks a contract.** The calls it makes, the vocabularies each side sends and the people's decisions it must
   never make are a versioned contract, kept in the learning repository and copied here (§12.4).
+- **Its vocabulary is the session's.** A handshake carries the six built-in kits and any kit bound where that session
+  runs, so two sessions at one version can name different kits; canopy keeps a kit one handshake leaves out (§2.2).
+- **It reads canopy back.** Connected, it reads canopy's rules (`list_rules`) as a read-only pack `canopy.<project>`
+  (0.33.0), and pushes what its review store knows to canopy's knowledge index (§7); §16.18 records what canopy
+  changed for the suite's 0.29 to 0.34.1.
 
 ---
 
@@ -92,9 +106,10 @@ absence means standalone, as an absent `IntegrationSetting` means the default po
 | `mode` | `standalone` or `connected` (a `SuiteMode` StrEnum, stored as VARCHAR) |
 | `enabled_by_user_id`, `enabled_at` | who turned it on, and when |
 | `suite_name`, `suite_version`, `contract_version` | from the last handshake |
-| `vocabulary` (JSON) | the suite's kits with their lenses and modes, concerns, risk dimensions, sources, levels and stages, from the last handshake |
-| `vocabulary_changed_at` | when a handshake last brought a different vocabulary |
-| `rulebook_url` | the link to the suite's rulebook catalog, shown, never read |
+| `vocabulary` (JSON) | the suite's levels, stages, concerns, risk dimensions and sources from the last handshake that carried a vocabulary, and its kits with their lenses and modes: every kit a handshake carried within the last 30 days (`learning_suite.KIT_KEEP_DAYS`), less any the 16 KB bound trims (§2.2) |
+| `kits_seen` (JSON) | when a handshake last carried each stored kit, and from which repository: `{kit: {at, repo}}`, `at` a naive UTC ISO time and `repo` `owner/name` or null; NULL until the first handshake that carries a vocabulary after migration `df6176ba5f82` (§16.18) |
+| `vocabulary_changed_at` | when a handshake's merge last lost or added a name |
+| `rulebook_url` | the link to the suite's knowledge home, meant as its review store's knowledge sheet, shown, never read. The handshake's key stays `rulebook`: a suite before 0.29 sent its rulebook catalog's link, and 0.34.1 still sends that frozen catalog's link, or none (§18, ask 7) |
 | `last_handshake_at`, `last_handshake_user_id`, `last_handshake_session` | the last session that connected |
 
 Only an admin sets `mode`, from Admin → Integrations → Learning suite (people-only: `HumanOnly`). Turning it on or off
@@ -111,15 +126,46 @@ Appendix A.1:
   as standalone.
 - **A different contract major:** `200 {"mode": "standalone", "reason": "contract_major", …}`, naming both versions.
 - **Connected:** canopy records the handshake on the link (`learning_suite.record_handshake`, the only writer of those
-  fields), compares the vocabulary with the last one (a handshake that leaves the vocabulary or the rulebook out keeps
-  the stored one, and the first vocabulary stored is no change), and answers with the projects for the repository, the caller's
-  rights on each, canopy's own vocabulary (the lifecycle's stages and check keys, the document kinds with their
-  stages, the severity scale, the work roles) and the gate map. No project found: `"projects": []` with the projects
-  the caller may plan, so the session can ask its person and call `link_repository`.
+  fields). It merges the vocabulary into the stored one (`learning_suite.merge_vocabulary`, below), then compares the
+  stored vocabulary with the merged one (a handshake that leaves out the vocabulary or the knowledge home's link keeps
+  the stored one, and the first vocabulary stored is no change). It answers with the projects for the repository,
+  the caller's rights on each, canopy's own vocabulary (the lifecycle's stages and check keys, the document kinds
+  with their stages, the severity scale, the work roles) and the gate map. No project found: `"projects": []` with
+  the projects the caller may plan, so the session can ask its person and call `link_repository`.
 
-**Vocabulary drift.** When the vocabulary loses a name that a profile uses, `vocabulary_changed_at` is set, the
-profiles naming it report it in their `unknown` list, and the admin page and profile editors flag it. Nothing is
+**The merge.** A handshake's vocabulary is the handshaking session's: the suite's own kits plus any kit bound on that
+machine, in that repository or for that session (bound kits, from suite 0.27, possibly from other marketplaces). Two
+sessions at one suite version can therefore send different kits. So canopy merges, as built in §16.18:
+- the five lists (levels, stages, concerns, dimensions, sources) are the handshake's;
+- each kit the handshake carries replaces its stored entry, lenses and modes as sent, and is stamped seen now, from
+  the handshake's repository (`SuiteLink.kits_seen`);
+- a stored kit the handshake leaves out is kept, lenses and modes included, until no handshake has carried it for 30
+  days (`KIT_KEEP_DAYS`); a kit stored before the merge existed counts as seen at the link's last handshake;
+- the merged whole is held to the handshake's 16 KB: past it, the kept kits go, the one seen longest ago first.
+  The bound is checked on the vocabulary as sent, and its checked form fills in each kit's `lenses` and `modes`, so
+  it can be larger. When the handshake's own checked vocabulary is past 16 KB already, dropping kept kits cannot
+  bring the whole under it, so the bound drops none and reports none lost (a kit unseen for 30 days still goes), and
+  the vocabulary stored is past 16 KB (§16.18, `7247883`). The suite sends both keys for every kit, so only a
+  hand-made client meets this.
+
+Every reader of the vocabulary reads the merge (`learning_suite.vocabulary`): the profile's validator and resolver,
+`get_dev_profile`'s effective, raised and unknown values, the brief's learning block, the claim's profile, the
+lifecycle's profiles, the rule suggestions' code and process classes, and draft tasks' profiles. The admin card lists
+the kits kept from earlier handshakes as "bound in other sessions".
+
+**Vocabulary drift** is what the merge loses: a lens a carried kit no longer lists (at once), a list's name no longer
+sent, a kit no handshake has carried for 30 days, or a kept kit the 16 KB bound trims. A kit one handshake leaves out
+is not lost. Then
+`vocabulary_changed_at` is set and `vocabulary_change` holds `{lost, added, from_version, to_version}`; both versions
+are always kept as data, the same one when only the session differs, and the UI then leaves them out. The profiles
+naming a lost name report it in their `unknown` list, and the admin page and profile editors flag it. Nothing is
 rewritten.
+
+The window has a cost, which canopy accepts until the suite says where a kit comes from (§18, ask 13): a kit the suite
+itself removes or renames is still known for up to 30 days. The admin card lists it among the kits bound in other
+sessions, profiles naming it are not flagged, and a floor's `required` on it still adds it to the effective profile. A
+renamed kit shows as added at once; its old name is reported lost only once it has gone 30 days unseen. Two handshakes
+at the same moment each merge from the same stored row, so the last write wins (§18, open point 5).
 
 ### 2.3 The repository map
 
@@ -242,7 +288,9 @@ floor (`minimum`, `required`) are people-only, and a session stages a change to 
 When the link is connected, `work_brief.build_brief` adds two sections (`work_brief.learning_sections`). `learning`
 is labelled `policy`: people with planning rights wrote the profile and canopy wrote the rest, and it holds only a
 profile's tokens (§3.1) and canopy's own words. `learning_content` is labelled `content`: each layer's note and the
-rulebook's link, which a session's handshake sets, sanitised and cut like the brief's other content.
+link to the suite's knowledge home (the key stays `rulebook`), which a session's handshake sets, sanitised and cut
+like the brief's other content. The effective profile is resolved against the merged vocabulary (§2.2), so a
+required kit bound in another session, kept from an earlier handshake, is still added.
 
 ```json
 {"learning": {"trust": "policy",
@@ -252,13 +300,15 @@ rulebook's link, which a session's handshake sets, sanitised and cut like the br
   "run": "/review-context:feature build S-3"},
  "learning_content": {"trust": "content",
   "notes": [{"from": "project PAY", "text": "Card data is in PCI scope."}],
-  "rulebook": "<the catalog's link>"}}
+  "rulebook": "<the knowledge home's link>"}}
 ```
 
-`run` comes from the contract's map of roles to the suite's commands (implementer: build, reviewer: review, QA:
-verify). The `learning` block is capped at 1 KB: past that it leaves out the skips and the kits first, then the
-rest of the detail, names what it left out (`omitted`) and points at `get_dev_profile` (`"more"`). `fit_to_budget`
-never cuts either section.
+`run` comes from the contract's map of roles to the suite's commands (`suite_vocabulary.ROLE_COMMANDS`): the
+implementer's brief and check, the reviewer's review, and QA's "`/review-context:feature <the feature's key>`, then the
+story's verify: verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify since
+0.22, a story's verify under a canopy claim since 0.25; §16.18). The `learning` block is capped at 1 KB: past that
+it leaves out the skips and the kits first, then the rest of the detail, names what it left out (`omitted`) and
+points at `get_dev_profile` (`"more"`). `fit_to_budget` never cuts either section.
 
 ---
 
@@ -366,7 +416,9 @@ built-in kinds in `doc_kinds.BUILTIN_KINDS`: `review` (build), `validation_repor
 `feature_record` (learn, expected), `rulebook` (learn) and `knowledge` (learn). The built-in `qa` ("QA plan") moves to
 `verify` on new installs; an existing install keeps its stage, which a planner can change. The cockpit shows, per
 stage, the kinds it expects and those present: `prd` for requirements, `tech_design` for the design,
-`validation_report` for verify, `release` for the release, `feature_record` for learn.
+`validation_report` for verify, `release` for the release, `feature_record` for learn. Since the suite's 0.29 its
+knowledge sheet, once registered as a document of kind `knowledge`, is the home a shared knowledge index pushes from
+(§7); the suite registers none itself yet (§18, ask 13). `rulebook` is kept for a catalog from before 0.29.
 
 ### 4.7 Alerts and notifications
 
@@ -442,7 +494,9 @@ arguments.
 ### 5.3 Draft plans: stories, dependencies, profiles, finalise and delegate
 
 - `DraftPlan.feature_id`, and `DraftTask.story_id` (the spec story it delivers) and `DraftTask.profile` (JSON, a
-  profile for the task it becomes, used only when the link is connected).
+  profile for the task it becomes, used only when the link is connected). A draft task's profile is checked as a
+  scope's own is: only the problems a write adds over its current profile are refused (`drafts.check_profile`, 422
+  `invalid_profile`; a create has none, so every problem counts), so a profile sent back unchanged is kept (§16.18).
 - **Draft dependencies.** `DraftDependency` (predecessor, successor, type FS/SS/FF/SF, lag) between draft tasks;
   `POST /draft-plans/{id}/dependencies`, `DELETE /draft-dependencies/{id}`; MCP `add_draft_dependency`.
 - **Finalising a native plan** (`materialize_native`) also sets each story's `task_id`, the task's `spec_id` (the
@@ -542,6 +596,19 @@ report: a review that cites an ADR counts as having checked against it, and ever
 decision in the form canopy prints (`ADR-0012`, in `traceability_service._mentions`) and unpadded (`ADR-12`), at most
 nine digits, so a citation typed by hand counts as well and no stored text can make it fail.
 
+**What the suite cites** (as of 0.34.1, `suite_vocabulary.check_citations`). No form is required: any printable
+reference is kept. The suite sends:
+- a knowledge pack's item as `[ORG:<pack>.<item>]` (`[ORG:pay.web.clickable-roles]`);
+- canopy's own rules the same way, as `[ORG:canopy.<project>.<slug>]`, from the read-only pack it makes of
+  `list_rules` (§16.18). The slug is the suite's: the key lower-cased, runs of anything but `[a-z0-9-]` made `-`,
+  cut at 40 characters. canopy does not map it back to a rule's key, because two keys can make one slug;
+- a decision as `ADR-<n>`, a criterion as `<feature>:AC-<n>.<m>` (`PAY-F3:AC-1.2`), a proposed decision as
+  `<feature>:D-<n>` (`PAY-F3:D-2`), and a file it read as `CTX:<path>`.
+
+`DR:<key>` is the agreed form for canopy's own rules, which the suite does not send yet (§18, ask 10). The badge on a
+citation (`citationKind` in `lib/provenance.ts`, its hover title) reads `DR:` and `[ORG:canopy.…]` as a rule,
+`<feature>:D-<n>` as a decision, and any other `[ORG:` as an organisation's source.
+
 ### 6.4 A hand-off's pull request
 
 `pr_linked` reads the `PullRequest` rows whose `task_id` is the task, and before C4 only the GitHub sync set that,
@@ -582,18 +649,19 @@ the link is connected, as provenance is.
 ## 7. The knowledge index (C5)
 
 canopy indexes what the suite knows, so that a component, a decision or a project shows it, and links to it. Titles
-and links, never content, and never one row per fact:
+and links, never content, and never one row per fact. Since the suite's 0.32 what it knows is its review store's packs
+and items (§1); the forms below are those it pushes at 0.34.1 (§16.18):
 
 | `KnowledgeEntry` | |
 |---|---|
-| `source`, `ref` | `learning-suite` and the suite's id (`[ORG:a1b2]` for a house rule); one entry per source, scope, home and reference, compared case-folded (`entry_key`, §16.10) |
-| `kind` | `house_rule`, `decision_check`, `component_profile`, `lesson` or `run_recipe` |
+| `source`, `ref` | `learning-suite` and the suite's id: an item's id (`<pack>.<item>`, such as `pay.webhook-idempotency`) for a house rule or a decision check, `component:<name>` for a component's profile, `lesson:<item id>` for a lesson, `run:<repo>` for a run recipe; one entry per source, scope, home and reference, compared case-folded (`entry_key`, §16.10) |
+| `kind` | `house_rule`, `decision_check`, `component_profile`, `lesson` or `run_recipe` (taken, though the suite sends none yet) |
 | `title` | at most 300 characters: a rule's one line, a component's name, a lesson's title |
-| `level`, `state` | the rule's level (must-fix, should-fix, fix-when-touching, note); `active`, `proposed` or `retired`, shown `stale` by canopy on read |
-| `scope_level`, `scope_id`, `scope_label` | `workspace` or `project`, and the rulebook scope's name: `Global` is the workspace; a repository's scope is the project the repository map gives it (`acme/pay`) |
+| `level`, `state` | the rule's level (must-fix, should-fix, fix-when-touching, note); `active`, `proposed` (an item to verify, or disputed, in the suite's review store) or `retired`, shown `stale` by canopy on read |
+| `scope_level`, `scope_id`, `scope_label` | `workspace` or `project`, and the scope's name, a scope of the suite's review store: `Global`, the workspace's, is the organisation's library packs; a repository's own packs are the scope of the project the repository map gives it (`acme/pay`) |
 | `adr_id` | the decision a decision check comes from |
-| `home_url`, `home_doc_id` | the row's link, and the register or knowledge sheet registered as a document |
-| `source_version`, `counts` (JSON) | the source's revision when pushed; counts such as a component's facts, or a rule's citations and waivers |
+| `home_url`, `home_doc_id` | the entry's row in the suite's knowledge sheet (from 0.34.1), and the knowledge sheet registered as a document (kind `knowledge`) |
+| `source_version`, `counts` (JSON) | the suite's version token when pushed (a 12-hex digest of the list); counts: a profile's facts and lessons, a rule's citations and waivers (suite 0.34.1 sends none for rules) |
 | `scope_key`, `home_key`, `entry_key` | the entry's scope and home, and its identity (§16.10). Visibility is not stored: it is worked out on read from the home document, as for personal design documents |
 | `targets`, `run_targets` (JSON) | a workspace entry's component names and decision key, matched per project on read; a run recipe's targets |
 | `pushed_at`, `pushed_by_user_id` | |
@@ -602,24 +670,29 @@ and links, never content, and never one row per fact:
 
 - **Pushing.** `POST /knowledge/push` takes entries, retired references, the scope and its version; it upserts by
   reference within its scope and home and, when the push says it is complete for a scope, retires the scope's
-  entries that no push at its version listed (as
-  `mark_source_missing` does for complete artifact listings). An entry is shown as stale while its scope has a newer
-  version than the entry's. MCP: `push_knowledge_index`, `list_knowledge`.
-- **Visibility.** Entries follow their home document. From a personal rulebook (its register registered as a personal
-  document), they are seen only by the person who pushed them, under `design_docs.visible_clause`'s rule; from a
-  shared register, by whoever may see that document.
+  entries that no push at its version listed (as `mark_source_missing` does for complete artifact listings), so an
+  empty complete push at a new version retires the scope's whole index. An entry is shown as stale while its scope
+  has a newer version than the entry's. MCP: `push_knowledge_index`, `list_knowledge`.
+- **Visibility.** Entries follow their home document. Pushed with no home document, or from a personal one, they are
+  seen only by the person who pushed them, under `design_docs.visible_clause`'s rule; from a shared home document
+  (the knowledge sheet, registered and shared), by whoever may see that document. The suite pushes with no home
+  document, so its entries are personal to the pusher (§18, ask 13).
 - **Where they show.** A component's panel, "What reviewers know" (its house rules, decision checks, profile with its
   facts count, lessons); an ADR's "Checked by" (decision checks, fitness functions, the reviews that cite it); a
   project's Governance workspace, a "Knowledge" tab (by kind, with the components without a profile, the rules never
-  cited and the rules often waived). A repository's `run_recipe` entry names where its verify can run
-  ("workstation (compose), or anywhere (processes)"), shown on the project's Repositories tab and at a feature's
-  verify stage.
+  cited and the rules often waived, or, while no rule carries a count, that the suite has sent none yet). A
+  repository's `run_recipe` entry names where its verify can run ("workstation (compose), or anywhere
+  (processes)"), shown on the project's Repositories tab and at a feature's verify stage.
 - **Rule suggestions hand over code themes.** `rule_suggestions.suggest` leaves out notes and findings that cite a
-  house rule (`[ORG:`), and classifies each theme as `code` (its findings name paths, lenses or kits) or `process`.
-  `suggest_rules` returns the class; connected, the UI shows a code theme as one for the suite's Inbox, which the next
-  session picks up, and stages only process themes as delivery-rule proposals.
+  rule already held (`[ORG:`: a house rule of the suite's, or canopy's own rule as the suite cites it, §6.3), and
+  classifies each theme as `code` (its notes name the suite's kits or lenses, or carry a kit's finding id; never a
+  path) or `process`. `suggest_rules` returns the class; connected, the UI shows a code theme as one "for the suite's
+  knowledge packs": the suite offers it at a connected feature's learn step as a proposal for one of its packs,
+  curated in the suite (its Inbox went with the old rulebook). canopy stages only process themes as delivery-rule
+  proposals.
 - **Code bindings as proposals.** A new proposal entity, `code_binding` (a component, a repository, a path glob), so
-  the paths the suite learns for a component reach canopy for a person to apply.
+  the paths the suite learns for a component reach canopy for a person to apply. The suite does not stage one yet
+  (§18, ask 12).
 
 The gate is `governance.docs`, and the routes also need the link connected.
 
@@ -686,6 +759,7 @@ As built in §16.14, with its local run in §16.15 and its review's fixes in §1
 | `speccriterion` | `story_id`, `ref`, `kind`, `priority`, `design_ref`, `evidence_url`, `evidence_note`, `case_refs`, `verified_at`, `verified_by_kind`, `verified_by_user_id` | C3 |
 | `drafttask` | `story_id`, `profile` | C3 |
 | `workclaim` | `profile` | C4 |
+| `suitelink` | `kits_seen` (migration `df6176ba5f82`) | for the suite's 0.34.1 (§16.18) |
 
 New members, each stored in a VARCHAR column and so needing no migration: `DocStage.verify` and
 `DocLinkEntity.feature` (C2), `ProposalEntity.feature` (C2), `ProposalEntity.dev_profile` (C1),
@@ -739,7 +813,7 @@ every new table (§17).
 
 | Module | Pure | What it does |
 |---|---|---|
-| `learning_suite.py` | no | the link: `get_link`, `is_connected`, `set_mode`, `record_handshake`, the vocabulary's comparison |
+| `learning_suite.py` | no | the link: `get_link`, `is_connected`, `set_mode`, `record_handshake`; the vocabulary's merge (`merge_vocabulary`, `kits_not_in_last_handshake`, pure, §16.18) and comparison |
 | `suite_vocabulary.py` | yes | canopy's own vocabulary for the handshake (stages, check keys, kinds, severities, roles); the shape checks of provenance and citations |
 | `repositories.py` | no | the repository map; `work_service.projects_for_repo` reads it before the code bindings |
 | `dev_profile.py` | yes | `validate` and `resolve` (§3.2) |
@@ -761,7 +835,7 @@ request), `work_service.py` (QA's criteria, distinctness on artifacts and gates,
 | What | Its only writer | Pinned by |
 |---|---|---|
 | `SuiteLink.mode` | `learning_suite.set_mode` | `tests/test_learning_suite_link.py` |
-| the handshake's fields on `SuiteLink` | `learning_suite.record_handshake` | the same |
+| the handshake's fields on `SuiteLink` (`kits_seen` too, §16.18) | `learning_suite.record_handshake` | the same |
 | `ProductFeature.stage` and `.state` | `lifecycle_service.record_stage` | `tests/test_lifecycle_single_writer.py` |
 | `SpecCriterion.status` (a QA report's cases too, C4) | `specs.set_criterion_status` | `tests/test_criterion_single_writer.py` |
 | `KnowledgeEntry` rows | `knowledge_index.apply_push` | `tests/test_knowledge_index.py` |
@@ -798,7 +872,8 @@ it leave, as apply writes them (§16.1).
 - `work_brief.build_brief` adds the `learning` block and the `learning_content` section when connected (§3.4). Standalone too, a story's task names its
   feature and its story, and the spec section groups the criteria by story.
 - `get_workspace_context` gains `learning_suite` (the mode, the reason when standalone, the contract's version, the
-  rulebook's link) and, for each project, its features by stage with the number waiting on a person.
+  link to the suite's knowledge home) and, for each project, its features by stage with the number waiting on a
+  person.
 
 ---
 
@@ -843,8 +918,13 @@ invalid_provenance`); `…/submit` takes a hand-off's `pr_url` (answering `pr_li
 date; null clears it), which `OutcomeRead` answers; `GET /projects/{id}/alerts` answers `outcome_check_due`;
 `GET /initiatives/{id}/digest` answers `features_waiting`, `features_stalled` and `outcome_checks_due`; a project
 retrospective's seeded body gains a "Feature lifecycle" section; and the rules routes' 404s answer
-`{code: "not_found", message}`. Shapes are Pydantic schemas in `app/schemas/`
-(`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and `work.py`).
+`{code: "not_found", message}`. For the suite's 0.29 to 0.34.1 (§16.18), with no route added:
+`GET /integrations/learning-suite` answers `kits_seen`, `kits_not_in_last_handshake` and `kit_keep_days`;
+`GET /rules/effective` answers `enforcement` `off` for a guidance rule (`rule.enforcement` keeps what was saved);
+`GET /knowledge`'s summary answers `rule_counts_sent`; `PATCH /draft-tasks/{id}` refuses only the profile problems
+the write adds; and a QA brief's `learning.run` names the suite's story verify. Shapes are Pydantic schemas in
+`app/schemas/` (`learning_suite.py`, `lifecycle.py`, `knowledge.py`, and additions to `specs.py`, `draft.py` and
+`work.py`).
 
 ---
 
@@ -874,7 +954,18 @@ the creates of §5.4. Each answers in the plugin's refusal form (`ok`, `error`, 
 provenance, the profile), and `get_gate` and `wait_for_gate` (`distinct`), with hints for `invalid_criterion`,
 `invalid_provenance` and `claim_limit`. C6 changes these: `add_outcome` and `update_outcome` take `check_at`, and
 `raise_blocker`, `link_task_to_decision` and `record_activity` now answer canopy's refusals in the plugin's form
-instead of raising.
+instead of raising. For the suite's 0.29 to 0.34.1 (§16.18) no tool and no argument changed; the descriptions say
+what the suite now sends and reads: `connect_learning_suite` (the vocabulary is the session's, bound kits included;
+`rulebook` is the link to the suite's knowledge home), `push_knowledge_index` (one scope of the review store, the
+references `<pack>.<item>`, `component:<name>` and `lesson:<item id>`, the states `active`, `proposed` and `retired`
+and never `stale`, the knowledge sheet's rows), `list_knowledge` (`summary.rule_counts_sent`), `list_rules` (scope
+by `rule.selector` and `rule.roles`, `enforcement` for attestations only, read by the suite as `canopy.<project>`),
+`suggest_rules` (a code theme is a proposal for one of the suite's knowledge packs) and `get_workspace_context`. The
+hints were reworded too: `invalid_profile` (in `tools/learning_suite.py` and `tools/drafts.py`) says only the
+problems a write adds are refused, `invalid_vocabulary` that kits may be bound per machine, repository or session,
+and `invalid_rulebook` and the knowledge tools' hints (`home_doc_not_found`, `not_planner`, `home_not_writable`,
+`duplicate_ref`, `version_required`, `learning_suite_off`) use the review store's words (the knowledge home and
+sheet, item ids, the version token). `plugin.json` stays at 0.9.1.
 
 ### 12.2 Skills and subagents
 
@@ -958,7 +1049,7 @@ optional) and adds `list_knowledge`, a read that contract 2.2 should list (§16.
 
 | Where | What | PR |
 |---|---|---|
-| Admin → Integrations | a "Learning suite" card: the mode; the last handshake (who, when, the suite's and the contract's versions); the vocabulary's changes; the rulebook's link | C1 |
+| Admin → Integrations | a "Learning suite" card: the mode; the last handshake (who, when, the suite's and the contract's versions); the vocabulary's changes, and the kits kept from earlier handshakes (§16.18); the link to the suite's knowledge home | C1 |
 | Project → Integrations → Repositories | the repository map | C1 |
 | Project → Integrations → Repositories; the task drawer | the profile editor, connected: the effective profile, where each value came from, the floor, unknown names flagged (canopy has no project-settings page, §16.1) | C1 |
 | Admin → Feature gates | the page now titled "Features", renamed | C2 |
@@ -1022,17 +1113,18 @@ and the suite's copy of the list does not name them yet.
 
 - **No content.** canopy keeps links to the suite's documents with the optional hash the MCP server computes
   locally, as for every Claude document; knowledge entries are titles of at most 300 characters; criterion evidence
-  is a link and a note; the brief carries the rulebook's link, as content, never a rule's text.
+  is a link and a note; the brief carries the link to the suite's knowledge home, as content, never a rule's text.
 - **Text from one session is data for the next.** Titles, notes and evidence notes shown back to a session go
   through `work_brief.sanitize` and the brief's `content` label. Only the learning block is `policy`: it holds a
   profile's tokens (§3.1) and canopy's own words, never a note or a link, which go to `learning_content`.
-- **Bounded input.** The handshake's vocabulary is names only and at most 16 KB; every value of a profile is a token
-  (§3.1); a push at most 500 entries; a note at most 2 KB. Larger is refused.
+- **Bounded input.** The handshake's vocabulary is names only and at most 16 KB as sent; every value of a profile is
+  a token (§3.1); a push at most 500 entries; a note at most 2 KB. Larger is refused. The merged vocabulary canopy
+  keeps is names only and within 16 KB too, unless the handshake's own, once checked, is past it already (§2.2).
 - **Nothing fetched.** `rulebook_url` and the entries' `home_url`s are shown, never fetched by the server; links are
   `https` and classified by `doc_urls.py` where they point at documents.
 - **Who pushes what.** A push for a project's scope needs a planner of the project; for the workspace's scope, a
-  planner or an admin. A push from a personal rulebook is anyone's, and is seen only by the person who pushed it,
-  under `design_docs.visible_clause`'s rule: not by admins, not under impersonation.
+  planner or an admin. A personal push (no home document, or a personal one) is anyone's, and is seen only by the
+  person who pushed it, under `design_docs.visible_clause`'s rule: not by admins, not under impersonation.
 - **References are not a way in.** A create whose `client_ref` exists answers the record only if the caller may see
   it; otherwise 409 `client_ref_taken`.
 - **Notifications** of `feature_waiting` go through the existing outbox, with its SSRF guard and signature.
@@ -1127,7 +1219,8 @@ to do next; nothing is rewritten behind a person's back.
   field is deleted, so clearing the last field and removing the profile end in the same state.
 - A write is refused only for what it adds: new problems (422 `invalid_profile`) and new violations of a floor
   above (422 `below_floor`). A vocabulary change or a floor raised above may leave a profile with problems. Its
-  assignee can still change other fields, and the problems stay shown until a person fixes them.
+  assignee can still change other fields, and the problems stay shown until a person fixes them. (A draft task's
+  profile follows the same rule from §16.18.)
 - Every value of a profile is a token (§3.1), refused at the schema (422 with pydantic's list) and by
   `dev_profile.validate` (422 `invalid_profile`, for a row written some other way): a vocabulary name keeps its form,
   a `path:` or `component:` value is at most 200 characters of `[A-Za-z0-9._/*@+-]`, a list holds at most 64 entries,
@@ -1150,9 +1243,9 @@ to do next; nothing is rewritten behind a person's back.
 **The brief's block.**
 - `run` names the suite's commands per role, without options. The implementer gets "`/review-context:brief` before
   writing the code, then `/review-context:check` before handing off"; the reviewer gets "`/review-context:review`
-  <the pull request>". QA gets none until the suite's verify ships, and `verifying-changes` applies meanwhile. The
-  skill tells a session to pass the effective profile as options (`--effort`, `--kits`, `--skip`) only to a suite
-  that does not read canopy's profile itself yet.
+  <the pull request>". QA gets none until the suite's verify ships, and `verifying-changes` applies meanwhile. (From
+  §16.18 QA gets the suite's story verify.) The skill tells a session to pass the effective profile as
+  options (`--effort`, `--kits`, `--skip`) only to a suite that does not read canopy's profile itself yet.
 - `from` reads as a level and a key ("project PAY", "task PAY-43"), as §3.4's example does.
 - The block keeps trust `policy` and holds only tokens and canopy's own words: the effective values, `from` as a
   level and a key, the violations whose values are tokens (three at most), the role's command and `more`. A stored
@@ -1160,9 +1253,9 @@ to do next; nothing is rewritten behind a person's back.
 - It is capped at 1 KB: past that it leaves out the skips and the kits, then `from`, then the rest of the detail
   (`required`, `verify_on`, `stages`, the stage floors, `lead`) and the violations, in that order, naming each field
   in `omitted` beside `"more": "get_dev_profile"`. `fit_to_budget` never cuts it.
-- The layers' notes and the rulebook's link (an agent session sets it, through the handshake) moved to a second
-  section, `learning_content`, labelled `content` and sanitised and cut like the brief's other content: each note
-  with the layer it came from, at most 200 characters.
+- The layers' notes and the rulebook's link (the knowledge home's, from §16.18; an agent session sets it, through the
+  handshake) moved to a second section, `learning_content`, labelled `content` and sanitised and cut like the brief's
+  other content: each note with the layer it came from, at most 200 characters.
 
 **Proposal items.**
 - A `dev_profile` item is an `update` of a project's or a task's profile. `entity_id` is the scope's id, and
@@ -1511,7 +1604,8 @@ criterion is its own.
   (`GET /draft-plans/{id}`, `get_draft_plan`, the plan view).
 - A draft task's profile is refused while the suite is standalone (`409 learning_suite_off`, nothing stored), as
   every profile is (C1's isolation). Its form is checked through `dev_profile_service.form_problems`, so only the
-  modules C1 allowed import the pure resolver. A profile kept before the link went off is noted, not applied.
+  modules C1 allowed import the pure resolver. A profile kept before the link went off is noted, not applied. (From
+  §16.18 only the problems a write adds over the draft task's current profile are refused.)
 - Draft dependencies become canopy's own `Dependency` rows, never tracker links. A re-finalise updates a dependency's
   type and lag rather than making a second one, and a dependency that would close a cycle with the project's other
   dependencies (a cross-project hand-off included) is skipped with a note.
@@ -2271,6 +2365,9 @@ early). Its fields:
 
 A push may not be both `complete` and carry `retired` (422 `complete_and_retired`).
 
+(From suite 0.32 a push is one scope of the review store, versioned by a 12-hex digest, with no `home_doc_id`: §7,
+§16.18.)
+
 **An entry's identity.** An index belongs to its scope and its home. An entry is one per (source, scope, home,
 reference): `entry_key`, unique, is the SHA-256 of the source, the scope key (`workspace`, or
 `project:<id>:<label, case-folded>`), the home key (`doc:<id>` for a push with a home document, else
@@ -2341,6 +2438,9 @@ the list is filtered by. It gives:
   helper on both sides), and its `targets`;
 - the stale count.
 
+(From §16.18 it also gives `rule_counts_sent`, true while a shown house rule or decision check carries a count of
+citations or waivers; false, the Knowledge tab says the suite has sent none yet.)
+
 The local run found that `include_retired` let a retired profile still cover its component. That is fixed, and
 `test_a_complete_push_retires_what_it_does_not_list` now fails without the fix (§16.11).
 
@@ -2363,6 +2463,9 @@ along. Every bound answers with its own code:
 | `counts` | At most 20 names of 1 to 32 characters, each a token and a whole number ≥ 0 (422 `invalid_counts`): `citations` and `waivers` for a rule, `facts` for a profile. |
 | `targets` | A run recipe's targets, at most 20 (422 `invalid_targets`): each `{name, kind, on, service?}`, every value a token. `kind` is `processes`, `compose`, `url` or `manual`; `on` is `anywhere` or `machine:<name>`; `service` is a path in the repository. No `needs` text: that stays in the suite. |
 
+(From suite 0.32 the refs are `<pack>.<item>`, `component:<name>` and `lesson:<item id>`, and states map the review
+store's items: §7, §16.18.)
+
 **Rule suggestions** (`rule_suggestions.py`) behave as §7 says, and only while connected:
 
 - A note or finding that cites a house rule (`[ORG:`) is left out.
@@ -2373,7 +2476,8 @@ along. Every bound answers with its own code:
   theme is `process`: a person sees a process theme, while a code theme goes to the suite's Inbox.
 - `RuleSuggestionRead.kind` and `suggest_rules` return the class.
 
-Standalone, the suggestions are as before.
+Standalone, the suggestions are as before. (From §16.18 a kit's finding id names code too, and a code theme is a
+proposal for one of the suite's knowledge packs: there is no Inbox.)
 
 **`code_binding` items** (§9.3) are create only. An item needs `repo` or `connection_id`, a `path_glob`, and a
 component of one of the proposal's projects. `repo` is `owner/name` in any of its forms, or a bare name as before
@@ -2405,7 +2509,7 @@ so a cached answer never shows once the link is off):
 canopy's own screen, standalone too: **Rules → "Keeps coming back in review"** (gate `ai.stage_policy`, the rules
 router's) lists the rule suggestions. Connected, a code theme reads "for the suite's Inbox"; only process themes
 offer "Draft a rule", which opens a person's own rule draft on the Rules screen, not a session's `rule` proposal
-item.
+item. (From §16.18 it reads "for the suite's knowledge packs".)
 
 **Seed.** The demo's PAYMENTS project gets:
 
@@ -2422,7 +2526,8 @@ item.
 
 The rulebook (`docs.example.com`, kind `rulebook`) and the sheet (a GitHub path, kind `knowledge`) are registered as
 shared documents. `tests/test_demo_seed.py` pins the entries' cross-references and their surfaces, the two themes
-and the binding proposal.
+and the binding proposal. (From §16.18 the seed has the 0.34 shape: item-id refs, links to sheet rows, one
+`knowledge` home document and no rule counts.)
 
 **Plugin 0.7.0.** `push_knowledge_index` and `list_knowledge` (`tools/learning_suite.py`, with hints for each
 refusal, the link's own speaking of the knowledge index). `list_knowledge` with a `component_id` alone reads what
@@ -2560,10 +2665,10 @@ mypy); the reviewers' repros are in the repository, named for what they assert: 
 
 **Decided, and why.** These follow the standing principles: decide for now, one person for now, and record each
 decision where the plan lives.
-1. **An index belongs to its scope and its home** (K1). The home is the rulebook's register or the knowledge sheet,
-   or, with none, the person who pushed. No NULL sits in the key, so PostgreSQL's distinct NULLs let nothing in;
-   the key is a SHA-256 over the case-folded parts, so MariaDB's case- and accent-blind collation answers as SQLite
-   and PostgreSQL do. The suite needs no qualified references.
+1. **An index belongs to its scope and its home** (K1). The home is the rulebook's register or the knowledge sheet
+   (from suite 0.29 the knowledge sheet alone, §16.18), or, with none, the person who pushed. No NULL sits in the
+   key, so PostgreSQL's distinct NULLs let nothing in; the key is a SHA-256 over the case-folded parts, so MariaDB's
+   case- and accent-blind collation answers as SQLite and PostgreSQL do. The suite needs no qualified references.
 2. **Visibility is worked out on each read**, never frozen at the push, from the home document as
    `design_docs.visible_clause` sees it. Unsharing a register hides its entries; its owner's next push updates them.
 3. **Who pushes follows who may write the home.** A home that is not personal makes entries shared once it is
@@ -3232,6 +3337,208 @@ PostgreSQL, MySQL and MariaDB with `backend/tests/test_migration_activity_occurr
 | `get_initiative_digest` | `outcomes` lists the initiative's and its projects', each with its scope |
 | an agent token on a person's act | `403 {code: "human_only", message, what_to_do}`, the proposal's review, apply and reject with the words above |
 
+### 16.18 Suite 0.29 to 0.34.1: the review store, packs and bound kits — canopy's changes
+
+canopy at 2.3 was built against the suite's 0.26.0 (§16.17). From 0.27.0 to 0.34.1 the suite changed what it sends
+canopy and how it reads canopy back, without a new contract: it still speaks 2.3. This section records what canopy
+changed to keep working with it. The suite's side is its `main` at 0.34.1 (`9c78134`), with its
+`docs/plans/kits-and-knowledge-packs.md` (§13.1 to §13.8, 0.28.0 to 0.34.1) and `docs/plans/pluggable-kits.md`.
+canopy's base was `9c8b149`; the changes are the commits `2cd7475` to `7247883`.
+
+**What the suite changed that canopy reads.**
+
+- **0.27.0, bound kits.** A kit from another marketplace can be bound per machine, repository or session (kit
+  contract 1.0, the kit-builder). A handshake's vocabulary is the handshaking session's: the suite's own kits plus
+  the kits bound there. Two sessions at one suite version can send different kits.
+- **0.29.0, the review store** (layout 2.0). One knowledge sheet (tabs Packs, Items, Map, Questions, Settings), a log
+  sheet a year (Runs, Proposals, Harvests, Validations) and a Runs folder replace the rulebook. Items are cited
+  `[ORG:<pack>.<item>]`. The rulebook (its catalog, registers, area documents, Ledger and Inbox) is frozen.
+- **0.30.0.** Kit contract 2.0: a kit's lenses become cards, with the same ids.
+- **0.31.0.** Passes (the pass-reviewer). A pass's finding is `P-<n>`, as a lens's is `F-<n>`; each kit's
+  finding is cited with its kit, `<kit>.F-<n>`.
+- **0.32.0.** canopy's knowledge index is built from the review store (`canopy_index.py`), and the first push waits
+  for the user's yes.
+- **0.33.0, the outcome loop.** canopy's project rules (`list_rules`) become the read-only practice pack
+  `canopy.<project>`.
+- **0.34.0.** The rulebook's code is taken out of every path a session runs (`rulebook.py` keeps shims that print
+  the store's answer).
+- **0.34.1.** Index entries link their row in the knowledge sheet (`canopy_index.sheet_link`); `canopy.*` packs are
+  no longer echoed into the push; canopy's rules reach the while-writing note and the floor's signals; and
+  `tools/canopy/live_check.py` runs the suite's pushes against canopy's own backend.
+
+What 0.34.1 sends canopy:
+
+- **The handshake.** The session's vocabulary. `rulebook` is read from the suite's stored `catalog_id` alone, so it
+  is the frozen catalog's link on a machine that had one, and nothing on a machine set up fresh at 0.34 (§18, ask
+  7).
+- **`push_knowledge_index`.** One push per scope: the repository's own packs, and Global, the organisation's
+  library packs. Refs are an item's id (`<pack>.<item>`) for a house rule or a decision check (a must or should item
+  only), `component:<slug of the title>` for a profile (its counts `facts` and `lessons`) and `lesson:<item id>` for
+  a lesson; no run recipe. States map current to `active`, to-verify and disputed to `proposed`, superseded and
+  retired to `retired`. `source_version` is a 12-hex digest of the list. A push is `complete` when it holds at most
+  500 entries (`ENTRIES_MAX`, canopy's bound), and an empty Global push is skipped. No `home_doc_id`, so every entry
+  is personal to its pusher; no rule counts; no `adr` on a decision check.
+- **Citations** in a review's artifact: `[ORG:<pack>.<item>]`, and canopy's own rules as
+  `[ORG:canopy.<project>.<slug>]` (§6.3).
+- **Notes** in a review: `<finding id>: <title>`, the id `<kit>.F-<n>` or `<kit>.P-<n>`.
+- **Reads.** `list_rules` (`GET /rules/effective`), kept by `keep_rules` and made into the pack by `canopy_pack` (its
+  `canopy_feature.py`): bodies clipped to 300 characters, the force `block` → must, `warn` → should, anything else
+  context (`CANOPY_FORCE`), the slug the key lower-cased, its runs outside `[a-z0-9-]` turned to `-` and cut at 40, a
+  stale rule left out, and `where` read from a `paths` the kept rule never holds, so every rule covers the whole
+  repository (§18, asks 8 and 9).
+
+**The cross-check against 0.34.1.** Six finders and three adversarial verifiers read the suite at `9c78134` against
+canopy at `9c8b149`. The findings' ids (`HS-` the handshake, `CALLS-` the calls, `KN-` the knowledge index,
+`FEAT-` the features and rules, `PV-` provenance and citations, `DOC-` the documents and wording, `MISS-` what a
+finder missed, two of them MISS-1, the pins and the monorepo, `OPP-` the opportunities) name the asks in §18.
+
+- Fixed by 0.34.1, with no canopy change: CALLS-1 (canopy's own rules echoed into its index, refused as
+  `duplicate_ref`), and the links of CALLS-4 (each entry links its row again). HS-3 is only eased: the entries link
+  the sheet, while the handshake's `rulebook` is still the frozen catalog or nothing.
+- Widened by 0.34.1, on the suite's side: FEAT-1, CALLS-2 and MISS-1, the monorepo (the floor's signals and the
+  while-writing note read a `canopy.*` pack as covering the whole repository; asks 8 and 9).
+- `tools/canopy/live_check.py` passes against canopy, at `9c8b149`, at `7b9e3d8` and at `7247883` ("1 passed"). Its
+  pushes, as canopy answered them at `7b9e3d8` and again at `7247883`: the first acme/pay push 200, 5 added; the
+  first Global push 200, 1 added; the changed acme/pay push 200, 4 updated and 1 retired; the changed Global push
+  200, 1 updated; every entry personal. It writes nothing into canopy's checkout.
+- `live_check.py` drives canopy through `backend/tests/conftest.py`'s fixtures `client` and `db_session`, the
+  models `app.models.architecture.ArchitectureComponent`, `app.models.learning.ProjectRepository`,
+  `app.models.project.Project`, `app.models.team.Engineer`, `app.models.user.User`, `app.models.base.UserRole`, the
+  helper `app.core.security.hash_password`, and the routes `POST /api/v1/auth/login`,
+  `PUT /api/v1/admin/learning-suite`, `POST /api/v1/knowledge/push` and `GET /api/v1/knowledge`. A change to any of
+  these moves the pinned test below and is told to the suite.
+
+**The vocabulary keeps kits bound elsewhere** (HS-1, HS-2, CALLS-5, DOC-2). Before, a handshake replaced the stored
+vocabulary: a kit bound in one session read as lost at the next session's handshake, and every profile naming it
+was flagged.
+
+- `SuiteLink.kits_seen`, a nullable JSON column, `{kit: {"at": naive UTC ISO, "repo": "owner/name" or null}}`:
+  migration `df6176ba5f82` (revises `cdf74999618e`; `batch_alter_table` with the default `recreate='auto'`). It
+  was run on PostgreSQL 16 (upgrade, `alembic check` with no drift, downgrade, upgrade again); MySQL and MariaDB are
+  CI's.
+- `learning_suite.merge_vocabulary` (pure), called by `record_handshake`, which stays the only writer of the
+  handshake's fields, `kits_seen` included. The five lists are the handshake's. Each kit it carries replaces its
+  stored entry and is stamped now, with the handshake's repository (`repositories.normalize_repo`). A stored kit it
+  leaves out is kept, lenses and modes included, while a handshake carried it within `KIT_KEEP_DAYS` (30); one
+  stored before the merge counts as seen at the link's `last_handshake_at`, else now. The whole is held to
+  `suite_vocabulary.VOCABULARY_LIMIT` (16 KB): past it the kept kits go, the one seen longest ago first. The
+  handshake's bound is checked on the vocabulary as sent (`suite_vocabulary.check_vocabulary`), and the checked
+  form fills in each kit's `lenses` and `modes`, so it can be past 16 KB though what was sent was not. Dropping kept
+  kits cannot bring that under the bound, so the trim runs only while the handshake's own checked vocabulary is
+  within it; otherwise no kept kit goes and none is reported lost (`7247883`). Before, every kept kit was dropped
+  and reported lost, and the stored vocabulary was still over 16 KB. The suite sends both keys for every kit, so
+  only a hand-made client met it.
+- `vocabulary_change` compares the stored vocabulary with the merged one. A kit only left out is not lost; a lens a
+  carried kit no longer lists is, at once, and so is a kit unseen past the window. `from_version` and `to_version`
+  are always kept, equal when only the session differs.
+- `learning_suite.vocabulary()` serves the merge, so every reader reads it (§2.2).
+- `link_view`, and so `GET /integrations/learning-suite`, adds `kits_seen`, `kits_not_in_last_handshake`
+  (`[{kit, last_seen, repo}]`, from the pure `kits_not_in_last_handshake`: the kits stamped before the newest stamp)
+  and `kit_keep_days` (schemas `KitSeen`, `KitKept`).
+- `drafts.check_profile(session, profile, before=None)` refuses only the problems a write adds over the draft
+  task's current profile, as `dev_profile_service.check_profile` does for a scope's: `PATCH /draft-tasks/{id}`
+  passes the task's profile; the create (`POST /draft-plans/{plan_id}/tasks`) has none, so every problem counts.
+- The admin card (`LearningSuiteCard.tsx`, `lib/devProfile.ts`): `vocabularyChangeText` reads "The suite's
+  vocabulary dropped …; added …", with the versions only when they differ; `keptKitsText` reads "Kits bound in other
+  sessions, kept until 30 days unseen: shell (last seen 3 days ago, in acme/tools)."; the row "Knowledge" links
+  "The suite's knowledge home". The profile editor reads "The suite's last vocabulary lacks: … A planner fixes the
+  profile." `invalid_rulebook` says "The link to the suite's knowledge home must be one https URL (it is shown,
+  never read)."
+- Tests: `test_learning_suite_link.py` (`test_a_kit_bound_in_another_session_is_kept_until_unseen_for_the_window`,
+  `test_a_kit_carried_without_a_lens_loses_the_lens`,
+  `test_kits_stored_before_the_merge_count_as_seen_at_the_last_handshake`,
+  `test_the_merged_vocabulary_stays_within_the_handshakes_bound`,
+  `test_kept_kits_stay_when_dropping_them_cannot_bring_the_vocabulary_under_the_bound`;
+  `test_vocabulary_drift_is_recorded_and_flags_the_profiles` and `test_a_handshake_keeps_what_it_leaves_out`
+  amended), `test_draft_records_api.py`
+  (`test_a_draft_profile_is_refused_only_for_what_a_write_adds`), Vitest `devProfile.test.ts` ("leaves the versions
+  out when only the session differs", "lists the kits kept from earlier handshakes").
+
+The window's cost, and the limits left, are in §2.2 and §18.
+
+**canopy's rules in the suite** (FEAT-1, FEAT-2, FEAT-3, MISS-2). Connected, the suite reads `list_rules` as the
+read-only pack `canopy.<project>`.
+
+- `GET /rules/effective` gives a guidance rule's item-level `enforcement` as `off` (`api/v1/rules.py`
+  `_checked_enforcement`): canopy checks only attestations, which keep the merged, stricter-wins value.
+  `rule.enforcement` keeps what was saved. Nothing canopy checks changed: the brief and the hand-off's checks read
+  `rules_service.effective_rules`, not the route. The suite takes the item's value first, so its pack now gives
+  guidance as context. Test: `test_stage_policy.py`
+  (`test_guidance_reads_enforcement_off_and_nothing_canopy_checks_changes`).
+- `list_rules`' description says what the suite should keep: `rule.selector` (`paths`, `tags`, `components`) and
+  `rule.roles` narrow where a rule applies; `enforcement` means something only for attestations; a stale rule still
+  applies until a person changes it; keys are `[a-z0-9][a-z0-9_.-]*`, at most 64; bodies at most 800 characters.
+  The suite keeps none of the first two, clips bodies to 300, can give two keys one slug, and leaves stale rules out
+  (asks 8 and 9).
+
+**Rule suggestions** (FEAT-6, PV-2, FEAT-4, PV-3, FEAT-5). `services/rule_suggestions.py`:
+
+- `names_code` also counts a kit's finding id, `<kit>.f-<n>` or `<kit>.p-<n>` (case-folded, `_FINDING_ID`), when
+  `<kit>` is one of the vocabulary's kits; never `context`, `holistic` or `blind` (`_NOT_KITS`), which are reviewers.
+- `words()` drops a finding's id from a note's content words, so findings that share only their id are no theme
+  (`7b9e3d8`).
+- A note citing `[ORG:…]` is left out because it cites a rule already held: a house rule of the suite's, or canopy's
+  own as the suite cites it. A code theme is a proposal for one of the suite's knowledge packs; there is no Inbox.
+- Tests: `test_rule_suggestions.py` (`test_reviewers_are_never_kits`,
+  `test_a_suite_finding_citing_a_rule_already_held_is_left_out`, `test_findings_sharing_only_their_id_are_no_theme`,
+  and the finding-id cases of `test_a_note_names_code_only_by_the_suites_own_names`).
+
+**QA's command and citations** (DOC-7, PV-1).
+
+- `suite_vocabulary.ROLE_COMMANDS["qa"]` is "/review-context:feature <the feature's key>, then the story's verify:
+  verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify since 0.22, a story's
+  verify under a canopy claim since 0.25). `ROLE_COMMANDS` is now `dict[str, str]`; an unknown role still gets
+  `run` null. The learning block stays within `work_brief.LEARNING_LIMIT` (1024 bytes). Tests:
+  `test_learning_suite_isolation.py` (`test_connected_the_brief_carries_the_learning_block`,
+  `test_the_learning_block_holds_tokens_only_and_stays_under_1_kb`).
+- `check_citations`' docstring lists the forms of §6.3. The UI's `citationKind` (`lib/provenance.ts`) reads
+  `[ORG:canopy.` as a rule before any other `ORG:`, and `<feature>:D-<n>` as a decision (Vitest
+  `provenance.test.ts`).
+
+**The knowledge index** (KN-4, KN-5, KN-6, DOC-4, DOC-6, DOC-8, DOC-10, DOC-11, CALLS-8, MISS-1 the pins).
+
+- The summary gains `rule_counts_sent` (`knowledge_index._counted`: true when a shown house rule or decision check
+  carries an int `citations` or `waivers`). False, the Knowledge tab's two rule cards say "The suite has sent no
+  citation counts yet." (`NO_RULE_COUNTS`, `ruleListEmpty` in `lib/knowledge.ts`), not "None.". Test:
+  `test_knowledge_index.py` (`test_the_summary_tells_no_rule_counts_from_an_empty_list`).
+- The state badges' titles (`lib/knowledge.ts` `stateBadge`): proposed "To verify, or disputed, in the suite's
+  review store"; stale "The suite has pushed a newer list for this scope"; retired "No longer in the suite's
+  knowledge".
+- **The suite's pushes, pinned.** `backend/tests/data/suite-knowledge-pushes-0.34.1.json` is the output of the
+  suite's `python3 tools/canopy/live_check.py --pushes-only`, byte for byte: two steps, "first" (acme/pay at
+  `21624049900f`: `component:payments`, the decision check `pay.exports-replica`, `pay.retry-budget`,
+  `pay.webhook-idempotency`, `lesson:pay.lesson-replay`; Global at `c77bb9e56053`: `house.no-print`) and "changed"
+  (acme/pay at `b9e88abd75b3`, `pay.retry-budget` retired and the lesson gone; Global at `58c2dc7ad252`). Every push
+  is complete, with no `home_doc_id`. `test_knowledge_index.py`
+  (`test_the_suites_own_pushes_are_taken_as_sent`) posts each as the project's planner, connected, and reads the
+  index back: added and retired counts, kinds, titles, levels, states, counts, `home_url` and its provider, the
+  component matched and its panel, `rule_counts_sent` false, no `canopy.*` ref, and an empty complete Global push at
+  a new version retiring the scope. For a new suite release, from the learning repository:
+  `python3 tools/canopy/live_check.py --pushes-only > <canopy>/backend/tests/data/suite-knowledge-pushes-<version>.json`.
+- The wording of `tools/learning_suite.py` (its module, `connect_learning_suite`, `push_knowledge_index`, `HINTS`,
+  `KNOWLEDGE_HINTS`), `knowledge_index.py`, `schemas/knowledge.py` and the models' comments speaks the review store:
+  no rulebook scope, register or Inbox; the `rulebook` field is the link to the suite's knowledge home, and a rulebook
+  catalog is named only as what an older suite sent there. `push_knowledge_index` no longer offers `stale`.
+  `DocKind.rulebook` is kept for a pre-0.29 catalog; `DocKind.knowledge` is the knowledge sheet. Plugin test:
+  `test_knowledge_tools.py`.
+- **The demo seed** has the 0.34 shape (`seed/ecommerce.py`, `KNOWLEDGE_SHEET` in `seed/ecommerce_projects.py`):
+  `suite_version` 0.34.1 and `rulebook_url` the sheet's link; Global pushed complete at `9d41c07ab2e5`, then a first
+  part of the next list at `e27b90f3c614` that leaves one rule stale; the checkout repository's packs
+  (example-shop/checkout) complete at `b5c8e1d2a907`, then at `c3a9f04e6d18` with `component:fraud-screening`
+  retired; Priya's personal lesson at `5f0e3b71c2d4`, with no home document; refs in the item-id forms, links to
+  sheet rows; one shared home document of kind `knowledge`, "Review context — knowledge"; no rule counts. The
+  decision check keeps its `adr` and the run recipe stays, though the suite sends neither yet. `test_demo_seed.py`
+  pins it.
+
+**The contract stays 2.3.** No call, argument or status code changed and no pin moved:
+`plugin/mcp_server/tests/data/contract-2.3-calls.json` and `backend/tests/data/profile_cases.json` are as they
+were. Answers gain fields (`kits_seen`, `kits_not_in_last_handshake`, `kit_keep_days`, `rule_counts_sent`), and a
+guidance rule's `enforcement` reads `off`; a 2.3 suite reads both as they are. `plugin.json` stays at 0.9.1. At
+`7b9e3d8`'s code the backend's tests pass on SQLite (1125 passed, 1 skipped), the plugin's 263 pass and Vitest's 436
+pass; at `7247883`, which changes only the merge and adds its test, the backend's pass (1126 passed, 1 skipped).
+
+What canopy asks of the suite in return is §18.
+
 ## 17. Test plan
 
 | Test | What it pins | PR |
@@ -3281,6 +3588,15 @@ PostgreSQL, MySQL and MariaDB with `backend/tests/test_migration_activity_occurr
 | Vitest | `lifecycle.ts`, `devProfile.ts`, `specs.ts`, `drafts.ts`; the new wording in `proposals.ts`; `provenance.ts` and the templates in `policy.ts` | C1 to C4 |
 | Vitest | `knowledge.test.ts` (the knowledge index's pure helpers: recipes by `repo_key`, targets' wording); `c5Review.test.ts` (review B's B10 and B11, and the targets on the Repositories tab and at verify) | C5 |
 | Vitest | `c6ReviewFixes.test.ts` (review B's B3, B8 and B9: the time to answer, an unsynced pull request, the heading's counts) | C6 |
+| `test_learning_suite_link.py`, extended | the vocabulary's merge (§16.18): a kit bound in another session kept until unseen for 30 days, a carried kit losing a lens, kits stored before the merge seen at the last handshake, the 16 KB bound, and kept kits staying when the handshake's own checked vocabulary is past it | 0.34.1 |
+| `test_draft_records_api.py`, extended | a draft task's profile refused only for the problems a write adds | 0.34.1 |
+| `test_stage_policy.py`, extended | `GET /rules/effective` gives guidance `enforcement` `off`, and nothing canopy checks changes | 0.34.1 |
+| `test_rule_suggestions.py`, extended | a kit's finding id names code, a reviewer's never; a note citing a rule already held left out; findings sharing only their id are no theme | 0.34.1 |
+| `test_learning_suite_isolation.py`, extended | QA's command in the learning block, which stays within 1 KB | 0.34.1 |
+| `test_knowledge_index.py`, extended | `rule_counts_sent`; the suite's 0.34.1 pushes (`data/suite-knowledge-pushes-0.34.1.json`) taken as sent and read back | 0.34.1 |
+| `test_demo_seed.py`, extended | the seed's knowledge index in the 0.34 shape | 0.34.1 |
+| `plugin/mcp_server/tests/test_knowledge_tools.py`, extended | the push's forms; no knowledge hint or description says "the register", "register's", personal rulebook, rulebook scope, `[ORG:a1b2]`, Inbox or "as its catalog lists them"; a `duplicate_ref` names its ref | 0.34.1 |
+| Vitest | `devProfile.test.ts` (the vocabulary's change, the kept kits), `knowledge.test.ts` (`ruleListEmpty`, the badges' titles), `c5Review.test.ts` (the rule cards with and without counts), `provenance.test.ts` (`citationKind`) | 0.34.1 |
 
 ---
 
@@ -3288,9 +3604,10 @@ PostgreSQL, MySQL and MariaDB with `backend/tests/test_migration_activity_occurr
 
 Settled on 2026-12-10 (the umbrella's E16 to E18): the name, "Feature" on screen and `ProductFeature` in code, with
 the admin page renamed "Feature gates"; approvals stay in canopy's UI, so that an agent's token never approves; and a
-personal rulebook is indexed and seen only by its owner (§7, §15).
+personal index (then a personal rulebook; now a push with no shared home document) is seen only by its pusher (§7,
+§15).
 
-Still open:
+Still open, on canopy's side:
 
 1. **Standalone strictness.** Standalone features run at medium. A canopy-only setting for light or heavy is left
    out until someone asks for it.
@@ -3301,3 +3618,71 @@ Still open:
 4. **A QA report of concerns, in the story template** (C4). Decided by the review (§16.9): Sign-off takes `pass` or
    `concerns`, so a concern QA cannot settle reaches the person who signs off, beside the cases, while
    `criteria_met` still blocks an unmet criterion. The M3 trials show whether people want it otherwise.
+5. **Concurrent handshakes: the last write wins** (§2.2, §16.18). Two handshakes at the same moment each merge from
+   the same stored link, and the later write keeps its own merge. A kit newly bound in the earlier session can be
+   overwritten; that session's next handshake adds it back and reports it as added. It is rare and left as it is:
+   the fix is a locking read of the link in `record_handshake`.
+6. **The last handshake, inferred.** `kits_not_in_last_handshake` takes the newest `kits_seen` stamp as the last
+   handshake. A handshake that carried lists but no kits would leave the previous one's kits reading as current.
+   The suite always sends its kits, so it should not happen.
+7. **A kit the suite removes or renames** is known for up to 30 days (§2.2): the admin card lists it among the kits
+   bound in other sessions, and profiles naming it are not flagged until then. Ask 13's `origin` would end it.
+8. **The knowledge home's link cannot be cleared.** A handshake without `rulebook`, or with an empty one, keeps the
+   stored link (`learning_suite._rulebook` reads empty as absent), so a frozen catalog's link stays on the admin
+   card and in the brief until a handshake sends another (ask 7). Letting a handshake's empty `rulebook`, or an
+   admin, clear it is left until it matters.
+
+**Asks of the suite.** What canopy needs from the suite after the cross-check against 0.34.1 (§16.18), none of it
+canopy code. Each names the findings it answers.
+
+1. **Global from the library** (KN-1, CALLS-3). `canopy_index.rule_entries` keeps a library item only when its scope
+   holds `*` or the bare organisation, so every item the store accepts (`org:<org>` or `portable`) is dropped and
+   Global is never pushed: canopy keeps the old index's workspace entries active. Match those scopes as `plan.py`
+   does. Where Global was pushed in the old layout, push it once, empty and complete if nothing matches, after the
+   user's yes: an empty complete push at a new version retires the scope (`test_the_suites_own_pushes_are_taken_as_sent`
+   holds it). Give `live_check.py`'s and the tests' stores scopes the store accepts.
+2. **Merged packs and profile refs** (KN-3, CALLS-7). A merged pack (`merged:<pack>`) is still pushed as a profile,
+   and two packs whose titles slug alike give one `component:<slug>` twice: canopy refuses the whole push (422
+   `duplicate_ref`, naming the ref). Skip merged packs, and key a profile by its pack's id.
+3. **Every lesson** (KN-M1). Only a component pack's lessons are pushed, so a lesson in the repository's base pack or
+   a library pack never reaches canopy, and a repository with a base pack alone pushes no profile and no lesson. Push
+   the lessons of every one of the repository's packs (with `components` empty when the pack is not a component),
+   and the library's in Global.
+4. **Components by id** (KN-2, OPP-3, FEAT-8). Entries name a component by its pack's title, so a profile reads
+   unmatched unless the title is canopy's component name. Send `component_ids` from a confirmed pack's `canopy_id`,
+   checked against `list_components`, and wire `discover --canopy`, which no protocol passes yet.
+5. **A rule's title** (CALLS-4). A house rule or decision check with no subject sends its text, up to 300
+   characters, as its title. Send the subject or the item's id, never the text: canopy keeps titles and links, never
+   a rule's text.
+6. **Counts and decisions** (KN-6, KN-7, DOC-4, CALLS-9). Send `counts.citations` and `counts.waivers` on house rules
+   and decision checks (from the outcome loop's item marks), so "never cited" and "often waived" mean something, and
+   `adr` on a decision check. Until then the Knowledge tab says "The suite has sent no citation counts yet."
+7. **The knowledge home's link** (HS-3, DOC-1). The handshake's `rulebook` comes from the stored `catalog_id`: the
+   frozen catalog's link, or none. Send the knowledge sheet's link (the store's `knowledge`), never a frozen
+   catalog, and describe the field in `contract.json` as the knowledge home's link, not "the catalog's https link".
+8. **canopy's rules as canopy keeps them** (FEAT-1, FEAT-2, FEAT-3, PV-M1, MISS-2). In `keep_rules` and
+   `canopy_pack`: keep `rule.selector` and `rule.roles`, and take `where` from `selector.paths`; force by kind (a
+   guidance rule is context; canopy now gives its `enforcement` as `off`); one item id per canopy key, so two keys
+   that slug alike stay two items; a body not clipped below canopy's 800 characters; a stale rule kept, as context
+   or flagged, since canopy still applies it. The stand-in (`tools/canopy/standin_records.py` `do_list_rules`)
+   returns a guidance rule's saved `enforcement`; it should return `off`, as canopy's `/rules/effective` now does.
+9. **Monorepos** (MISS-1, the monorepo). Every canopy project mapped to the repository becomes a `canopy.<project>`
+   pack for the whole repository. Scope each by its project's path prefixes in the repository map (the handshake
+   answers the projects for the repository), and drop the pack of a project no longer found.
+10. **Citing canopy's rules** (PV-1, PV-M2). `dossier.citations_of` gives canopy's rules as
+    `[ORG:canopy.<project>.<slug>]`; map them to `DR:<key>` from the item's source, the form agreed for them. Read
+    a finding's `check` too, and add the pass-reviewer to `AGENT_PHASES`.
+11. **Notes that cite a held rule** (PV-2). `canopy_queue.review_args` sends a finding's note as
+    `<finding id>: <title>`, so canopy's rule suggestions cannot tell it cites a rule already held. Put the finding's
+    `[ORG:…]` refs in its note.
+12. **Paths for code themes, and code bindings** (FEAT-7, OPP-2). A code theme reaches the suite with no paths, so it
+    lands in the base pack; send `paths:` with a theme's notes so it lands in its component's pack. Stage
+    `code_binding` items from a pack's Map globs and its `canopy_id`: canopy takes them (§7), and the suite sends
+    none yet.
+13. **For a contract 2.4.** A per-kit `origin` (`suite` or `bound`) in the vocabulary, so canopy can tell a bound kit
+    from one the suite dropped without the 30-day window (HS-5); provenance for what a pass-era review read, its
+    profile's cards and packs and its items' verdict counts (PV-5); run recipes from the store's `run:<key>` settings
+    (KN-8); a shared index, through the knowledge sheet registered as a canopy document (kind `knowledge`) and sent
+    as `home_doc_id` (OPP-4).
+
+Smaller, in the suite's wording: `canopy_finish.py` still calls code themes Inbox proposals (PV-3).

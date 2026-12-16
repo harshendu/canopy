@@ -9,8 +9,10 @@ You hold a **qa** claim: the change passed review; your job is to check it **doe
 says**, by running it — not by reading it again. You don't fix what you find.
 
 **Connected** (`get_workspace_context.learning_suite.mode`): run the command the brief's
-`learning.run` names (`working-with-the-learning-suite` §2) and, where it prints canopy calls,
-make only those; with none named (QA, until the suite's verify ships), verify as below.
+`learning.run` names (`working-with-the-learning-suite` §2) — for QA, the feature's protocol,
+then the story's verify (`verify where S-<n>`, `vplan draft S-<n>`, `verify start S-<n>`,
+`verify report`) — and, where it prints canopy calls, make only those; verify as below only
+when the brief names no command.
 
 ## 1. Build the test plan from the spec
 
