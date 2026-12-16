@@ -771,8 +771,9 @@ WEBHOOKS: tuple[WebhookSpec, ...] = (
 
 # The learning suite (docs/LEARNING_SUITE.md): an admin connected it, and a session's handshake
 # brought the suite's vocabulary — the kits and lenses, concerns, dimensions and sources a
-# development profile names — and the link to its knowledge home (the review store's knowledge
-# sheet, sent as `rulebook`). Payments is in PCI scope, so its profile has a floor (medium, and
+# development profile names — and the link to its knowledge home, sent as `rulebook` (here the
+# review store's knowledge sheet, as canopy asks; suite 0.34.1 still sends its frozen rulebook
+# catalog's). Payments is in PCI scope, so its profile has a floor (medium, and
 # security always runs); the tokenization API goes heavier still.
 LEARNING_SUITE = LearningSuiteSpec(
     enabled_by_email=_email("admin"),

@@ -336,8 +336,16 @@ async def test_a_kit_bound_in_another_session_is_kept_until_unseen_for_the_windo
     view = (await client.get(f"{API}/integrations/learning-suite", headers=s["dev"])).json()
     assert view["kits_not_in_last_handshake"] == [] and view["vocabulary_change"] == {}
 
-    # Unseen past the window: the next handshake drops it, and says so.
+    # Unseen past the window: it is unknown at once, before any handshake (nothing written),
     await _age_kit(db_session, "shell", learning_suite.KIT_KEEP_DAYS + 1)
+    view = (await client.get(f"{API}/integrations/learning-suite", headers=s["dev"])).json()
+    assert "shell" not in view["vocabulary"]["kits"] and "pythonic" in view["vocabulary"]["kits"]
+    assert view["kits_not_in_last_handshake"] == [] and "shell" not in view["kits_seen"]
+    assert {row["key"] for row in view["profiles_with_unknown_names"]} == {"PAY", task["key"]}
+    assert "shell" not in (await learning_suite.vocabulary(db_session) or {})["kits"]
+    link = await _link(db_session)
+    assert link is not None and "shell" in link.vocabulary["kits"]
+    # and the next handshake drops it, and says so.
     dropped = (await client.post(url, json=_handshake(), headers=s["dev"])).json()
     assert dropped["vocabulary_change"]["lost"] == ["shell", "shell.portability",
                                                     "shell.quoting"]
@@ -350,6 +358,27 @@ async def test_a_kit_bound_in_another_session_is_kept_until_unseen_for_the_windo
                for row in view["profiles_with_unknown_names"]}
     assert flagged == {("project", "PAY"): ["shell"],
                        ("task", task["key"]): ["shell.portability", "shell"]}
+
+
+def test_the_window_holds_between_handshakes() -> None:
+    """Read at a later time, the stored vocabulary leaves out a kept kit unseen for more than
+    the window; the last handshake's kits stay however old it is, and so does a kit with no
+    stamp (stored before kits were merged)."""
+    now = utcnow()
+    days = learning_suite.KIT_KEEP_DAYS
+    vocab = {"levels": ["light"], "kits": {"pythonic": {}, "shell": {}, "legacy": {}}}
+    seen = {"pythonic": {"at": (now - timedelta(days=days + 10)).isoformat(), "repo": None},
+            "shell": {"at": (now - timedelta(days=days + 11)).isoformat(), "repo": None}}
+    current = learning_suite.current_vocabulary(vocab, seen, now)
+    assert set(current["kits"]) == {"pythonic", "legacy"} and current["levels"] == ["light"]
+    assert set(vocab["kits"]) == {"pythonic", "shell", "legacy"}  # the stored one is untouched
+    # Within the window, a kept kit stays.
+    seen["shell"]["at"] = (now - timedelta(days=days - 1)).isoformat()
+    seen["pythonic"]["at"] = now.isoformat()
+    assert set(learning_suite.current_vocabulary(vocab, seen, now)["kits"]) == set(vocab["kits"])
+    # A link from before kits were merged has no stamps: every kit is the last handshake's.
+    assert learning_suite.current_vocabulary(vocab, None, now) == vocab
+    assert learning_suite.current_vocabulary(None, None, now) == {}
 
 
 @pytest.mark.asyncio

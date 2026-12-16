@@ -113,12 +113,13 @@ async def require_connected(session: AsyncSession) -> SuiteLink:
 
 async def vocabulary(session: AsyncSession) -> dict[str, Any] | None:
     """The suite's vocabulary as the handshakes left it (`merge_vocabulary`: the last one's
-    lists, and every kit a handshake carried within `KIT_KEEP_DAYS`), or None before the first
-    one (when the profile's names can be checked for their form only)."""
+    lists, and every kit a handshake carried within `KIT_KEEP_DAYS`, counted now —
+    `current_vocabulary`), or None before the first one (when the profile's names can be
+    checked for their form only)."""
     link = await get_link(session)
     if link is None or link.mode != SuiteMode.connected.value or not link.vocabulary:
         return None
-    return dict(link.vocabulary)
+    return current_vocabulary(link.vocabulary, link.kits_seen, utcnow())
 
 
 async def set_mode(session: AsyncSession, mode: SuiteMode, user: User) -> SuiteLink:
@@ -210,6 +211,30 @@ def merge_vocabulary(
             del kits[kit]
             del kits_seen[kit]
     return merged, kits_seen
+
+
+def current_vocabulary(
+    vocab: dict[str, Any] | None, seen: dict[str, Any] | None, now: datetime
+) -> dict[str, Any]:
+    """The stored vocabulary as it stands at `now`: a kit kept from an earlier handshake (seen
+    before the newest stamp) and unseen for more than `KIT_KEEP_DAYS` is left out, as the next
+    handshake will drop it, so the window holds between handshakes too. The last handshake's
+    kits stay however long ago it was, and so does a kit with no stamp (stored before kits
+    were merged). Nothing is written: `record_handshake` stays the one writer, and the next
+    handshake reports the drop. Pure."""
+    current = dict(vocab or {})
+    kits = current.get("kits")
+    if not isinstance(kits, dict):
+        return current
+    entries = seen or {}
+    stamps = {kit: at for kit in kits if (at := _seen_at(entries.get(kit))) is not None}
+    if not stamps:
+        return current
+    latest = max(stamps.values())
+    horizon = now - timedelta(days=KIT_KEEP_DAYS)
+    current["kits"] = {kit: entry for kit, entry in kits.items()
+                       if not (kit in stamps and stamps[kit] < latest and stamps[kit] < horizon)}
+    return current
 
 
 def kits_not_in_last_handshake(
@@ -518,17 +543,20 @@ async def link_view(session: AsyncSession) -> dict[str, Any]:
             "by": await _user_name(session, link.last_handshake_user_id),
             "session": link.last_handshake_session,
         }
-    view["vocabulary"] = dict(link.vocabulary or {})
     seen = dict(link.kits_seen or {})
+    current = current_vocabulary(link.vocabulary, seen, utcnow())
+    current_kits = current.get("kits")
+    view["vocabulary"] = current
     view["kits_seen"] = {kit: {"at": _seen_at(entry), "repo": _seen_repo(entry)}
-                         for kit, entry in seen.items()}
-    view["kits_not_in_last_handshake"] = kits_not_in_last_handshake(link.vocabulary, seen)
+                         for kit, entry in seen.items()
+                         if not isinstance(current_kits, dict) or kit in current_kits}
+    view["kits_not_in_last_handshake"] = kits_not_in_last_handshake(current, seen)
     view["vocabulary_changed_at"] = link.vocabulary_changed_at
     view["vocabulary_change"] = dict(link.vocabulary_change or {})
     view["rulebook_url"] = link.rulebook_url
     if connected:
         view["profiles_with_unknown_names"] = await profiles_with_unknown_names(
-            session, link.vocabulary or None)
+            session, current or None)
     return view
 
 

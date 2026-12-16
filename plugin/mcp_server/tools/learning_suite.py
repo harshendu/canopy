@@ -70,8 +70,9 @@ HINTS: dict[str, str] = {
     "invalid_vocabulary": "The vocabulary holds names only (letters, digits, - and _), at most "
     "16 KB. Send the names this session's suite knows, the kits bound here included (kits "
     "may be bound per machine, repository or session).",
-    "invalid_rulebook": "The `rulebook` field is the link to the suite's knowledge home (its "
-    "knowledge sheet; an older suite sent its rulebook catalog): an https URL.",
+    "invalid_rulebook": "The `rulebook` field is the link to the suite's knowledge home (meant "
+    "as its knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's): an https "
+    "URL.",
     "not_planner": "A shared push needs a planner of the project (the workspace's scope: a "
     "planner or an admin). Push with no home document instead (the entries are then yours "
     "alone), or ask the project's owner to push.",
@@ -173,9 +174,9 @@ def register(mcp, client) -> None:
         and contract version ("2.3"; a suite at 2.0, 2.1 or 2.2 still connects), its vocabulary (names
         only: `levels`, `stages`, `concerns`, `dimensions`, `sources`, and `kits` as
         {kit: {"lenses": [...], "modes": [...]}}, the kits bound here included), `rulebook`:
-        the https link to the suite's knowledge home (its knowledge sheet; an older suite sent
-        its rulebook catalog), which canopy shows and never reads, and the checkout's
-        repository (`owner/name`) with the paths the work touches.
+        the https link to the suite's knowledge home (meant as its knowledge sheet; suite
+        0.34.1 still sends its frozen rulebook catalog's), which canopy shows and never reads,
+        and the checkout's repository (`owner/name`) with the paths the work touches.
 
         Answers `{"mode": "standalone", "reason": ...}` — `link_off` (an admin has not
         connected the suite), `contract_major` (the two speak different major versions;

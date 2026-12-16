@@ -3082,7 +3082,7 @@ export interface LearningSuiteLink {
   kit_keep_days?: number;
   vocabulary_changed_at: string | null;
   vocabulary_change: { lost?: string[]; added?: string[]; from_version?: string | null; to_version?: string | null };
-  /** the link to the suite's knowledge home (its knowledge sheet; an older suite's rulebook catalog) */
+  /** the link the suite sends as its knowledge home (meant as its knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's, or none) */
   rulebook_url: string | null;
   profiles_with_unknown_names: UnknownInProfile[];
 }

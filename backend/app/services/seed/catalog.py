@@ -478,8 +478,9 @@ class ProfileSpec:
 class LearningSuiteSpec:
     """The learning-suite link (docs/LEARNING_SUITE.md §2): connected by an admin
     (``enabled_by_email``), with the last handshake a session made — the suite's name, version,
-    vocabulary and the link to its knowledge home (``rulebook_url``: the review store's
-    knowledge sheet) — and the profiles planners set while it was connected."""
+    vocabulary and the link to its knowledge home (``rulebook_url``; the demo's is a knowledge
+    sheet, as canopy asks of the suite) — and the profiles planners set while it was
+    connected."""
 
     enabled_by_email: str
     suite_name: str

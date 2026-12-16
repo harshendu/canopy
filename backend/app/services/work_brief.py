@@ -36,7 +36,7 @@ from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
 from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARGET
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
-from app.models.spec import Spec, SpecCriterion
+from app.models.spec import Spec, SpecCriterion, SpecStory
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
@@ -629,6 +629,23 @@ def _learning_size(block: dict[str, Any]) -> int:
     return len(json.dumps(block, default=str).encode())
 
 
+async def _suite_command(session: AsyncSession, task: Task, role: str | None) -> str | None:
+    """The suite's command for the role (`suite_vocabulary.ROLE_COMMANDS`). QA's works through
+    a feature's story — the suite's verify takes the feature's key and the story's `S-<n>` — so
+    a task that delivers no story of a feature gets none, and the session verifies as canopy's
+    `verifying-changes` skill says, as it did before the suite had a verify."""
+    from app.services import lifecycle_service, suite_vocabulary
+
+    command = suite_vocabulary.ROLE_COMMANDS.get(role or "")
+    if role != "qa" or command is None:
+        return command
+    story = (await session.execute(
+        select(SpecStory.id).where(col(SpecStory.task_id) == task.id).limit(1))).first()
+    if story is None or await lifecycle_service.feature_for_profile(session, task) is None:
+        return None
+    return command
+
+
 async def learning_sections(
     session: AsyncSession, task: Task, role: str | None
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -638,18 +655,20 @@ async def learning_sections(
     `learning` is policy: the task's effective profile, where each value came from and what
     falls below a floor, as tokens only (every value of a profile is one; a stored value that
     is not, from before the forms were enforced, is left out), the suite's command for the
-    role, and nothing else but canopy's own words. At most 1 KB: past that it leaves out the
+    role (QA's only for a feature's story, `_suite_command`), and nothing else but canopy's
+    own words. At most 1 KB: past that it leaves out the
     skips and the kits, then where each value came from, the rest of the detail and the
     violations, naming the fields in `omitted`, with `"more": "get_dev_profile"`.
     `fit_to_budget` never cuts it.
 
     `learning_content` is content: the layers' notes and the link to the suite's knowledge home
     (which a session's handshake sets), sanitised and cut like the brief's other content."""
-    from app.services import dev_profile_service, learning_suite, suite_vocabulary
+    from app.services import dev_profile_service, learning_suite
 
     if task.id is None or not await learning_suite.is_connected(session):
         return None, None
     link = await learning_suite.get_link(session)
+    run = await _suite_command(session, task, role)
     target = await dev_profile_service.target_for(session, "task", task.id)
     resolved = await dev_profile_service.effective(session, target)
     labels = {layer["level"]: _layer_label(layer) for layer in resolved["layers"]}
@@ -684,7 +703,7 @@ async def learning_sections(
         block: dict[str, Any] = {
             "trust": POLICY,
             "profile": profile,
-            "run": suite_vocabulary.ROLE_COMMANDS.get(role or ""),
+            "run": run,
         }
         if omitted or dropped:
             block["more"] = "get_dev_profile"

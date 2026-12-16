@@ -106,7 +106,7 @@ export default function LearningSuiteCard() {
                   href={link.rulebook_url}
                   target="_blank"
                   rel="noreferrer"
-                  title="The suite's review store's knowledge sheet (a suite before 0.29 sent its rulebook catalog)"
+                  title="The link the suite's last handshake sent as its knowledge home. Suite 0.34.1 still sends its rulebook catalog, frozen since 0.29; each Knowledge entry links its own row in the knowledge sheet."
                   className="text-sky-700 hover:underline"
                 >
                   The suite's knowledge home
