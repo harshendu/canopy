@@ -99,6 +99,8 @@ class HandshakeRequest(BaseModel):
     suite: SuiteInfo
     contract: str = Field(min_length=1, max_length=16)
     vocabulary: dict[str, Any] | None = None
+    # The link to the suite's knowledge home (its knowledge sheet; a suite before 0.29 sent
+    # its rulebook catalog): shown, never read.
     rulebook: str | None = Field(default=None, max_length=2000)
     repo: str | None = Field(default=None, max_length=300)
     paths: list[str] = Field(default_factory=list, max_length=50)
@@ -217,7 +219,7 @@ class DevProfileRead(BaseModel):
     updated_at: datetime | None = None
     updated_by: str | None = None
     names_checked: bool  # false before the first handshake: the form is checked, not names
-    unknown: list[str] = []  # names the last handshake's vocabulary lacks
+    unknown: list[str] = []  # names the stored vocabulary lacks (`learning_suite.vocabulary`)
 
 
 class ProfileLayer(BaseModel):

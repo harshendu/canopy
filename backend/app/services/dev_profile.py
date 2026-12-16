@@ -345,7 +345,7 @@ def _level(value: Any) -> TypeGuard[str]:
 def validate(profile: Profile, vocabulary: Vocabulary | None = None) -> list[dict[str, Any]]:
     """One profile's problems, each {field, value, problem}: `unknown_field`, `unknown`,
     `lead_not_in_kits`, `below_minimum`, `required_kit_missing`, `skips_required` or
-    `bad_form` (Appendix A.7). `vocabulary` is the last handshake's; None checks the form only.
+    `bad_form` (Appendix A.7). `vocabulary` is the stored one; None checks the form only.
     A list or map over 64 entries is one `bad_form`, its value the count."""
     problems: list[dict[str, Any]] = []
     kits_vocab = _kits(vocabulary)
