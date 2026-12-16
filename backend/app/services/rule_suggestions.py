@@ -62,7 +62,8 @@ _NOT_KITS = frozenset({"context", "holistic", "blind"})
 
 @dataclass(frozen=True)
 class SuiteNames:
-    """The suite's kits and lenses, from the last handshake's vocabulary (connected only)."""
+    """The suite's kits and lenses, from the stored vocabulary — every kit a handshake carried in
+    the last 30 days (`learning_suite.vocabulary`; connected only)."""
 
     kits: frozenset[str] = frozenset()
     lenses: frozenset[str] = frozenset()  # plain names and `<kit>.<lens>`
@@ -117,8 +118,10 @@ def _stem(word: str) -> str:
 
 
 def words(text: str) -> frozenset[str]:
-    """The content words of a note (lowercase, stop words out, crude stemming)."""
-    return frozenset(_stem(w) for w in _WORD.findall(text.lower()) if w not in _STOP)
+    """The content words of a note (lowercase, stop words out, crude stemming). A finding's id
+    (`f-3`, `p-2`) is no word: two findings that share only their id share no lesson."""
+    return frozenset(_stem(w) for w in _WORD.findall(text.lower())
+                     if w not in _STOP and not _FINDING_ID.fullmatch(w))
 
 
 def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:

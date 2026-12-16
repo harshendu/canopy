@@ -17,7 +17,7 @@ document links, the team's rules, dependencies, and what earlier attempts left b
   comments (the hiding places of injected instructions).
 * **Connected to the learning suite**, the brief adds `learning` (policy: the task's development
   profile as tokens and canopy's own words, at most 1 KB) and `learning_content` (content: the
-  profiles' notes and the rulebook's link) — `learning_sections`.
+  profiles' notes and the link to the suite's knowledge home) — `learning_sections`.
 """
 
 from __future__ import annotations
@@ -643,8 +643,8 @@ async def learning_sections(
     violations, naming the fields in `omitted`, with `"more": "get_dev_profile"`.
     `fit_to_budget` never cuts it.
 
-    `learning_content` is content: the layers' notes and the rulebook's link (which a session's
-    handshake sets), sanitised and cut like the brief's other content."""
+    `learning_content` is content: the layers' notes and the link to the suite's knowledge home
+    (which a session's handshake sets), sanitised and cut like the brief's other content."""
     from app.services import dev_profile_service, learning_suite, suite_vocabulary
 
     if task.id is None or not await learning_suite.is_connected(session):

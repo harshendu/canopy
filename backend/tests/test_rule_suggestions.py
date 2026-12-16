@@ -117,6 +117,18 @@ def test_a_suite_finding_citing_a_rule_already_held_is_left_out() -> None:
     assert sum(len(t.notes) for t in rs.suggest(house + canopy + bare)) == 9
 
 
+def test_findings_sharing_only_their_id_are_no_theme() -> None:
+    """A finding's id (`pythonic.F-1`) is no word of its lesson: findings of different reviews
+    that share their kit's id and nothing else of note do not cluster into a (code) theme."""
+    notes = [
+        _note(1, 1, "pythonic.F-1: naming"),
+        _note(2, 2, "pythonic.F-1: docstring"),
+        _note(3, 3, "pythonic.F-1: logging"),
+    ]
+    assert "f-1" not in rs.words(notes[0].text)
+    assert rs.suggest(notes, suite=SUITE) == []
+
+
 def test_a_process_lesson_told_about_files_and_dates_stays_process() -> None:
     """Review A7: dates, environments and paths made a process theme `code`, which would hand
     it to the suite as a proposal for one of its knowledge packs and hide it from the person

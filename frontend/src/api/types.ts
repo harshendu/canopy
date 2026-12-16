@@ -3488,7 +3488,7 @@ export interface KnowledgeEntry {
   home_doc_id: number | null;
   source_version: string | null;
   counts: Record<string, number>;
-  /** from a personal rulebook: seen by its pusher alone */
+  /** pushed with no shared home document: seen by its pusher alone */
   personal: boolean;
   component_ids: number[];
   /** a run recipe's targets; empty for any other kind */

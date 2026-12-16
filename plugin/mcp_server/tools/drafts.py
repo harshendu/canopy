@@ -24,7 +24,8 @@ HINTS: dict[str, str] = {
     "story_in_plan": "Another draft task of this plan already delivers that story: one draft "
     "task per story.",
     "invalid_profile": "The profile has problems (`problems` names each): use the names the "
-    "learning suite's handshake gave, at or above the floors.",
+    "learning suite's handshakes gave, at or above the floors. Only problems the write adds are "
+    "refused: a profile sent back unchanged is kept.",
     "learning_suite_off": "A draft task's profile is kept only while the learning suite is "
     "connected; standalone, leave `profile` out.",
     "invalid_dependency": "Join two draft tasks of this plan, never a task to itself: type FS, "

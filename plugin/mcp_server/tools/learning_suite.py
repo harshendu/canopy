@@ -61,8 +61,9 @@ HINTS: dict[str, str] = {
     "not_project_planner": "Only a planner of the project changes its repositories or applies "
     "its profile changes. Tell the user; the project's owner does it in canopy.",
     "invalid_profile": "The profile has problems (`problems` lists each with its field and "
-    "value). Fix them and send it again; `names_checked: false` means canopy checked the form "
-    "only, since no handshake has told it the suite's names yet.",
+    "value). Fix them and send it again (only problems the write adds are refused); "
+    "`names_checked: false` means canopy checked the form only, since no handshake has told it "
+    "the suite's names yet.",
     "invalid_repository": "Name the repository as owner/name (or its git URL).",
     "invalid_paths": "Path prefixes are relative to the repository's root, without `..`; at "
     "most 50.",
