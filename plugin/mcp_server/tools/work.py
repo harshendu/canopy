@@ -685,9 +685,10 @@ def register(mcp, client) -> None:
         project, each with its origin; `kind` guidance (advice) or attestation (a
         Definition-of-Done item a hand-off attests). `rule.selector` {paths, tags, components}
         and `rule.roles` narrow where a rule applies (paths are globs; empty means everywhere).
-        The item's `enforcement` means something only for an attestation (where a column checks
-        attestations, block refuses a hand-off without it and warn flags it; off checks
-        nothing); guidance reads `off`, as canopy never checks it. `stale` when the decision it
+        The item's `enforcement` means something only for an attestation, where a column checks
+        attestations: a hand-off without a block item is refused, one without a warn item is
+        flagged (refused where that check itself blocks), and an off item is not asked for;
+        guidance reads `off`, as canopy never checks it. `stale` when the decision it
         came from was superseded or deprecated: a stale rule still applies until a person
         changes it, flagged in the list. Keys are [a-z0-9][a-z0-9_.-]*, at most 64 characters;
         a body runs to 800 characters. Your brief already carries the ones that apply to your
