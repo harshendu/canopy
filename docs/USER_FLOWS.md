@@ -3451,8 +3451,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Suggested rules — when the same note keeps coming back:** canopy groups people's
   request-changes / reject notes on gates and reviewers' findings on failed or concerned reviews
   by the words they share; a theme seen ≥ 3 times across ≥ 2 tasks that no rule already says is a
-  **suggestion** (how often, on which tasks, examples — shown as evidence, never as
-  instructions). A session drafts a short rule from one and stages it as a `rule` proposal item
+  **suggestion** (how often, on which tasks, the files its reviewers' findings name — `paths`,
+  each once, the most common first, at most 10 of at most 500 characters, none for a gate's
+  note — and examples, shown as evidence, never as instructions). A session drafts a short
+  rule from one and stages it as a `rule` proposal item
   (§AA1); a person accepts it in **Reviews** — rules stay human-written
   (AGENT_EXECUTION.md §10).
   A finding's id (`f-3`, `p-2`) is no content word, so findings that share only their id never
@@ -3464,15 +3466,17 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `pythonic.security`, `kit:x`, `lens:x`, `<kit>-first-principles`, or carry a kit's finding id,
   `pythonic.F-3` or `frontend.P-2` — `context.`, `holistic.` and `blind.` are reviewers, never
   kits — checked against canopy's stored vocabulary, the handshakes' merge; a path, a date or a
-  list of environments never counts) becomes a proposal for one of the suite's knowledge packs,
-  which the suite offers at a connected feature's learn step and curates, and is never staged
-  here; `process`, the class when unsure, becomes a delivery rule. Only a note's text is read:
-  the suite's findings come as `<finding id>: <title>`, so one is left out only once the suite
-  puts its rule references in the note ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18).
-  Standalone, `kind` is null. **UI** (canopy's own screen, standalone too; gate
-  `ai.stage_policy`): Rules (a project) → **Keeps coming back in review**: each theme with its
-  count and tasks; **Draft a rule** opens the rule dialog filled from it (a person's own rule
-  draft, a guidance rule they finish — not a session's `rule` proposal item); connected, the
+  list of environments never counts) becomes a proposal for one of the suite's knowledge packs —
+  the pack of its most common file in `paths` (the suite's own filing rule; its repository's base
+  pack when the theme names no file) — which the suite offers at a connected feature's learn
+  step and curates, and is never staged here; `process`, the class when unsure, becomes a
+  delivery rule. Only a note's text is read: the suite's findings come as `<finding id>:
+  <title>`, so one is left out only once the suite puts its rule references in the note
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18). Standalone, `kind` is null. **UI**
+  (canopy's own screen, standalone too; gate `ai.stage_policy`): Rules (a project) → **Keeps
+  coming back in review**: each theme with its count and tasks (not its `paths`: API and MCP
+  only, see Known UI gaps); **Draft a rule** opens the rule dialog filled from it (a person's own
+  rule draft, a guidance rule they finish — not a session's `rule` proposal item); connected, the
   list says "Notes that cite a rule already held — a house rule of the suite's, or one of these
   rules as the suite cites it — are left out.", and a code theme reads "for the suite's knowledge
   packs". The demo seed's Payments reviews give one theme of each.
@@ -4768,6 +4772,9 @@ backlog:
   revision in one step) isn't offered on the gate page — add a note or request changes instead;
   the per-claim **artifact history** (every plan revision) reads through `GET
   /tasks/{id}/artifacts`, while the panel shows the latest of each.
+- Rule suggestions (§AE7): a theme's `paths` (the files its findings name) reach a session
+  through `suggest_rules`; the Rules screen's **Keeps coming back in review** list doesn't show
+  them.
 - The queue, connected (§LS5a): the board's cards don't show an artifact's provenance or how
   distinct its session was — the task panel and the gate page do; a **team's** columns take a
   template through the API alone (the Pipeline's **Start from a template…** is a project's).

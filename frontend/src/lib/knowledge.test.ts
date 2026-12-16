@@ -43,7 +43,7 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
 }
 
 function suggestion(over: Partial<RuleSuggestion>): RuleSuggestion {
-  return { key: "retry-idempotency", words: ["retry", "idempotency"], count: 3, tasks: ["PAY-4", "PAY-9"], examples: [], kind: null, ...over };
+  return { key: "retry-idempotency", words: ["retry", "idempotency"], count: 3, tasks: ["PAY-4", "PAY-9"], examples: [], kind: null, paths: [], ...over };
 }
 
 describe("groupByKind", () => {

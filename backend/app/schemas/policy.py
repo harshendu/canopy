@@ -220,3 +220,7 @@ class RuleSuggestionRead(BaseModel):
     # packs, curated in the suite) or `process` (stage it as a delivery rule); null standalone
     # (docs/LEARNING_SUITE.md §7).
     kind: Literal["code", "process"] | None = None
+    # The files its reviewers' findings name, each once, the most common first (at most 10, each
+    # at most 500 characters): the learning suite files a code theme in the knowledge pack of its
+    # most common file (§18, ask 12). Standalone too; [] when no finding names a file.
+    paths: list[str] = Field(default_factory=list)

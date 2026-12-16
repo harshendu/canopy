@@ -28,6 +28,7 @@ feature's learn step as a proposal for one of its knowledge packs, curated in th
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,6 +36,8 @@ from datetime import datetime
 MIN_OCCURRENCES = 3
 MIN_TASKS = 2
 SIMILARITY = 0.4  # Jaccard over content words, to join a theme
+THEME_PATHS = 10  # the files a theme names (RuleSuggestionRead.paths)
+PATH_MAX = 500  # a finding's path, as the route keeps it
 
 _STOP = frozenset({
     "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could", "did", "do",
@@ -108,6 +111,15 @@ class Theme:
             if label not in out:
                 out.append(label)
         return out
+
+    @property
+    def paths(self) -> list[str]:
+        """The files its notes name (a review finding's path), each once, the most common first
+        (a tie in the order the notes came), at most THEME_PATHS of at most PATH_MAX characters:
+        where the lesson is about, so the learning suite files a code theme in the knowledge pack
+        of its most common file (docs/LEARNING_SUITE.md §18, ask 12)."""
+        counts = Counter(note.path[:PATH_MAX] for note in self.notes if note.path)
+        return [path for path, _ in counts.most_common(THEME_PATHS)]
 
 
 def _stem(word: str) -> str:

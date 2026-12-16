@@ -3561,6 +3561,9 @@ export interface RuleSuggestion {
   /** connected: `code` (a proposal for one of the suite's knowledge packs, curated in the suite) or
    *  `process` (a delivery rule); null standalone */
   kind: "code" | "process" | null;
+  /** the files its reviewers' findings name, the most common first (at most 10); the learning
+   *  suite files a code theme in the knowledge pack of its most common file */
+  paths: string[];
 }
 
 // --- The feature lifecycle's measures (docs/LEARNING_SUITE.md §8, C6) ---

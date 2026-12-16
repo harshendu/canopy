@@ -152,6 +152,24 @@ def test_standalone_nothing_changes() -> None:
     assert theme.kind is None and len(theme.notes) == 3
 
 
+def test_a_theme_names_the_files_its_findings_name_most_common_first() -> None:
+    """The learning suite's ask 12 (docs/LEARNING_SUITE.md §18): a theme carries the files its
+    notes name, each once, the most common first and a tie in the order the notes came, at most
+    ten of at most 500 characters, so the suite files a code theme in the knowledge pack of its
+    most common file. A note naming no file adds none."""
+    text = "Refund amounts rounded wrong in the export"
+    notes = [_note(1, 1, text, "web/a.tsx"), _note(2, 2, text, "services/refunds/x.py"),
+             _note(3, 3, text), _note(4, 4, text, "services/refunds/x.py"),
+             _note(5, 5, text, "web/b.tsx"), _note(6, 6, text, "")]
+    [theme] = rs.suggest(notes)
+    assert theme.paths == ["services/refunds/x.py", "web/a.tsx", "web/b.tsx"]
+    many = [_note(10 + i, 10 + i, text, f"src/f{i}.py") for i in range(12)]
+    long = _note(30, 30, text, "x" * 600)
+    assert rs.Theme("k", ["w"], [*many, long, long]).paths == ["x" * 500] + [
+        f"src/f{i}.py" for i in range(9)]
+    assert rs.Theme("k", ["w"], _three(text)).paths == []
+
+
 def test_the_suites_names_come_from_its_vocabulary() -> None:
     assert SUITE.kits == {"pythonic", "ux"}
     assert {"security", "pythonic.security", "ux.copy"} <= SUITE.lenses
@@ -205,3 +223,29 @@ async def test_suggest_rules_returns_the_class_only_while_connected(
     connected = (await client.get(url, headers=w["h"])).json()
     assert sorted(s["kind"] for s in connected) == ["code", "process"]
     assert all("[ORG:" not in e["text"] for s in connected for e in s["examples"])
+
+
+@pytest.mark.asyncio
+async def test_suggest_rules_answers_the_files_a_theme_names(client: Any, db_session: Any) -> None:
+    """The route gives each theme its findings' files (`paths`, the most common first), standalone
+    and connected alike: a gate's note and a finding with no path name none."""
+    w = await _world(client, db_session)
+    url = f"{API}/projects/{w['pid']}/rule-suggestions"
+    themes = (await client.get(url, headers=w["h"])).json()
+    assert sorted((s["examples"][0]["text"][:8], s["paths"]) for s in themes) == [
+        ("Ask the ", []), ("Refund a", []), ("pythonic", ["services/refunds/x.py"])]
+
+    project = await db_session.get(Project, w["pid"])
+    tasks = [Task(project_id=project.id or 0, name=f"Export {i}") for i in range(4)]
+    db_session.add_all(tasks)
+    await db_session.flush()
+    note = "Retry the ledger webhook with an idempotency key on every call"
+    for task, path in zip(tasks, ["web/ledger.ts", "services/ledger/hook.py",
+                                  "services/ledger/hook.py", "y" * 700], strict=True):
+        db_session.add(TaskArtifact(task_id=task.id or 0, kind="review", verdict="concerns",
+                                    data={"findings": [{"note": note, "path": path}]},
+                                    body="review"))
+    await db_session.commit()
+    [ledger] = [s for s in (await client.get(url, headers=w["h"])).json()
+                if s["examples"][0]["text"] == note]
+    assert ledger["paths"] == ["services/ledger/hook.py", "web/ledger.ts", "y" * 500]

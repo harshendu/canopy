@@ -270,6 +270,7 @@ async def rule_suggestions(
 ) -> list[RuleSuggestionRead]:
     """Recurring themes in people's request-changes notes and reviewers' findings that no rule
     covers yet — candidates a session can stage as a `rule` proposal for a person to accept.
+    Each names the files its reviewers' findings name (`paths`, the most common first).
     Connected to the learning suite, notes citing a rule already held (`[ORG:…]`: a house rule
     of the suite's, or canopy's own rule as the suite cites it) are left out and each theme has
     a `kind`: `code` (a proposal for one of the suite's knowledge packs, curated in the suite)
@@ -321,7 +322,7 @@ async def rule_suggestions(
     return [
         RuleSuggestionRead(
             key=theme.key, words=theme.words, count=len(theme.notes), tasks=theme.tasks,
-            kind=theme.kind,
+            kind=theme.kind, paths=theme.paths,
             examples=[RuleSuggestionExample(source=n.source, source_id=n.source_id,
                                             task_key=n.task_key, text=n.text[:300])
                       for n in theme.notes[:5]],
