@@ -61,12 +61,15 @@ describe("an artifact's provenance", () => {
     expect(citationsOf({})).toEqual([]);
     expect(citationKind("ADR-12")).toBe("decision");
     expect(citationKind("DR:migrations-reversible")).toBe("rule");
+    // canopy's own rule as suite 0.34.2 cites it: DR:<key>, the key as canopy keeps it
+    expect(citationKind("DR:no_raw.sql")).toBe("rule");
     expect(citationKind("PAY-F3:AC-1.2")).toBe("criterion");
     expect(citationKind("AC-2")).toBe("criterion");
     expect(citationKind("CTX:services/refunds/export.py")).toBe("context");
     expect(citationKind("[ORG:a1b2]")).toBe("organisation");
     expect(citationKind("[ORG:pay.web.clickable-roles]")).toBe("organisation");
-    // canopy's own rules, as the suite cites them from its read-only pack canopy.<project>.
+    // canopy's own rules, as the suite cites them from its read-only pack canopy.<project>
+    // where it does not know the key (and every one before 0.34.2).
     expect(citationKind("[ORG:canopy.pay.no-raw-sql]")).toBe("rule");
     expect(citationKind("ORG:canopy.pay.no-raw-sql")).toBe("rule");
     // A pack whose name only starts with "canopy" is not canopy's.

@@ -312,12 +312,12 @@ class CitationsCheck:
 def check_citations(raw: Any) -> CitationsCheck:
     """Keep an artifact's citations (§6.3): at most 100, each of 1 to 300 printable characters — an
     entry's reference as the suite prints it. The suite sends a knowledge pack's item as
-    `[ORG:<pack>.<item>]` (`[ORG:pay.web.clickable-roles]`; canopy's own rules arrive the same
-    way, as `[ORG:canopy.<project>.<slug>]`), a decision as `ADR-<n>`, a criterion as
-    `<feature>:AC-<n>.<m>` (`PAY-F3:AC-1.2`), a proposed decision as `<feature>:D-<n>` and a
-    file it read as `CTX:<path>`. `DR:<key>` is the agreed form for canopy's own rules, which
-    the suite does not send yet. No form is required: any printable reference is kept. Repeats
-    are kept once."""
+    `[ORG:<pack>.<item>]` (`[ORG:pay.web.clickable-roles]`), canopy's own rule as `DR:<key>`
+    (the agreed form, sent from suite 0.34.2; a rule whose key the suite does not know, and
+    every one before 0.34.2, as `[ORG:canopy.<project>.<slug>]`), a decision as `ADR-<n>`, a
+    criterion as `<feature>:AC-<n>.<m>` (`PAY-F3:AC-1.2`), a proposed decision as
+    `<feature>:D-<n>` and a file it read as `CTX:<path>`. No form is required: any printable
+    reference is kept. Repeats are kept once."""
     result = CitationsCheck()
     if raw is None:
         return result

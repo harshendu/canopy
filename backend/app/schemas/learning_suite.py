@@ -81,9 +81,10 @@ class LearningSuiteRead(BaseModel):
     kit_keep_days: int  # how long a kit no handshake carries is kept
     vocabulary_changed_at: datetime | None = None
     vocabulary_change: dict[str, Any] = {}  # lost, added, from_version, to_version
-    # The link the suite sends as its knowledge home: shown, never read. Meant as its review
-    # store's knowledge sheet; suite 0.34.1 still sends its rulebook catalog's, frozen since
-    # 0.29, or none (docs/LEARNING_SUITE.md §18, ask 7).
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet (none from a machine with no store, and the link stored
+    # last is then kept); 0.34.1 sent its rulebook catalog's, frozen since 0.29
+    # (docs/LEARNING_SUITE.md §16.19, ask 7).
     rulebook_url: str | None = None
     profiles_with_unknown_names: list[UnknownInProfile] = []
 
@@ -100,8 +101,8 @@ class HandshakeRequest(BaseModel):
     suite: SuiteInfo
     contract: str = Field(min_length=1, max_length=16)
     vocabulary: dict[str, Any] | None = None
-    # The link the suite sends as its knowledge home: shown, never read. Meant as its
-    # knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's, or none.
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet, or none (an absent or empty one keeps the stored link).
     rulebook: str | None = Field(default=None, max_length=2000)
     repo: str | None = Field(default=None, max_length=300)
     paths: list[str] = Field(default_factory=list, max_length=50)

@@ -6,11 +6,11 @@ titles and links, never content, and never one row per fact. The suite pushes on
 review store at a time, each the scope's whole list at the suite's version token (a digest of
 the list): the repository's own packs, and the organisation's library packs as the workspace's
 `Global`. A reference is the suite's id — an item's id (`<pack>.<item>`) for a house rule or a
-decision check, `component:<name>` for a profile, `lesson:<item id>` for a lesson — and an
-entry's link is its row in the suite's knowledge sheet. Since suite 0.34.1 the pushes carry
-none of canopy's own project rules (the suite reads those as its `canopy.<project>` packs);
-`tests/test_knowledge_index.py` replays the suite's own pushes
-(`tests/data/suite-knowledge-pushes-0.34.1.json`).
+decision check, `component:<pack id>` for a profile (`component:<name>` before suite 0.34.2),
+`lesson:<item id>` for a lesson — and an entry's link is its row in the suite's knowledge sheet.
+Since suite 0.34.1 the pushes carry none of canopy's own project rules (the suite reads those as
+its `canopy.<project>` packs); `tests/test_knowledge_index.py` replays the suite's own pushes,
+each pinned release's (`tests/data/suite-knowledge-pushes-<release>.json`: 0.34.1 and 0.34.2).
 
 **`apply_push` is the only writer of `KnowledgeEntry` rows** (and of their component links),
 pinned by `tests/test_knowledge_index.py`; the project's cascade (`drop_for_project`) and a home
@@ -55,8 +55,10 @@ the entries it did not list marked as behind.
 
 **Counts.** A profile carries the suite's `facts` and `lessons`; a house rule or a decision
 check may carry `citations` and `waivers`, which the summary's never-cited and often-waived
-lists read. Suite 0.34.1 sends no rule counts, so the summary says whether any were sent
-(`rule_counts_sent`) rather than showing two empty lists as if every rule were cited.
+lists read. Suite 0.34.1 sends no rule counts; from 0.34.2 the suite sends both on every house
+rule and decision check, but only from a team-wide read of its review log (none without it).
+So the summary says whether any were sent (`rule_counts_sent`) rather than showing two empty
+lists as if every rule were cited.
 """
 
 from __future__ import annotations

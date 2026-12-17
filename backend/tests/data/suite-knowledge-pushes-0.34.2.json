@@ -1,0 +1,346 @@
+[
+ {
+  "name": "first",
+  "components": [
+   {
+    "id": 41,
+    "project_id": 0,
+    "name": "Payments",
+    "kind": "service"
+   }
+  ],
+  "pushes": [
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "component:pay.payments",
+      "kind": "component_profile",
+      "title": "Payments: what the suite knows of it",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=0&range=A2",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "facts": 1,
+       "lessons": 2
+      }
+     },
+     {
+      "ref": "pay.payments.exports-replica",
+      "kind": "decision_check",
+      "title": "Exports read the ledger's replica",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A3",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 0,
+       "waivers": 0
+      },
+      "adr": "ADR-0007"
+     },
+     {
+      "ref": "pay.payments.card-masking",
+      "kind": "house_rule",
+      "title": "pay.payments.card-masking",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A5",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 0,
+       "waivers": 0
+      }
+     },
+     {
+      "ref": "pay.payments.retry-budget",
+      "kind": "house_rule",
+      "title": "Retries stay inside the provider's budget",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A4",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 1,
+       "waivers": 0
+      }
+     },
+     {
+      "ref": "pay.payments.webhook-idempotency",
+      "kind": "house_rule",
+      "title": "Webhook handlers are idempotent on the event id",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A2",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 2,
+       "waivers": 1
+      }
+     },
+     {
+      "ref": "lesson:F-6c1d2e",
+      "kind": "lesson",
+      "title": "A refund's webhook can come before its charge's: hold it until the charge is recorded",
+      "level": null,
+      "state": "active",
+      "home_url": null,
+      "components": [
+       "payments"
+      ]
+     },
+     {
+      "ref": "lesson:pay.base.ledger-lag",
+      "kind": "lesson",
+      "title": "The ledger's replica lags a minute behind a refund",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A8",
+      "components": []
+     },
+     {
+      "ref": "lesson:pay.payments.f-3e4f5a",
+      "kind": "lesson",
+      "title": "Settlement files land late on a bank holiday: the import retries the next morning",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A9",
+      "components": [],
+      "component_ids": [
+       41
+      ]
+     },
+     {
+      "ref": "lesson:pay.payments.lesson-replay",
+      "kind": "lesson",
+      "title": "A replayed webhook charged twice: key the handler on the event id",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A7",
+      "components": [],
+      "component_ids": [
+       41
+      ]
+     }
+    ],
+    "scope_level": "project",
+    "scope_label": "acme/pay",
+    "source_version": "eb9bced3bdbc",
+    "complete": true
+   },
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "house.no-print",
+      "kind": "house_rule",
+      "title": "Services log, never print",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A11",
+      "components": [],
+      "counts": {
+       "citations": 1,
+       "waivers": 1
+      }
+     },
+     {
+      "ref": "lesson:house.client-timeouts",
+      "kind": "lesson",
+      "title": "An HTTP client with no timeout hung a worker for an hour",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A12",
+      "components": []
+     }
+    ],
+    "scope_level": "workspace",
+    "scope_label": "Global",
+    "source_version": "75382e1296b5",
+    "complete": true
+   }
+  ]
+ },
+ {
+  "name": "changed",
+  "components": [
+   {
+    "id": 41,
+    "project_id": 0,
+    "name": "Payments",
+    "kind": "service"
+   }
+  ],
+  "pushes": [
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "component:pay.payments",
+      "kind": "component_profile",
+      "title": "Payments: what the suite knows of it",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=0&range=A2",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "facts": 1,
+       "lessons": 1
+      }
+     },
+     {
+      "ref": "pay.payments.exports-replica",
+      "kind": "decision_check",
+      "title": "Exports read the ledger's replica",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A3",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 1,
+       "waivers": 0
+      },
+      "adr": "ADR-0007"
+     },
+     {
+      "ref": "pay.payments.card-masking",
+      "kind": "house_rule",
+      "title": "pay.payments.card-masking",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A5",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 0,
+       "waivers": 0
+      }
+     },
+     {
+      "ref": "pay.payments.retry-budget",
+      "kind": "house_rule",
+      "title": "Retries stay inside the provider's budget",
+      "level": "should-fix",
+      "state": "retired",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A4",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 1,
+       "waivers": 0
+      }
+     },
+     {
+      "ref": "pay.payments.webhook-idempotency",
+      "kind": "house_rule",
+      "title": "Webhook handlers are idempotent on the provider's event id",
+      "level": "must-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A2",
+      "components": [],
+      "component_ids": [
+       41
+      ],
+      "counts": {
+       "citations": 2,
+       "waivers": 1
+      }
+     },
+     {
+      "ref": "lesson:F-6c1d2e",
+      "kind": "lesson",
+      "title": "A refund's webhook can come before its charge's: hold it until the charge is recorded",
+      "level": null,
+      "state": "active",
+      "home_url": null,
+      "components": [
+       "payments"
+      ]
+     },
+     {
+      "ref": "lesson:pay.base.ledger-lag",
+      "kind": "lesson",
+      "title": "The ledger's replica lags a minute behind a refund",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A7",
+      "components": []
+     },
+     {
+      "ref": "lesson:pay.payments.f-3e4f5a",
+      "kind": "lesson",
+      "title": "Settlement files land late on a bank holiday: the import retries the next morning",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A8",
+      "components": [],
+      "component_ids": [
+       41
+      ]
+     }
+    ],
+    "scope_level": "project",
+    "scope_label": "acme/pay",
+    "source_version": "2f22cc81a929",
+    "complete": true
+   },
+   {
+    "project_id": 0,
+    "entries": [
+     {
+      "ref": "house.no-print",
+      "kind": "house_rule",
+      "title": "Services log, never print",
+      "level": "should-fix",
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A10",
+      "components": [],
+      "counts": {
+       "citations": 1,
+       "waivers": 1
+      }
+     },
+     {
+      "ref": "lesson:house.client-timeouts",
+      "kind": "lesson",
+      "title": "An HTTP client with no timeout hung a worker for an hour",
+      "level": null,
+      "state": "active",
+      "home_url": "https://docs.google.com/spreadsheets/d/1LiveCheckKnowledgeSheet0123456789abcdefgh/edit#gid=1&range=A11",
+      "components": []
+     }
+    ],
+    "scope_level": "workspace",
+    "scope_label": "Global",
+    "source_version": "66011e55b485",
+    "complete": true
+   }
+  ]
+ }
+]

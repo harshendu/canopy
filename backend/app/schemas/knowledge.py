@@ -42,8 +42,8 @@ NameText = Annotated[str, _bounded(200)]
 
 class KnowledgeEntryIn(BaseModel):
     """One entry of a push: the suite's reference (an item's id `<pack>.<item>`,
-    `component:<name>` or `lesson:<item id>`), what it is, its one line and its link (its row
-    in the suite's knowledge sheet)."""
+    `component:<pack id>` — `component:<name>` before suite 0.34.2 — or `lesson:<item id>`),
+    what it is, its one line and its link (its row in the suite's knowledge sheet)."""
 
     model_config = ConfigDict(extra="forbid")
     ref: RefText
@@ -166,7 +166,8 @@ class KnowledgeSummary(BaseModel):
     stale: int
     components_without_profile: list[ComponentBrief]
     # whether any rule shown carries a `citations` or `waivers` count: without one, the two
-    # lists below are empty for want of counts (the suite sends none for its rules yet)
+    # lists below are empty for want of counts (suite 0.34.1 sends none for its rules; 0.34.2
+    # sends both only from a team-wide read of its review log)
     rule_counts_sent: bool
     rules_never_cited: list[KnowledgeBrief]
     rules_often_waived: list[KnowledgeBrief]

@@ -709,12 +709,13 @@ def register(mcp, client) -> None:
 
         Connected to the learning suite, notes citing a rule already held ([ORG:…]: a house
         rule of the suite's, or canopy's own rule as the suite cites it,
-        [ORG:canopy.<project>.<slug>]) are left out and each theme has a `kind`. A `code` theme
-        is one whose notes name the suite's kits or lenses (a kit's finding id such as
-        `pythonic.F-3` counts; a path never does): it becomes a proposal for one of the suite's
-        knowledge packs (the pack of its most common file in `paths`), curated in the suite and
-        offered at a connected feature's learn step — never stage it as a rule. Only a `process` theme becomes a delivery rule. Standalone,
-        `kind` is null."""
+        [ORG:canopy.<project>.<slug>]; from suite 0.34.2 a finding's note names the rules it
+        cites) are left out and each theme has a `kind`. A `code` theme is one whose notes name
+        the suite's kits or lenses (a kit's finding id such as `pythonic.F-3` counts; a path
+        never does): it becomes a proposal for one of the suite's knowledge packs (the pack of
+        its most common file in `paths`), curated in the suite and offered at a connected
+        feature's learn step — never stage it as a rule. Only a `process` theme becomes a
+        delivery rule. Standalone, `kind` is null."""
         return await _call(client.get(f"/projects/{project_id}/rule-suggestions",
                                       params={"weeks": weeks}))
 

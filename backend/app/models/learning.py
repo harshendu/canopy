@@ -71,9 +71,10 @@ class SuiteLink(TimestampMixin, table=True):
     # What the last change of vocabulary lost and added ({"lost": [...], "added": [...],
     # "from_version", "to_version"}), for the admin page and the profile editors.
     vocabulary_change: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    # The link the suite sends as its knowledge home: shown, never read. Meant as its review
-    # store's knowledge sheet; suite 0.34.1 still sends its rulebook catalog's, frozen since
-    # 0.29, or none (docs/LEARNING_SUITE.md §18, ask 7).
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet (none from a machine with no store, and the link stored
+    # last is then kept); 0.34.1 sent its rulebook catalog's, frozen since 0.29
+    # (docs/LEARNING_SUITE.md §16.19, ask 7).
     rulebook_url: str | None = Field(default=None, sa_column=Column(Text))
     last_handshake_at: datetime | None = None
     last_handshake_user_id: int | None = None
@@ -167,7 +168,8 @@ class KnowledgeEntry(TimestampMixin, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     source: str = Field(default="learning-suite", max_length=32)
-    # the suite's id: an item's id (`<pack>.<item>`), `component:<name>` or `lesson:<item id>`
+    # the suite's id: an item's id (`<pack>.<item>`), `component:<pack id>` (`component:<name>`
+    # before suite 0.34.2) or `lesson:<item id>`
     ref: str = Field(max_length=128)
     kind: str = Field(max_length=32)  # KnowledgeKind
     title: str = Field(max_length=300)

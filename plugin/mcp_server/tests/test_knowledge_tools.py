@@ -70,7 +70,7 @@ def test_the_knowledge_tools_speak_of_the_suites_review_store() -> None:
     refuses (`stale` is canopy's own, worked out on read)."""
     tools = _tools(FakeClient(), learning_suite)
     push = " ".join((tools["push_knowledge_index"].__doc__ or "").split())
-    for form in ("`<pack>.<item>`", "`component:<name>`", "`lesson:<item id>`",
+    for form in ("`<pack>.<item>`", "`component:<pack id>`", "`lesson:<item id>`",
                  "row in the suite's knowledge sheet", "digest", "Global",
                  "an empty complete push at a new version retires the scope's whole index"):
         assert form in push, form

@@ -495,10 +495,11 @@ class LearningSuiteSpec:
 @dataclass(frozen=True)
 class KnowledgeEntrySpec:
     """One entry of a knowledge push (docs/LEARNING_SUITE.md §7): the suite's reference (an
-    item's id, ``component:<name>`` or ``lesson:<item id>``), a title and a link to its row in
-    the suite's knowledge sheet, never its text. ``adr`` names a decision of the push's project
-    by title; ``components`` its components by name; ``counts`` are pairs (name, count);
-    ``targets`` a run recipe's targets."""
+    item's id, ``component:<pack id>`` or ``lesson:<item id>``), a title and a link to its row
+    in the suite's knowledge sheet, never its text. ``adr`` names a decision of the push's
+    project by title (pushed as its key, ADR-<nnnn>, as the suite sends it); ``components`` its
+    components by name; ``counts`` are pairs (name, count); ``targets`` a run recipe's
+    targets."""
 
     ref: str
     kind: str  # house_rule | decision_check | component_profile | lesson | run_recipe

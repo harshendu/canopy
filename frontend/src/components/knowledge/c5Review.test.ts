@@ -19,7 +19,7 @@ import RunRecipesLine from "./RunRecipesLine";
 // The knowledge index's screens, from the review of C5 (docs/LEARNING_SUITE.md §16.12): review
 // B's repros B10 and B11, with the fields the fixes added to the fixtures, and the run targets
 // (S3) on the Repositories tab and at the verify stage; and the Knowledge tab's rule cards while
-// the suite sends no rule counts (suite 0.34.1, KN-6).
+// no rule carries a count (suite 0.34.1 sends none; 0.34.2 only from a team-wide read, KN-6).
 
 const LINK: LearningSuiteLink = {
   mode: "standalone",
@@ -149,7 +149,8 @@ describe("the knowledge index's screens", () => {
   });
 
   it("says the suite has sent no citation counts rather than None when no rule carries one (KN-6)", () => {
-    // The suite's 0.34.1 pushes carry no rule counts: two empty lists are no news at all.
+    // No rule carries a count (0.34.1's pushes, or 0.34.2's without a team-wide read): two
+    // empty lists are no news at all.
     const html = knowledgeTab(RECIPES);
     expect(html).toContain("Rules never cited");
     expect(html).toContain("Rules often waived");

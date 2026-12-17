@@ -101,7 +101,9 @@ def test_reviewers_are_never_kits() -> None:
 
 
 def test_a_suite_finding_citing_a_rule_already_held_is_left_out() -> None:
-    """The suite's notes are `<finding id>: <title>` (PV-2). A finding raised from a house rule
+    """From suite 0.34.2 a finding's note names the house rules it cites, `<finding id>
+    [ORG:a] [ORG:b]: <title> (<verified>)` (at most five, never as `DR:`; PV-2, ask 11); a
+    0.34.1 note was `<finding id>: <title>` and named none. A finding raised from a house rule
     of the suite's, or from canopy's own rule as the suite cites it (FEAT-4), is left out when
     its note carries the `[ORG:…]` reference: either way the lesson is already a rule. The same
     finding without the reference is a code theme, by its kit's finding id."""
@@ -109,12 +111,15 @@ def test_a_suite_finding_citing_a_rule_already_held_is_left_out() -> None:
                    "has no role")
     canopy = _three("pythonic.F-2 [ORG:canopy.pay.no-raw-sql]: raw SQL built by hand in the "
                     "refunds export query", start=10)
+    # 0.34.2's note as the suite writes it: two rules, then the title and its verification.
+    both = _three("pythonic.F-2 [ORG:pay.web.clickable-roles] [ORG:canopy.pay.no-raw-sql-7ea925]: "
+                  "raw SQL built by hand in the refunds export query (confirmed)", start=30)
     bare = _three("pythonic.F-2: raw SQL built by hand in the refunds export query", start=20)
-    [theme] = rs.suggest(house + canopy + bare, suite=SUITE)
+    [theme] = rs.suggest(house + canopy + both + bare, suite=SUITE)
     assert theme.kind == "code" and len(theme.notes) == 3
     assert all("[ORG:" not in n.text for n in theme.notes)
     # Standalone nothing is left out.
-    assert sum(len(t.notes) for t in rs.suggest(house + canopy + bare)) == 9
+    assert sum(len(t.notes) for t in rs.suggest(house + canopy + both + bare)) == 12
 
 
 def test_findings_sharing_only_their_id_are_no_theme() -> None:

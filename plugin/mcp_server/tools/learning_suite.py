@@ -70,9 +70,8 @@ HINTS: dict[str, str] = {
     "invalid_vocabulary": "The vocabulary holds names only (letters, digits, - and _), at most "
     "16 KB. Send the names this session's suite knows, the kits bound here included (kits "
     "may be bound per machine, repository or session).",
-    "invalid_rulebook": "The `rulebook` field is the link to the suite's knowledge home (meant "
-    "as its knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's): an https "
-    "URL.",
+    "invalid_rulebook": "The `rulebook` field is the link to the suite's knowledge home (its "
+    "review store's knowledge sheet, from suite 0.34.2): an https URL, or leave it out.",
     "not_planner": "A shared push needs a planner of the project (the workspace's scope: a "
     "planner or an admin). Push with no home document instead (the entries are then yours "
     "alone), or ask the project's owner to push.",
@@ -91,7 +90,7 @@ HINTS: dict[str, str] = {
     "by name (components) or by their ids in this project.",
     "duplicate_ref": "Each reference appears once in a push (`ref` names the one sent twice): "
     "references are unique per push, so two entries never share an item id or a "
-    "`component:<name>`.",
+    "`component:<pack id>`.",
     "too_many_entries": "A push holds at most 500 entries: send a large scope in parts, each "
     "with the same source_version, and set complete on the last; it retires only what no push "
     "at that version listed.",
@@ -174,9 +173,10 @@ def register(mcp, client) -> None:
         and contract version ("2.3"; a suite at 2.0, 2.1 or 2.2 still connects), its vocabulary (names
         only: `levels`, `stages`, `concerns`, `dimensions`, `sources`, and `kits` as
         {kit: {"lenses": [...], "modes": [...]}}, the kits bound here included), `rulebook`:
-        the https link to the suite's knowledge home (meant as its knowledge sheet; suite
-        0.34.1 still sends its frozen rulebook catalog's), which canopy shows and never reads,
-        and the checkout's repository (`owner/name`) with the paths the work touches.
+        the https link to the suite's knowledge home (from suite 0.34.2 its review store's
+        knowledge sheet; none from a machine with no store, and canopy then keeps the link it
+        stored last), which canopy shows and never reads, and the checkout's repository
+        (`owner/name`) with the paths the work touches.
 
         Answers `{"mode": "standalone", "reason": ...}` — `link_off` (an admin has not
         connected the suite), `contract_major` (the two speak different major versions;
@@ -344,19 +344,21 @@ def register(mcp, client) -> None:
         (connected only): titles and links, never a rule's text, and never a row per fact.
 
         `entries` (at most 500), each `{"ref": "pay.webhook-idempotency", "kind": "house_rule" |
-        "decision_check" | "component_profile" | "lesson" | "run_recipe", "title": "<one line,
-        at most 300 characters>"}`. `ref` is the suite's id: an item's id
-        (`<pack>.<item>`) for a house rule or a decision check, `component:<name>` for a
-        component's profile, `lesson:<item id>` for a lesson; unique in a push. Optional:
-        `level` (must-fix | should-fix | fix-when-touching | note); `state` (active | proposed
-        | retired, default active: proposed is an item to verify, or disputed, in the suite;
-        `stale` is canopy's own, worked out on read, never pushed); `home_url` (https: the
-        entry's row in the suite's knowledge sheet); `adr` ("ADR-0012") or `adr_id`, the
-        decision a decision check checks; `components` (names) or `component_ids` (ids in the
-        project: the precise link); `counts` (a profile's {"facts": 14, "lessons": 2}; a rule's
-        {"citations": 4, "waivers": 1}, which the Knowledge tab's never-cited and often-waived
-        lists read). A run recipe is taken, though the suite sends none yet. Names the project
-        lacks come back in `unmatched`; nothing else is accepted.
+        "decision_check" | "component_profile" | "lesson" | "run_recipe", "title": "<one line, at
+        most 300 characters>"}`. `ref` is the suite's id: an item's id (`<pack>.<item>`) for a house
+        rule or a decision check, `component:<pack id>` for a component's profile
+        (`component:<name>` before suite 0.34.2), `lesson:<item id>` for a lesson; unique in a push.
+        Optional: `level` (must-fix | should-fix | fix-when-touching | note); `state` (active |
+        proposed | retired, default active: proposed is an item to verify, or disputed, in the
+        suite; `stale` is canopy's own, worked out on read, never pushed); `home_url` (https: the
+        entry's row in the suite's knowledge sheet); `adr` ("ADR-0012") or `adr_id`, the decision a
+        decision check checks; `components` (names) or `component_ids` (ids in the project: the
+        precise link); `counts` (a profile's {"facts": 14, "lessons": 2}; a rule's {"citations": 4,
+        "waivers": 1}, which the Knowledge tab's never-cited and often-waived lists read). From
+        suite 0.34.2 the suite sends a rule's two counts (both, from a team-wide read of its review
+        log, or neither), `adr` on a repository's own decision checks and `component_ids` for a
+        confirmed pack whose component canopy lists. A run recipe is taken, though the suite sends
+        none yet. Names the project lacks come back in `unmatched`; nothing else is accepted.
 
         The scope: `scope_level` project (default; `scope_label` the repository, e.g.
         acme/pay: its own packs) or workspace (the organisation's library packs, labelled

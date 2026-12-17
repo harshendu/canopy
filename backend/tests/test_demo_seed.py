@@ -175,12 +175,13 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
 
 @pytest.mark.asyncio
 async def test_seed_knowledge_index_fills_its_surfaces(db_session):
-    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), in the suite's 0.34 shape (item
-    ids, `component:<name>`, `lesson:<item id>`, links to the knowledge sheet's rows), every
-    push taken through the index's one writer: the library's Global (one rule stale after a
-    partial push, one proposed: to verify in the suite's review store), the checkout
-    repository's packs (a complete push retired a profile), no rule counts (the suite sends
-    none yet), and a personal lesson its pusher alone sees."""
+    """The demo's knowledge index (docs/LEARNING_SUITE.md §7), in the suite's 0.34.2 shape
+    (item ids, `component:<pack id>`, `lesson:<item id>`, links to the knowledge sheet's rows,
+    a decision check's ADR by key), every push taken through the index's one writer: the
+    library's Global (one rule stale after a partial push, one proposed: to verify in the
+    suite's review store), the checkout repository's packs (a complete push retired a
+    profile), the rules' citation and waiver counts (one rule never cited, one often waived),
+    and a personal lesson its pusher alone sees."""
     from app.models.architecture import ArchitectureComponent
     from app.models.project import Project
     from app.models.user import User
@@ -202,7 +203,8 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     assert states["house.money-minor-units"] == "active"
     assert states["house.refunds-through-ledger"] == "proposed"
     assert states["house.log-identifiers"] == "stale"  # the next list's first part left it out
-    assert states["component:fraud-screening"] == "retired"  # the complete push left it out
+    # the complete push left it out
+    assert states["component:checkout.fraud-screening"] == "retired"
     priyas = "lesson:checkout.payment-provider.sandbox-off-peak"
     assert priyas not in states
     mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
@@ -217,9 +219,10 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
 
     live = await knowledge_index.list_entries(db_session, rahul, project_id=pid)
     tab = await knowledge_index.summary(db_session, pid, live)
-    # the suite sends no citation or waiver counts for its rules: the tab says so
-    assert tab["rule_counts_sent"] is False
-    assert tab["rules_never_cited"] == [] and tab["rules_often_waived"] == []
+    # every rule carries the suite's citation and waiver counts (0.34.2, a team-wide read)
+    assert tab["rule_counts_sent"] is True
+    assert [r["ref"] for r in tab["rules_never_cited"]] == ["house.refunds-through-ledger"]
+    assert [r["ref"] for r in tab["rules_often_waived"]] == ["house.provider-timeouts"]
     assert {c["name"] for c in tab["components_without_profile"]} == {
         "fraud-screening", "payment-provider", "token-vault"}
     assert [(r["repo"], r["repo_key"], r["mapped"]) for r in tab["run_recipes"]] == [
@@ -229,13 +232,15 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     # a decision check is an item of kind decision: the item's id, the ADR it checks
     check = next(s for s in live if s.entry.ref == "checkout.payments-service.vault-only")
     assert check.entry.kind == "decision_check"
+    # (pushed by its key, ADR-<nnnn>, as the suite sends it: canopy found the decision)
     assert check.entry.adr_id is not None and len(check.component_ids) == 1
 
     service = (await db_session.execute(select(ArchitectureComponent).where(
         ArchitectureComponent.project_id == pid,
         ArchitectureComponent.name == "payments-service"))).scalars().one()
     known = await knowledge_index.component_knowledge(db_session, rahul, None, service)
-    assert [s.entry.ref for s in known["component_profile"]] == ["component:payments-service"]
+    assert [s.entry.ref for s in known["component_profile"]] == [
+        "component:checkout.payments-service"]
     assert {s.entry.ref for s in known["house_rule"]} == {
         "checkout.payments-service.webhook-idempotency"}
     assert [s.entry.ref for s in known["lesson"]] == [

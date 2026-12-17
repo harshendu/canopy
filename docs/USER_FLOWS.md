@@ -3433,9 +3433,14 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `[a-z0-9][a-z0-9_.-]*`, at most 64 characters, bodies at most 800); the brief carries the rules
   that apply to the session's role and task. **Connected to the learning suite** (§LS), the
   suite reads `list_rules` as a read-only review pack, `canopy.<project>`: guidance reads there
-  as context, and an attestation's `block` and `warn` as must and should items. Today the suite
-  drops the selector and roles, clips a body to 300 characters, gives two keys that slug alike
-  one item id and leaves stale rules out ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18).
+  as context, and an attestation's `block` and `warn` as must and should items (`off` is left
+  out). From suite 0.34.2 each item keeps its rule's key (one item per key), body (to 800
+  characters) and scope: its paths as canopy matches them, its components through a pack the
+  suite has confirmed as that component, its roles; a rule narrowed by what the suite cannot
+  see (task tags, a component it cannot map) reads as context, and a stale rule keeps its force,
+  flagged. The pack covers its project's folders in the repository map (§LS3)
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19; 0.34.1 dropped the selector and roles,
+  clipped a body to 300 characters and left stale rules out).
 - **Resolution:** workspace, then team, then project; a rule with the same `key` lower down
   replaces the one above (nearest wins) unless that one is **locked**; `disabled` switches an
   inherited rule off; for Definition-of-Done items the **stricter** enforcement always wins (a
@@ -3475,9 +3480,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   the pack of its most common file in `paths` (the suite's own filing rule; its repository's base
   pack when the theme names no file) — which the suite offers at a connected feature's learn
   step and curates, and is never staged here; `process`, the class when unsure, becomes a
-  delivery rule. Only a note's text is read: the suite's findings come as `<finding id>:
-  <title>`, so one is left out only once the suite puts its rule references in the note
-  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18). Standalone, `kind` is null. **UI**
+  delivery rule. Only a note's text is read: from suite 0.34.2 a finding's note names the house
+  rules it cites, `<finding id> [ORG:a] [ORG:b]: <title> (<verified>)` (at most five), so a
+  finding that cites a rule is left out; a 0.34.1 note, `<finding id>: <title>`, named none
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19). Standalone, `kind` is null. **UI**
   (canopy's own screen, standalone too; gate `ai.stage_policy`): Rules (a project) → **Keeps
   coming back in review**: each theme with its count and tasks (not its `paths`: API and MCP
   only, see Known UI gaps); **Draft a rule** opens the rule dialog filled from it (a person's own
@@ -3637,9 +3643,10 @@ means standalone. With the link off, canopy behaves as if this section did not e
   bound in other sessions, kept until 30 days unseen: shell (last seen 3 days ago, in
   acme/tools).") and what the vocabulary's last change **dropped and added** ("The suite's
   vocabulary dropped …; added …", the versions only when they differ); **Knowledge**, the link
-  to the suite's knowledge home ("The suite's knowledge home", shown, never read: meant as its
-  review store's knowledge sheet, though suite 0.34.1 still sends its frozen rulebook catalog's
-  link, or none — [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18, ask 7); and **Profiles to
+  to the suite's knowledge home ("The suite's knowledge home", shown, never read: from suite
+  0.34.2 its review store's knowledge sheet; a machine with no store sends none and the link
+  stored last stays, which may be 0.34.1's frozen rulebook catalog's —
+  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19, §18 point 8); and **Profiles to
   fix**, the profiles that name something the stored vocabulary lacks. The kept kits and the
   merge behind them are as built in [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.18.
 - **API:** `GET /api/v1/integrations/learning-suite` (any signed-in user; with the vocabulary it
@@ -3669,9 +3676,10 @@ means standalone. With the link off, canopy behaves as if this section did not e
   suite_contract, update}` (which side to update); gate off → the tool answers `{mode:
   "standalone", reason: "gate_off"}`. **Connected** → canopy records the handshake (the suite's
   name, version, contract, vocabulary — names only, at most 16 KB, keys it does not know dropped
-  and listed as `ignored_vocabulary` — `rulebook`, the link to the suite's knowledge home (meant
-  as its knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's link, or none),
-  who and which session). A handshake's vocabulary is its session's — the suite's own kits plus
+  and listed as `ignored_vocabulary` — `rulebook`, the link to the suite's knowledge home (from
+  suite 0.34.2 its review store's knowledge sheet; none from a machine with no store, which
+  keeps the link stored last; 0.34.1 sent its frozen rulebook catalog's link, or none), who and
+  which session). A handshake's vocabulary is its session's — the suite's own kits plus
   any bound on that machine, in that repository or for that session — so canopy **merges** it into
   the stored one (`learning_suite.merge_vocabulary`): the lists (levels, stages, concerns,
   dimensions, sources) are the handshake's; each kit it carries replaces its stored entry and is
@@ -3743,6 +3751,12 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `off` (§AE7), names QA's command (§AE3), and speaks the review store in the knowledge index
   (§LS5b); answers only gain fields. Plugin 0.9.1. What canopy asks of the suite is
   that document's §18.
+- **The suite's 0.34.2 stays at 2.3** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19): it
+  answers canopy's asks 1 to 12 inside the entries, items and answers canopy already takes (no
+  call, argument or pin moved). canopy adds `paths` to a rule suggestion (§AE7), pins the
+  suite's 0.34.2 pushes beside 0.34.1's (§LS6), reads a rule's path glob as it reads a plan's
+  paths (§AE7's rules: a leading `./` or `/` dropped on both sides, a dot-folder kept) and moves
+  its demo to 0.34.2's shapes. Ask 13 waits for a contract 2.4.
 
 ### LS3. The repository map *(core)*
 - **UI:** Project → Integrations → **Repositories**: the repositories the project's code lives
@@ -3827,10 +3841,10 @@ criteria (§AE3, §AE6); two are kept only while connected:
   effort; `cross_validation`
   — `blind_second_review`, `verified`, `refuted`; the `distinct` the suite saw) and `citations`
   (references as the suite sends them: a knowledge pack's item `[ORG:<pack>.<item>]`, e.g.
-  `[ORG:pay.web.clickable-roles]`, canopy's own rules arriving the same way as
-  `[ORG:canopy.<project>.<slug>]`; `ADR-12`; a criterion `PAY-F3:AC-1.2`; a proposed decision
-  `PAY-F3:D-2`; a file read `CTX:<path>` — `DR:<key>` is the agreed form for canopy's rules,
-  which the suite does not send yet; no form is required: at most 100, each 1 to 300 printable
+  `[ORG:pay.web.clickable-roles]`; canopy's own rules as `DR:<key>`, the agreed form, from suite
+  0.34.2 — as `[ORG:canopy.<project>.<slug>]` where the suite does not know the key, and every
+  one before 0.34.2; `ADR-12`; a criterion `PAY-F3:AC-1.2`; a proposed decision
+  `PAY-F3:D-2`; a file read `CTX:<path>`; no form is required: at most 100, each 1 to 300 printable
   characters, repeats kept once; on the task panel and the gate page a citation's hover title reads
   `DR:` and `[ORG:canopy.…]` as a rule, `<feature>:D-<n>` as a decision and any other `[ORG:`
   as an organisation's source).
@@ -3877,15 +3891,16 @@ criteria (§AE3, §AE6); two are kept only while connected:
 ### LS5b. The knowledge index *(C5)*
 What the suite knows, indexed in canopy so that a component, a decision or a project shows it and
 links to it ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §7, as built §16.10, in the suite's 0.34.1
-shape §16.18): **titles and links, never content** — the text stays in the suite's review store
-(its packs and items, kept in its knowledge sheet). One `KnowledgeEntry` per house rule, decision
-check, component profile, lesson or run recipe, keyed by the suite's reference: an item's id
-(`<pack>.<item>`, e.g. `house.money-minor-units`) for a house rule (a must or should item) or a
-decision check (an item of kind decision), `component:<name>` for a component's profile,
-`lesson:<item id>` for a lesson. An index belongs to its scope and its home: an entry is one per
-(source, scope, home, reference), the reference compared case-folded, so two people's `lesson:…`
-or two repositories' `component:api` are separate entries. Since suite 0.34.1 the pushes carry
-none of canopy's own rules (the suite reads those as its `canopy.<project>` packs, §AE7).
+shape §16.18 and its 0.34.2 shape §16.19): **titles and links, never content** — the text stays
+in the suite's review store (its packs and items, kept in its knowledge sheet). One
+`KnowledgeEntry` per house rule, decision check, component profile, lesson or run recipe, keyed by
+the suite's reference: an item's id (`<pack>.<item>`, e.g. `house.money-minor-units`) for a house
+rule (a must or should item) or a decision check (an item of kind decision), `component:<pack id>`
+for a component's profile (`component:<name>` before suite 0.34.2), `lesson:<item id>` for a
+lesson. An index belongs to its scope and its home: an entry is one per (source, scope, home,
+reference), the reference compared case-folded, so two people's `lesson:…` or two repositories'
+`component:api` are separate entries. Since suite 0.34.1 the pushes carry none of canopy's own
+rules (the suite reads those as its `canopy.<project>` packs, §AE7).
 - **Push** *(a session, as the suite prints it, once the suite's review store changes: after a
   curate, a research or a feature's learn step)*: `push_knowledge_index(project_id, entries,
   scope_level?, scope_label?, source_version?, complete?, retired?, home_doc_id?)` → `POST
@@ -3900,9 +3915,15 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   stale is canopy's own, never pushed: `422 invalid_state`), home_url? (https: the entry's row in
   the suite's knowledge sheet), adr? ("ADR-0012") | adr_id?, components? (names) | component_ids?,
   counts? (a profile's `facts` and `lessons`; a rule's `citations` and `waivers`), targets? (a run
-  recipe's: `{name, kind, on, service?}`, tokens)}`; the suite sends no rule counts, no `adr`, no
-  `component_ids` and no run recipes yet, though canopy takes them
-  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18). Any other key is refused (422), so no text can
+  recipe's: `{name, kind, on, service?}`, tokens)}`. From suite 0.34.2 a rule's title is its
+  subject or its item id, never its text; every house rule and decision check carries both
+  `citations` and `waivers`, or neither (only from a team-wide read of the suite's review log);
+  a repository's own decision check carries `adr` (`ADR-<nnnn>`; Global's never: decisions are
+  numbered per project); a confirmed component pack sends `component_ids` (canopy's ids, as
+  `list_components` answered them), any other its name; Global holds the library's rules and
+  lessons of the repository's organisation; and every pack's lessons go. The suite sends no run
+  recipes yet, though canopy takes them ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19,
+  §18). Any other key is refused (422), so no text can
   ride along, and every bound answers with its own code (`too_many_entries`, `invalid_title`,
   `invalid_state`, `invalid_targets`, …). A project push's names and keys the project lacks come
   back in `unmatched`; unknown ids are refused. A workspace entry names its components and decision
@@ -3929,8 +3950,9 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   what needs a look: the components without a profile, house rules never cited (`citations`
   0), rules often waived (`waivers` ≥ 3) and where each repository's verify can run. While no
   rule shown carries a citation or waiver count (`summary.rule_counts_sent` false — suite
-  0.34.1 sends none), "Rules never cited" and "Rules often waived" both say "The suite has sent
-  no citation counts yet." instead of "None.". The state badges read "To verify, or disputed,
+  0.34.1 sends none, 0.34.2 none without a team-wide read), "Rules never cited" and "Rules often
+  waived" both say "The suite has sent no citation counts yet." instead of "None.". The state
+  badges read "To verify, or disputed,
   in the suite's review store" (proposed), "The suite has pushed a newer list for this scope"
   (stale) and "No longer in the suite's knowledge" (retired). With nothing indexed the tab says
   a session in one of the project's repositories pushes it once the suite's review store
@@ -3961,10 +3983,12 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   `invalid_adr`, `invalid_component`, `duplicate_ref`, `too_many_entries`, and the link's own,
   about the index). Plugin 0.7.0; the skill `working-with-the-learning-suite` §3a says when a
   session pushes.
-- **Rule suggestions hand code themes over** (§AE7: a proposal for one of the suite's knowledge
-  packs, curated in the suite), and **code bindings arrive as proposals** (`code_binding` items,
-  §AA1: a session stages one where it learned a component's paths; the suite itself sends none yet,
-  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18). Applying any proposal needs a planner who may
+- **Rule suggestions hand code themes over** (§AE7: a proposal for the suite's knowledge pack of
+  the theme's most common file in `paths`, curated in the suite), and **code bindings arrive as
+  proposals** (`code_binding` items, §AA1: a session stages one where it learned a component's
+  paths; from 0.34.2 the suite offers its own, a confirmed component pack's map globs, with the
+  user's yes, source `learning-suite`, never a delete — [`LEARNING_SUITE.md`](./LEARNING_SUITE.md)
+  §16.19). Applying any proposal needs a planner who may
   edit its scope (403 as the other planning writes); a refused item with a code answers `422 {code,
   message, errors}`, and `propose_changes` hands the refusal's code and message to the session.
 - **The contract:** every call is pinned. `list_knowledge`, and `push_knowledge_index`'s
@@ -4007,14 +4031,16 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   its ADRs (`cascade.py` → `knowledge_index.drop_for_project`); a home document's delete drops
   the entries homed at it (`drop_for_doc`). Routes `api/v1/knowledge.py`;
   plugin `push_knowledge_index`/`list_knowledge` in `mcp_server/tools/learning_suite.py`.
-  The suite's own 0.34.1 pushes are kept verbatim in
-  `backend/tests/data/suite-knowledge-pushes-0.34.1.json` (the suite's `python3
-  tools/canopy/live_check.py --pushes-only`) and replayed as PAY's planner by
-  `tests/test_knowledge_index.py::test_the_suites_own_pushes_are_taken_as_sent`. The suite's
-  `live_check` runs the same pushes against canopy's backend through `tests/conftest.py`'s
-  `client` and `db_session` fixtures, the model paths that test names and the routes
-  `/auth/login`, `/admin/learning-suite`, `/knowledge/push` and `/knowledge`: a change to any
-  of them moves that test and is told to the suite.
+  The suite's own pushes of each pinned release are kept verbatim in
+  `backend/tests/data/suite-knowledge-pushes-<release>.json` (0.34.1 and 0.34.2; the suite's
+  `python3 tools/canopy/live_check.py --pushes-only`) and replayed as PAY's planner by
+  `tests/test_knowledge_index.py::test_the_suites_own_pushes_are_taken_as_sent`, parametrized by
+  release (0.34.2's component ids remapped to the test's component, its decision check's ADR
+  made in PAY). The suite's `live_check` runs the same pushes, and canopy's rules, repository map
+  and a review's citations and notes, against canopy's backend through `tests/conftest.py`'s
+  `client` and `db_session` fixtures, the models, helpers and routes
+  [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.18 lists: a change to any of them moves that
+  test and is told to the suite.
   `rule_suggestions.SuiteNames`/`names_code`/`classify` (pure) and `code_bindings.py` (one
   path for the direct route and the proposal item). Frontend: `components/knowledge/`,
   `lib/knowledge.ts`. Standalone the routes answer 409 and nothing shows
@@ -4022,19 +4048,20 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
 - The demo seed connects the link with one handshake, maps the checkout monorepo, sets four profiles
   and runs a Payments task through the connected queue (§Z1): its plan, hand-off, review and QA
   report each carry the suite's provenance and cite the vault decision; `tests/test_demo_seed.py`
-  pins them. Its one handshake is suite 0.34.1's (so the card's kept-kits line stays empty), its
+  pins them. Its one handshake is suite 0.34.2's (so the card's kept-kits line stays empty), its
   `rulebook` the link to a fictional knowledge sheet, registered as the design document "Review
   context — knowledge" (kind `knowledge`), from which the team's pushes are shared. It also pushes
-  the knowledge index through its one writer, in the suite's 0.34 shape (item-id references,
-  knowledge-sheet row links): the library's Global twice (complete, then the first part of its next
-  list, which leaves one rule stale; one rule is proposed, to verify in the suite), the checkout
-  repository's packs twice (the second complete push leaves out a component the store retired, which
-  retires its profile), and a lesson pushed with no home document that only Priya sees, with a
-  decision check on the vault decision (with `adr`, which canopy takes though the suite sends none
-  yet) and a run recipe with its targets. No rule carries a count, so the Knowledge tab says the
-  suite has sent no citation counts yet. Four Payments reviews that raised concerns give the rule
-  suggestions one code theme and one process theme, and a third open proposal binds the payments
-  ledger to its code (a `code_binding` item).
+  the knowledge index through its one writer, in the suite's 0.34.2 shape (item-id references,
+  profiles by pack id, knowledge-sheet row links, the rules' counts): the library's Global twice
+  (complete, then the first part of its next list, which leaves one rule stale; one rule is
+  proposed, to verify in the suite), the checkout repository's packs twice (the second complete push
+  leaves out a component the store retired, which retires its profile), and a lesson pushed with no
+  home document that only Priya sees, with a decision check on the vault decision (its `adr` the
+  decision's key) and a run recipe with its targets (which canopy takes though the suite sends none
+  yet). Every rule carries its citation and waiver counts, so the Knowledge tab lists one rule never
+  cited (`house.refunds-through-ledger`) and one often waived (`house.provider-timeouts`). Four
+  Payments reviews that raised concerns give the rule suggestions one code theme and one process
+  theme, and a third open proposal binds the payments ledger to its code (a `code_binding` item).
 
 ### LS7. Not built yet
 - The later steps of [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16 (features and their
@@ -4054,11 +4081,14 @@ none of canopy's own rules (the suite reads those as its `canopy.<project>` pack
   from the same stored link, so one can overwrite a kit the other newly carried; the kit's next
   handshake brings it back, reported as added. The link to the suite's knowledge home cannot be
   cleared: a handshake without one keeps the stored link.
-- What the suite does not send yet ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18): rule
-  citation and waiver counts, `adr` on decision checks, `component_ids`, run recipes, a
-  `home_doc_id` (so every pushed entry is personal to its pusher), `code_binding` items, the
-  rules' selectors and roles in its `canopy.<project>` pack, and `DR:<key>` citations for
-  canopy's rules.
+- What the suite does not send yet ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18, ask 13):
+  run recipes and a `home_doc_id` (so every pushed entry is personal to its pusher). Since
+  0.34.2 it sends the rest canopy asked for (§16.19): rule counts, `adr`, `component_ids`,
+  `code_binding` items, `DR:<key>` citations, notes naming their rules, and its
+  `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
+  binding a person rejects in canopy stays staged on the suite's side (it reads no proposal's
+  fate), and one canopy already holds costs the suite a refused proposal (`binding_exists`),
+  since `list_components` does not list a component's bindings.
 
 ---
 

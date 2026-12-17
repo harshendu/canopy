@@ -319,13 +319,15 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
   `source_version` and retires only what no push at it listed; every bound answers with its
   own code; stale is computed per read; the summary's `rule_counts_sent` says whether any live
-  house rule or decision check carries a citation or waiver count (suite 0.34.1 sends none); a
-  project's delete goes through `knowledge_index.drop_for_project`, a home document's through
-  `drop_for_doc`. The suite's 0.34.1 pushes are pinned
-  (`tests/data/suite-knowledge-pushes-0.34.1.json`, replayed by
-  `test_the_suites_own_pushes_are_taken_as_sent`); its `tools/canopy/live_check.py` drives
-  canopy through `tests/conftest.py`'s `client`/`db_session`, a few models and the login, link
-  and knowledge routes (`docs/LEARNING_SUITE.md` §16.18 lists them), so a change there moves
+  house rule or decision check carries a citation or waiver count (suite 0.34.1 sends none,
+  0.34.2 both, from a team-wide read only); a project's delete goes through
+  `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. The suite's
+  0.34.1 and 0.34.2 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
+  replayed by `test_the_suites_own_pushes_are_taken_as_sent` with its release's expectations,
+  `SUITE_RELEASES`); its `tools/canopy/live_check.py` drives canopy through
+  `tests/conftest.py`'s `client`/`db_session`, a few models, pure helpers (citations, rule
+  suggestions, repository paths) and the login, link, knowledge, rules, project-create and
+  repository-map routes (`docs/LEARNING_SUITE.md` §16.18 lists them), so a change there moves
   that test and is told to the suite. Routes `api/v1/knowledge.py` (gates `governance.docs` +
   `integrations.learning_suite`, link connected); MCP `push_knowledge_index`/`list_knowledge`.
   Connected, rule suggestions leave out notes citing a rule already held (`[ORG:…]`: the suite's
@@ -348,8 +350,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   with the M3 and M4 trials' canopy fixes, is §16.17; what canopy changed at 2.3 to follow the
   suite's 0.29 to 0.34.1 (bound kits kept, draft profiles refused only for what a write adds,
   guidance's `enforcement`, QA's command, the review store's words, the pinned pushes) is §16.18,
-  with the asks of the suite in §18. Features are C2 (below); stories are C3; the measures and a
-  feature's traceability are C6 (as built §16.14).
+  and to follow its 0.34.2, which answers canopy's asks 1 to 12 still at 2.3 (the knowledge
+  sheet's link, rule counts, `DR:<key>` citations, profiles by pack id, a theme's paths), is
+  §16.19, with the asks of the suite in §18. Features are C2 (below); stories are C3; the
+  measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,

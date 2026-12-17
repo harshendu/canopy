@@ -21,11 +21,12 @@ canopy records it. Either way, people decide in canopy's UI.
   `connect_learning_suite(suite_name, suite_version, contract, vocabulary, rulebook, repo, paths)`.
   `vocabulary` is this session's: the suite's kits plus any bound on this machine, in this
   repository or for this session. `rulebook` is the https link to the suite's knowledge home
-  (meant as its knowledge sheet; suite 0.34.1 still sends its frozen rulebook catalog's link, or
-  none), which canopy shows and never reads; send it as the suite prints it. canopy merges the
-  vocabulary into what it holds: a kit this handshake carries becomes known to canopy now and
-  stays known for 30 days after the last handshake that carries it, so another session's
-  handshake without it changes nothing for your profiles.
+  (from suite 0.34.2 its review store's knowledge sheet; none from a machine with no store, and
+  canopy then keeps the link it stored last), which canopy shows and never reads; send it as
+  the suite prints it. canopy merges the vocabulary into what it holds: a kit this handshake
+  carries becomes known to canopy now and stays known for 30 days after the last handshake
+  that carries it, so another session's handshake without it changes nothing for your
+  profiles.
   Standalone answers store nothing. Connected, the answer carries the repository's `projects`,
   your person's `rights` per project (plan, approve, delegate), canopy's vocabulary (stages,
   document kinds, severities, roles), the feature-gate map and the token's scope. Another major
@@ -84,7 +85,8 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
   the contract, the profile used, what was skipped and waived, the reasoning effort, the
   cross-validation counts, the distinctness it saw: tokens and numbers only, at most 4 KB) and
   `citations` (what the work cites, as the suite prints it: a knowledge pack's item
-  `[ORG:<pack>.<item>]` — canopy's own rules come as `[ORG:canopy.<project>.<slug>]` —
+  `[ORG:<pack>.<item>]` — canopy's own rules come as `DR:<key>` from suite 0.34.2, as
+  `[ORG:canopy.<project>.<slug>]` where the suite does not know the key —
   `ADR-12`, a criterion `PAY-F3:AC-1.2`, a proposed decision `PAY-F3:D-2`, a file read
   `CTX:<path>`; send them as printed, never rewritten). The profile used may be the
   claim's `profile.effective` as it came (`stages` a stage to its effort). canopy keeps them
@@ -163,8 +165,9 @@ it as printed:
 - **An entry** is `{ref, kind, title, level?, state?, home_url?, adr?, components?, counts?,
   targets?}`. `ref` is the suite's id, unique in a push: an item's id (`<pack>.<item>`) for a
   house rule (a must or should item) or a decision check (an item of kind decision: its own
-  id), `component:<name>` for a component's profile, `lesson:<item id>` for a lesson. A
-  one-line title (at most 300 characters, no control characters). `state` `active`,
+  id), `component:<pack id>` for a component's profile (`component:<name>` before suite
+  0.34.2), `lesson:<item id>` for a lesson. A one-line title (at most 300 characters, no
+  control characters; a rule's subject or its item id, never its text). `state` `active`,
   `proposed` or `retired` (the store's current items are `active`, those to verify or disputed
   `proposed`, superseded or retired ones `retired`; never push `stale`, which canopy works out
   on read). `home_url` is the entry's row in the suite's knowledge sheet. `adr` as `ADR-0012`,
@@ -172,8 +175,10 @@ it as printed:
   `counts`: a profile's `facts` and `lessons`, a rule's `citations` and `waivers`. A run recipe
   carries `targets`: `{name, kind, on, service?}`, tokens only (`kind` processes, compose, url
   or manual; `on` anywhere or `machine:<name>`); canopy takes it, though the suite sends none
-  yet, nor rule counts, `adr` or `component_ids`. Nothing else: a rule's text stays in the
-  suite.
+  yet. From suite 0.34.2 the suite sends a rule's `citations` and `waivers` (both, from a
+  team-wide read of its review log, or neither), `adr` on a repository's own decision checks
+  (never on Global's: canopy numbers decisions per project) and `component_ids` for a confirmed
+  pack whose component canopy lists. Nothing else: a rule's text stays in the suite.
 - **Read the answer**: `unmatched` lists components and decisions the project lacks (tell the
   user); a refusal names its code (`version_required`, `invalid_title`, `home_not_writable`,
   `not_planner`, …) with what to do; fix the push and send it again.
@@ -183,11 +188,13 @@ it as printed:
   means no rule carries a citation or waiver count, so the never-cited and often-waived lists
   are empty for want of counts, not because every rule is cited: say so, never "all cited".
 - **Rule suggestions** (`suggest_rules`): connected, a theme of `kind: "code"` is the suite's —
-  it becomes a proposal for one of the suite's knowledge packs, offered at a connected
-  feature's learn step and curated in the suite; never stage it. Stage only `process` themes,
-  as `rule` proposal items.
-- **Where a component lives**: the suite sends no `code_binding` items yet. When you learned a
-  component's paths yourself (a person told you, or the code shows it), stage
+  it becomes a proposal for one of the suite's knowledge packs (the pack of the file its
+  `paths` name most), offered at a connected feature's learn step and curated in the suite;
+  never stage it. Stage only `process` themes, as `rule` proposal items.
+- **Where a component lives**: from 0.34.2 the suite offers its own `code_binding` items from
+  its review store's map (`canopy_feature.py index --bindings`, at the user's yes, source
+  `learning-suite`). When you learned a component's paths yourself (a person told you, or the
+  code shows it), stage
   `{"entity_type": "code_binding", "action": "create", "payload": {"component_id": <id>,
   "repo": "owner/name", "path_glob": "services/refunds/**"}}` with `propose_changes`; a person
   applies it. A component already bound there answers `binding_exists`, and the same binding
