@@ -3444,7 +3444,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   column's own `attestations_complete` check only warns, one without a `warn` item is flagged
   (refused where that check itself blocks), and an `off` item is not asked for. A **stale** rule
   (its source decision superseded or deprecated) still applies until a person changes it,
-  flagged in the list. Code conventions belong in the
+  flagged in the list. A rule's `selector.paths` are globs over the paths the session's plan
+  names, both read from the repository's root: a leading `./` or `/` goes on either side and a
+  dot-folder keeps its dot (`./src/*` covers `src/app.py`, `.github/*` covers
+  `.github/workflows/ci.yml`, `github/*` does not); a path is in when the glob matches it (`*`
+  crosses `/`) or when it starts with the glob's text before its first `*`; before a plan names
+  paths, a path-scoped rule applies (`rules.applies`). Code conventions belong in the
   repository's `CLAUDE.md`/`AGENTS.md` (decision D9); hard constraints are entry checks.
 - **Hand-offs attest:** `submit_work(…, attestations=[{rule_key, status: done | n/a | not_done,
   evidence}])`; a reviewer can dispute one (a `fail`).

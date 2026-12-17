@@ -391,6 +391,27 @@ def test_rules_apply_by_role_tag_component_and_path() -> None:
     assert rules.applies(r, **{**ok, "paths": None})  # type: ignore[arg-type]  # no plan yet
 
 
+def test_a_rules_path_glob_and_a_plans_paths_are_read_alike() -> None:
+    """A path and a selector's glob are both relative to the repository's root, as the map
+    keeps its prefixes: a leading "./" or "/" goes on either side, and a dot-folder keeps its
+    dot (a glob `./src/*` and one on `.github/` never matched a plan's paths before)."""
+    from app.services import rules
+
+    def applies(globs: list[str], paths: list[str]) -> bool:
+        return rules.applies(_rule("x", selector={"paths": globs}), role=None, tags=[],
+                             component_ids=[], paths=paths)
+
+    assert applies(["./src/*"], ["src/app.py"]) and applies(["./src/*"], ["./src/app.py"])
+    assert applies(["src/*"], ["./src/app.py"]) and applies(["/src/*"], ["src/app.py"])
+    assert applies([".github/*"], [".github/workflows/ci.yml"])
+    assert applies([".github/workflows/"], ["./.github/workflows/ci.yml"])  # by its head
+    assert not applies(["github/*"], [".github/workflows/ci.yml"])
+    assert not applies(["./src/*"], ["web/src/app.py"])
+    assert applies(["./*"], ["anything/at/all.py"])  # the whole repository, said with ./
+    assert [rules.relative(v) for v in ("./a", "/./b/", " .c/d ", "././e", "f")] == [
+        "a", "b/", ".c/d", "e", "f"]
+
+
 def test_agent_flow_alerts() -> None:
     facts = alerts.AgentWorkFacts(
         unclaimed=[(1, "PAY-1", "implementer", 30.0), (2, "PAY-2", "reviewer", 2.0)],
