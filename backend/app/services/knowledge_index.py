@@ -188,7 +188,8 @@ class ComponentRef(TypedDict):
 class Summary(TypedDict):
     """The Knowledge tab beyond the list (`KnowledgeSummary` at the route). `rule_counts_sent`
     tells an empty never-cited or often-waived list (counts sent, none to list) from no counts
-    at all: the suite sends none for its rules yet."""
+    at all: suite 0.34.1 sends none for its rules, and 0.34.2 sends none without a team-wide
+    read of its review log."""
 
     by_kind: dict[str, int]
     stale: int

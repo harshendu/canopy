@@ -2556,7 +2556,8 @@ item. (From §16.18 it reads "for the suite's knowledge packs".)
 The rulebook (`docs.example.com`, kind `rulebook`) and the sheet (a GitHub path, kind `knowledge`) are registered as
 shared documents. `tests/test_demo_seed.py` pins the entries' cross-references and their surfaces, the two themes
 and the binding proposal. (From §16.18 the seed has the 0.34 shape: item-id refs, links to sheet rows, one
-`knowledge` home document and no rule counts.)
+`knowledge` home document and no rule counts; from §16.19 the 0.34.2 shape: profiles by pack id, the rules' counts,
+a decision check's ADR by key.)
 
 **Plugin 0.7.0.** `push_knowledge_index` and `list_knowledge` (`tools/learning_suite.py`, with hints for each
 refusal, the link's own speaking of the knowledge index). `list_knowledge` with a `component_id` alone reads what
