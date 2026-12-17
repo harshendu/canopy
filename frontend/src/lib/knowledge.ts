@@ -1,6 +1,7 @@
 import type {
   KnowledgeEntry,
   KnowledgeKind,
+  KnowledgeSummary,
   RuleScopeInfo,
   RuleSuggestion,
   RunRecipe,
@@ -9,8 +10,9 @@ import type {
 import { emptyDraft, slugKey, type RuleDraft } from "./policy";
 
 /**
- * The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite knows, as titles
- * and links. canopy shows where each entry lives and never its text. Pure helpers, tested.
+ * The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite's review store knows,
+ * as titles and links — each title links the entry's row in the suite's knowledge sheet. canopy
+ * shows where each entry lives and never its text. Pure helpers, tested.
  */
 
 export const KIND_ORDER: KnowledgeKind[] = [
@@ -49,19 +51,34 @@ export function stateBadge(
       return {
         label: "proposed",
         tone: "bg-sky-50 text-sky-700",
-        title: "In the suite's Inbox: not yet accepted into the rulebook",
+        title: "To verify, or disputed, in the suite's review store",
       };
     case "stale":
       return {
         label: "stale",
         tone: "bg-amber-50 text-amber-800",
-        title: "The suite's latest push for this rulebook carried another version",
+        title: "The suite has pushed a newer list for this scope",
       };
     case "retired":
-      return { label: "retired", tone: "bg-slate-100 text-slate-500", title: "No longer in the rulebook" };
+      return {
+        label: "retired",
+        tone: "bg-slate-100 text-slate-500",
+        title: "No longer in the suite's knowledge",
+      };
     default:
       return null;
   }
+}
+
+/** No rule shown carries a citation or waiver count: the suite has sent none to read. */
+export const NO_RULE_COUNTS = "The suite has sent no citation counts yet.";
+
+/**
+ * What the never-cited and often-waived cards say when their list is empty: "None." once the
+ * suite has sent counts, else that it has sent none (an empty list is then no news at all).
+ */
+export function ruleListEmpty(summary: Pick<KnowledgeSummary, "rule_counts_sent">): string {
+  return summary.rule_counts_sent ? "None." : NO_RULE_COUNTS;
 }
 
 const COUNT_WORDS: Record<string, string> = {
@@ -100,7 +117,7 @@ export function targetText(target: RunTarget): string {
   return [name, where, target.service].filter(Boolean).join(", ");
 }
 
-/** Where an entry's scope is, in a few words. */
+/** Where an entry's scope is, in a few words: the workspace (the library's Global) or a repository's. */
 export function scopeText(entry: Pick<KnowledgeEntry, "scope_level" | "scope_label" | "personal">): string {
   const where =
     entry.scope_level === "workspace"
@@ -115,7 +132,8 @@ export function scopeText(entry: Pick<KnowledgeEntry, "scope_level" | "scope_lab
 
 /**
  * Rule suggestions, split by where they go. Standalone every theme is a candidate delivery
- * rule; connected, a theme about code goes to the suite's Inbox and is never staged here.
+ * rule; connected, a theme about code becomes a proposal for one of the suite's knowledge packs
+ * (offered at a feature's learn step, curated in the suite) and is never staged here.
  */
 export function splitSuggestions(
   suggestions: RuleSuggestion[] | undefined,

@@ -98,7 +98,7 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
 async def _learning_suite(client: CanopyClient, context: dict) -> dict:
     """Whether canopy works with the learning suite (docs/LEARNING_SUITE.md §10.4): the mode,
     the reason when standalone (link_off | gate_off | not_available), the contract's version
-    and the rulebook's link."""
+    and the link to the suite's knowledge home."""
     features = context.get("features") or {}
     if isinstance(features, dict) and features.get("integrations.learning_suite") is False:
         return {"mode": "standalone", "reason": "gate_off"}
@@ -442,7 +442,7 @@ def register(mcp, client) -> None:
           agent intake is on (null when the queue is switched off).
         - `learning_suite`: whether canopy works with the learning suite (`mode`
           connected) or alone (standalone, with its `reason`), the contract's version and the
-          rulebook's link (skill `working-with-the-learning-suite`).
+          link to the suite's knowledge home (skill `working-with-the-learning-suite`).
         - `lifecycle`: each project's live features by stage and how many wait on a person,
           and `waiting_for_you` (features whose approval or one-way decision waits on this
           user — tell them; only they decide, in canopy). Null when features are off (skill

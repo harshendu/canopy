@@ -41,7 +41,9 @@ NameText = Annotated[str, _bounded(200)]
 
 
 class KnowledgeEntryIn(BaseModel):
-    """One entry of a push: the suite's reference, what it is, its one line and its link."""
+    """One entry of a push: the suite's reference (an item's id `<pack>.<item>`,
+    `component:<pack id>` — `component:<name>` before suite 0.34.2 — or `lesson:<item id>`),
+    what it is, its one line and its link (its row in the suite's knowledge sheet)."""
 
     model_config = ConfigDict(extra="forbid")
     ref: RefText
@@ -64,7 +66,10 @@ class KnowledgeEntryIn(BaseModel):
 
 
 class KnowledgePush(BaseModel):
-    """A push for one scope and home: its entries, the references it retires, its version."""
+    """A push for one scope and home: its entries, the references it retires, its version (the
+    suite's version token, a digest of the list). The scope is one of the suite's review store:
+    a repository's own packs (project) or the organisation's library packs (workspace,
+    `Global`); with no home document the entries are personal to the pusher."""
 
     model_config = ConfigDict(extra="forbid")
     project_id: int
@@ -160,6 +165,10 @@ class KnowledgeSummary(BaseModel):
     by_kind: dict[str, int]
     stale: int
     components_without_profile: list[ComponentBrief]
+    # whether any rule shown carries a `citations` or `waivers` count: without one, the two
+    # lists below are empty for want of counts (suite 0.34.1 sends none for its rules; 0.34.2
+    # sends both only from a team-wide read of its review log)
+    rule_counts_sent: bool
     rules_never_cited: list[KnowledgeBrief]
     rules_often_waived: list[KnowledgeBrief]
     run_recipes: list[RunRecipeRead]

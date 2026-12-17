@@ -6,10 +6,19 @@ suite is shown, stored or answered (§2.4).
 
 Single writers (`tests/test_learning_suite_link.py`): `set_mode` is the only writer of
 `SuiteLink.mode` (and who turned it on, and when); `record_handshake` is the only writer of the
-handshake's fields (the suite's name and versions, the vocabulary and its change, the rulebook's
-link, the last session). A handshake that leaves out the vocabulary or the rulebook keeps the
-stored ones. The demo seed records its handshake through `seed_handshake`, which checks it as a
-session's is.
+handshake's fields (the suite's name and versions, the vocabulary, when each kit was last seen
+and its change, the link to the suite's knowledge home, the last session). A handshake that
+leaves out the vocabulary or the knowledge home's link keeps the stored ones. The demo seed
+records its handshake through `seed_handshake`, which checks it as a session's is.
+
+A handshake's vocabulary is the handshaking session's: the suite's own kits plus any kit bound
+on that machine, in that repository or for that session. So the stored vocabulary is merged,
+not replaced (`merge_vocabulary`): the lists (levels, stages, concerns, dimensions, sources) are
+the last handshake's, each kit a handshake carries replaces its stored entry, and a kit it
+leaves out is kept, lenses and all, until no handshake has carried it for `KIT_KEEP_DAYS`.
+Everything that reads the vocabulary (`vocabulary`: the profiles' validator and resolver, the
+brief, the claim's profile, the rule suggestions' classes) reads that merge, so which session
+shook hands last no longer flips a bound kit's names to unknown.
 
 The handshake (`handshake`) answers a session with the umbrella plan's Appendix A.1 shapes:
 standalone with a reason (`link_off`, `contract_major`) and nothing stored; or connected, with
@@ -24,7 +33,9 @@ out of a read while canopy is standalone.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +52,9 @@ from app.services.features import effective_features, feature_enabled
 GATE = "integrations.learning_suite"
 RULEBOOK_LIMIT = 2000
 UNKNOWN_LIST_LIMIT = 20
+# How long a kit no handshake carries stays in the stored vocabulary: a kit bound in some
+# sessions only (on one machine, in one repository) is kept while others shake hands.
+KIT_KEEP_DAYS = 30
 
 
 class SuiteError(Exception):
@@ -98,12 +112,14 @@ async def require_connected(session: AsyncSession) -> SuiteLink:
 
 
 async def vocabulary(session: AsyncSession) -> dict[str, Any] | None:
-    """The suite's vocabulary from the last handshake, or None before the first one (when the
-    profile's names can be checked for their form only)."""
+    """The suite's vocabulary as the handshakes left it (`merge_vocabulary`: the last one's
+    lists, and every kit a handshake carried within `KIT_KEEP_DAYS`, counted now —
+    `current_vocabulary`), or None before the first one (when the profile's names can be
+    checked for their form only)."""
     link = await get_link(session)
     if link is None or link.mode != SuiteMode.connected.value or not link.vocabulary:
         return None
-    return dict(link.vocabulary)
+    return current_vocabulary(link.vocabulary, link.kits_seen, utcnow())
 
 
 async def set_mode(session: AsyncSession, mode: SuiteMode, user: User) -> SuiteLink:
@@ -122,6 +138,128 @@ async def set_mode(session: AsyncSession, mode: SuiteMode, user: User) -> SuiteL
     return link
 
 
+# --------------------------------------------------------------------------- #
+# Merging a handshake's vocabulary (pure)
+# --------------------------------------------------------------------------- #
+
+
+def _seen_at(entry: Any) -> datetime | None:
+    """When a `kits_seen` entry says its kit was last carried (naive UTC), or None."""
+    at = entry.get("at") if isinstance(entry, dict) else None
+    if not isinstance(at, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(at)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC).replace(tzinfo=None) if parsed.tzinfo is not None else parsed
+
+
+def _seen_repo(entry: Any) -> str | None:
+    repo = entry.get("repo") if isinstance(entry, dict) else None
+    return repo if isinstance(repo, str) and repo else None
+
+
+def _size(vocab: dict[str, Any]) -> int:
+    return len(json.dumps(vocab, separators=(",", ":"), default=str).encode())
+
+
+def merge_vocabulary(
+    stored: dict[str, Any] | None,
+    seen: dict[str, Any] | None,
+    carried: dict[str, Any],
+    *,
+    now: datetime,
+    repo: str | None,
+    fallback: datetime | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The vocabulary to keep after a handshake that carried `carried` (checked, holding a
+    name), and when each of its kits was last seen ({kit: {"at", "repo"}}). Pure.
+
+    The lists (levels, stages, concerns, dimensions, sources) are the handshake's. Each kit it
+    carries replaces its stored entry, seen `now` from `repo`. A stored kit it leaves out is
+    kept with its lenses and modes while it was last seen within `KIT_KEEP_DAYS` — one with no
+    `seen` entry (stored before kits were merged) counts as seen at `fallback`, the link's last
+    handshake, or `now` — and dropped after that. The whole stays within a handshake's 16 KB:
+    past it, the kept kits go, the one seen longest ago first. When the handshake's own
+    vocabulary is past it already (its checked form, which fills in each kit's `lenses` and
+    `modes`, can outgrow what was sent), dropping kept kits cannot help, and none goes."""
+    merged: dict[str, Any] = {key: value for key, value in carried.items() if key != "kits"}
+    carried_kits = carried.get("kits")
+    kits: dict[str, Any] = dict(carried_kits) if isinstance(carried_kits, dict) else {}
+    stamp = now.isoformat()
+    kits_seen: dict[str, Any] = {kit: {"at": stamp, "repo": repo} for kit in kits}
+    old_kits = (stored or {}).get("kits")
+    old_seen = seen or {}
+    horizon = now - timedelta(days=KIT_KEEP_DAYS)
+    kept: list[tuple[datetime, str]] = []
+    for kit, entry in (old_kits.items() if isinstance(old_kits, dict) else []):
+        if kit in kits:
+            continue
+        at = _seen_at(old_seen.get(kit)) or fallback or now
+        if at < horizon:
+            continue  # no handshake has carried it for the whole window: dropped
+        kits[kit] = entry
+        kits_seen[kit] = {"at": at.isoformat(), "repo": _seen_repo(old_seen.get(kit))}
+        kept.append((at, kit))
+    if isinstance(carried_kits, dict) or kits:
+        merged["kits"] = kits
+    if _size(carried) <= suite_vocabulary.VOCABULARY_LIMIT:  # else no trim could bring it under
+        for _, kit in sorted(kept):  # the oldest first, while the whole is over the bound
+            if _size(merged) <= suite_vocabulary.VOCABULARY_LIMIT:
+                break
+            del kits[kit]
+            del kits_seen[kit]
+    return merged, kits_seen
+
+
+def current_vocabulary(
+    vocab: dict[str, Any] | None, seen: dict[str, Any] | None, now: datetime
+) -> dict[str, Any]:
+    """The stored vocabulary as it stands at `now`: a kit kept from an earlier handshake (seen
+    before the newest stamp) and unseen for more than `KIT_KEEP_DAYS` is left out, as the next
+    handshake will drop it, so the window holds between handshakes too. The last handshake's
+    kits stay however long ago it was, and so does a kit with no stamp (stored before kits
+    were merged). Nothing is written: `record_handshake` stays the one writer, and the next
+    handshake reports the drop. Pure."""
+    current = dict(vocab or {})
+    kits = current.get("kits")
+    if not isinstance(kits, dict):
+        return current
+    entries = seen or {}
+    stamps = {kit: at for kit in kits if (at := _seen_at(entries.get(kit))) is not None}
+    if not stamps:
+        return current
+    latest = max(stamps.values())
+    horizon = now - timedelta(days=KIT_KEEP_DAYS)
+    current["kits"] = {kit: entry for kit, entry in kits.items()
+                       if not (kit in stamps and stamps[kit] < latest and stamps[kit] < horizon)}
+    return current
+
+
+def kits_not_in_last_handshake(
+    vocab: dict[str, Any] | None, seen: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """The stored kits the last handshake that carried kits left out — kept from an earlier
+    one (a kit bound in other sessions), each with when and from which repository a handshake
+    last carried it. Every kit a handshake carries is stamped with that handshake's time, so
+    these are the kits seen before the newest stamp. Pure."""
+    kits = (vocab or {}).get("kits")
+    if not isinstance(kits, dict):
+        return []
+    entries = seen or {}
+    known: dict[str, datetime] = {}
+    for kit in kits:
+        at = _seen_at(entries.get(kit))
+        if at is not None:
+            known[kit] = at
+    if not known:
+        return []
+    latest = max(known.values())
+    return [{"kit": kit, "last_seen": at, "repo": _seen_repo(entries.get(kit))}
+            for kit, at in sorted(known.items()) if at < latest]
+
+
 async def record_handshake(
     session: AsyncSession,
     link: SuiteLink,
@@ -133,29 +271,40 @@ async def record_handshake(
     rulebook_url: str | None,
     user_id: int | None,
     session_ref: str | None,
+    repo: str | None = None,
 ) -> dict[str, Any]:
     """Keep the last handshake on the link. The only writer of the handshake's fields.
 
-    A handshake that leaves out the vocabulary (it holds no name) or the rulebook keeps the
-    stored one: a session that has not read them yet erases nothing. One that carries a
-    vocabulary is compared with the stored one, and `vocabulary_change` becomes what it lost
-    and added, with the two versions, or nothing when it is the same or nothing was stored
-    before. Returns that change ({} for none)."""
+    A handshake that leaves out the vocabulary (it holds no name) or the knowledge home's link
+    keeps the stored one: a session that has not read them yet erases nothing. One that
+    carries a vocabulary is merged with the stored one (`merge_vocabulary`: a kit it leaves out
+    is kept until unseen for `KIT_KEEP_DAYS`), and `vocabulary_change` becomes what the merge
+    lost and added against the stored one, with the two versions (as data: the same version
+    on both sides when only the session differs), or nothing when it is the same or nothing
+    was stored before. So a kit bound in another session is not lost; a lens a carried kit no
+    longer lists is, and so is a kit unseen past the window. Returns that change ({} for
+    none)."""
     change: dict[str, Any] = {}
+    now = utcnow()
     if suite_vocabulary.carries_names(suite_vocabulary_):
-        compared = suite_vocabulary.compare(link.vocabulary or None, suite_vocabulary_)
+        merged, kits_seen = merge_vocabulary(
+            link.vocabulary or None, link.kits_seen or None, suite_vocabulary_, now=now,
+            repo=repo, fallback=link.last_handshake_at,
+        )
+        compared = suite_vocabulary.compare(link.vocabulary or None, merged)
         if compared["lost"] or compared["added"]:
             change = {**compared, "from_version": link.suite_version,
                       "to_version": suite_version}
-            link.vocabulary_changed_at = utcnow()
+            link.vocabulary_changed_at = now
         link.vocabulary_change = change
-        link.vocabulary = suite_vocabulary_
+        link.vocabulary = merged
+        link.kits_seen = kits_seen
     if rulebook_url:
         link.rulebook_url = rulebook_url
     link.suite_name = suite_name
     link.suite_version = suite_version
     link.contract_version = contract
-    link.last_handshake_at = utcnow()
+    link.last_handshake_at = now
     link.last_handshake_user_id = user_id
     link.last_handshake_session = session_ref
     await session.flush()
@@ -183,7 +332,7 @@ async def seed_handshake(
     session_ref: str | None,
 ) -> dict[str, Any]:
     """Record the demo seed's handshake, checked as a session's is: the vocabulary (422
-    `invalid_vocabulary`), the rulebook's link (422 `invalid_rulebook`), at canopy's own
+    `invalid_vocabulary`), the knowledge home's link (422 `invalid_rulebook`), at canopy's own
     contract version. The seed calls this, so that the vocabulary module stays with the link's
     code (`tests/test_learning_suite_isolation.py`)."""
     checked = _checked_vocabulary(vocabulary)
@@ -219,8 +368,8 @@ def _rulebook(value: str | None) -> str | None:
         c.isspace() for c in text
     ):
         raise SuiteError("invalid_rulebook",
-                         "The rulebook's link must be one https URL (it is shown, never read).",
-                         422)
+                         "The link to the suite's knowledge home must be one https URL (it is "
+                         "shown, never read).", 422)
     return text
 
 
@@ -275,6 +424,7 @@ async def handshake(
         suite_name=request.suite_name, suite_version=request.suite_version,
         contract=request.contract, suite_vocabulary_=checked.vocabulary,
         rulebook_url=rulebook, user_id=user.id, session_ref=request.session_ref,
+        repo=repositories.normalize_repo(request.repo),
     )
     found = await repositories.find_projects(session, request.repo, paths)
 
@@ -341,8 +491,9 @@ async def _scope_keys(
 async def profiles_with_unknown_names(
     session: AsyncSession, vocab: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
-    """The profiles that name something the last handshake's vocabulary lacks (vocabulary
-    drift: nothing is rewritten, each is flagged)."""
+    """The profiles that name something the stored vocabulary lacks (vocabulary drift: a lens
+    a kit no longer lists, a kit no handshake has carried for `KIT_KEEP_DAYS`; nothing is
+    rewritten, each is flagged)."""
     if not vocab:
         return []
     from app.services import dev_profile
@@ -377,6 +528,7 @@ async def link_view(session: AsyncSession) -> dict[str, Any]:
         "contract": suite_vocabulary.CONTRACT_VERSION,
         "enabled_at": None, "enabled_by": None, "suite": None, "last_handshake": None,
         "vocabulary": {}, "vocabulary_changed_at": None, "vocabulary_change": {},
+        "kits_seen": {}, "kits_not_in_last_handshake": [], "kit_keep_days": KIT_KEEP_DAYS,
         "rulebook_url": None, "profiles_with_unknown_names": [],
     }
     if link is None:
@@ -391,13 +543,20 @@ async def link_view(session: AsyncSession) -> dict[str, Any]:
             "by": await _user_name(session, link.last_handshake_user_id),
             "session": link.last_handshake_session,
         }
-    view["vocabulary"] = dict(link.vocabulary or {})
+    seen = dict(link.kits_seen or {})
+    current = current_vocabulary(link.vocabulary, seen, utcnow())
+    current_kits = current.get("kits")
+    view["vocabulary"] = current
+    view["kits_seen"] = {kit: {"at": _seen_at(entry), "repo": _seen_repo(entry)}
+                         for kit, entry in seen.items()
+                         if not isinstance(current_kits, dict) or kit in current_kits}
+    view["kits_not_in_last_handshake"] = kits_not_in_last_handshake(current, seen)
     view["vocabulary_changed_at"] = link.vocabulary_changed_at
     view["vocabulary_change"] = dict(link.vocabulary_change or {})
     view["rulebook_url"] = link.rulebook_url
     if connected:
         view["profiles_with_unknown_names"] = await profiles_with_unknown_names(
-            session, link.vocabulary or None)
+            session, current or None)
     return view
 
 

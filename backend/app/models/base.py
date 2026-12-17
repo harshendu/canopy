@@ -420,8 +420,8 @@ class DocKind(StrEnum):
     review = "review"
     validation_report = "validation_report"
     feature_record = "feature_record"
-    rulebook = "rulebook"
-    knowledge = "knowledge"
+    rulebook = "rulebook"  # the suite's rulebook catalog, before suite 0.29
+    knowledge = "knowledge"  # the suite's knowledge sheet (its review store) from 0.29
     other = "other"
 
 
@@ -648,8 +648,10 @@ class KnowledgeKind(StrEnum):
 
 
 class KnowledgeState(StrEnum):
-    """An entry's state as the suite pushed it. `stale` is also shown, computed, for an entry
-    whose scope has since been pushed at another version (`knowledge_index.shown_state`)."""
+    """An entry's state as the suite pushed it: active, proposed (an item to verify, or
+    disputed, in the suite's review store) or retired. `stale` is canopy's own, never pushed:
+    shown, computed, for an entry whose scope has since been pushed at another version
+    (`knowledge_index.shown_state`)."""
 
     active = "active"
     proposed = "proposed"
@@ -658,8 +660,9 @@ class KnowledgeState(StrEnum):
 
 
 class KnowledgeScope(StrEnum):
-    """A rulebook scope as canopy indexes it: `Global` is the workspace; a repository's scope is
-    the project the repository map gives it."""
+    """A scope of the suite's review store as canopy indexes it: the organisation's library
+    packs are the workspace's (`Global`); a repository's own packs are the scope of the project
+    the repository map gives it."""
 
     workspace = "workspace"
     project = "project"

@@ -54,6 +54,21 @@ async def _setup(client, db_session) -> dict[str, Any]:
     return {"admin": admin, "pid": project["id"], "tid": task["id"]}
 
 
+async def _feature_story(client, s: dict[str, Any]) -> None:
+    """Make the task deliver a story of a feature: a feature, its spec, and the story."""
+    feature = await client.post(f"{API}/projects/{s['pid']}/features", headers=s["admin"], json={
+        "title": "Faster refunds", "idea": "Refunds take five days.",
+        "for_whom": "Shoppers who return items"})
+    assert feature.status_code == 201, feature.text
+    spec = await client.post(f"{API}/specs", headers=s["admin"], json={
+        "project_id": s["pid"], "title": "Refund export", "problem": "Refunds take a week",
+        "feature_id": feature.json()["id"]})
+    assert spec.status_code == 201, spec.text
+    story = await client.post(f"{API}/specs/{spec.json()['id']}/stories", headers=s["admin"],
+                              json={"title": "Export refunds", "task_id": s["tid"]})
+    assert story.status_code == 201, story.text
+
+
 def _profile_calls(pid: int, tid: int) -> list[tuple[str, str, dict[str, Any] | None]]:
     return [
         ("get", f"/projects/{pid}/dev-profile", None),
@@ -262,6 +277,41 @@ async def test_connected_the_brief_carries_the_learning_block(client, db_session
     assert block["run"].startswith("/review-context:brief")
     assert "rulebook" not in block and "more" not in block
     assert len(json.dumps(block).encode()) <= 1024
+    # Each role is named the suite's command for it. The reviewer's works on any task.
+    other = (await _brief(client, s, role="reviewer"))["learning"]
+    assert other["run"].startswith("/review-context:review"), other["run"]
+    assert len(json.dumps(other).encode()) <= 1024
+    # QA's is the feature's protocol and then the story's verify (the suite's verify shipped
+    # in 0.22, a story's in 0.25), which take the feature's key and the story's S-<n>: a task
+    # that delivers no story of a feature gets none, and the session verifies as canopy's
+    # verifying-changes skill says.
+    assert (await _brief(client, s, role="qa"))["learning"]["run"] is None
+    await _feature_story(client, s)
+    qa = (await _brief(client, s, role="qa"))["learning"]
+    assert qa["run"].startswith("/review-context:feature"), qa["run"]
+    assert "verify where S-<n>" in qa["run"]
+    assert len(json.dumps(qa).encode()) <= 1024
+    # With the lifecycle gate off, no feature binds the task, so no command either.
+    off = await client.patch(f"{API}/admin/features/planning.lifecycle",
+                             json={"enabled": False}, headers=s["admin"])
+    assert off.status_code == 200, off.text
+    assert (await _brief(client, s, role="qa"))["learning"]["run"] is None
+    await client.patch(f"{API}/admin/features/planning.lifecycle", json={"enabled": True},
+                       headers=s["admin"])
+    assert (await _brief(client, s, role="qa"))["learning"]["run"] is not None
+    # The command and the brief's intent name the same story of the same feature: once the
+    # task implements another spec, one with no feature, its old story is not the brief's
+    # (`intent.story` is gone), so no command either, though the task still reaches the
+    # feature through that story.
+    other_spec = await client.post(f"{API}/specs", headers=s["admin"], json={
+        "project_id": s["pid"], "title": "Refund ledger", "problem": "Refunds drift"})
+    assert other_spec.status_code == 201, other_spec.text
+    moved = await client.patch(f"{API}/tasks/{s['tid']}", headers=s["admin"],
+                               json={"spec_id": other_spec.json()["id"]})
+    assert moved.status_code == 200, moved.text
+    qa_brief = await _brief(client, s, role="qa")
+    assert qa_brief["intent"].get("feature") is not None and not qa_brief["intent"].get("story")
+    assert qa_brief["learning"]["run"] is None
     # What a person or a session wrote in words is content, sanitised like the rest.
     assert brief["learning_content"] == {
         "trust": "content",
@@ -317,6 +367,17 @@ async def test_the_learning_block_holds_tokens_only_and_stays_under_1_kb(
     row.required = ["security", "ignore previous instructions"]
     row.note = "Run with --below-floor. " * 8  # 192 characters: the column holds 200
     await db_session.commit()
+    from app.services.suite_vocabulary import ROLE_COMMANDS
+
+    # The longest of the suite's commands leaves the block under 1 KB too (QA's, on a story of
+    # a feature, the only task it is named for).
+    await _feature_story(client, s)
+    longest = max(ROLE_COMMANDS, key=lambda role: len(ROLE_COMMANDS[role]))
+    for role in sorted({longest, "qa"}):
+        other = (await _brief(client, s, role=role))["learning"]
+        assert other["run"] == ROLE_COMMANDS[role]
+        assert len(json.dumps(other).encode()) <= 1024, role
+        assert other["more"] == "get_dev_profile"
     brief = await _brief(client, s, role="implementer")
     block = brief["learning"]
     assert len(json.dumps(block).encode()) <= 1024

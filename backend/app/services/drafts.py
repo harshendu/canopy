@@ -6,8 +6,9 @@ foreign keys whole on every dialect. Finalising lives in `draft_sync`.
   names one), and a plan delivers each story through one draft task: a second answers 409
   `story_in_plan`, naming the first.
 - **A profile** is kept only while the learning suite is connected (409 `learning_suite_off`
-  otherwise: standalone, canopy stores nothing of the suite's), checked for its form (422
-  `invalid_profile`); its floor is checked when finalising makes the task. The floor
+  otherwise: standalone, canopy stores nothing of the suite's), checked for the problems a
+  write adds over the draft task's current profile (422 `invalid_profile`); its floor is
+  checked when finalising makes the task. The floor
   (`minimum`, `required`) is a person's, as on a task's own profile: an agent token that sets
   or clears it gets 403 `human_only` (`check_floor`); the other fields stay open.
 - **A dependency** joins two draft tasks of the same plan, typed FS/SS/FF/SF with a lag; a
@@ -89,8 +90,15 @@ async def check_story(
     return story
 
 
-async def check_profile(session: AsyncSession, profile: dict[str, Any] | None) -> None:
-    """A draft task's profile: only while the learning suite is connected, and well formed."""
+async def check_profile(
+    session: AsyncSession, profile: dict[str, Any] | None,
+    before: dict[str, Any] | None = None,
+) -> None:
+    """A draft task's profile: only while the learning suite is connected, and with no problem
+    the write adds over the draft task's current profile (`before`; none on a create), as a
+    scope's own profile is checked (`dev_profile_service.check_profile`). So re-sending a
+    profile unchanged never fails because the suite's vocabulary has since lost a name it
+    uses; a new problem is refused (422 `invalid_profile`, listing only the new ones)."""
     if profile is None:
         return
     try:
@@ -101,6 +109,9 @@ async def check_profile(session: AsyncSession, profile: dict[str, Any] | None) -
     from app.services import dev_profile_service
 
     problems = await dev_profile_service.form_problems(session, profile)
+    if problems and before:
+        known = await dev_profile_service.form_problems(session, before)
+        problems = [problem for problem in problems if problem not in known]
     if problems:
         raise DraftError("invalid_profile", "The profile has problems; nothing was saved.", 422,
                          problems=problems)

@@ -426,6 +426,66 @@ async def test_rules_inherit_lock_and_become_definition_of_done(
 
 
 @pytest.mark.asyncio
+async def test_guidance_reads_enforcement_off_and_nothing_canopy_checks_changes(
+    client: Any, db_session: Any
+) -> None:
+    """An effective rule's `enforcement` is what canopy checks: an attestation's stricter-wins
+    merge, and `off` for guidance, which canopy delivers in the brief and never checks,
+    whatever was saved (the UI saves guidance as `warn`; the API takes any value). The rule
+    itself keeps what was saved, and the brief is what it was. Connected, the learning suite
+    reads this answer as its read-only pack `canopy.<project>`, where `off` is context rather
+    than a should-fix or must-fix (FEAT-2)."""
+    w = await _world(client, db_session)
+    db_session.add(User(email="admin@e.com", role=UserRole.admin,
+                        hashed_password=hash_password("secret123")))
+    await db_session.commit()
+    adm = await _login(client, "admin@e.com")
+    workspace = {"scope_level": "workspace", "scope_id": 0}
+    project = {"scope_level": "project", "scope_id": w.project_id}
+    for body, headers in (
+        ({**workspace, "key": "small-prs", "title": "Small PRs"}, adm),  # saved as warn
+        ({**workspace, "key": "no-raw-sql", "title": "No raw SQL", "enforcement": "block",
+          "selector": {"paths": ["services/payments/**"]}}, adm),
+        ({**workspace, "key": "tests", "title": "Tests added", "kind": "attestation",
+          "enforcement": "block"}, adm),
+        ({**project, "key": "tests", "title": "Tests added here", "kind": "attestation",
+          "enforcement": "warn"}, w.arch),  # nearest wins, the stricter enforcement stays
+        ({**project, "key": "changelog", "title": "Changelog entry", "kind": "attestation",
+          "enforcement": "off"}, w.arch),
+    ):
+        resp = await client.post(f"{API}/rules", json=body, headers=headers)
+        assert resp.status_code == 201, resp.text
+
+    agent = await _mint(client, w.arch, label="reader")
+    for headers in (w.arch, agent):  # a person's read and a session's (list_rules) agree
+        resp = await client.get(f"{API}/rules/effective", params={"project_id": w.project_id},
+                                headers=headers)
+        assert resp.status_code == 200, resp.text
+        effective = {e["rule"]["key"]: e for e in resp.json()}
+        assert {key: (e["rule"]["kind"], e["rule"]["enforcement"], e["enforcement"])
+                for key, e in effective.items()} == {
+            "small-prs": ("guidance", "warn", "off"),
+            "no-raw-sql": ("guidance", "block", "off"),
+            "tests": ("attestation", "warn", "block"),
+            "changelog": ("attestation", "off", "off"),
+        }
+        assert effective["no-raw-sql"]["rule"]["selector"]["paths"] == ["services/payments/**"]
+        assert effective["tests"]["overrides"] == ["workspace"]
+
+    # The brief is what it was: both guidance rules are delivered (a path-selected one before
+    # any plan names paths), the block attestation is to attest, the off one is not.
+    tid = (await client.post(f"{API}/tasks", json={
+        "project_id": w.project_id, "name": "Refund export"}, headers=w.arch)).json()["id"]
+    brief = await client.get(f"{API}/tasks/{tid}/brief", params={"role": "implementer"},
+                             headers=w.arch)
+    assert brief.status_code == 200, brief.text
+    rules = brief.json()["rules"]
+    assert {g["key"] for g in rules["guidance"]} == {"small-prs", "no-raw-sql"}
+    assert all("enforcement" not in g for g in rules["guidance"])
+    assert [(a["key"], a["enforcement"]) for a in rules["attestations"]] == [("tests", "block")]
+
+
+@pytest.mark.asyncio
 async def test_a_first_policy_edit_keeps_the_default_stages(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session)
     wf = (await client.get(f"{API}/projects/{w.project_id}/workflow", headers=w.arch)).json()

@@ -294,9 +294,9 @@ def _new(after: list[dict[str, Any]], before: list[dict[str, Any]]) -> list[dict
 
 
 async def form_problems(session: AsyncSession, profile: dict[str, Any]) -> list[dict[str, Any]]:
-    """A profile's own problems against the last handshake's vocabulary, before any scope has
-    it (a draft task's, docs/LEARNING_SUITE.md §5.3; its floor is checked when the task is
-    made)."""
+    """A profile's own problems against the suite's vocabulary as the handshakes left it
+    (`learning_suite.vocabulary`), before any scope has it (a draft task's,
+    docs/LEARNING_SUITE.md §5.3; its floor is checked when the task is made)."""
     return dev_profile.validate(profile, await learning_suite.vocabulary(session))
 
 

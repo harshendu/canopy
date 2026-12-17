@@ -71,8 +71,9 @@ Connected = Annotated[None, Depends(_connected)]
 
 @router.get("/integrations/learning-suite", response_model=LearningSuiteRead)
 async def get_learning_suite(session: SessionDep, _: CurrentUser) -> dict[str, Any]:
-    """The link: standalone or connected, the last handshake, the vocabulary and its changes,
-    the rulebook's link, and the profiles naming something the suite no longer has."""
+    """The link: standalone or connected, the last handshake, the vocabulary (with the kits
+    kept from earlier handshakes) and its changes, the link to the suite's knowledge home, and
+    the profiles naming something the stored vocabulary lacks."""
     return await learning_suite.link_view(session)
 
 

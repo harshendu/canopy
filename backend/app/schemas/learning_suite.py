@@ -48,6 +48,22 @@ class UnknownInProfile(BaseModel):
     names: list[str]
 
 
+class KitSeen(BaseModel):
+    """When a handshake last carried a kit, and from which repository (`owner/name`)."""
+
+    at: datetime | None = None
+    repo: str | None = None
+
+
+class KitKept(BaseModel):
+    """A kit the last handshake left out, kept from an earlier one (bound in other sessions)
+    until no handshake has carried it for `kit_keep_days`."""
+
+    kit: str
+    last_seen: datetime
+    repo: str | None = None
+
+
 class LearningSuiteRead(BaseModel):
     """The link, as the admin card, the profile editors and the sessions read it."""
 
@@ -58,9 +74,17 @@ class LearningSuiteRead(BaseModel):
     enabled_by: str | None = None
     suite: SuiteSeen | None = None  # from the last handshake
     last_handshake: HandshakeSeen | None = None
+    # The last handshake's lists, and every kit a handshake carried within `kit_keep_days`.
     vocabulary: dict[str, Any] = {}
+    kits_seen: dict[str, KitSeen] = {}  # each stored kit's last handshake
+    kits_not_in_last_handshake: list[KitKept] = []  # kept from earlier handshakes
+    kit_keep_days: int  # how long a kit no handshake carries is kept
     vocabulary_changed_at: datetime | None = None
     vocabulary_change: dict[str, Any] = {}  # lost, added, from_version, to_version
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet (none from a machine with no store, and the link stored
+    # last is then kept); 0.34.1 sent its rulebook catalog's, frozen since 0.29
+    # (docs/LEARNING_SUITE.md §16.19, ask 7).
     rulebook_url: str | None = None
     profiles_with_unknown_names: list[UnknownInProfile] = []
 
@@ -77,6 +101,8 @@ class HandshakeRequest(BaseModel):
     suite: SuiteInfo
     contract: str = Field(min_length=1, max_length=16)
     vocabulary: dict[str, Any] | None = None
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet, or none (an absent or empty one keeps the stored link).
     rulebook: str | None = Field(default=None, max_length=2000)
     repo: str | None = Field(default=None, max_length=300)
     paths: list[str] = Field(default_factory=list, max_length=50)
@@ -195,7 +221,7 @@ class DevProfileRead(BaseModel):
     updated_at: datetime | None = None
     updated_by: str | None = None
     names_checked: bool  # false before the first handshake: the form is checked, not names
-    unknown: list[str] = []  # names the last handshake's vocabulary lacks
+    unknown: list[str] = []  # names the stored vocabulary lacks (`learning_suite.vocabulary`)
 
 
 class ProfileLayer(BaseModel):

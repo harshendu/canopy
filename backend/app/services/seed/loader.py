@@ -1581,11 +1581,13 @@ async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
             if doc is None:
                 continue
             home_doc_id = doc.id
-        adrs = {a.title: a.id for a in (await session.execute(select(ArchitectureDecision).where(
-            ArchitectureDecision.project_id == project.id))).scalars().all()}
+        # a decision is pushed by its key (ADR-<nnnn>), as the suite sends it (suite 0.34.2)
+        adrs = {a.title: f"ADR-{a.number:04d}" for a in (await session.execute(
+            select(ArchitectureDecision).where(
+                ArchitectureDecision.project_id == project.id))).scalars().all()}
         entries = [knowledge_index.EntryIn(
             ref=e.ref, kind=e.kind, title=e.title, level=e.level, state=e.state,
-            home_url=e.home_url, adr_id=adrs.get(e.adr) if e.adr else None,
+            home_url=e.home_url, adr=adrs.get(e.adr) if e.adr else None,
             components=list(e.components), counts=dict(e.counts),
             targets=[dict(t) for t in e.targets]) for e in spec.entries]
         try:

@@ -2,7 +2,15 @@
 
 canopy indexes what the learning suite knows (house rules, decision checks, components' profiles,
 lessons and run recipes) so that a component, a decision or a project shows it and links to it:
-titles and links, never content, and never one row per fact.
+titles and links, never content, and never one row per fact. The suite pushes one scope of its
+review store at a time, each the scope's whole list at the suite's version token (a digest of
+the list): the repository's own packs, and the organisation's library packs as the workspace's
+`Global`. A reference is the suite's id — an item's id (`<pack>.<item>`) for a house rule or a
+decision check, `component:<pack id>` for a profile (`component:<name>` before suite 0.34.2),
+`lesson:<item id>` for a lesson — and an entry's link is its row in the suite's knowledge sheet.
+Since suite 0.34.1 the pushes carry none of canopy's own project rules (the suite reads those as
+its `canopy.<project>` packs); `tests/test_knowledge_index.py` replays the suite's own pushes,
+each pinned release's (`tests/data/suite-knowledge-pushes-<release>.json`: 0.34.1 and 0.34.2).
 
 **`apply_push` is the only writer of `KnowledgeEntry` rows** (and of their component links),
 pinned by `tests/test_knowledge_index.py`; the project's cascade (`drop_for_project`) and a home
@@ -10,19 +18,22 @@ document's deletion (`drop_for_doc`) delete them.
 
 **An index belongs to its scope and its home.** An entry is one per (source, scope, home,
 reference), the reference compared case-folded (`entry_key`). The scope is the workspace (the
-Global rulebook) or a project's repository scope (its label, case-folded); the home is the
-push's home document — the rulebook's register or the knowledge sheet — or, with none, the
-person who pushed it (a personal rulebook). So two people's `me:1`, two repositories'
-`profile:api` and a personal copy of a shared rule are separate entries, and a push touches
-only its own scope and home: `retired` and `complete` reach nothing else, and a reference they
-name that the scope and home lack is reported in `not_found`, whoever else holds one.
+library's `Global`) or a project's repository scope (its label, case-folded); the home is the
+push's home document — the suite's knowledge sheet registered in canopy (kind `knowledge`) —
+or, with none, the person who pushed it (a personal index: the suite pushes with no home
+document, so its entries are personal to the pusher until a shared sheet is registered). So
+two people's personal `lesson:1`, two repositories' `component:api` and a personal copy of a
+shared rule are separate entries, and a push touches only its own scope and home: `retired`
+and `complete` reach nothing else (an empty complete push at a new version retires the
+scope's whole index), and a reference they name that the scope and home lack is reported in
+`not_found`, whoever else holds one.
 
 **Visibility is worked out on each read from the home document** (`visible_clause`): while it
 is shared (not personal, and shared in Claude for a Claude document) its entries are seen by
 whoever may see it — everyone, as `design_docs.visible_clause` shows a shared document;
 otherwise, and for an entry with no home document, only the person who last pushed it sees it,
-never an admin and never under impersonation. A register unshared later takes its entries out
-of view; its owner's next push from it updates the same entries.
+never an admin and never under impersonation. A home document unshared later takes its
+entries out of view; its owner's next push from it updates the same entries.
 
 **Who pushes what** (§15): with a home document that is not personal, the caller must be a
 writer of it (`design_docs.ensure_doc_writable`) and, for a project's scope, a planner of the
@@ -32,13 +43,22 @@ agent token as its issuer). Under impersonation only a push that is shared when 
 
 **A workspace entry links nothing at push.** It keeps its components' names and its
 decision's key (`targets`), and each project matches them to its own components and decisions
-when it reads them, so pushing the Global rulebook from any repository's session leaves every
-project's links as they are. A project entry links its components and its decision at push,
-and reports in `unmatched` the names and keys the project lacks.
+when it reads them, so pushing the library's Global scope from any repository's session leaves
+every project's links as they are. A project entry links its components and its decision at
+push, and reports in `unmatched` the names and keys the project lacks.
 
-**Stale.** An active or proposed entry is shown as stale while its scope and home's latest push
-carried another version than the entry's (`shown_states`), so a partial push at a new version
-leaves the entries it did not list marked as behind.
+**States.** The suite pushes active, proposed (an item to verify, or disputed, in its review
+store) or retired (superseded or retired there). **Stale** is canopy's own, never pushed: an
+active or proposed entry is shown as stale while its scope and home's latest push carried
+another version than the entry's (`shown_states`), so a partial push at a new version leaves
+the entries it did not list marked as behind.
+
+**Counts.** A profile carries the suite's `facts` and `lessons`; a house rule or a decision
+check may carry `citations` and `waivers`, which the summary's never-cited and often-waived
+lists read. Suite 0.34.1 sends no rule counts; from 0.34.2 the suite sends both on every house
+rule and decision check, but only from a team-wide read of its review log (none without it).
+So the summary says whether any were sent (`rule_counts_sent`) rather than showing two empty
+lists as if every rule were cited.
 """
 
 from __future__ import annotations
@@ -166,11 +186,15 @@ class ComponentRef(TypedDict):
 
 
 class Summary(TypedDict):
-    """The Knowledge tab beyond the list (`KnowledgeSummary` at the route)."""
+    """The Knowledge tab beyond the list (`KnowledgeSummary` at the route). `rule_counts_sent`
+    tells an empty never-cited or often-waived list (counts sent, none to list) from no counts
+    at all: suite 0.34.1 sends none for its rules, and 0.34.2 sends none without a team-wide
+    read of its review log."""
 
     by_kind: dict[str, int]
     stale: int
     components_without_profile: list[ComponentRef]
+    rule_counts_sent: bool
     rules_never_cited: list[Brief]
     rules_often_waived: list[Brief]
     run_recipes: list[RecipeBrief]
@@ -568,23 +592,23 @@ async def _check_push_rights(
                                                     impersonator)
         except design_docs.DocError as exc:
             raise KnowledgeError("home_doc_not_found", "The push's home document is not one "
-                                 "you can see in canopy: register it first "
-                                 "(register_design_doc).", 404,
-                                 home_doc_id=push.home_doc_id) from exc
+                                 "you can see in canopy: register the suite's knowledge sheet "
+                                 "first (register_design_doc), or push with no home document.",
+                                 404, home_doc_id=push.home_doc_id) from exc
     shared = is_shared_home(doc)
     if not shared and impersonator is not None:
         raise KnowledgeError("impersonating", "A personal index is its owner's alone: it is "
                              "neither read nor written while you act as someone else.", 403)
     if doc is None or design_docs.is_personal(doc):
-        return shared  # a personal rulebook: anyone's
+        return shared  # a personal index: anyone's
     workspace = push.scope_level == KnowledgeScope.workspace.value
     may = (_planner_or_admin(user) if workspace
            else await access.project_can_edit(session, user, project))
     if not may:
         who = "a planner or an admin" if workspace else "a planner who may edit this project"
         raise KnowledgeError("not_planner", f"A push from a shared home document for this "
-                             f"scope needs {who}; a push from a personal rulebook (no home "
-                             "document, or a personal one) is anyone's.", 403)
+                             f"scope needs {who}; a personal push (no home document, or a "
+                             "personal one) is anyone's.", 403)
     try:
         await design_docs.ensure_doc_writable(session, user, doc)
     except (design_docs.DocError, HTTPException) as exc:  # the ownership checks raise the latter
@@ -827,12 +851,18 @@ def _waived(entry: KnowledgeEntry) -> int:
     return int(value) if isinstance(value, int) else 0
 
 
+def _counted(entry: KnowledgeEntry) -> bool:
+    """Whether the suite sent a rule's citations or waivers (a count canopy reads)."""
+    counts = entry.counts or {}
+    return any(isinstance(counts.get(name), int) for name in ("citations", "waivers"))
+
+
 async def summary(
     session: AsyncSession, project_id: int, shown: Sequence[Shown]
 ) -> Summary:
     """The project's Knowledge tab beyond the list: entries by kind, the components without a
-    profile, the house rules never cited and those often waived, and each repository's run
-    recipe."""
+    profile, the house rules never cited and those often waived (and whether any rule shown
+    carries a citation or waiver count at all), and each repository's run recipe."""
     by_kind = {k.value: 0 for k in KnowledgeKind}
     for item in shown:
         by_kind[item.entry.kind] = by_kind.get(item.entry.kind, 0) + 1
@@ -854,6 +884,7 @@ async def summary(
         stale=sum(1 for item in shown if item.shown_state == KnowledgeState.stale.value),
         components_without_profile=[
             ComponentRef(id=c.id, name=c.name) for c in components if c.id not in profiled],
+        rule_counts_sent=any(_counted(item.entry) for item in rules),
         rules_never_cited=[_brief(item) for item in rules if _cited(item.entry) == 0],
         rules_often_waived=[_brief(item) for item in rules
                             if _waived(item.entry) >= OFTEN_WAIVED],
@@ -922,7 +953,7 @@ async def drop_for_project(session: AsyncSession, project_id: int) -> None:
 
 async def drop_for_doc(session: AsyncSession, doc_id: int) -> None:
     """A home document's index goes with it: deleted, or folded into a shared copy or promoted
-    by `design_docs.promote` (its owner's next push from the shared register is checked as a
+    by `design_docs.promote` (its owner's next push from the shared document is checked as a
     shared push)."""
     homed = col(KnowledgeEntry.home_doc_id) == doc_id
     await session.execute(delete(KnowledgeComponentLink).where(

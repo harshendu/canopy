@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import type { LearningSuiteLink, SuiteMode } from "../../api/types";
-import { standaloneReason, vocabularyChangeText, vocabularySummary } from "../../lib/devProfile";
+import { keptKitsText, standaloneReason, vocabularyChangeText, vocabularySummary } from "../../lib/devProfile";
 import { refusalText } from "../../lib/execution";
 import { timeAgo } from "../../lib/proposals";
 import { LEARNING_SUITE_KEY, useLearningSuite } from "../../lib/useLearningSuite";
@@ -10,8 +10,9 @@ import { LEARNING_SUITE_KEY, useLearningSuite } from "../../lib/useLearningSuite
 /**
  * Admin → Integrations → Learning suite (docs/LEARNING_SUITE.md §13): whether canopy works
  * with the learning suite (connected) or alone, the last handshake a session made, the suite's
- * vocabulary and how it changed, the rulebook's link, and the profiles naming something the
- * suite no longer has. Switching is an admin's, in person.
+ * vocabulary and how it changed (with the kits bound in other sessions, kept from earlier
+ * handshakes), the link to the suite's knowledge home, and the profiles naming something the
+ * vocabulary lacks. Switching is an admin's, in person.
  */
 export default function LearningSuiteCard() {
   const qc = useQueryClient();
@@ -23,6 +24,7 @@ export default function LearningSuiteCard() {
 
   if (loading) return null;
   const change = link ? vocabularyChangeText(link.vocabulary_change ?? {}) : "";
+  const kept = link ? keptKitsText(link) : "";
   const stale = link?.profiles_with_unknown_names ?? [];
 
   return (
@@ -93,19 +95,21 @@ export default function LearningSuiteCard() {
           <dt className="text-xs uppercase text-slate-400">Vocabulary</dt>
           <dd className="text-slate-700">
             {vocabularySummary(link.vocabulary ?? {})}
+            {kept && <div className="mt-0.5 text-xs text-slate-500">{kept}</div>}
             {change && <div className="mt-0.5 text-xs text-amber-700">{change}</div>}
           </dd>
           {link.rulebook_url && (
             <>
-              <dt className="text-xs uppercase text-slate-400">Rulebook</dt>
+              <dt className="text-xs uppercase text-slate-400">Knowledge</dt>
               <dd>
                 <a
                   href={link.rulebook_url}
                   target="_blank"
                   rel="noreferrer"
+                  title="The link the suite last sent as its knowledge home, kept until a handshake sends another. From suite 0.34.2 it is the review store's knowledge sheet (a machine with no store sends none; 0.34.1 sent its rulebook catalog's, frozen since 0.29); each Knowledge entry links its own row in the knowledge sheet."
                   className="text-sky-700 hover:underline"
                 >
-                  The suite's catalog
+                  The suite's knowledge home
                 </a>
               </dd>
             </>

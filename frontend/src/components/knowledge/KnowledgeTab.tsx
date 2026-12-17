@@ -4,16 +4,17 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { ADR, Component, KnowledgeBrief, KnowledgeKind, KnowledgeList } from "../../api/types";
 import { refusalText } from "../../lib/execution";
-import { KIND_LABELS, KIND_ORDER, countsText, groupByKind, targetText } from "../../lib/knowledge";
+import { KIND_LABELS, KIND_ORDER, countsText, groupByKind, ruleListEmpty, targetText } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import { featureOn, useFeatures } from "../../lib/useFeatures";
 import KnowledgeEntryRow from "./KnowledgeEntryRow";
 
 /**
  * Project → Governance → Knowledge (docs/LEARNING_SUITE.md §7): what the learning suite knows
- * about this project and the workspace, by kind — titles and links to where each lives, never
- * the text — with what needs a look: components without a profile, house rules never cited,
- * rules often waived, and where each repository's verify can run. Shown while connected.
+ * about this project and the workspace, by kind — titles linking each entry's row in the suite's
+ * knowledge sheet, never the text — with what needs a look: components without a profile, house
+ * rules never cited, rules often waived (or that the suite has sent no counts to tell), and where
+ * each repository's verify can run. Shown while connected.
  */
 export default function KnowledgeTab({ projectId }: { projectId: number }) {
   const features = useFeatures();
@@ -50,11 +51,11 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
         <div className="max-w-3xl">
           <h2 className="text-lg font-semibold">Knowledge</h2>
           <p className="text-sm text-slate-500">
-            What the learning suite knows about this project and the workspace: its house rules,
-            decision checks, component profiles, lessons and run recipes. canopy keeps each one's
-            title and a link to where it lives; the text stays in the suite's rulebook and
-            knowledge sheets. A personal rulebook's entries are seen by the person who pushed them
-            alone.
+            What the learning suite knows about this project and the workspace (the library's
+            Global): its house rules, decision checks, component profiles, lessons and run recipes.
+            canopy keeps each one's title and a link to its row in the suite's knowledge sheet; the
+            text stays in the suite's review store. Entries pushed with no shared home document are
+            seen by the person who pushed them alone.
           </p>
         </div>
         <div className="flex items-center gap-3 text-sm">
@@ -98,7 +99,7 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
                 </ul>
                 {summary.stale > 0 && (
                   <p className="mt-2 text-xs text-amber-800">
-                    {summary.stale} stale: the suite has pushed a newer version of their rulebook.
+                    {summary.stale} stale: the suite has pushed a newer list for their scope.
                   </p>
                 )}
               </div>
@@ -107,8 +108,8 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
                 empty="Every component has one."
                 items={summary.components_without_profile.map((c) => ({ key: String(c.id), text: c.name }))}
               />
-              <BriefCard title="Rules never cited" empty="None." items={summary.rules_never_cited} />
-              <BriefCard title="Rules often waived" empty="None." items={summary.rules_often_waived} />
+              <BriefCard title="Rules never cited" empty={ruleListEmpty(summary)} items={summary.rules_never_cited} />
+              <BriefCard title="Rules often waived" empty={ruleListEmpty(summary)} items={summary.rules_often_waived} />
             </section>
           )}
 
@@ -135,7 +136,8 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
           {groups.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">
               Nothing in the index yet. A session in one of this project's repositories pushes it
-              after the suite's learn step (MCP <code>push_knowledge_index</code>).
+              once the suite's review store changes, after a curate, a research or a feature's learn
+              step (MCP <code>push_knowledge_index</code>).
             </p>
           ) : (
             groups.map((g) => (

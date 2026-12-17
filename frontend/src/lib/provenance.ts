@@ -62,7 +62,13 @@ export function provenanceOf(data: Record<string, unknown>): Provenance | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/** The references the work cites: a decision, a rule, a criterion, a file, an organisation source. */
+/**
+ * The references the work cites, as the suite sends them: a knowledge pack's item
+ * `[ORG:<pack>.<item>]`, canopy's own rule `DR:<key>` (from suite 0.34.2; a rule whose key the
+ * suite does not know, and every one before 0.34.2, as `[ORG:canopy.<project>.<slug>]`), a
+ * decision `ADR-<n>`, a criterion `<feature>:AC-<n>.<m>`, a proposed decision `<feature>:D-<n>`
+ * and a file it read `CTX:<path>`.
+ */
 export function citationsOf(data: Record<string, unknown>): string[] {
   return strings(data.citations);
 }
@@ -105,14 +111,19 @@ export function provenanceLines(p: Provenance): string[] {
 
 export type CitationKind = "decision" | "rule" | "criterion" | "context" | "organisation" | "other";
 
-/** What kind of record a citation names, from the suite's prefixes (for its badge). */
+/** What kind of record a citation names, from the suite's prefixes (for its badge): canopy's own
+ *  rule (`DR:<key>`, as the suite cites it from 0.34.2, or `[ORG:canopy.<project>.<slug>]`
+ *  where it does not know the key) before any other knowledge pack's item, and a proposed
+ *  decision (`PAY-F3:D-2`) beside an accepted one. */
 export function citationKind(ref: string): CitationKind {
   const text = ref.trim();
   if (/^ADR[- ]?\d+/i.test(text)) return "decision";
   if (/^DR:/i.test(text)) return "rule";
+  if (/^\[?ORG:canopy\./i.test(text)) return "rule";
   if (/^\[?ORG:/i.test(text)) return "organisation";
   if (/^CTX:/i.test(text)) return "context";
   if (/(^|:)AC-\d/i.test(text)) return "criterion";
+  if (/(^|:)D-\d+\]?$/i.test(text)) return "decision";
   return "other";
 }
 

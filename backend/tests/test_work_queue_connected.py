@@ -556,11 +556,15 @@ def test_provenance_keeps_the_suites_shape_and_drops_the_rest() -> None:
 
 
 def test_citations_are_references_of_bounded_length() -> None:
+    # canopy's own rules as suite 0.34.2 cites them (`DR:<key>`, a key with `_` and `.` too),
+    # and as before (`[ORG:canopy.<project>.<slug>]`) where it does not know the key
     cited = suite_vocabulary.check_citations(
-        ["[ORG:a1b2]", "ADR-0012", " ADR-0012 ", "PAY-F3:AC-1.2", "CTX:services/refunds/x.py"])
+        ["[ORG:a1b2]", "ADR-0012", " ADR-0012 ", "PAY-F3:AC-1.2", "CTX:services/refunds/x.py",
+         "DR:no_raw.sql", "[ORG:canopy.pay.no-raw-sql-7ea925]"])
     assert cited.problems == []
     assert cited.citations == ["[ORG:a1b2]", "ADR-0012", "PAY-F3:AC-1.2",
-                               "CTX:services/refunds/x.py"]
+                               "CTX:services/refunds/x.py", "DR:no_raw.sql",
+                               "[ORG:canopy.pay.no-raw-sql-7ea925]"]
     assert len(suite_vocabulary.check_citations(["", "x" * 301, "a\nb", 7]).problems) == 4
     assert suite_vocabulary.check_citations(["ADR-1"] * 101).problems == ["citations: at most 100"]
     assert suite_vocabulary.check_citations("ADR-1").problems == [

@@ -100,13 +100,24 @@ def applies(
     wanted_components = {int(c) for c in selector.get("components") or []}
     if wanted_components and not wanted_components & set(component_ids):
         return False
-    globs = [str(g) for g in selector.get("paths") or []]
+    globs = [relative(str(g)) for g in selector.get("paths") or []]
     if globs and paths is not None:
-        clean = [p.strip().lstrip("./") for p in paths]
+        clean = [relative(p) for p in paths]
         if not any(fnmatch.fnmatch(p, g) or p.startswith(g.split("*", 1)[0] or "\0")
                    for p in clean for g in globs):
             return False
     return True
+
+
+def relative(value: str) -> str:
+    """A path, or a selector's path glob, relative to the repository's root as the repository
+    map keeps its prefixes (`repositories._clean_path`): each leading "./" and "/" goes, a
+    dot-folder keeps its dot. A path and a glob are read alike, so `./src/*` covers
+    `src/app.py` and `.github/*` covers `.github/workflows/ci.yml` (but `github/*` does not)."""
+    text = value.strip()
+    while text.startswith(("./", "/")):
+        text = text[2:] if text.startswith("./") else text[1:]
+    return text
 
 
 # --------------------------------------------------------------------------- #

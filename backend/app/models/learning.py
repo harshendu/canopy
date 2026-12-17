@@ -59,13 +59,23 @@ class SuiteLink(TimestampMixin, table=True):
     suite_version: str | None = Field(default=None, max_length=32)
     contract_version: str | None = Field(default=None, max_length=16)
     # The suite's kits (with their lenses and modes), concerns, risk dimensions, sources,
-    # levels and stages: names only, at most 16 KB.
+    # levels and stages: names only, at most 16 KB. The lists are the last handshake's; the
+    # kits are every kit a handshake carried within `learning_suite.KIT_KEEP_DAYS` (a kit bound
+    # on one machine, repository or session only is kept while other sessions shake hands).
     vocabulary: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    # When each kit of `vocabulary` was last carried by a handshake, and from which repository:
+    # {kit: {"at": ISO-8601 naive UTC, "repo": "owner/name" | None}}. NULL before the first
+    # handshake that merged kits (each stored kit then counts as seen at the last handshake).
+    kits_seen: dict | None = Field(default=None, sa_column=Column(JSON))
     vocabulary_changed_at: datetime | None = None
     # What the last change of vocabulary lost and added ({"lost": [...], "added": [...],
     # "from_version", "to_version"}), for the admin page and the profile editors.
     vocabulary_change: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    rulebook_url: str | None = Field(default=None, sa_column=Column(Text))  # shown, never read
+    # The link the suite sends as its knowledge home: shown, never read. From suite 0.34.2 its
+    # review store's knowledge sheet (none from a machine with no store, and the link stored
+    # last is then kept); 0.34.1 sent its rulebook catalog's, frozen since 0.29
+    # (docs/LEARNING_SUITE.md §16.19, ask 7).
+    rulebook_url: str | None = Field(default=None, sa_column=Column(Text))
     last_handshake_at: datetime | None = None
     last_handshake_user_id: int | None = None
     last_handshake_session: str | None = Field(default=None, max_length=200)
@@ -139,8 +149,8 @@ class KnowledgeEntry(TimestampMixin, table=True):
 
     An entry belongs to its **scope** and its **home**, and is one per (source, scope, home,
     reference), the reference compared case-folded: `scope_key` is `workspace` or
-    `project:<id>:<scope label, case-folded>`, `home_key` is `doc:<home_doc_id>` (the rulebook's
-    register or the knowledge sheet) or `user:<pusher's id>` (a personal rulebook). `entry_key`
+    `project:<id>:<scope label, case-folded>`, `home_key` is `doc:<home_doc_id>` (the suite's
+    knowledge sheet, registered) or `user:<pusher's id>` (a personal index). `entry_key`
     is the SHA-256 of the four, so the unique compares bytes on every dialect, whatever its
     collation (MariaDB's ignore case and accents). Visibility is not stored: a read works it
     out from the home document (`knowledge_index.visible_clause`).
@@ -158,7 +168,9 @@ class KnowledgeEntry(TimestampMixin, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     source: str = Field(default="learning-suite", max_length=32)
-    ref: str = Field(max_length=128)  # the suite's id, e.g. [ORG:a1b2] for a house rule
+    # the suite's id: an item's id (`<pack>.<item>`), `component:<pack id>` (`component:<name>`
+    # before suite 0.34.2) or `lesson:<item id>`
+    ref: str = Field(max_length=128)
     kind: str = Field(max_length=32)  # KnowledgeKind
     title: str = Field(max_length=300)
     level: str | None = Field(default=None, max_length=32)  # must-fix … note, for a rule

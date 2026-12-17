@@ -299,7 +299,7 @@ async def update_draft_task(
         if changes.get("story_id") is not None:
             await drafts.check_story(session, plan, changes["story_id"], draft_task_id=task.id)
         if changes.get("profile") is not None:
-            await drafts.check_profile(session, changes["profile"])
+            await drafts.check_profile(session, changes["profile"], task.profile)
     except drafts.DraftError as exc:
         raise _http(exc) from exc
     for field, value in changes.items():

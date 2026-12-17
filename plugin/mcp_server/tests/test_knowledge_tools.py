@@ -8,10 +8,10 @@ from test_lifecycle_tools import FakeClient, _status, _tools, run
 
 import tools.learning_suite as learning_suite
 
-ENTRY = {"ref": "[ORG:a1b2]", "kind": "house_rule",
+ENTRY = {"ref": "pay.refunds.minor-units", "kind": "house_rule",
          "title": "Refund amounts are integers in minor units", "level": "must-fix",
          "components": ["refunds"], "adr": "ADR-0012",
-         "home_url": "https://docs.example.com/register#a1b2"}
+         "home_url": "https://docs.google.com/spreadsheets/d/1ExampleSheet0000/edit#gid=1&range=A2"}
 
 
 def test_a_push_sends_the_two_required_arguments_and_only_the_options_given() -> None:
@@ -22,11 +22,11 @@ def test_a_push_sends_the_two_required_arguments_and_only_the_options_given() ->
 
     client.calls.clear()
     run(tools["push_knowledge_index"](
-        project_id=7, entries=[], scope_level="workspace", source_version="r9",
+        project_id=7, entries=[], scope_level="workspace", source_version="c77bb9e56053",
         complete=True, home_doc_id=3))
     assert client.calls == [("POST", "/knowledge/push", {
-        "project_id": 7, "entries": [], "scope_level": "workspace", "source_version": "r9",
-        "complete": True, "home_doc_id": 3})]
+        "project_id": 7, "entries": [], "scope_level": "workspace",
+        "source_version": "c77bb9e56053", "complete": True, "home_doc_id": 3})]
 
 
 def test_list_knowledge_reads_a_project_a_component_or_a_decision() -> None:
@@ -63,8 +63,40 @@ def test_the_push_says_it_carries_titles_and_links_only() -> None:
     assert "never a rule's text" in doc and "at most 500" in doc
 
 
+def test_the_knowledge_tools_speak_of_the_suites_review_store() -> None:
+    """Suite 0.29 replaced the rulebook (its catalog, registers and Inbox) with the review
+    store's packs and items and their knowledge sheet: what a session reads of the push names
+    the suite's references and states as the suite sends them, and offers no state canopy
+    refuses (`stale` is canopy's own, worked out on read)."""
+    tools = _tools(FakeClient(), learning_suite)
+    push = " ".join((tools["push_knowledge_index"].__doc__ or "").split())
+    for form in ("`<pack>.<item>`", "`component:<pack id>`", "`lesson:<item id>`",
+                 "row in the suite's knowledge sheet", "digest", "Global",
+                 "an empty complete push at a new version retires the scope's whole index"):
+        assert form in push, form
+    assert "(active | proposed | retired, default active" in push
+    assert "`stale` is canopy's own, worked out on read, never pushed" in push
+    connect = " ".join((tools["connect_learning_suite"].__doc__ or "").split())
+    assert "knowledge home" in connect and "rulebook's https link" not in connect
+    texts = [push, " ".join((learning_suite.__doc__ or "").split()),
+             *learning_suite.HINTS.values(), *learning_suite.KNOWLEDGE_HINTS.values()]
+    for text in texts:
+        for old in ("register's", "the register", "personal rulebook", "rulebook scope",
+                    "[ORG:a1b2]", "Inbox", "as its catalog lists them"):
+            assert old not in text, (old, text)
+
+
+def test_a_duplicate_reference_is_named_in_what_to_do() -> None:
+    client = FakeClient({("POST", "/knowledge/push"): _status(
+        422, {"code": "duplicate_ref", "message": "listed twice", "ref": "component:payments"})})
+    out = run(_tools(client, learning_suite)["push_knowledge_index"](
+        project_id=7, entries=[ENTRY, ENTRY]))
+    assert out["error"]["ref"] == "component:payments"
+    assert "unique per push" in out["what_to_do"]
+
+
 def test_what_list_knowledge_reads_back_is_labelled_content() -> None:
-    entry = {"ref": "[ORG:t]", "title": "Amounts are integers"}
+    entry = {"ref": "pay.amounts", "title": "Amounts are integers"}
     client = FakeClient({("GET", "/knowledge"): {"entries": [entry], "summary": None},
                          ("GET", "/architecture/components/4/knowledge"): {"house_rules": []}})
     tools = _tools(client, learning_suite)

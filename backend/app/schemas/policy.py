@@ -146,7 +146,9 @@ class RuleScopeRead(BaseModel):
 
 class EffectiveRuleRead(BaseModel):
     """A rule as it applies to a project: where it came from, what it overrides, the
-    enforcement after the stricter-wins merge, and whether its source decision moved on."""
+    enforcement canopy checks (an attestation's, after the stricter-wins merge; `off` for
+    guidance, which canopy never checks — `rule.enforcement` keeps the saved value), and
+    whether its source decision moved on (a stale rule still applies)."""
 
     rule: RuleRead
     origin: str
@@ -214,6 +216,11 @@ class RuleSuggestionRead(BaseModel):
     count: int
     tasks: list[str]
     examples: list[RuleSuggestionExample]
-    # Connected to the learning suite: `code` (the suite's Inbox takes it) or `process` (stage
-    # it as a delivery rule); null standalone (docs/LEARNING_SUITE.md §7).
+    # Connected to the learning suite: `code` (a proposal for one of the suite's knowledge
+    # packs, curated in the suite) or `process` (stage it as a delivery rule); null standalone
+    # (docs/LEARNING_SUITE.md §7).
     kind: Literal["code", "process"] | None = None
+    # The files its reviewers' findings name, each once, the most common first (at most 10, each
+    # at most 500 characters): the learning suite files a code theme in the knowledge pack of its
+    # most common file (§18, ask 12). Standalone too; [] when no finding names a file.
+    paths: list[str] = Field(default_factory=list)

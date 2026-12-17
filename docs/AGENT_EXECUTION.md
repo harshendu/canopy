@@ -912,7 +912,10 @@ A rule (`DeliveryRule`) is a short, named statement a team wants every piece of 
 - **Inheritance.** A project's effective rules are the workspace's, then its team's, then its own.
   A rule with the same `key` lower down replaces the one above — nearest wins — unless the higher
   one is `locked`. For attestations the stricter enforcement always wins. `GET
-  /rules/effective?project_id=` returns the resolved set with where each came from.
+  /rules/effective?project_id=` returns the resolved set with where each came from. Its
+  `enforcement` is what canopy checks: an attestation's merged value, `off` for guidance
+  (`rule.enforcement` keeps what was saved). Connected, the learning suite reads that set as its
+  read-only review pack `canopy.<project>` (USER_FLOWS §AE7, LEARNING_SUITE.md §16.18).
 - **Guidance is for what the code cannot say.** Build commands and code conventions belong in the
   repository's `CLAUDE.md` / `AGENTS.md`, which the session loads anyway. canopy rules hold what
   lives above one repository: team process ("PRs under 400 changed lines"; "feature-flag anything

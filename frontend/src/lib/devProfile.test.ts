@@ -6,6 +6,7 @@ import {
   formToWrite,
   fromText,
   isConnected,
+  keptKitsText,
   ownRows,
   parseMinimum,
   parseNames,
@@ -186,7 +187,37 @@ describe("the admin card", () => {
     expect(vocabularyChangeText({})).toBe("");
     expect(
       vocabularyChangeText({ lost: ["perf"], added: ["ux"], from_version: "0.18.0", to_version: "0.19.0" })
-    ).toBe("The suite no longer has perf; added ux (0.18.0 → 0.19.0).");
+    ).toBe("The suite's vocabulary dropped perf; added ux (0.18.0 → 0.19.0).");
+  });
+
+  it("leaves the versions out when only the session differs", () => {
+    expect(
+      vocabularyChangeText({ lost: [], added: ["shell"], from_version: "0.34.1", to_version: "0.34.1" })
+    ).toBe("The suite's vocabulary added shell.");
+    expect(vocabularyChangeText({ lost: ["pythonic.typing"], to_version: "0.34.1" })).toBe(
+      "The suite's vocabulary dropped pythonic.typing."
+    );
+  });
+
+  it("lists the kits kept from earlier handshakes", () => {
+    const now = new Date("2026-12-16T12:00:00Z");
+    expect(keptKitsText({}, now)).toBe("");
+    expect(keptKitsText({ kits_not_in_last_handshake: [] }, now)).toBe("");
+    expect(
+      keptKitsText(
+        {
+          kit_keep_days: 30,
+          kits_not_in_last_handshake: [
+            { kit: "shell", last_seen: "2026-12-13T12:00:00", repo: "acme/tools" },
+            { kit: "terraform", last_seen: "2026-12-16T11:30:00", repo: null },
+          ],
+        },
+        now
+      )
+    ).toBe(
+      "Kits bound in other sessions, kept until 30 days unseen: shell (last seen 3 days ago, in acme/tools), " +
+        "terraform (last seen 30 min ago)."
+    );
   });
 
   it("counts the vocabulary's names", () => {

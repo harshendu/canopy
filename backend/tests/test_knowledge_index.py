@@ -1,12 +1,16 @@
 """The knowledge index (docs/LEARNING_SUITE.md §7, C5): pushing by reference, a complete push
 retiring what it does not list, stale entries, visibility that follows the home document (a
-personal rulebook's entries are its pusher's alone: not an admin's, not under impersonation),
-who may push what (§15), the reads (a project's Knowledge tab, a component, a decision), and
-`knowledge_index.apply_push` as the only writer of the index (§10.2)."""
+personal index's entries are its pusher's alone: not an admin's, not under impersonation),
+who may push what (§15), the reads (a project's Knowledge tab, a component, a decision),
+`knowledge_index.apply_push` as the only writer of the index (§10.2), and the suite's own
+pushes (each pinned release, `tests/data/suite-knowledge-pushes-<release>.json`: 0.34.1 and
+0.34.2) taken as sent."""
 
 from __future__ import annotations
 
 import ast
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +28,7 @@ from app.models.user import User
 
 API = "/api/v1"
 APP = Path(__file__).resolve().parent.parent / "app"
+DATA = Path(__file__).resolve().parent / "data"
 
 
 async def _world(client, session) -> dict[str, Any]:
@@ -585,6 +590,7 @@ async def test_the_knowledge_tab_a_component_and_a_decision(client, db_session) 
     assert summary["by_kind"] == {"house_rule": 3, "decision_check": 1, "component_profile": 1,
                                   "lesson": 1, "run_recipe": 1}
     assert summary["components_without_profile"] == [{"id": w["ledger"], "name": "Ledger"}]
+    assert summary["rule_counts_sent"] is True
     assert [r["ref"] for r in summary["rules_never_cited"]] == ["[ORG:never]"]
     assert [r["ref"] for r in summary["rules_often_waived"]] == ["[ORG:waived]"]
     assert [(r["repo"], r["mapped"]) for r in summary["run_recipes"]] == [("acme/pay", True)]
@@ -627,6 +633,263 @@ async def test_a_decision_check_is_a_rule_cited_and_waived_as_one(client, db_ses
     assert [(r["ref"], r["kind"]) for r in summary["rules_never_cited"]] == [
         ("[ORG:dc1]", "decision_check")]
     assert [r["ref"] for r in summary["rules_often_waived"]] == ["[ORG:dc2]"]
+    assert summary["rule_counts_sent"] is True
+
+
+@pytest.mark.asyncio
+async def test_the_summary_tells_no_rule_counts_from_an_empty_list(client, db_session) -> None:
+    """A push whose rules carry no citation or waiver counts (suite 0.34.1 sends only a
+    profile's facts and lessons; 0.34.2 sends both counts only from a team-wide read of its
+    review log, so a push made without that read carries none): the never-cited and
+    often-waived lists are then empty for want of counts, and `rule_counts_sent` says so — a
+    profile's counts, a retired rule's and a rule's count canopy does not read (only
+    `citations` and `waivers`) make no difference."""
+    w = await _world(client, db_session)
+    entries = [
+        _rule("pay.webhook-idempotency", components=["Refunds"]),
+        {"ref": "pay.exports-replica", "kind": "decision_check", "title": "Exports read the "
+         "ledger's replica", "level": "should-fix", "components": ["Refunds"]},
+        {"ref": "component:refunds", "kind": "component_profile",
+         "title": "Refunds: what the suite knows of it", "components": ["Refunds"],
+         "counts": {"facts": 4, "lessons": 1}},
+        _rule("pay.old", state="retired", counts={"citations": 0, "waivers": 9}),
+        _rule("pay.given", counts={"given": 5}),
+    ]
+    pushed = await _push(client, w, "arch", entries, home_doc_id=w["shared"],
+                         source_version="21624049900f")
+    assert pushed.status_code == 200, pushed.text
+    summary = (await _list(client, w, "eng"))["summary"]
+    assert summary["rule_counts_sent"] is False
+    assert summary["rules_never_cited"] == [] and summary["rules_often_waived"] == []
+
+    # One rule with a count is enough: the lists then mean what they say.
+    counted = await _push(client, w, "arch", [*entries[:3], _rule("pay.cited", counts={
+        "citations": 2})], home_doc_id=w["shared"], source_version="21624049900f")
+    assert counted.status_code == 200, counted.text
+    summary = (await _list(client, w, "eng"))["summary"]
+    assert summary["rule_counts_sent"] is True
+    assert summary["rules_never_cited"] == [] and summary["rules_often_waived"] == []
+
+
+# --------------------------------------------------------------------------- #
+# The suite's own pushes (0.34.1, 0.34.2): the canopy-side twin of the suite's live_check
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class SuiteRelease:
+    """What one release of the suite pushes, as its own live_check measured it against canopy.
+
+    `answers` is each push's (added, updated, unchanged, retired), by step and scope label;
+    `never_cited` and `by_id` are each step's never-cited rules and its number of entries sent
+    by component id; the rest is the changed step's tail (the references the change moves) and
+    how many entries an empty complete Global push then retires."""
+
+    answers: dict[tuple[str, str], tuple[int, int, int, int]]
+    counts_sent: bool  # whether its house rules and decision checks carry citations and waivers
+    never_cited: dict[str, list[str]]
+    by_id: dict[str, int]
+    gone: list[str]  # retired by the changed step: a lesson the store lost, an item superseded
+    profile: str
+    profile_counts: dict[str, int]  # the profile's counts at the changed step
+    retitled: str
+    panel_rules: list[str]  # the Payments panel's house rules and decision checks, in order
+    panel_checks: list[str]
+    global_entries: int
+
+
+SUITE_RELEASES: dict[str, SuiteRelease] = {
+    # Components by name, no rule counts and no decision named; Global holds one house rule.
+    "0.34.1": SuiteRelease(
+        answers={("first", "acme/pay"): (5, 0, 0, 0), ("first", "Global"): (1, 0, 0, 0),
+                 ("changed", "acme/pay"): (0, 4, 0, 1), ("changed", "Global"): (0, 1, 0, 0)},
+        counts_sent=False, never_cited={"first": [], "changed": []},
+        by_id={"first": 0, "changed": 0},
+        gone=["lesson:pay.lesson-replay", "pay.retry-budget"],
+        profile="component:payments", profile_counts={"facts": 1, "lessons": 0},
+        retitled="pay.webhook-idempotency",
+        panel_rules=["pay.webhook-idempotency"], panel_checks=["pay.exports-replica"],
+        global_entries=1),
+    # References by pack id; a confirmed pack's entries by component id (D9: remapped here),
+    # a kept lesson by its pack's component id too and a base pack's lesson with none; citations and
+    # waivers on every house rule and decision check (a team-wide read); the decision check
+    # names ADR-0007; a subject-less rule titled by its id; Global holds the library's rule and
+    # lesson of the organisation.
+    "0.34.2": SuiteRelease(
+        answers={("first", "acme/pay"): (9, 0, 0, 0), ("first", "Global"): (2, 0, 0, 0),
+                 ("changed", "acme/pay"): (0, 8, 0, 1), ("changed", "Global"): (0, 2, 0, 0)},
+        counts_sent=True,
+        never_cited={"first": ["pay.payments.card-masking", "pay.payments.exports-replica"],
+                     "changed": ["pay.payments.card-masking"]},
+        by_id={"first": 8, "changed": 7},
+        gone=["lesson:pay.payments.lesson-replay", "pay.payments.retry-budget"],
+        profile="component:pay.payments", profile_counts={"facts": 1, "lessons": 1},
+        retitled="pay.payments.webhook-idempotency",
+        panel_rules=["pay.payments.card-masking", "pay.payments.webhook-idempotency"],
+        panel_checks=["pay.payments.exports-replica"],
+        global_entries=2),
+}
+
+
+def test_every_pinned_release_of_the_suite_is_replayed() -> None:
+    pinned = sorted(p.name.removeprefix("suite-knowledge-pushes-").removesuffix(".json")
+                    for p in DATA.glob("suite-knowledge-pushes-*.json"))
+    assert pinned == sorted(SUITE_RELEASES)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", sorted(SUITE_RELEASES))
+async def test_the_suites_own_pushes_are_taken_as_sent(client, db_session, version: str) -> None:
+    """The learning suite's hub makes these pushes (`python3 tools/canopy/live_check.py
+    --pushes-only` in the learning repository at each release, kept verbatim in
+    `tests/data/suite-knowledge-pushes-<release>.json`): a repository's packs (acme/pay) and
+    the organisation's library (Global), each complete at a digest version and with no home
+    document, then again after a change in its review store (an item superseded, a lesson
+    gone, a title changed). Every pinned release stays replayed: a machine still on an older
+    release keeps pushing its shapes. The suite's `live_check` runs the same pushes against
+    canopy's backend with these fixtures (`client`, `db_session`), these model paths and these
+    routes: a change to any of them breaks the suite's pushes unless this test moves with it.
+
+    From 0.34.2 each step also carries the `list_components` answer the hub pushed against
+    (its fixture's component ids): as the suite's live_check does, each sent id is remapped to
+    the id of the component of that name this world made — nothing else is changed. The world
+    holds PAY's Payments component and its decision ADR-0007, which 0.34.2's decision check
+    names, so nothing is unmatched.
+
+    As PAY's planner, connected: every push is taken at its scope and version with its
+    components and decision found; each entry reads back as sent (kind, title, level, state,
+    link, counts, its component, its decision) and personal (no home document); a complete
+    push retires what it no longer lists; none of canopy's own rules (`canopy.<project>`) comes
+    back; the summary says whether the rules' counts were sent and lists the rules never cited;
+    and an empty complete push at a new version retires the scope's whole index."""
+    release = SUITE_RELEASES[version]
+    steps = json.loads((DATA / f"suite-knowledge-pushes-{version}.json").read_text(
+        encoding="utf-8"))
+    assert [step["name"] for step in steps] == ["first", "changed"]
+    admin = User(email="admin@e.com", hashed_password=hash_password("secret123"),
+                 role=UserRole.admin)
+    arch = User(email="arch@e.com", hashed_password=hash_password("secret123"),
+                role=UserRole.architect)
+    db_session.add_all([admin, arch])
+    await db_session.flush()
+    owner = Engineer(name="Arch", user_id=arch.id)
+    db_session.add(owner)
+    await db_session.flush()
+    pay = Project(key="PAY", name="Payments", owner_engineer_id=owner.id)
+    db_session.add(pay)
+    await db_session.flush()
+    assert pay.id is not None
+    payments = ArchitectureComponent(project_id=pay.id, name="Payments")
+    exports = ArchitectureDecision(project_id=pay.id, number=7,
+                                   title="Exports read the ledger's replica")
+    db_session.add_all([payments, exports,
+                        ProjectRepository(project_id=pay.id, repo="acme/pay")])
+    await db_session.commit()
+    made = {"Payments": payments.id}  # this world's components, by the name the suite listed
+    headers: dict[str, dict[str, str]] = {}
+    for name in ("admin", "arch"):
+        resp = await client.post(f"{API}/auth/login",
+                                 data={"username": f"{name}@e.com", "password": "secret123"})
+        headers[name] = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    linked = await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
+                              headers=headers["admin"])
+    assert linked.status_code == 200, linked.text
+
+    async def index() -> dict[str, Any]:
+        listing = await client.get(f"{API}/knowledge", params={
+            "project_id": pay.id, "include_retired": True}, headers=headers["arch"])
+        assert listing.status_code == 200, listing.text
+        return listing.json()
+
+    before: dict[str, set[str]] = {}  # each scope's references at the previous step
+    for step in steps:
+        # D9: an id the suite sent is the one its fixture's canopy listed; here it is the id of
+        # the component this world made of that name.
+        ids = {c["id"]: made[c["name"]] for c in step.get("components", [])}
+        assert all(c["project_id"] == 0 for c in step.get("components", []))
+        sent: dict[str, dict[str, Any]] = {}
+        for args in step["pushes"]:
+            assert args["project_id"] == 0  # the suite's placeholder: canopy's side puts PAY's
+            assert args["complete"] is True and "home_doc_id" not in args
+            label = args["scope_label"]
+            entries = [{**e, "component_ids": [ids[i] for i in e["component_ids"]]}
+                       if e.get("component_ids") else e for e in args["entries"]]
+            refs = {e["ref"] for e in entries}
+            resp = await client.post(f"{API}/knowledge/push", json={
+                **args, "project_id": pay.id, "entries": entries}, headers=headers["arch"])
+            assert resp.status_code == 200, (step["name"], label, resp.text)
+            answer = resp.json()
+            workspace = args["scope_level"] == "workspace"
+            assert answer["scope"] == {
+                "level": args["scope_level"], "id": None if workspace else pay.id,
+                "label": label, "version": args["source_version"], "complete": True}, answer
+            assert answer["visibility"] == "personal", answer
+            assert answer["unmatched"] == {"components": [], "adrs": []}, answer
+            counted = (answer["added"], answer["updated"], answer["unchanged"], answer["retired"])
+            assert counted == release.answers[(step["name"], label)], (step["name"], label)
+            gone = before.get(label, set()) - refs
+            assert answer["added"] == len(refs - before.get(label, set())), answer
+            assert answer["added"] + answer["updated"] + answer["unchanged"] == len(refs), answer
+            assert answer["retired"] == len(gone), answer
+            before[label] = refs
+            sent.update({e["ref"]: e for e in entries})
+
+        listing = await index()
+        by_ref = {e["ref"]: e for e in listing["entries"]}
+        for ref, entry in sent.items():
+            got = by_ref.get(ref)
+            assert got is not None, (step["name"], ref, "not in canopy's index")
+            for key in ("kind", "title", "level", "home_url"):
+                assert got[key] == entry.get(key), (step["name"], ref, key, got[key])
+            assert got["state"] == entry.get("state", "active"), (ref, got["state"])
+            assert got["shown_state"] == got["state"], (ref, "a complete push leaves no stale")
+            assert got["counts"] == entry.get("counts", {}), (ref, got["counts"])
+            assert got["adr_id"] == (exports.id if entry.get("adr") else None), (ref, "its ADR")
+            assert got["personal"] is True, (ref, "pushed with no home document: personal")
+            assert got["home_provider"] == ("gdrive" if entry.get("home_url") else None), ref
+            linked_to = [payments.id] if entry.get("components") or entry.get(
+                "component_ids") else []
+            assert got["component_ids"] == linked_to, (ref, "its component, by name or id")
+        retired = {ref for ref, e in by_ref.items() if e["state"] == "retired"}
+        assert retired == {ref for ref, e in sent.items() if e.get("state") == "retired"} | (
+            set(by_ref) - set(sent)), (step["name"], "a complete push retires what it left out")
+        assert not [ref for ref in by_ref if ref.startswith("canopy.")], (
+            "canopy's own rules came back to it")
+        summary = listing["summary"]
+        rules = [e for e in sent.values() if e["kind"] in ("house_rule", "decision_check")]
+        assert summary["rule_counts_sent"] is release.counts_sent
+        assert release.counts_sent is any("counts" in e for e in rules)
+        never = sorted(r["ref"] for r in summary["rules_never_cited"])
+        assert never == release.never_cited[step["name"]], (step["name"], never)
+        assert not summary["components_without_profile"], summary["components_without_profile"]
+        by_id = [ref for ref, e in sent.items() if e.get("component_ids")]
+        assert len(by_id) == release.by_id[step["name"]], (step["name"], by_id)
+
+    # The changed step: the lesson the store lost is retired, the superseded item is sent as
+    # retired, the profile's lesson count follows, and the changed title is the one shown.
+    by_ref = {e["ref"]: e for e in (await index())["entries"]}
+    assert [by_ref[ref]["state"] for ref in release.gone] == ["retired"] * len(release.gone)
+    assert by_ref[release.profile]["counts"] == release.profile_counts
+    assert by_ref[release.retitled]["title"] == (
+        "Webhook handlers are idempotent on the provider's event id")
+    assert (by_ref["house.no-print"]["scope_level"], by_ref["house.no-print"]["scope_label"]) == (
+        "workspace", "Global")
+    panel = await client.get(f"{API}/architecture/components/{payments.id}/knowledge",
+                             headers=headers["arch"])
+    assert panel.status_code == 200, panel.text
+    assert [e["ref"] for e in panel.json()["house_rules"]] == release.panel_rules
+    assert [e["ref"] for e in panel.json()["decision_checks"]] == release.panel_checks
+
+    # An empty complete push at a new version retires the scope's whole index (how the suite
+    # clears a scope it no longer fills).
+    emptied = await client.post(f"{API}/knowledge/push", json={
+        "project_id": pay.id, "entries": [], "scope_level": "workspace", "scope_label": "Global",
+        "source_version": "000000000000", "complete": True}, headers=headers["arch"])
+    assert emptied.status_code == 200, emptied.text
+    assert emptied.json()["retired"] == release.global_entries
+    by_ref = {e["ref"]: e for e in (await index())["entries"]}
+    assert by_ref["house.no-print"]["state"] == "retired"
+    assert by_ref[release.retitled]["state"] == "active"  # another scope: untouched
 
 
 @pytest.mark.asyncio

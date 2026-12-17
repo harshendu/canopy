@@ -37,11 +37,13 @@ and a Claude Code plugin (FastMCP server + skills + subagents).
   ticket, canopy posts the plan as a comment through `WorkTracker.add_comment` (trackers with the
   `comments` capability; queued in the outbox) — content only, never status, and only a person's
   decision in canopy triggers it (with `write_strategy=mcp` the session posts it instead).
-- **The learning suite** owns its kits, lenses, commands and rulebook. canopy keeps only the names
-  its last handshake brought (to check profiles against), a link to the rulebook it never
-  reads, and the suite's knowledge index: the titles, levels, states, counts and links the suite
-  pushes, never a rule's text. canopy owns the repository map and the development profiles the
-  suite reads.
+- **The learning suite** owns its kits, lenses, commands and review store (packs and items, in
+  its knowledge sheet). canopy keeps only the names its handshakes brought (the last one's
+  lists, and each kit until no handshake has carried it for 30 days — a kit may be bound in
+  some sessions only; to check profiles against), the link to the suite's knowledge home it
+  never reads, and the suite's knowledge index: the titles, levels, states, counts and links the
+  suite pushes, never a rule's text. canopy owns the repository map and the development profiles
+  the suite reads.
 - **Claude** (claude.ai) owns the Claude Docs and artifacts a session publishes. canopy keeps one
   record per document (link, identity, kind, version, summary, review state, links to the work)
   and **never receives the content** — only an optional SHA-256 the MCP server computes locally.
@@ -152,7 +154,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`tests/test_draft_finalize_links.py`). What it cannot do is a note in `links`, never a failed
   finalise; the latest notes stay on the plan (`DraftPlan.link_notes`, capped), as does a note
   for a recorded item whose task is older than its draft task (never linked). A draft task's
-  profile reads null while the suite is unlinked; its floor (`minimum`, `required`) is a
+  profile reads null while the suite is unlinked, and a write is refused only for the problems
+  it adds (`drafts.check_profile`, as a task's own); its floor (`minimum`, `required`) is a
   person's — an agent token setting or clearing it, or deleting a draft task (or a plan) that
   carries one, gets 403 `human_only` (`drafts.check_floor`, `drafts.check_delete`) — and the
   finalise lists the profiles it wrote
@@ -270,21 +273,29 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `docs/LEARNING_SUITE.md`, USER_FLOWS §LS; gate `integrations.learning_suite`). The link is one
   `SuiteLink` row (`app/models/learning.py`; none = standalone): `learning_suite.set_mode` (an
   admin, human-only) is the only writer of its mode and `record_handshake` of the handshake's
-  fields (`tests/test_learning_suite_link.py`). The handshake (`POST
+  fields, `kits_seen` too (`tests/test_learning_suite_link.py`). The handshake (`POST
   /integrations/learning-suite/handshake`, MCP `connect_learning_suite`) answers standalone and
   stores nothing with the link off or another contract major (`suite_vocabulary.CONTRACT_VERSION`);
-  connected, it keeps the suite's vocabulary (names only, ≤16 KB) and answers with the
-  repository's projects, the person's rights and canopy's own vocabulary. The **repository map**
-  (`ProjectRepository`, core, `services/repositories.py`) is what `work_service.projects_for_repo`
-  reads before code bindings. **Development profiles** (`DevProfile`, project | task scope)
+  connected, it merges the suite's vocabulary (names only, ≤16 KB as sent; pure
+  `learning_suite.merge_vocabulary`: the lists replaced, a kit left out kept until unseen for
+  `KIT_KEEP_DAYS` = 30, `SuiteLink.kits_seen`, the oldest kept kits dropped past 16 KB unless the
+  handshake's own checked vocabulary is over it already; every reader reads the merge through
+  `learning_suite.vocabulary`, the window applied at the read by pure `current_vocabulary`,
+  nothing written) and answers with the repository's projects, the person's rights and canopy's
+  own vocabulary; its `rulebook` is the knowledge home's link, shown, never read. The
+  **repository map** (`ProjectRepository`, core, `services/repositories.py`) is what
+  `work_service.projects_for_repo` reads before code bindings. **Development profiles**
+  (`DevProfile`, project | task scope)
   resolve through pure `services/dev_profile.py`, which must pass every case in
   `backend/tests/data/profile_cases.json` — the suite runs the same file, so never change a
   case's answer to make a test pass; `dev_profile_service.py` writes with the floor's checks (a
   project's profile and every floor are people-only — an agent token stages a `dev_profile`
   proposal item; 422 `below_floor`); every value of a profile is a token (`models/learning.py`
   forms). Connected, the work brief carries a `learning` block (`work_brief.learning_sections`:
-  policy, tokens only, capped at 1 KB) and `learning_content` (content: notes, the rulebook's
-  link); with the link or the gate off nothing shows or is stored
+  policy, tokens only, capped at 1 KB; `run` is the role's suite command,
+  `suite_vocabulary.ROLE_COMMANDS` — QA's, the feature's protocol then the story's verify, only on
+  a feature's story, else null: `work_brief._suite_command`) and `learning_content` (content:
+  notes, the knowledge home's link); with the link or the gate off nothing shows or is stored
   (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
   `record_profile_waiver`; skill `working-with-the-learning-suite`. **The queue, connected**
@@ -307,15 +318,27 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   pusher, never under impersonation), and pushing from a shared home needs a writer of it and a
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
   `source_version` and retires only what no push at it listed; every bound answers with its
-  own code; stale is computed per read; a project's delete goes through
-  `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. Routes
-  `api/v1/knowledge.py` (gates `governance.docs` + `integrations.learning_suite`, link
-  connected); MCP `push_knowledge_index`/`list_knowledge`. Connected, rule suggestions leave
-  out notes citing a house rule and class each theme `code` (the suite's Inbox; only a theme
-  naming the suite's kits or lenses) or `process`; a `code_binding` proposal item brings
-  learned paths (`services/code_bindings.py`, shared with the direct route: compared in
-  Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal
-  is a planning write on its scope. canopy speaks contract 2.3 (`suite_vocabulary.CONTRACT_VERSION`;
+  own code; stale is computed per read; the summary's `rule_counts_sent` says whether any live
+  house rule or decision check carries a citation or waiver count (suite 0.34.1 sends none,
+  0.34.2 both, from a team-wide read only); a project's delete goes through
+  `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. The suite's
+  0.34.1 and 0.34.2 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
+  replayed by `test_the_suites_own_pushes_are_taken_as_sent` with its release's expectations,
+  `SUITE_RELEASES`); its `tools/canopy/live_check.py` drives canopy through
+  `tests/conftest.py`'s `client`/`db_session`, a few models, pure helpers (citations, rule
+  suggestions, repository paths) and the login, link, knowledge, rules, project-create and
+  repository-map routes (`docs/LEARNING_SUITE.md` §16.18 lists them), so a change there moves
+  that test and is told to the suite. Routes `api/v1/knowledge.py` (gates `governance.docs` +
+  `integrations.learning_suite`, link connected); MCP `push_knowledge_index`/`list_knowledge`.
+  Connected, rule suggestions leave out notes citing a rule already held (`[ORG:…]`: the suite's
+  house rules, or canopy's own as the suite cites them, `[ORG:canopy.<project>.<slug>]`) and class
+  each theme `code` (a proposal for one of the suite's knowledge packs; only a theme naming the
+  suite's kits or lenses, or a kit's finding id `<kit>.F-<n>`/`<kit>.P-<n>`) or `process`;
+  `/rules/effective` reports guidance's `enforcement` as `off` (canopy checks only attestations;
+  the suite reads `list_rules` as its pack `canopy.<project>`); a `code_binding` proposal item
+  brings learned paths (`services/code_bindings.py`, shared with the direct route: compared in
+  Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal is a
+  planning write on its scope. canopy speaks contract 2.3 (`suite_vocabulary.CONTRACT_VERSION`;
   a suite at 2.0, 2.1 or 2.2 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
   all 61 calls of 2.3 against the tools beside 2.2's 58 and 2.1's 48
   (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
@@ -324,8 +347,13 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   of these in one change; what 2.2 adds for the suite's L-8 is `docs/LEARNING_SUITE.md` §16.7,
   §16.10 and §16.13; the review of C4 and its fixes are §16.9; what 2.3 adds for the suite's
   L-9 (the close, the trace, the measures, `check_at`, `record_activity`'s `occurred_at`),
-  with the M3 and M4 trials' canopy fixes, is §16.17. Features are C2 (below); stories are C3; the measures and a feature's traceability
-  are C6 (as built §16.14).
+  with the M3 and M4 trials' canopy fixes, is §16.17; what canopy changed at 2.3 to follow the
+  suite's 0.29 to 0.34.1 (bound kits kept, draft profiles refused only for what a write adds,
+  guidance's `enforcement`, QA's command, the review store's words, the pinned pushes) is §16.18,
+  and to follow its 0.34.2, which answers canopy's asks 1 to 12 still at 2.3 (the knowledge
+  sheet's link, rule counts, `DR:<key>` citations, profiles by pack id, a theme's paths), is
+  §16.19, with the asks of the suite in §18. Features are C2 (below); stories are C3; the
+  measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,

@@ -54,7 +54,7 @@ from app.services.seed.catalog import (
     TeamSpec,
     WebhookSpec,
 )
-from app.services.seed.ecommerce_projects import PROJECTS
+from app.services.seed.ecommerce_projects import KNOWLEDGE_SHEET, PROJECTS
 
 _DOMAIN = "shop.example.com"
 _WIKI = "https://wiki.example.com"
@@ -707,7 +707,8 @@ PROPOSALS: tuple[ProposalSpec, ...] = (
 # --------------------------------------------------------------------------- #
 # Reviews that keep saying the same thing (docs/LEARNING_SUITE.md §16.10): the Payments
 # rule suggestions find one theme for the code (it names the suite's security lens, so it
-# belongs in the suite's Inbox) and one for the process (a rule canopy keeps).
+# becomes a proposal for one of the suite's knowledge packs, offered at a feature's learn step)
+# and one for the process (a rule canopy keeps).
 # --------------------------------------------------------------------------- #
 _CONSTANT_TIME = ("pythonic.security: the {} signature is compared with == rather than in "
                   "constant time")
@@ -770,12 +771,14 @@ WEBHOOKS: tuple[WebhookSpec, ...] = (
 
 # The learning suite (docs/LEARNING_SUITE.md): an admin connected it, and a session's handshake
 # brought the suite's vocabulary — the kits and lenses, concerns, dimensions and sources a
-# development profile names — and its rulebook. Payments is in PCI scope, so its profile has
-# a floor (medium, and security always runs); the tokenization API goes heavier still.
+# development profile names — and the link to its knowledge home, sent as `rulebook`: its
+# review store's knowledge sheet (from suite 0.34.2; 0.34.1 sent its frozen rulebook catalog's).
+# Payments is in PCI scope, so its profile has a floor (medium, and security always runs); the
+# tokenization API goes heavier still.
 LEARNING_SUITE = LearningSuiteSpec(
     enabled_by_email=_email("admin"),
     suite_name="learning-suite",
-    suite_version="0.18.0",
+    suite_version="0.34.2",
     vocabulary={
         "levels": ["light", "medium", "heavy"],
         "stages": ["idea", "requirements", "design", "plan", "build", "review", "verify",
@@ -792,7 +795,7 @@ LEARNING_SUITE = LearningSuiteSpec(
                        "compatibility"],
         "sources": ["slack", "jira", "gdrive", "web", "history"],
     },
-    rulebook_url="https://docs.example.com/engineering/rulebook",
+    rulebook_url=f"{KNOWLEDGE_SHEET}/edit",
     handshake_by_email=_email("rahul"),
     session_ref="demo-session-7f3a",
     profiles=(
@@ -820,81 +823,108 @@ LEARNING_SUITE = LearningSuiteSpec(
 )
 
 
-# The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite knows, pushed by the
-# architect's sessions after the suite's learn step — titles and links, never the text. The
-# workspace's rulebook came twice: the second push (r41) carried only the rules that changed,
-# so the rule it left out shows as stale until the next. The payments knowledge sheet's second
-# push was complete and left out the fraud-screening profile, which retired it. Priya keeps a
-# personal lesson of her own, seen by her alone.
-_RULEBOOK = "https://docs.example.com/engineering/rulebook"
-_SHEET = "https://github.com/example-shop/checkout/blob/main/.claude/knowledge/payments.md"
+# The knowledge index (docs/LEARNING_SUITE.md §7): what the learning suite's review store knows,
+# pushed by the architect's sessions once the store changed (after a curate, a research or a
+# feature's learn step) — titles and links, never the text. The suite pushes one scope of its
+# store at a time, each the scope's whole list at a digest of it: the checkout repository's own
+# packs (`checkout.<component>`), and the organisation's library packs (`house`) as the
+# workspace's Global. A reference is the suite's id: an item's (`<pack>.<item>`),
+# `component:<pack id>` for a profile, `lesson:<item id>`; a link is the entry's row in the
+# suite's knowledge sheet (Packs is tab 0, Items tab 1, Settings tab 4). The suite pushes with no
+# home document, so its entries are personal to the pusher; here the team has registered the
+# knowledge sheet as a design document of kind `knowledge` and pushes from it, so everyone sees
+# them. The library's next list came in parts at a new version and its last part is still to come,
+# so the rule no part has listed yet shows as stale. The repository's second push was complete and
+# left out the fraud-screening pack the store had retired, which retired its profile. Every house
+# rule and decision check carries the suite's two counts (suite 0.34.2, from a team-wide read of
+# its review log): the reviews that cited it and the review store's waivers of it, so the
+# Knowledge tab lists a rule no review has cited yet and one often waived; a decision check names
+# its ADR by key (`adr`, ADR-<nnnn>). Priya's own session pushed from her own store, with no home
+# document: her lesson is seen by her alone.
+_PRIYA_SHEET = "https://docs.google.com/spreadsheets/d/1ExamplePriyaKnowledgeSheetDemo00000"
+_PACKS, _ITEMS, _SETTINGS = 0, 1, 4  # the knowledge sheet's tabs
+
+
+def _row(tab: int, row: int, sheet: str = KNOWLEDGE_SHEET) -> str:
+    """An entry's link: its row in a knowledge sheet (fictional ids, they open nothing)."""
+    return f"{sheet}/edit#gid={tab}&range=A{row}"
+
+
 _RULE_MONEY = KnowledgeEntrySpec(
-    "[ORG:a1b2]", "house_rule", "Money is an integer number of minor units, never a float",
-    "must-fix", home_url=f"{_RULEBOOK}#org-a1b2",
-    components=("payments-service", "payments-ledger"), counts=(("citations", 14),))
+    "house.money-minor-units", "house_rule",
+    "Money is an integer number of minor units, never a float", "must-fix",
+    home_url=_row(_ITEMS, 2), counts=(("citations", 14), ("waivers", 0)))
 _RULE_TIMEOUTS = KnowledgeEntrySpec(
-    "[ORG:c3d4]", "house_rule", "Every call to a provider has a timeout and a bounded retry",
-    "should-fix", home_url=f"{_RULEBOOK}#org-c3d4", components=("payment-provider",),
-    counts=(("citations", 9), ("waivers", 4)))
-# In the suite's Inbox: proposed from a review, not yet accepted into the rulebook.
+    "house.provider-timeouts", "house_rule",
+    "Every call to a provider has a timeout and a bounded retry", "should-fix",
+    home_url=_row(_ITEMS, 3), counts=(("citations", 6), ("waivers", 4)))  # often waived
+# Proposed: an item still to verify in the suite's review store.
 _RULE_REFUNDS = KnowledgeEntrySpec(
-    "[ORG:g7h8]", "house_rule", "Refunds go through the ledger, never straight to the provider",
-    "should-fix", "proposed", home_url=f"{_RULEBOOK}#inbox-g7h8")
-_PAYMENTS_SHEET = (
-    # A decision check is a house rule of kind decision: the rule's own id, and the ADR it checks.
-    KnowledgeEntrySpec("[ORG:k1m2]", "decision_check",
+    "house.refunds-through-ledger", "house_rule",
+    "Refunds go through the ledger, never straight to the provider", "should-fix", "proposed",
+    home_url=_row(_ITEMS, 5), counts=(("citations", 0), ("waivers", 0)))  # never cited yet
+_CHECKOUT_PACKS = (
+    KnowledgeEntrySpec("component:checkout.payments-ledger", "component_profile",
+                       "payments-ledger: what the suite knows of it",
+                       home_url=_row(_PACKS, 3), components=("payments-ledger",),
+                       counts=(("facts", 11), ("lessons", 0))),
+    KnowledgeEntrySpec("component:checkout.payments-service", "component_profile",
+                       "payments-service: what the suite knows of it",
+                       home_url=_row(_PACKS, 2), components=("payments-service",),
+                       counts=(("facts", 22), ("lessons", 1))),
+    # A decision check is an item of kind decision: its own id, and the ADR it checks.
+    KnowledgeEntrySpec("checkout.payments-service.vault-only", "decision_check",
                        "Card numbers reach the provider vault and nothing else", "must-fix",
-                       home_url=f"{_SHEET}#org-k1m2",
+                       home_url=_row(_ITEMS, 8),
                        adr="Tokenize cards through the provider vault",
-                       components=("payments-service", "token-vault"),
-                       counts=(("citations", 6),)),
-    KnowledgeEntrySpec("profile:payments-service", "component_profile", "payments-service",
-                       home_url=f"{_SHEET}#payments-service", components=("payments-service",),
-                       counts=(("facts", 23),)),
-    KnowledgeEntrySpec("profile:payments-ledger", "component_profile", "payments-ledger",
-                       home_url=f"{_SHEET}#payments-ledger", components=("payments-ledger",),
-                       counts=(("facts", 11),)),
-    KnowledgeEntrySpec("LES-0003", "lesson",
+                       components=("payments-service",),
+                       counts=(("citations", 3), ("waivers", 0))),
+    KnowledgeEntrySpec("checkout.payments-service.webhook-idempotency", "house_rule",
+                       "Webhook handlers are idempotent on the provider's event id", "must-fix",
+                       home_url=_row(_ITEMS, 9), components=("payments-service",),
+                       counts=(("citations", 5), ("waivers", 1))),
+    KnowledgeEntrySpec("lesson:checkout.payments-service.idempotency-key-ttl", "lesson",
                        "An idempotency key has to outlive the provider's timeout",
-                       home_url=f"{_SHEET}#les-0003", components=("payments-service",)),
+                       home_url=_row(_ITEMS, 10), components=("payments-service",)),
+    # canopy takes a run recipe, though the suite sends none yet (its runs stay in Settings).
     KnowledgeEntrySpec("run:example-shop/checkout", "run_recipe",
                        "workstation (compose), or anywhere (processes)",
-                       home_url=f"{_SHEET}#run",
+                       home_url=_row(_SETTINGS, 6),
                        targets=({"name": "compose", "kind": "compose",
                                  "on": "machine:workstation", "service": "services/checkout"},
                                 {"name": "processes", "kind": "processes", "on": "anywhere"})),
 )
+_KNOWLEDGE_HOME = "Review context — knowledge"
 KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (
-        KnowledgeEntrySpec("[ORG:a1b2]", "house_rule", "Money is an integer number of cents",
-                           "must-fix", home_url=f"{_RULEBOOK}#org-a1b2",
-                           counts=(("citations", 12),)),
-        KnowledgeEntrySpec("[ORG:c3d4]", "house_rule", "Every provider call has a timeout",
-                           "should-fix", home_url=f"{_RULEBOOK}#org-c3d4",
-                           counts=(("citations", 7), ("waivers", 3))),
-        KnowledgeEntrySpec("[ORG:e5f6]", "house_rule",
+        _RULE_MONEY, _RULE_TIMEOUTS,
+        KnowledgeEntrySpec("house.log-identifiers", "house_rule",
                            "Log identifiers, never card or personal data", "must-fix",
-                           home_url=f"{_RULEBOOK}#org-e5f6", counts=(("citations", 0),)),
+                           home_url=_row(_ITEMS, 4), counts=(("citations", 9), ("waivers", 1))),
         _RULE_REFUNDS,
-    ), scope_level="workspace", source_version="r40", home_doc="Engineering rulebook"),
+    ), scope_level="workspace", scope_label="Global", source_version="9d41c07ab2e5",
+        complete=True, home_doc=_KNOWLEDGE_HOME),
+    # The first part of the library's next list: the last part, marked complete, is to come.
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (_RULE_MONEY, _RULE_TIMEOUTS, _RULE_REFUNDS),
-                      scope_level="workspace", source_version="r41",
-                      home_doc="Engineering rulebook"),
+                      scope_level="workspace", scope_label="Global",
+                      source_version="e27b90f3c614", home_doc=_KNOWLEDGE_HOME),
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (
-        *_PAYMENTS_SHEET,
-        KnowledgeEntrySpec("profile:fraud-screening", "component_profile", "fraud-screening",
-                           home_url=f"{_SHEET}#fraud-screening",
-                           components=("fraud-screening",), counts=(("facts", 2),)),
-    ), scope_label="example-shop/checkout", source_version="b7e21c0",
-        home_doc="Payments knowledge sheet"),
-    KnowledgePushSpec("PAYMENTS", _email("rahul"), _PAYMENTS_SHEET,
-                      scope_label="example-shop/checkout", source_version="c91f4d2",
-                      complete=True, home_doc="Payments knowledge sheet"),
+        KnowledgeEntrySpec("component:checkout.fraud-screening", "component_profile",
+                           "fraud-screening: what the suite knows of it",
+                           home_url=_row(_PACKS, 4), components=("fraud-screening",),
+                           counts=(("facts", 2), ("lessons", 0))),
+        *_CHECKOUT_PACKS,
+    ), scope_label="example-shop/checkout", source_version="b5c8e1d2a907", complete=True,
+        home_doc=_KNOWLEDGE_HOME),
+    KnowledgePushSpec("PAYMENTS", _email("rahul"), _CHECKOUT_PACKS,
+                      scope_label="example-shop/checkout", source_version="c3a9f04e6d18",
+                      complete=True, home_doc=_KNOWLEDGE_HOME),
     KnowledgePushSpec("PAYMENTS", _email("priya"), (
-        KnowledgeEntrySpec("me:priya-1", "lesson",
+        KnowledgeEntrySpec("lesson:checkout.payment-provider.sandbox-off-peak", "lesson",
                            "The provider's sandbox rate-limits: run its suite off-peak",
+                           home_url=_row(_ITEMS, 2, _PRIYA_SHEET),
                            components=("payment-provider",)),
-    ), scope_label="example-shop/checkout"),
+    ), scope_label="example-shop/checkout", source_version="5f0e3b71c2d4", complete=True),
 )
 
 

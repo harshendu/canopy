@@ -174,7 +174,7 @@ export default function DevProfileEditor({
 
       {unknown.length > 0 && (
         <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
-          The suite no longer knows: {unknown.join(", ")}. A planner fixes the profile.
+          The suite's last vocabulary lacks: {unknown.join(", ")}. A planner fixes the profile.
         </p>
       )}
       {read && read.violations.length > 0 && (
