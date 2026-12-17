@@ -3639,13 +3639,16 @@ and says what the suite now sends.
    ref is `component:<pack id>`. A reference listed twice in one push goes once, with a line.
 3. **Every lesson.** Every live pack's current lessons go (a base pack's with `components` []), the library's to
    Global, and the lessons kept at a feature's learn that are not yet in the review store, as `lesson:<fact id>`
-   with no link (lost at 0.32.0).
+   with no link (lost at 0.32.0), each naming its component as the component's pack does (by `component_ids`
+   where the pack goes by canopy's id, else by name).
 4. **Components by id.** A confirmed component pack whose `canopy_id` is among the components canopy's
    `list_components` answered for the project within a day is sent by `component_ids` alone; otherwise by its
    title, with a line. A 422 `invalid_component` clears the kept read. Discover's first contact takes canopy's
    components (`--canopy`) and keeps an exact match as a pack's `canopy_id`; `packs.py correct --set canopy_id=`
    sets one by hand.
-5. **A rule's title** is its subject, else its item id: never its text.
+5. **A rule's title** is its subject, else its item id: never its text. Every title and component name is sent on
+   one line, without the invisible and bidirectional marks canopy refuses (one such mark would have refused the
+   whole push).
 6. **Counts and decisions.** Each house rule and decision check carries `counts.citations` (the reviews in the
    log that cited it: its given mark `c` or `v`, or a finding naming it `ORG:<id>`; a review counts once) and
    `counts.waivers` (the review store's live quiet items that waive it), both or neither, and only from a team-wide
@@ -3689,7 +3692,8 @@ and says what the suite now sends.
     once a run; with the user's yes, `index --bindings` prints one `propose_changes` (source `learning-suite`, at
     most 50 items), which the hub's gate lets through once, as printed. canopy's answer is kept by binding (staged;
     bound already, on `binding_exists` or `duplicate_binding`; refused); a glob gone from the map is reported,
-    never removed.
+    never removed. Where the answer did not come back, the suite looks for the proposal by its title in
+    `get_workspace_context`'s `open_proposals` before it proposes again (contract 2.3 has no `list_proposals`).
 
 And PV-3: the suite's words follow the store, so proposals go to the log's Proposals tab, not the old rulebook's
 Inbox.
@@ -3756,9 +3760,9 @@ Inbox.
 **The suite's live check.** `tools/canopy/live_check.py`, four tests now (the pushes; the rules the hub reads; the
 repository map; a review's citations and notes), passes against canopy at `b1e6a45` (the suite's release run) and
 again at this change before it was committed: the first acme/pay push 200, 9 added; the first Global push 200, 2
-added; `rule_counts_sent` true, never cited `pay.payments.card-masking` and `pay.payments.exports-replica`, 7
+added; `rule_counts_sent` true, never cited `pay.payments.card-masking` and `pay.payments.exports-replica`, 8
 entries by component id; the changed acme/pay push 200, 8 updated and 1 retired; the changed Global push 200, 2
-updated; never cited `pay.payments.card-masking`, 6 entries by id; every answer personal, and no component or
+updated; never cited `pay.payments.card-masking`, 7 entries by id; every answer personal, and no component or
 decision unmatched. canopy answers its 3 rules as the hub reads them and the stand-in's 11 reads of a monorepo's
 map, and keeps a review's 4 citations (canopy's rules as `DR:<key>`) and reads the house rules in 4 findings'
 notes as the hub writes them.

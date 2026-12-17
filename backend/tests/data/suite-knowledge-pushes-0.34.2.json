@@ -101,8 +101,9 @@
       "level": null,
       "state": "active",
       "home_url": null,
-      "components": [
-       "payments"
+      "components": [],
+      "component_ids": [
+       41
       ]
      },
      {
@@ -141,7 +142,7 @@
     ],
     "scope_level": "project",
     "scope_label": "acme/pay",
-    "source_version": "eb9bced3bdbc",
+    "source_version": "e84ea57e40ed",
     "complete": true
    },
    {
@@ -279,8 +280,9 @@
       "level": null,
       "state": "active",
       "home_url": null,
-      "components": [
-       "payments"
+      "components": [],
+      "component_ids": [
+       41
       ]
      },
      {
@@ -307,7 +309,7 @@
     ],
     "scope_level": "project",
     "scope_label": "acme/pay",
-    "source_version": "2f22cc81a929",
+    "source_version": "56463d05a00e",
     "complete": true
    },
    {

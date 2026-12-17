@@ -711,7 +711,7 @@ SUITE_RELEASES: dict[str, SuiteRelease] = {
         panel_rules=["pay.webhook-idempotency"], panel_checks=["pay.exports-replica"],
         global_entries=1),
     # References by pack id; a confirmed pack's entries by component id (D9: remapped here),
-    # a kept lesson by its component's name and a base pack's lesson with none; citations and
+    # a kept lesson by its pack's component id too and a base pack's lesson with none; citations and
     # waivers on every house rule and decision check (a team-wide read); the decision check
     # names ADR-0007; a subject-less rule titled by its id; Global holds the library's rule and
     # lesson of the organisation.
@@ -721,7 +721,7 @@ SUITE_RELEASES: dict[str, SuiteRelease] = {
         counts_sent=True,
         never_cited={"first": ["pay.payments.card-masking", "pay.payments.exports-replica"],
                      "changed": ["pay.payments.card-masking"]},
-        by_id={"first": 7, "changed": 6},
+        by_id={"first": 8, "changed": 7},
         gone=["lesson:pay.payments.lesson-replay", "pay.payments.retry-budget"],
         profile="component:pay.payments", profile_counts={"facts": 1, "lessons": 1},
         retitled="pay.payments.webhook-idempotency",
