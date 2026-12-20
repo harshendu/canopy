@@ -89,7 +89,9 @@ HINTS: dict[str, str] = {
     "saved and your claim is still active: send the branch as git names it, or leave it out.",
     "invalid_provenance": "canopy refused the provenance or citations (`problems` says "
     "which): provenance holds tokens and numbers only (suite, contract, profile — its stages "
-    "a stage to its effort, or a list —, reasoning, cross_validation, distinct; at most 4 KB), "
+    "a stage to its effort, or a list —, reasoning, cross_validation, distinct, and from "
+    "contract 2.4 run, packs and items (applied, violated, not_applicable, cited, "
+    "unmarked); at most 4 KB), "
     "citations at most 100 references. Nothing was saved and your claim is still active: fix "
     "them or leave them out, and submit again.",
 }
