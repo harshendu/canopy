@@ -993,7 +993,7 @@ hints were reworded too: `invalid_profile` (in `tools/learning_suite.py` and `to
 problems a write adds are refused, `invalid_vocabulary` that kits may be bound per machine, repository or session,
 and `invalid_rulebook` and the knowledge tools' hints (`home_doc_not_found`, `not_planner`, `home_not_writable`,
 `duplicate_ref`, `version_required`, `learning_suite_off`) use the review store's words (the knowledge home and
-sheet, item ids, the version token). `plugin.json` stays at 0.9.1.
+sheet, item ids, the version token). Their rewording left `plugin.json` at 0.9.1; contract 2.4 moved it to 0.9.2 (§16.20).
 
 ### 12.2 Skills and subagents
 
