@@ -53,6 +53,24 @@ describe("an artifact's provenance", () => {
     ]);
   });
 
+  it("reads the run, packs and item counts", () => {
+    const p = provenanceOf({
+      provenance: { run: "2026-12-18-review-1a2b3c4d5e", packs: ["pay.base"], items: { applied: 3, cited: 1 } },
+    });
+    expect(p).not.toBeNull();
+    const lines = p ? provenanceLines(p) : [];
+    expect(lines).toContain("Run 2026-12-18-review-1a2b3c4d5e");
+    expect(lines).toContain("Packs: pay.base");
+    expect(lines).toContain("Items: 3 applied, 1 cited");
+  });
+
+  it("ignores malformed run, packs and items", () => {
+    const p = provenanceOf({
+      provenance: { suite: "0.36.0", run: "two words", packs: [1], items: { applied: -1, cited: 1.5 } },
+    });
+    expect(p && provenanceLines(p)).toEqual(["Learning suite 0.36.0"]);
+  });
+
   it("names what each citation is", () => {
     expect(citationsOf({ citations: ["ADR-0012", 4, "DR:migrations-reversible"] })).toEqual([
       "ADR-0012",

@@ -3,13 +3,14 @@
 Pure (no database, no I/O):
 
 * `CONTRACT_VERSION` — the contract canopy speaks. The handshake connects only when the suite's
-  major is the same (a suite at 2.0, 2.1 or 2.2 connects to canopy at 2.3); the shared profile
+  major is the same (a suite at 2.0, 2.1, 2.2 or 2.3 connects to canopy at 2.4); the shared profile
   cases (`tests/data/profile_cases.json`) carry the major too. 2.1 (docs/LEARNING_SUITE.md §12)
   adds calls and optional arguments, and `propose_adr` takes the caller's engineer; 2.2
   (§16.13) adds the queue's calls and optional arguments for the suite's L-8; 2.3 (§16.17)
   adds the feature's close, its traceability and the lifecycle measures (C6) and
-  `update_outcome`'s `check_at` for the suite's L-9. The plugin's `tests/test_contract_pin.py`
-  pins every call of 2.1, 2.2 and 2.3 against the tools.
+  `update_outcome`'s `check_at` for the suite's L-9; 2.4 (§16.20) adds no call and widens an
+  artifact's provenance by `run`, `packs` and `items`. The plugin's `tests/test_contract_pin.py`
+  pins every call of 2.1, 2.2, 2.3 and 2.4 against the tools.
 * `canopy_vocabulary(kinds)` — canopy's own names, which the handshake answers with: the
   lifecycle's stages, the document kinds with their stages, the severity scale and the work
   roles. The lifecycle's exit-check keys come with the feature lifecycle (C2).
@@ -38,7 +39,7 @@ from typing import Any
 
 from app.services.dev_profile import STAGES, vocabulary_names
 
-CONTRACT_VERSION = "2.3"
+CONTRACT_VERSION = "2.4"
 VOCABULARY_LIMIT = 16 * 1024
 SEVERITIES: tuple[str, ...] = ("blocker", "major", "minor", "nit")
 ROLES: tuple[str, ...] = ("implementer", "reviewer", "qa")
@@ -173,6 +174,7 @@ VERSION = re.compile(r"^[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}(?:[-+][0-9A-Za-z.-]{1,32
 # `stage:review`, a kit's lens (`pythonic.security`), a path after `path:`.
 TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+*-]{0,199}$")
 _PROFILE_LISTS = ("stages", "kits", "skipped", "waived")
+ITEM_COUNTS = ("applied", "violated", "not_applicable", "cited", "unmarked")
 
 
 @dataclass
@@ -224,7 +226,11 @@ def check_provenance(raw: Any) -> ProvenanceCheck:
     effort as `claim.profile.effective` hands it out, or a list of tokens; lists of tokens:
     `kits`, `skipped`, `waived`), the subagents' reasoning effort (`reasoning`: a name
     to a name), the cross-validation counts (`blind_second_review`, `verified`, `refuted`) and the
-    distinctness the suite saw (`distinct`). Tokens and numbers only — no prose. Keys canopy
+    distinctness the suite saw (`distinct`) and, from contract 2.4, the suite's run ledger's keys:
+    `run` (the run that made the record, a token), `packs` (the knowledge packs the review was
+    given, a list of tokens) and `items` (how the review marked the house-rule items it was
+    given: `applied`, `violated`, `not_applicable`, `cited`, `unmarked`, each a whole number).
+    Tokens and numbers only — no prose. Keys canopy
     does not know are dropped and named in `dropped`; a malformed value is a problem, and a
     provenance over 4 KB is refused whole."""
     result = ProvenanceCheck()
@@ -248,6 +254,26 @@ def check_provenance(raw: Any) -> ProvenanceCheck:
                 result.provenance[key] = value
             else:
                 problems.append("provenance.distinct: a name such as session")
+        elif key == "run":
+            if isinstance(value, str) and TOKEN.match(value):
+                result.provenance[key] = value
+            else:
+                problems.append("provenance.run: a run id such as 2026-12-18-review-1a2b3c4d5e")
+        elif key == "packs":
+            result.provenance[key] = _token_list(value, "provenance.packs", problems)
+        elif key == "items":
+            if not isinstance(value, dict):
+                problems.append("provenance.items: an object of counts")
+                continue
+            items: dict[str, int] = {}
+            for name, entry in value.items():
+                if name in ITEM_COUNTS:
+                    number = _count(entry, f"provenance.items.{name}", problems)
+                    if number is not None:
+                        items[name] = number
+                else:
+                    result.dropped.append(f"items.{str(name)[:40]}")
+            result.provenance[key] = items
         elif key == "profile":
             if not isinstance(value, dict):
                 problems.append("provenance.profile: an object")

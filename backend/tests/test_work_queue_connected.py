@@ -555,6 +555,30 @@ def test_provenance_keeps_the_suites_shape_and_drops_the_rest() -> None:
     assert suite_vocabulary.check_provenance(None).provenance == {}
 
 
+def test_provenance_keeps_the_run_packs_and_item_counts() -> None:
+    raw = {"run": "2026-12-18-review-1a2b3c4d5e", "packs": ["pay.base", "tech.python"],
+           "items": {"applied": 3, "violated": 1, "not_applicable": 0, "cited": 2, "unmarked": 5}}
+    checked = suite_vocabulary.check_provenance(raw)
+    assert (checked.provenance, checked.problems, checked.dropped) == (raw, [], [])
+
+
+def test_provenance_refuses_a_malformed_run_packs_or_items() -> None:
+    checked = suite_vocabulary.check_provenance({
+        "run": "two words", "packs": ["x"] * 65,
+        "items": {"cited": -1, "applied": True, "violated": 100_001}})
+    assert len(checked.problems) == 5
+
+
+def test_provenance_drops_an_unknown_item_count_and_names_it() -> None:
+    checked = suite_vocabulary.check_provenance({"items": {"applied": 1, "guessed": 2}})
+    assert checked.provenance == {"items": {"applied": 1}} and checked.dropped == ["items.guessed"]
+
+
+def test_provenance_items_must_be_an_object() -> None:
+    checked = suite_vocabulary.check_provenance({"items": [1, 2]})
+    assert checked.problems == ["provenance.items: an object of counts"]
+
+
 def test_citations_are_references_of_bounded_length() -> None:
     # canopy's own rules as suite 0.34.2 cites them (`DR:<key>`, a key with `_` and `.` too),
     # and as before (`[ORG:canopy.<project>.<slug>]`) where it does not know the key

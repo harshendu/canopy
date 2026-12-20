@@ -585,7 +585,8 @@ async def artifact_fields(
         raise SuiteError(
             "invalid_provenance",
             "An artifact's provenance is the suite's versions, the profile, the reasoning "
-            "effort, the cross-validation counts and the distinctness — tokens and numbers, at "
+            "effort, the cross-validation counts, the distinctness and, from contract 2.4, the "
+            "suite's run, its packs and its item counts — tokens and numbers, at "
             "most 4 KB; its citations are at most 100 references of 1 to 300 characters.",
             422, problems=problems[:UNKNOWN_LIST_LIMIT],
         )

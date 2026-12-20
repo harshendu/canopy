@@ -170,7 +170,7 @@ def register(mcp, client) -> None:
     ) -> dict:
         """The handshake: is canopy connected to the learning suite, and for which projects?
         The suite's hub calls this first (any session may). Send the suite's name, version
-        and contract version ("2.3"; a suite at 2.0, 2.1 or 2.2 still connects), its vocabulary (names
+        and contract version ("2.4"; a suite at 2.0, 2.1, 2.2 or 2.3 still connects), its vocabulary (names
         only: `levels`, `stages`, `concerns`, `dimensions`, `sources`, and `kits` as
         {kit: {"lenses": [...], "modes": [...]}}, the kits bound here included), `rulebook`:
         the https link to the suite's knowledge home (from suite 0.34.2 its review store's

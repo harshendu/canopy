@@ -728,6 +728,20 @@ SUITE_RELEASES: dict[str, SuiteRelease] = {
         panel_rules=["pay.payments.card-masking", "pay.payments.webhook-idempotency"],
         panel_checks=["pay.payments.exports-replica"],
         global_entries=2),
+    # 0.36.0 (the run ledger): its pushes equal 0.34.2's, byte for byte.
+    "0.36.0": SuiteRelease(
+        answers={("first", "acme/pay"): (9, 0, 0, 0), ("first", "Global"): (2, 0, 0, 0),
+                 ("changed", "acme/pay"): (0, 8, 0, 1), ("changed", "Global"): (0, 2, 0, 0)},
+        counts_sent=True,
+        never_cited={"first": ["pay.payments.card-masking", "pay.payments.exports-replica"],
+                     "changed": ["pay.payments.card-masking"]},
+        by_id={"first": 8, "changed": 7},
+        gone=["lesson:pay.payments.lesson-replay", "pay.payments.retry-budget"],
+        profile="component:pay.payments", profile_counts={"facts": 1, "lessons": 1},
+        retitled="pay.payments.webhook-idempotency",
+        panel_rules=["pay.payments.card-masking", "pay.payments.webhook-idempotency"],
+        panel_checks=["pay.payments.exports-replica"],
+        global_entries=2),
 }
 
 

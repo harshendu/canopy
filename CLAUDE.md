@@ -322,7 +322,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   house rule or decision check carries a citation or waiver count (suite 0.34.1 sends none,
   0.34.2 both, from a team-wide read only); a project's delete goes through
   `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. The suite's
-  0.34.1 and 0.34.2 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
+  0.34.1, 0.34.2 and 0.36.0 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
   replayed by `test_the_suites_own_pushes_are_taken_as_sent` with its release's expectations,
   `SUITE_RELEASES`); its `tools/canopy/live_check.py` drives canopy through
   `tests/conftest.py`'s `client`/`db_session`, a few models, pure helpers (citations, rule
@@ -338,9 +338,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   the suite reads `list_rules` as its pack `canopy.<project>`); a `code_binding` proposal item
   brings learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal is a
-  planning write on its scope. canopy speaks contract 2.3 (`suite_vocabulary.CONTRACT_VERSION`;
-  a suite at 2.0, 2.1 or 2.2 still connects): `plugin/mcp_server/tests/test_contract_pin.py` pins
-  all 61 calls of 2.3 against the tools beside 2.2's 58 and 2.1's 48
+  planning write on its scope. canopy speaks contract 2.4 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0, 2.1, 2.2 or 2.3 still connects): `plugin/mcp_server/tests/test_contract_pin.py`
+  pins all 61 calls of 2.4 (the same as 2.3's: it adds no call) against the tools beside 2.3's 61,
+  2.2's 58 and 2.1's 48
   (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
   `backend/tests/test_learning_suite_contract.py` holds the version equal to the newest pin, the
   profile cases' major, the handshake tool and this line — raising it means a new pin and each
@@ -352,7 +353,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   guidance's `enforcement`, QA's command, the review store's words, the pinned pushes) is §16.18,
   and to follow its 0.34.2, which answers canopy's asks 1 to 12 still at 2.3 (the knowledge
   sheet's link, rule counts, `DR:<key>` citations, profiles by pack id, a theme's paths), is
-  §16.19, with the asks of the suite in §18. Features are C2 (below); stories are C3; the
+  §16.19, with the asks of the suite in §18; what 2.4 adds, the suite's run ledger's `run`, `packs`
+  and `items` in an artifact's provenance, is §16.20. Features are C2 (below); stories are C3; the
   measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a

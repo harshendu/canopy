@@ -993,7 +993,7 @@ hints were reworded too: `invalid_profile` (in `tools/learning_suite.py` and `to
 problems a write adds are refused, `invalid_vocabulary` that kits may be bound per machine, repository or session,
 and `invalid_rulebook` and the knowledge tools' hints (`home_doc_not_found`, `not_planner`, `home_not_writable`,
 `duplicate_ref`, `version_required`, `learning_suite_off`) use the review store's words (the knowledge home and
-sheet, item ids, the version token). `plugin.json` stays at 0.9.1.
+sheet, item ids, the version token). Their rewording left `plugin.json` at 0.9.1; contract 2.4 moved it to 0.9.2 (§16.20).
 
 ### 12.2 Skills and subagents
 
@@ -1040,7 +1040,8 @@ shared profile cases (`backend/tests/data/profile_cases.json`) are the suite's o
 version, added in canopy first; a changed or removed call is a major version, released in canopy first while the old
 call stays through one more minor (the umbrella's §10). The plugin's version moves by a minor with each pull request
 that changes the plugin: 0.3.0 with C1, 0.6.0 with C4, 0.7.0 with C5, 0.8.0 with contract 2.2, 0.9.0 with C6, 0.9.1 with contract 2.3 (a
-patch: two tools' descriptions, `connect_learning_suite`'s and `claim_work`'s). (The
+patch: two tools' descriptions, `connect_learning_suite`'s and `claim_work`'s), 0.9.2 with contract 2.4 (a patch: the
+provenance check and the screens that show it, §16.20). (The
 first draft of this section planned a whole copy of the file and a backend test of it against the server. Neither was
 needed while the calls are pinned against the tools. C6's `test_learning_suite_contract.py` checks the version
 instead, §8.)
@@ -3789,6 +3790,59 @@ lint is clean, 436 Vitest tests passed (41 files) and the build succeeded. The s
 this change (4 passed, with the results above), and its `--pushes-only` still gives the pinned 0.34.2 file byte for
 byte.
 
+### 16.20 Suite 0.36.0: the run ledger, contract 2.4
+
+The suite's 0.36.0 gives every use of the review-context plugin one entry in a yearly log (its Runs, Findings and Events
+tabs, store layout 2.2), and moves its contract with canopy from 2.3 to 2.4. Its design is the learning repository's
+`docs/superpowers/specs/2026-12-18-run-ledger-design.md` (§8 for canopy, §11 for the versions). canopy's side is
+small: provenance takes three more keys, the screens show them, and the plugin moves to 0.9.2. No call, argument or
+status code changed, and no prose reaches canopy.
+
+**What canopy changed at 2.4.**
+
+1. **Three provenance keys.** `suite_vocabulary.check_provenance` keeps `run` (the ledger id of the run that made the
+   artifact, a token such as `2026-12-18-review-1a2b3c4d5e`), `packs` (the knowledge packs the review was given, at
+   most 64 tokens) and `items` (how the review marked the house-rule items it was given: `applied`, `violated`,
+   `not_applicable`, `cited` and `unmarked`, each a whole number from 0 to 100,000). A malformed value is a problem
+   (422 `invalid_provenance`, as for every other key); an unknown count name is dropped and named in
+   `provenance_dropped`. They are tokens and numbers inside the 4 KB cap: canopy never receives a title, summary,
+   note, finding text or a commenter's words. They live in `TaskArtifact.data`, so there is no migration.
+2. **The version.** `CONTRACT_VERSION` is "2.4", and a suite at 2.0, 2.1, 2.2 or 2.3 still connects (same major). The
+   pin `plugin/mcp_server/tests/data/contract-2.4-calls.json` holds 2.3's 61 calls beside 2.3's, 2.2's and 2.1's, and
+   `test_learning_suite_contract.py` holds the version, the newest pin, the profile cases' major, the handshake tool
+   and `CLAUDE.md` equal. Both handshake directions are safe: a suite at 2.4 sends the keys only to a canopy that
+   speaks 2.4 (a 2.3 canopy would drop them and name them), and a suite at 2.3 sends nothing new, so canopy shows
+   nothing new.
+3. **The screens.** `frontend/src/lib/provenance.ts` reads the three keys (`run` and each pack as tokens, each count
+   as a whole number from 0) and says them in the task panel's execution section and on the gate page, while
+   connected: `Run <id>`, `Packs: <a>, <b>` and `Items: <n> applied, <n> violated, <n> not applicable, <n> cited,
+   <n> unmarked`, naming only the counts given. A malformed value adds no line. A person can go from a task to the
+   run in the suite's console by that id.
+4. **The plugin.** `plugin.json` goes from 0.9.1 to 0.9.2 (a patch: the check and the screens).
+
+**What the suite changed that canopy sees.**
+
+- **The rule counts.** The knowledge pushes keep their shape (the suite's 0.36.0 pushes are the same entries, items and
+  counts), but the counts now come from the ledger: a read of the two newest logs' Runs and Findings, folded so each run
+  counts once, over runs dated within 365 days, from a team-wide read less than a day old. No run files are read.
+  Rule counts are therefore sent as at 0.34.2 (`rule_counts_sent`), and "the counts restart with each year's log" (§18)
+  is resolved: early in a year a rule cited only the year before still reads as cited.
+- **Provenance.** From a run, the suite's plans, hand-offs, reviews and QA reports carry `run`, `packs` and `items`.
+  This answers part of ask 13's PV-5 (the run, the packs and the item counts); the profile's cards stay open, as do
+  the rest of ask 13 (HS-5's `origin`, KN-8's run recipes, OPP-4's shared index).
+- **Events.** Runs that touch canopy record `canopy` events in the suite's own log. canopy is told nothing more.
+
+What canopy asks of the suite in return is §18.
+
+**Checks.** The suite's 0.36.0 pushes, taken with `live_check.py --pushes-only`, equal the pinned 0.34.2 file byte for
+byte, so they are pinned as `tests/data/suite-knowledge-pushes-0.36.0.json` and `SUITE_RELEASES["0.36.0"]` repeats
+0.34.2's expectations: nothing changed in what the suite pushes. The backend's 1138 tests (1137 passed, 1 skipped; its
+7 warnings come from tests and libraries this change did not touch: a sqlite datetime adapter and a deprecated status
+constant), with `ruff` and `mypy app` (231 files) clean; the plugin's 325 tests passed; the frontend's lint is clean,
+438 Vitest tests passed (41 files) and the build succeeded. The suite's `live_check.py` passed against canopy at
+a5f7b82 (every step: the 4 pytest cases, `first` and `changed` for acme/pay, Global and the summary, `list_rules`,
+`find_projects_for_repo` and `submit_review`).
+
 ## 17. Test plan
 
 | Test | What it pins | PR |
@@ -3957,7 +4011,8 @@ its second pin; each keeps its text below as it was asked. Ask 13 waits for a co
     none yet.
 13. **For a contract 2.4.** A per-kit `origin` (`suite` or `bound`) in the vocabulary, so canopy can tell a bound kit
     from one the suite dropped without the 30-day window (HS-5); provenance for what a pass-era review read, its
-    profile's cards and packs and its items' verdict counts (PV-5); run recipes from the store's `run:<key>` settings
+    profile's cards and packs and its items' verdict counts (PV-5, *partly done in 2.4*, §16.20: the run, the packs and the
+    item counts; the profile's cards stay open); run recipes from the store's `run:<key>` settings
     (KN-8); a shared index, through the knowledge sheet registered as a canopy document (kind `knowledge`) and sent
     as `home_doc_id` (OPP-4).
 
@@ -3975,8 +4030,8 @@ the kit READMEs ("proposes new house facts to its Inbox") and the kit SDK's `pre
   (the suite would still read the map whole), and saying whether the session's agent token is scoped to projects
   (as `get_workspace_context`'s `agent.token_project_ids` does), so a whole map read on an unscoped agent token
   could drop a pack too.
-- **The counts restart with each year's log**, so early in a year a rule cited only the year before reads as never
-  cited.
+- ~~**The counts restart with each year's log**~~, so early in a year a rule cited only the year before reads as never
+  cited. *Resolved in 0.36.0* (§16.20): the counts cover 365 days over the two newest logs.
 - **A repository the store does not know** (no Settings row for its remote) still pushes its project scope empty and
   complete, retiring canopy's index for it, as at 0.34.1.
 - **Path globs, where the suite's store and canopy still differ** (the store is wider, the safe side, except in the last
