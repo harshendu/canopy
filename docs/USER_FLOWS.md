@@ -3751,6 +3751,11 @@ means standalone. With the link off, canopy behaves as if this section did not e
   `off` (§AE7), names QA's command (§AE3), and speaks the review store in the knowledge index
   (§LS5b); answers only gain fields. Plugin 0.9.1. What canopy asks of the suite is
   that document's §18.
+- **Contract 2.4** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.20): canopy speaks 2.4 since
+  the suite's 0.36.0 (the run ledger), so a suite at 2.0 to 2.3 still connects. No call or
+  argument changed (2.4's calls are 2.3's 61); an artifact's provenance gains `run`, `packs` and
+  `items` (§LS5a), numbers and tokens only — never a title, summary or note — and the task panel
+  and the gate page show them while connected. Plugin 0.9.2.
 - **The suite's 0.34.2 stays at 2.3** ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19): it
   answers canopy's asks 1 to 12 inside the entries, items and answers canopy already takes (no
   call, argument or pin moved). canopy adds `paths` to a rule suggestion (§AE7), pins the
@@ -3839,7 +3844,11 @@ criteria (§AE3, §AE6); two are kept only while connected:
   `kits`, `skipped`, `waived`, so the claim's `profile.effective` can be sent as it came; its
   other keys — `skip`, `lead`, the floor — are dropped; `reasoning`, a subagent's name to its
   effort; `cross_validation`
-  — `blind_second_review`, `verified`, `refuted`; the `distinct` the suite saw) and `citations`
+  — `blind_second_review`, `verified`, `refuted`; the `distinct` the suite saw; and, from contract
+  2.4, `run` (the suite's run that made it, a token), `packs` (the knowledge packs the review was
+  given, at most 64 tokens) and `items` (how the review marked the house-rule items it was given:
+  `applied`, `violated`, `not_applicable`, `cited`, `unmarked`, each a whole number from 0 to
+  100,000)) and `citations`
   (references as the suite sends them: a knowledge pack's item `[ORG:<pack>.<item>]`, e.g.
   `[ORG:pay.web.clickable-roles]`; canopy's own rules as `DR:<key>`, the agreed form, from suite
   0.34.2 — as `[ORG:canopy.<project>.<slug>]` where the suite does not know the key, and every
@@ -4019,8 +4028,9 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   `check_citations`) and `hide_artifact_fields` hides them from reads while standalone;
   `work_brief.claim_profile` makes a claim's profile (`WorkClaim.profile`, migration
   `8d5e021fef9a`), read when the claim is won; `api/v1/work.py`'s `claim_read` hides it while
-  standalone. Frontend: `lib/provenance.ts`, the task panel's `ExecutionSection` and the gate
-  page.
+  standalone; from 2.4 it also keeps `run`, `packs` and `items`. Frontend: `lib/provenance.ts`
+  (its lines gain `Run <id>`, `Packs: …` and `Items: 3 applied, 1 cited, …`, naming only the
+  counts given), the task panel's `ExecutionSection` and the gate page.
 - The knowledge index (§LS5b): `KnowledgeEntry` and `KnowledgeComponentLink`
   (`app/models/learning.py`, migrations `202b3deaad58` and the review's `d3e11eeda301`: the
   entry's identity, `entry_key`, a workspace entry's names and a run recipe's targets);

@@ -19,7 +19,26 @@ export interface Provenance {
   reasoning?: Record<string, string>;
   cross_validation?: { blind_second_review?: boolean; verified?: number; refuted?: number };
   distinct?: string;
+  /** The suite's run that made the record (contract 2.4). */
+  run?: string;
+  /** The knowledge packs the review was given (contract 2.4). */
+  packs?: string[];
+  /** How the review marked the house-rule items it was given (contract 2.4). */
+  items?: Partial<Record<ItemCount, number>>;
 }
+
+export type ItemCount = "applied" | "violated" | "not_applicable" | "cited" | "unmarked";
+
+/** The counts, in the order they are said, with their words. */
+const ITEM_COUNTS: [ItemCount, string][] = [
+  ["applied", "applied"],
+  ["violated", "violated"],
+  ["not_applicable", "not applicable"],
+  ["cited", "cited"],
+  ["unmarked", "unmarked"],
+];
+
+const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/@+*-]{0,199}$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -35,6 +54,17 @@ export function provenanceOf(data: Record<string, unknown>): Provenance | null {
   if (typeof raw.suite === "string") out.suite = raw.suite;
   if (typeof raw.contract === "string") out.contract = raw.contract;
   if (typeof raw.distinct === "string") out.distinct = raw.distinct;
+  if (typeof raw.run === "string" && TOKEN.test(raw.run)) out.run = raw.run;
+  const packs = strings(raw.packs).filter((x) => TOKEN.test(x));
+  if (packs.length > 0) out.packs = packs;
+  if (isRecord(raw.items)) {
+    const items: Partial<Record<ItemCount, number>> = {};
+    for (const [name] of ITEM_COUNTS) {
+      const n = raw.items[name];
+      if (typeof n === "number" && Number.isInteger(n) && n >= 0) items[name] = n;
+    }
+    if (Object.keys(items).length > 0) out.items = items;
+  }
   if (isRecord(raw.profile)) {
     const p = raw.profile;
     out.profile = {
@@ -106,6 +136,13 @@ export function provenanceLines(p: Provenance): string[] {
     if (parts.length) lines.push(`Cross-validation: ${parts.join("; ")}`);
   }
   if (p.distinct) lines.push(`The suite saw it as distinct by ${p.distinct}`);
+  if (p.run) lines.push(`Run ${p.run}`);
+  if (p.packs?.length) lines.push(`Packs: ${p.packs.join(", ")}`);
+  const counts = ITEM_COUNTS.flatMap(([key, word]) => {
+    const n = p.items?.[key];
+    return n === undefined ? [] : [`${n} ${word}`];
+  });
+  if (counts.length) lines.push(`Items: ${counts.join(", ")}`);
   return lines;
 }
 
