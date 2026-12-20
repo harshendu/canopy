@@ -3834,6 +3834,15 @@ status code changed, and no prose reaches canopy.
 
 What canopy asks of the suite in return is §18.
 
+**Checks.** The suite's 0.36.0 pushes, taken with `live_check.py --pushes-only`, equal the pinned 0.34.2 file byte for
+byte, so they are pinned as `tests/data/suite-knowledge-pushes-0.36.0.json` and `SUITE_RELEASES["0.36.0"]` repeats
+0.34.2's expectations: nothing changed in what the suite pushes. The backend's 1138 tests (1137 passed, 1 skipped; its
+7 warnings come from tests and libraries this change did not touch: a sqlite datetime adapter and a deprecated status
+constant), with `ruff` and `mypy app` (231 files) clean; the plugin's 325 tests passed; the frontend's lint is clean,
+438 Vitest tests passed (41 files) and the build succeeded. The suite's `live_check.py` passed against canopy at
+a5f7b82 (every step: the 4 pytest cases, `first` and `changed` for acme/pay, Global and the summary, `list_rules`,
+`find_projects_for_repo` and `submit_review`).
+
 ## 17. Test plan
 
 | Test | What it pins | PR |

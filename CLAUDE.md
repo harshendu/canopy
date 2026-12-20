@@ -322,7 +322,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   house rule or decision check carries a citation or waiver count (suite 0.34.1 sends none,
   0.34.2 both, from a team-wide read only); a project's delete goes through
   `knowledge_index.drop_for_project`, a home document's through `drop_for_doc`. The suite's
-  0.34.1 and 0.34.2 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
+  0.34.1, 0.34.2 and 0.36.0 pushes are pinned (`tests/data/suite-knowledge-pushes-<v>.json`, each
   replayed by `test_the_suites_own_pushes_are_taken_as_sent` with its release's expectations,
   `SUITE_RELEASES`); its `tools/canopy/live_check.py` drives canopy through
   `tests/conftest.py`'s `client`/`db_session`, a few models, pure helpers (citations, rule
