@@ -1,7 +1,7 @@
 """The learning suite, from canopy's side — docs/LEARNING_SUITE.md §2, §3 and §12.
 
 canopy works **standalone** (alone) or **connected** to the learning suite (the
-`review-context` plugin and its kits), which then does a stage's reviewing, building and
+`deep-context` plugin and its kits), which then does a stage's reviewing, building and
 verifying while canopy keeps the records. An admin switches the link on; a session finds out
 which mode it is in with `connect_learning_suite` (the handshake), and
 `get_workspace_context.learning_suite` says the same at a glance.

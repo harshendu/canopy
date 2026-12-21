@@ -34,7 +34,7 @@ task that is done counts as built and reviewed.
 ## 1. Connected or standalone — first
 
 **Connected** (`get_workspace_context.learning_suite.mode`): open the feature with
-`/review-context:feature <KEY>` first (it loads the suite's protocol, which knows where
+`/deep-context:feature <KEY>` first (it loads the suite's protocol, which knows where
 `canopy_feature.py` lives), then make only the canopy calls
 `canopy_feature.py next --feature <KEY>` prints; §2–§4 are for standalone, and §5 holds either
 way — the suite stops for the same people. **Standalone**, the table's skills do every stage,

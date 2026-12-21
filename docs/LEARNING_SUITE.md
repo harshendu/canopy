@@ -63,8 +63,8 @@ lifecycle board, a cockpit per feature, the waits on people, and the measures.
 
 ## 1. The learning suite, from canopy's side
 
-The learning suite is a set of Claude Code plugins built from the learning repository: a hub, `review-context`, and
-the review kits. The hub holds a team's house review rules and the knowledge anchored to its code in its review store
+The learning suite is a set of Claude Code plugins built from the learning repository: a hub, `deep-context` (called
+`review-context` until the suite's 0.37.0, §16.21), and the kits. The hub holds a team's house review rules and the knowledge anchored to its code in its review store
 on the user's Google Drive: since the suite's 0.29.0, one knowledge sheet (Packs, Items, Map, Questions, Settings), a
 log sheet a year and a Runs folder, the knowledge kept as packs and their items (a rule is cited `[ORG:<pack>.<item>]`).
 The old rulebook (catalog, registers, area docs, Ledger, Inbox) was frozen at 0.29.0 and its code taken out of every
@@ -306,14 +306,15 @@ required kit bound in another session, kept from an earlier handshake, is still 
   "profile": {"effective": {"effort": "medium", "stages": {"review": "heavy"}, "kits": ["frontend", "ux"]},
               "from": {"effort": "project PAY", "stages.review": "feature PAY-F3", "kits": "task PAY-43"}},
   "feature": {"key": "PAY-F3", "stage": "build", "story": "S-3", "criteria": ["AC-3.1", "AC-3.2"]},
-  "run": "/review-context:feature build S-3"},
+  "run": "/deep-context:feature build S-3"},
  "learning_content": {"trust": "content",
   "notes": [{"from": "project PAY", "text": "Card data is in PCI scope."}],
   "rulebook": "<the knowledge home's link>"}}
 ```
 
-`run` comes from the contract's map of roles to the suite's commands (`suite_vocabulary.ROLE_COMMANDS`): the
-implementer's brief and check, the reviewer's review, and QA's "`/review-context:feature <the feature's key>`, then
+`run` comes from the contract's map of roles to the suite's commands (`suite_vocabulary.role_commands`), under the
+hub's name the last handshake sent (`deep-context`, or `review-context` from a suite before its 0.37.0; §16.21): the
+implementer's brief and check, the reviewer's review, and QA's "`/deep-context:feature <the feature's key>`, then
 the story's verify: verify where S-<n>, vplan draft S-<n>, verify start S-<n>, verify report" (the suite's verify
 since 0.22, a story's verify under a canopy claim since 0.25; §16.18). The verify takes the feature's key and the
 story's `S-<n>`, so QA's is named only for a task that delivers a story of a feature, and only when that story and
@@ -3842,6 +3843,33 @@ constant), with `ruff` and `mypy app` (231 files) clean; the plugin's 325 tests 
 438 Vitest tests passed (41 files) and the build succeeded. The suite's `live_check.py` passed against canopy at
 a5f7b82 (every step: the 4 pytest cases, `first` and `changed` for acme/pay, Global and the summary, `list_rules`,
 `find_projects_for_repo` and `submit_review`).
+
+### 16.21 Suite 0.37.0: the hub is deep-context
+
+The suite's 0.37.0 renames its hub from `review-context` to `deep-context`, since it now serves every stage of the work
+(requirements and their validation, design and UX, code and review), not reviews alone. Its design is the learning
+repository's `docs/superpowers/specs/2026-12-21-deep-context-design.md`. The commands keep their names under the new
+prefix (`/deep-context:brief`, `/deep-context:review`, `/deep-context:feature`), the handshake sends `deep-context` as
+`suite.name`, and a new store's knowledge sheet is titled "Deep context — knowledge" (a store made before keeps
+"Review context — knowledge"). The contract stays 2.4: no call, argument, key or status code changed.
+
+**What canopy changed.**
+
+1. **The role commands follow the hub's name.** `suite_vocabulary.role_commands(suite_name)` gives each role's command
+   under the name the last handshake stored (`SuiteLink.suite_name`), and the brief's `learning.run` reads it
+   (`work_brief._suite_command`). A session of a suite before 0.37.0 shakes hands as `review-context` and is named
+   `/review-context:…`; one at 0.37.0 or later, `/deep-context:…`. No name, or one that is not a plugin's name, gives
+   `SUITE_HUB` (`deep-context`): the name goes into the brief's policy, so only a token ever reaches it.
+   `ROLE_COMMANDS` stays, as the commands under `SUITE_HUB`.
+2. **Words.** The plugin's skills, the MCP tool's docstring and the learning-suite card name the `deep-context`
+   plugin; `working-with-the-learning-suite` says that a suite before 0.37.0 calls it `review-context`. The demo seed's
+   knowledge home is titled "Deep context — knowledge".
+3. **The plugin.** `plugin.json` goes from 0.9.2 to 0.9.3 (a patch: the skills' words).
+
+**Checks.** `test_learning_suite_isolation.py` adds `test_role_commands_follow_suite_name` (both names, no name, and
+names that are not a plugin's) and `test_the_brief_names_the_connected_hubs_commands` (a `deep-context` handshake, then a
+`review-context` one, each named its own commands); the older tests that shake hands as `review-context` pass
+unchanged, as a suite before 0.37.0 still does.
 
 ## 17. Test plan
 

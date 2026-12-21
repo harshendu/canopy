@@ -13,7 +13,7 @@ is **self-audited** (met / unmet) against the implementation. Waiving a criterio
 call. See `docs/AI_NATIVE_EXECUTION.md`.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's requirements are the
-suite's: open the feature with `/review-context:feature <KEY>` first (it loads the suite's
+suite's: open the feature with `/deep-context:feature <KEY>` first (it loads the suite's
 protocol, which knows where `canopy_feature.py` lives), then make only the canopy calls
 `canopy_feature.py next --feature <KEY>` prints.
 

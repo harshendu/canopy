@@ -3824,7 +3824,8 @@ means standalone. With the link off, canopy behaves as if this section did not e
 - **The brief** (§AE3) carries, while connected, the `learning` block (policy, tokens only, at
   most 1 KB: the effective profile, resolved against the stored vocabulary — so a `required` kit
   bound in another session within the last 30 days is still added — the floor's violations and
-  the suite's command for the claim's role: QA's, `/review-context:feature <the feature's key>`
+  the suite's command for the claim's role, under the hub's name the handshake sent: QA's,
+  `/deep-context:feature <the feature's key>` (`/review-context:…` from a suite before 0.37.0)
   then the story's verify, only on a task that delivers a story of a feature, else null) and
   `learning_content` (content: the levels' notes and the link to the suite's knowledge home).
 - **Review queue** (§AA): `dev_profile` items read with the profile editor's names under
@@ -4627,7 +4628,7 @@ What is proven and what is not, story by story, before a release
   `working-the-queue` run the command the brief's `learning.run` names and make only the canopy
   calls it prints (QA's is null off a feature's story, and `verifying-changes`' own steps apply);
   `spec-driven-development`, `drafting-tickets`, `writing-adrs`, `updating-canopy` and
-  `working-a-feature` open the feature with `/review-context:feature <KEY>` first (it loads the
+  `working-a-feature` open the feature with `/deep-context:feature <KEY>` first (it loads the
   suite's protocol, which knows where `canopy_feature.py` lives) and then make only the calls
   `canopy_feature.py next --feature <KEY>` prints for a feature's step. `working-a-feature`'s
   stage-by-stage runbook (§2–§4) is for standalone; its "Stop for a person" holds either way.

@@ -629,8 +629,10 @@ def _learning_size(block: dict[str, Any]) -> int:
     return len(json.dumps(block, default=str).encode())
 
 
-async def _suite_command(session: AsyncSession, task: Task, role: str | None) -> str | None:
-    """The suite's command for the role (`suite_vocabulary.ROLE_COMMANDS`). QA's works through
+async def _suite_command(session: AsyncSession, task: Task, role: str | None,
+                         suite_name: str | None = None) -> str | None:
+    """The suite's command for the role, under the hub the last handshake named
+    (`suite_vocabulary.role_commands`). QA's works through
     a feature's story — the suite's verify takes the feature's key and the story's `S-<n>` — so
     it is named only when the brief's intent shows both and they agree: the task delivers a
     story of the spec it implements (`specs.story_of_task`, the brief's `intent.story`), and
@@ -640,7 +642,7 @@ async def _suite_command(session: AsyncSession, task: Task, role: str | None) ->
     from app.services import lifecycle_service, suite_vocabulary
     from app.services import specs as spec_service
 
-    command = suite_vocabulary.ROLE_COMMANDS.get(role or "")
+    command = suite_vocabulary.role_commands(suite_name).get(role or "")
     if role != "qa" or command is None:
         return command
     story = await spec_service.story_of_task(session, task)
@@ -675,7 +677,7 @@ async def learning_sections(
     if task.id is None or not await learning_suite.is_connected(session):
         return None, None
     link = await learning_suite.get_link(session)
-    run = await _suite_command(session, task, role)
+    run = await _suite_command(session, task, role, link.suite_name if link is not None else None)
     target = await dev_profile_service.target_for(session, "task", task.id)
     resolved = await dev_profile_service.effective(session, target)
     labels = {layer["level"]: _layer_label(layer) for layer in resolved["layers"]}
