@@ -42,7 +42,7 @@ export default function LearningSuiteCard() {
             </span>
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Connected, the learning suite (the review-context plugin and its kits) does a stage's
+            Connected, the learning suite (the deep-context plugin and its kits) does a stage's
             reviewing, building and verifying while canopy keeps the records, and projects and
             tasks gain development profiles: which kits review the work, how hard, and a floor.
             Switching it off keeps every record; the panels hide until it is back.

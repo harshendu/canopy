@@ -641,7 +641,7 @@ _PAYMENTS = ProjectSpec(
         # store's knowledge sheet, registered as a document of kind `knowledge` so the team's
         # knowledge pushes are shared from it. The knowledge index links each entry to its row
         # there; canopy never holds the text. (A fictional sheet id: it opens nothing.)
-        DocSpec("knowledge", "Review context — knowledge", f"{KNOWLEDGE_SHEET}/edit", "drive",
+        DocSpec("knowledge", "Deep context — knowledge", f"{KNOWLEDGE_SHEET}/edit", "drive",
                 summary="The learning suite's review store: its packs and items, one row each "
                         "— the house rules reviews apply, decision checks, what it knows of "
                         "each component, and its lessons."),

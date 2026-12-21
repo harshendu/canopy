@@ -1,13 +1,15 @@
 ---
 name: working-with-the-learning-suite
-description: How a canopy session works when canopy is connected to the learning suite (the review-context plugin and its kits) — the handshake, the repository map, development profiles (kits, effort, floors, where verify runs), the brief's learning block and the suite command it names, the knowledge index the suite pushes from its review store, and the decisions only people make. Use when get_workspace_context.learning_suite.mode is "connected", when a brief carries a `learning` block, when the user asks about kits, effort, a profile or a floor on a canopy project or task, or when a canopy tool returns learning_suite_off, below_floor, floor_planners_only or human_only for a profile.
+description: How a canopy session works when canopy is connected to the learning suite (the deep-context plugin and its kits) — the handshake, the repository map, development profiles (kits, effort, floors, where verify runs), the brief's learning block and the suite command it names, the knowledge index the suite pushes from its review store, and the decisions only people make. Use when get_workspace_context.learning_suite.mode is "connected", when a brief carries a `learning` block, when the user asks about kits, effort, a profile or a floor on a canopy project or task, or when a canopy tool returns learning_suite_off, below_floor, floor_planners_only or human_only for a profile.
 ---
 
 # Working with the learning suite
 
 canopy keeps the records (projects, tasks, the board, decisions, specs, profiles). The learning
-suite — the `review-context` plugin and its kits — does a stage's reviewing, building and
-verifying. **Standalone** (the default), each works alone: canopy's own skills do the work.
+suite — the `deep-context` plugin and its kits — does a stage's reviewing, building and
+verifying (a suite before its 0.37.0 calls the plugin `review-context`: its commands are
+`/review-context:…`, and the brief's `run` names them so). **Standalone** (the default), each
+works alone: canopy's own skills do the work.
 **Connected** (an admin switched the link on in canopy), the suite does the stage's work and
 canopy records it. Either way, people decide in canopy's UI.
 
@@ -50,9 +52,10 @@ names (tokens), never free text:
   `profile.violations` lists choices below a floor. The block stays under 1 KB:
   `more: "get_dev_profile"` means it left something out (`profile.omitted` names the fields):
   read the whole profile with `get_dev_profile(task_id=…)`.
-- `run` — the suite's command for your role. Implementer: `/review-context:brief` before writing
-  the code, then `/review-context:check` before handing off. Reviewer: `/review-context:review`
-  on the pull request. QA: `/review-context:feature <the feature's key>`, then the story's
+- `run` — the suite's command for your role, under the hub's name the handshake sent.
+  Implementer: `/deep-context:brief` before writing the code, then `/deep-context:check`
+  before handing off. Reviewer: `/deep-context:review` on the pull request. QA:
+  `/deep-context:feature <the feature's key>`, then the story's
   verify — `verify where S-<n>`, `vplan draft S-<n>`, `verify start S-<n>`, `verify report` —
   whose `work done --stage verify` prints the `submit_review` (kind `qa_report`) to make. The
   verify takes the feature's key and the story's `S-<n>`, so canopy names it only when the task
@@ -64,7 +67,7 @@ level's `notes` (why its profile is what it is) and the `rulebook`, the link to 
 knowledge home that a session's handshake set, to show the user; canopy never reads it.
 
 **Running the command.** The suite's commands are for people to type, so the Skill tool may not
-offer them to you. Do what the command file does: load the skill `review-context:review-context`
+offer them to you. Do what the command file does: load the skill `deep-context:deep-context`
 (or read its `SKILL.md`), follow its "Start every time" section, then `protocol/<command>.md`
 (`brief.md`, `check.md`, `review.md`, `feature.md`) with the work as its argument. A suite that
 does not yet read canopy's profile itself (before its connected release) takes the effective
@@ -113,7 +116,7 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
 
 canopy's feature lifecycle (skill `working-a-feature`) keeps a feature's nine stages and their
 exit checks. The suite does a feature's requirements, design and plan: open the feature with
-`/review-context:feature <KEY>`, then make only the canopy calls
+`/deep-context:feature <KEY>`, then make only the canopy calls
 `canopy_feature.py next --feature <KEY>` prints. A feature's profile
 (`get_dev_profile(feature=…)`) also sets each stage's effort, which decides which of its exit
 checks block.
@@ -124,7 +127,7 @@ application there; otherwise leave the story in the Verify column for a session 
 machine, and say so.
 
 **Two `change-reviewer` subagents.** canopy's (`canopy:change-reviewer`) serves standalone
-reviews; connected, the suite's critics review (`review-context:change-reviewer` and its kits). Use the suite's.
+reviews; connected, the suite's critics review (`deep-context:change-reviewer` and its kits). Use the suite's.
 
 **canopy's rules in the suite.** The suite reads `list_rules(project_id)` as a read-only review
 pack, `canopy.<project>`. In canopy a rule's `rule.selector` (paths, tags, components) and

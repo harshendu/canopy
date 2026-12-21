@@ -19,10 +19,12 @@ Pure (no database, no I/O):
 * `compare(before, after)` — the names a new vocabulary lost and added (vocabulary drift).
 * `carries_names(vocabulary)` — whether a checked vocabulary holds any name; a handshake
   without one keeps the stored vocabulary.
-* `ROLE_COMMANDS` — the suite's command for each work role, which the brief's learning block
-  names (`run`): the brief and the check for the implementer, the review for the reviewer, and
-  for QA the feature's protocol, then the story's verify (the suite's verify since 0.22, a
-  story's verify under a canopy claim since 0.25).
+* `role_commands(suite_name)` — the suite's command for each work role, which the brief's
+  learning block names (`run`): the brief and the check for the implementer, the review for the
+  reviewer, and for QA the feature's protocol, then the story's verify (the suite's verify since
+  0.22, a story's verify under a canopy claim since 0.25). They live under the hub's plugin name,
+  which the last handshake sent (`deep-context` from the suite's 0.37.0, `review-context`
+  before it); `ROLE_COMMANDS` holds them under `SUITE_HUB`.
 * `ROLE_STAGES` — the lifecycle stage each work role works, whose effort a claim records with
   the profile it was made under (§6.6).
 * `check_provenance(raw)` / `check_citations(raw)` — what an artifact's `provenance` and
@@ -43,16 +45,29 @@ CONTRACT_VERSION = "2.4"
 VOCABULARY_LIMIT = 16 * 1024
 SEVERITIES: tuple[str, ...] = ("blocker", "major", "minor", "nit")
 ROLES: tuple[str, ...] = ("implementer", "reviewer", "qa")
-ROLE_COMMANDS: dict[str, str] = {
-    "implementer": "/review-context:brief before writing the code, then /review-context:check "
-                   "before handing off",
-    "reviewer": "/review-context:review <the pull request>",
-    "qa": "/review-context:feature <the feature's key>, then the story's verify: verify where "
-          "S-<n>, vplan draft S-<n>, verify start S-<n>, verify report",
+# The suite's hub, whose plugin name is its commands' namespace: `deep-context` from the
+# suite's 0.37.0, `review-context` before it. A handshake's `suite.name` names the one it runs.
+SUITE_HUB = "deep-context"
+ROLE_FORMS: dict[str, str] = {
+    "implementer": "/{hub}:brief before writing the code, then /{hub}:check before handing off",
+    "reviewer": "/{hub}:review <the pull request>",
+    "qa": "/{hub}:feature <the feature's key>, then the story's verify: verify where S-<n>, "
+          "vplan draft S-<n>, verify start S-<n>, verify report",
 }
 ROLE_STAGES: dict[str, str] = {"implementer": "build", "reviewer": "review", "qa": "verify"}
 # One name in a vocabulary: a kit, lens, mode, concern, dimension, source, level or stage.
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def role_commands(suite_name: str | None) -> dict[str, str]:
+    """The suite's command for each work role, under the hub the last handshake named (its
+    `suite.name`). No name, or one that is not a plugin's name, gives `SUITE_HUB`'s: the name
+    goes into the brief's policy, so only a token is ever put there."""
+    hub = suite_name if suite_name and NAME.match(suite_name) else SUITE_HUB
+    return {role: form.format(hub=hub) for role, form in ROLE_FORMS.items()}
+
+
+ROLE_COMMANDS: dict[str, str] = role_commands(SUITE_HUB)
 _LISTS = ("levels", "stages", "concerns", "dimensions", "sources")
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
-OPEN = "/review-context:feature <KEY>"
+OPEN = "/deep-context:feature <KEY>"
 NEXT = "canopy_feature.py next --feature <KEY>"
 
 

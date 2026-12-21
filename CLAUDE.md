@@ -293,9 +293,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   proposal item; 422 `below_floor`); every value of a profile is a token (`models/learning.py`
   forms). Connected, the work brief carries a `learning` block (`work_brief.learning_sections`:
   policy, tokens only, capped at 1 KB; `run` is the role's suite command,
-  `suite_vocabulary.ROLE_COMMANDS` — QA's, the feature's protocol then the story's verify, only on
-  a feature's story, else null: `work_brief._suite_command`) and `learning_content` (content:
-  notes, the knowledge home's link); with the link or the gate off nothing shows or is stored
+  `suite_vocabulary.role_commands`, under the hub's name the last handshake sent (`deep-context`,
+  or `review-context` from a suite before 0.37.0) — QA's, the feature's protocol then the story's
+  verify, only on a feature's story, else null: `work_brief._suite_command`) and `learning_content`
+  (content: notes, the knowledge home's link); with the link or the gate off nothing shows or is stored
   (`tests/test_learning_suite_isolation.py`). MCP: `connect_learning_suite`/
   `find_projects_for_repo`/`link_repository`/`get_dev_profile`/`set_dev_profile`/
   `record_profile_waiver`; skill `working-with-the-learning-suite`. **The queue, connected**

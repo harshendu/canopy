@@ -894,7 +894,7 @@ _CHECKOUT_PACKS = (
                                  "on": "machine:workstation", "service": "services/checkout"},
                                 {"name": "processes", "kind": "processes", "on": "anywhere"})),
 )
-_KNOWLEDGE_HOME = "Review context — knowledge"
+_KNOWLEDGE_HOME = "Deep context — knowledge"
 KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (
         _RULE_MONEY, _RULE_TIMEOUTS,
