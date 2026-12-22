@@ -153,7 +153,8 @@ class KnowledgeEntry(TimestampMixin, table=True):
     knowledge sheet, registered) or `user:<pusher's id>` (a personal index). `entry_key`
     is the SHA-256 of the four, so the unique compares bytes on every dialect, whatever its
     collation (MariaDB's ignore case and accents). Visibility is not stored: a read works it
-    out from the home document (`knowledge_index.visible_clause`).
+    out from the home document and, for a personal index, its owner's share
+    (`KnowledgeShare`; `knowledge_index.visible_clause`).
 
     A workspace entry links nothing: it keeps its components' names and its decision's key in
     `targets`, which each project matches at read. A project entry links its components

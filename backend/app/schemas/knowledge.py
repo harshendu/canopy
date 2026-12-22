@@ -95,6 +95,15 @@ class KnowledgeUnmatched(BaseModel):
     adrs: list[str]
 
 
+class KnowledgeShareIn(BaseModel):
+    """Share your own index of a project, naming what you were shown (`digest`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    project_id: int
+    index_key: Annotated[str, StringConstraints(max_length=64)]
+    digest: Annotated[str, StringConstraints(max_length=64)]
+
+
 class KnowledgePushResult(BaseModel):
     added: int
     updated: int
@@ -104,6 +113,8 @@ class KnowledgePushResult(BaseModel):
     visibility: Literal["shared", "personal"]
     unmatched: KnowledgeUnmatched
     scope: KnowledgeScopeRead
+    # how everyone sees what was pushed; null while the index is personal
+    shared_through: Literal["home_document", "share"] | None = None
 
 
 class RunTargetRead(BaseModel):
@@ -134,10 +145,47 @@ class KnowledgeEntryRead(BaseModel):
     home_doc_id: int | None
     source_version: str | None
     counts: dict[str, int]
-    personal: bool
+    personal: bool  # no shared home and no share of it: seen by its pusher alone
     component_ids: list[int]
     targets: list[RunTargetRead] = Field(default_factory=list)  # a run recipe's
     pushed_at: datetime | None
+    shared_by: str | None = None  # whose share of their own index shows it
+    yours: bool = False  # the caller pushed it
+
+
+class KnowledgeIndexTitle(BaseModel):
+    """One entry of your own index, as the share dialog lists it."""
+
+    ref: str
+    kind: str
+    title: str
+    state: str  # the shown state: stale too
+    home_url: str | None
+    targets: list[RunTargetRead] = Field(default_factory=list)
+
+
+class KnowledgeIndexRead(BaseModel):
+    """One pusher's index on a project: the unit that is shared."""
+
+    model_config = ConfigDict(from_attributes=True)
+    index_key: str
+    scope_label: str | None
+    owner: str  # the pusher's name
+    yours: bool
+    shared: bool
+    share_id: int | None
+    shared_at: datetime | None
+    stopped_at: datetime | None
+    stopped_by: str | None  # a name
+    entries: int  # live ones; 0 for another person's unshared index
+    titles: list[KnowledgeIndexTitle]  # yours only
+    digest: str | None  # yours only
+    can_share: bool
+    can_stop: bool
+
+
+class KnowledgeIndexList(BaseModel):
+    indexes: list[KnowledgeIndexRead]
 
 
 class KnowledgeBrief(BaseModel):

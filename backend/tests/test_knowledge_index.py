@@ -1034,7 +1034,7 @@ async def test_deleting_a_project_takes_its_index_and_frees_its_decisions(
 # The only writer (§10.2)
 # --------------------------------------------------------------------------- #
 
-_INDEX = {"KnowledgeEntry", "KnowledgeComponentLink"}
+_INDEX = {"KnowledgeEntry", "KnowledgeComponentLink", "KnowledgeShare"}
 _HOME = {APP / "services" / "knowledge_index.py", APP / "models" / "learning.py",
          APP / "models" / "__init__.py"}
 
@@ -1054,6 +1054,7 @@ def test_only_the_index_service_touches_the_index_tables() -> None:
 
 
 def test_the_index_is_written_only_by_apply_push_and_the_cascade() -> None:
+    """A share's row is written only by `share_index` and `_end_share` (and the cascade)."""
     tree = ast.parse((APP / "services" / "knowledge_index.py").read_text())
     writers: set[str] = set()
     for func in ast.walk(tree):
@@ -1067,6 +1068,6 @@ def test_the_index_is_written_only_by_apply_push_and_the_cascade() -> None:
                 and t.value.id == "row" for t in node.targets)
             if builds or assigns:
                 writers.add(func.name)
-    assert writers == {"apply_push", "_set_links", "drop_for_project", "drop_for_doc"}, (
-        writers)
+    assert writers == {"apply_push", "_set_links", "drop_for_project", "drop_for_doc",
+                       "share_index", "_end_share"}, writers
 

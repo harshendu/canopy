@@ -613,6 +613,8 @@ class TraceCheckRead(BaseModel):
     shown_state: str
     home_url: str | None = None
     personal: bool = False
+    shared_by: str | None = None
+    yours: bool = False
 
 
 class TraceDecisionRead(BaseModel):

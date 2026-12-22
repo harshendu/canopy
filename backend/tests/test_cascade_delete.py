@@ -217,6 +217,12 @@ async def _orphaned_learning_rows(session: AsyncSession) -> list[str]:
     for entry in (await session.execute(select(KnowledgeEntry))).scalars().all():
         if entry.scope_level == "project" and entry.scope_id not in projects:
             out.append(f"knowledge entry {entry.ref} of project {entry.scope_id}")
+    # and its shares (a person's share of their own index of that project).
+    from app.models.learning import KnowledgeShare
+
+    for share in (await session.execute(select(KnowledgeShare))).scalars().all():
+        if share.scope_id not in projects:
+            out.append(f"knowledge share {share.id} of project {share.scope_id}")
     return out
 
 
@@ -228,7 +234,7 @@ async def test_cascades_clear_the_knowledge_index(fk_session: AsyncSession) -> N
     from app.models.architecture import ArchitectureComponent, ArchitectureDecision
     from app.models.base import UserRole
     from app.models.doc import DocReference
-    from app.models.learning import KnowledgeComponentLink, KnowledgeEntry
+    from app.models.learning import KnowledgeComponentLink, KnowledgeEntry, KnowledgeShare
     from app.models.user import User
     from app.services import knowledge_index
     from app.services.knowledge_index import EntryIn, PushIn
@@ -256,14 +262,26 @@ async def test_cascades_clear_the_knowledge_index(fk_session: AsyncSession) -> N
     await push(doomed.id, "project", "[ORG:p]", "Refunds", "ADR-1")
     await push(doomed.id, "workspace", "[ORG:g]", "Refunds", "ADR-1")
     await push(kept.id, "project", "[ORG:k]", "Search", None)
+    # a personal index of each project, shared
+    for project_id, ref in ((doomed.id, "[ORG:mp]"), (kept.id, "[ORG:mk]")):
+        await knowledge_index.apply_push(fk_session, user=admin, impersonator=None, push=PushIn(
+            project_id=project_id, entries=[EntryIn(ref=ref, kind="house_rule", title=ref)]))
+        [view] = await knowledge_index.list_indexes(fk_session, admin, None, project_id)
+        assert view.digest is not None
+        await knowledge_index.share_index(
+            fk_session, user=admin, impersonator=None, project_id=project_id,
+            index_key=view.index_key, digest=view.digest)
     await fk_session.commit()
+    assert await _count(fk_session, KnowledgeShare) == 2
     assert await _count(fk_session, KnowledgeComponentLink) == 2  # the project entries'
 
     await delete_project_cascade(fk_session, doomed.id)
     await fk_session.commit()
     rows = {e.ref: e.adr_id for e in (await fk_session.execute(
         select(KnowledgeEntry))).scalars().all()}
-    assert rows == {"[ORG:g]": None, "[ORG:k]": None}
+    assert rows == {"[ORG:g]": None, "[ORG:k]": None, "[ORG:mk]": None}
+    assert [r.scope_id for r in (await fk_session.execute(
+        select(KnowledgeShare))).scalars().all()] == [kept.id]
     workspace = (await fk_session.execute(select(KnowledgeEntry).where(
         KnowledgeEntry.ref == "[ORG:g]"))).scalars().one()
     assert workspace.targets == {"components": ["Refunds"], "adr": "ADR-1"}

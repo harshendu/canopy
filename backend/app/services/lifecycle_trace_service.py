@@ -75,6 +75,7 @@ async def _checks(
             "id": entry.id, "ref": sanitize(entry.ref), "title": sanitize(entry.title),
             "level": entry.level, "shown_state": shown.shown_state,
             "home_url": entry.home_url, "personal": shown.personal,
+            "shared_by": shown.shared_by, "yours": shown.yours,
         })
     return out
 
