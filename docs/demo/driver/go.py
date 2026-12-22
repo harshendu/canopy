@@ -2,6 +2,7 @@
 
     python go.py all               # the walkthrough, act by act (walk.ALL), from a fresh demo dataset
     python go.py variation         # the second pass (walk.VARIATION), from a fresh dataset, into its own folder
+    python go.py after             # five checks on the main run's data as it stands (walk.AFTER): they change it
     python go.py from <act>        # go on from an act of the walkthrough, on the data as it stands
     python go.py <act> [<act> …]   # these acts only
     python go.py reseed            # only reset canopy's demo dataset
@@ -45,7 +46,7 @@ def main(argv: list[str]) -> int:
         os.environ.setdefault("DEMO_SHOTS", "0")
     import walk
 
-    names = {"all": list(walk.ALL), "variation": list(walk.VARIATION)}.get(argv[0]) or (
+    names = {"all": list(walk.ALL), "variation": list(walk.VARIATION), "after": list(walk.AFTER)}.get(argv[0]) or (
         list(walk.ALL[walk.ALL.index(argv[1]):]) if argv[0] == "from" else argv)
     if any((folder / ".git").exists() for folder in (walk.PLACE, *walk.PLACE.parents)):
         print(f"{walk.PLACE} is inside a git repository, where the learning suite's hub keeps no feature's files: "

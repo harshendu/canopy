@@ -1,6 +1,6 @@
 # Gaps found on the way
 
-What the [walkthrough](./README.md) ran into: 35 gaps, each with the step that showed it, what was expected,
+What the [walkthrough](./README.md) ran into: 36 gaps, each with the step that showed it, what was expected,
 what happened, and a fix to consider. Nothing here was fixed: the walkthrough records, and works around.
 
 ## How to read this
@@ -8,7 +8,8 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 - **Found by** says how sure each entry is. *Run* means the step is in a run log: [RUN-LOG.md](./RUN-LOG.md) for
   the walkthrough, [RUN-LOG-variation.md](./RUN-LOG-variation.md) for the second pass. *Code* means I read the
   cause in the source, at the place named. *Docs* means the product's own documentation says it and I did not
-  run it.
+  run it. *After* means a check made once the main run had ended (`go.py after`), on a copy of its
+  database: each of those is in [RUN-LOG-after.md](./RUN-LOG-after.md).
 - **Owner** is where a fix would go: **canopy** (this repository), **suite** (the learning suite,
   `harshendu/learning`, read at commit `21236e6`, every plugin at 0.37.0) or both.
 - **Status**: *known* when the product's own documents already list it (the place is cited); *by design* when
@@ -16,13 +17,16 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
   `docs/USER_FLOWS.md`, `docs/LEARNING_SUITE.md` and `docs/AGENT_EXECUTION.md`, and the suite's `README.md`,
   `plugins/deep-context/README.md` and `docs/plans/suite-and-canopy.md`; I did not read every file of either
   repository.
-- **Severity**: **high** stops the several-teams way of working, or gives people a wrong picture, with no way
-  around it inside the two products; **medium** has a way around that someone must know, or is a control that
-  does not do what its setting says; **low** is wording, a repeated question or a cosmetic fault.
+- **Severity**: **high** decides the shape of the way of working: nothing inside the two products gets around
+  it, or the only way around is to give the work to a different person or to override a product's own check.
+  **Medium** has a way around that someone must know (a step, a setting, a link to make by hand), or is a
+  control that does not do what its setting says. **Low** is wording, a repeated question or a cosmetic
+  fault.
 - The suite's file paths are relative to `plugins/deep-context/skills/deep-context/scripts/` unless they say
   otherwise.
 - **The lead** is the person the walkthrough calls the feature's *driver* (Amina Diallo, the initiative's
-  technical owner), and **the owner** is the project's owner (Yara Haddad), as in the run logs.
+  technical owner), and **the owner** is the project's owner (Yara Haddad), as in the run logs. The scripts
+  that made the runs are "the run's script".
 
 ## Summary
 
@@ -34,12 +38,12 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-03](#g-03) | A stage done outside the suite leaves the suite's own checks unmet for good; the feature then closes only on the user's override | high | suite | new | variation 5.8 to 6.5 |
 | [G-04](#g-04) | What the suite learned is seen in canopy only by the person who pushed it | high | both | known | run 6.4 |
 | [G-05](#g-05) | A feature's working files and the suite's knowledge are one person's, on one machine | high | suite | by design | run 5.8, 6.3 |
-| [G-06](#g-06) | Who may plan, delegate and decide follows the role, not the seat: a project's owner or a team's manager may be unable to approve anything | medium | canopy | new | run 5.6, 5.8 |
+| [G-06](#g-06) | A seat alone does not let a person plan, delegate or decide: it takes a planner's role and one of three seats, so a project's owner or a team's manager may be unable to approve anything | medium | canopy | new | run 5.6, 5.8; after |
 | [G-07](#g-07) | A blocking "the pull request is approved" check on Done never holds a card, and the alert it leaves names the wrong stage | medium | canopy | new | variation 5.9, code |
 | **B** | **From the plan to the first claim, and to Done** | | | | |
 | [G-08](#g-08) | After "Create tasks" with delegation, each card still needs a person twice (Ready, and the active sprint) before any session can claim it, and neither product says so at the finalise | medium | both | new | run 4.6, 5.1 |
 | [G-09](#g-09) | Done needs the merged pull request in canopy's cache, and the card does not show that it waits for it | medium | canopy | new | run 5.6, code |
-| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace says "0 of 2 honored" | high | both | new | run 5.1, 6.3, code |
+| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace says "0 of 2 honored", until a planner links each task by hand | medium | both | new | run 5.1, 6.3; code; after |
 | **C** | **The seam inside one person's session** | | | | |
 | [G-11](#g-11) | A repository mapped during the session leaves the session "not a planner" until the handshake is made again | medium | suite | new | run 3.1, code |
 | [G-12](#g-12) | A story's records carry the feature's effort, not the story's own | medium | suite | new | run 5.7, code |
@@ -50,6 +54,7 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-17](#g-17) | A component the design names waits for a person to add it in canopy | low | suite | by design | run 4.4 |
 | [G-18](#g-18) | A question the suite asks "once" is asked again on each machine | low | suite | new | run 5.8 |
 | [G-19](#g-19) | The repository the session maps is not marked the project's primary one | low | both | new | run 3.1 |
+| [G-36](#g-36) | The delivery rule the suite proposes from a lesson reaches no brief: canopy reads its `lesson` tag as "only tasks tagged lesson" | medium | both | new | after, code |
 | **D** | **canopy's plugin, API and dashboard** | | | | |
 | [G-20](#g-20) | 121 of the plugin's 200 tools answer a refusal with the bare HTTP error: the reason and the way on are lost | medium | canopy | new | run 4.4, code |
 | [G-21](#g-21) | No page lists the features that wait on you, and some waits are on no list at all | medium | canopy | known in part | docs, run 4.3, code |
@@ -60,7 +65,7 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-26](#g-26) | Decisions of different projects show the same number on My work | low | canopy | new | screenshot (act 4.3) |
 | [G-27](#g-27) | The draft plan's story selector runs out of its panel | low | canopy | new | screenshot (act 4.5) |
 | [G-28](#g-28) | A team's columns take a template through the API alone | low | canopy | known | docs |
-| [G-33](#g-33) | The validation report's approval request outlives the feature: canopy's check was already met without it, and it stays on three people's My work after the close | low | both | new | run 6.1, 8; code |
+| [G-33](#g-33) | The validation report's approval request outlives the feature: canopy's check was already met without it, and it stays on every planner's My work after the close | low | both | new | run 6.1, 8; code |
 | [G-34](#g-34) | The project's page tells everyone who opens it that proposals await *their* review, a reader who may not apply them included | low | canopy | new | screenshot (act 6.4), code |
 | [G-35](#g-35) | A closed feature's page tells its own owner and planners "Its owner and the project's planners move it; you can read it and its history." | low | canopy | new | screenshot (act 6.5), code |
 | **E** | **A team on Jira** | | | | |
@@ -120,10 +125,12 @@ for a stage the hub has no record of, with a note that the suite's own checks wi
 
 **Severity** high · **Owner** canopy · **Status** new · **Found by** run, act 5.8; code
 
-*Expected.* A peer engineer of another project takes the review of a story from canopy's queue.
+*Expected.* A peer with no seat on the project takes the review of a story from canopy's queue.
 
-*What happened.* Jakub (an architect, no seat on this project), with canopy's plugin only, called `claim_work`
-for the second story's task as `reviewer`. The plugin's answer:
+*What happened.* Jakub (an architect of the same team, no seat on this project) called canopy's own
+`claim_work` for the second story's task as `reviewer`. Jakub's machine had both plugins, with the suite
+connected; its suite had never opened the feature, so the suite's hook held nothing and the call reached
+canopy. The plugin's answer:
 
 ```
 {"ok": false, "status_code": 409, "error": {"code": "not_ready", "message": "Task isn't ready for reviewer:
@@ -136,7 +143,7 @@ this role; `reasons` says why. find_work lists what is."}
 only by that assignee or by someone who may plan the project (`backend/app/services/work_queue.py:183` to
 `187`). A stage policy names an agent *role* for a column, never the people who may take it. So a story built
 by the lead can be reviewed through the queue only by the lead (another session) or by a planner of the
-project: here the director or an initiative owner.
+project: here the director, the product owner or the design owner.
 
 *What it means.* "Review by a peer" cannot be arranged inside canopy's queue unless the peer is given planning
 rights on the project. And the refusal does not say what would permit it.
@@ -149,11 +156,13 @@ the column's policy; and a `not_permitted` that names who may.
 
 **Severity** high · **Owner** suite · **Status** new · **Found by** variation, acts 5.8 to 6.5
 
-*Expected.* The director reviews the second story with canopy's plugin on another machine (the only second
-person who can, see G-02); the lead's suite sees canopy's record of that review and goes on.
+*Expected.* The director reviews the second story from another machine with canopy's own calls (a planner of
+the project, so one of the three other people who can: see G-02); the lead's suite sees canopy's record of
+that review and goes on.
 
-*What happened.* canopy took Claire's review and moved the card to Verify. From then on the lead's hub kept
-saying, at each of the feature's stages:
+*What happened.* Claire's machine had both plugins, with the suite connected and the feature never opened in
+it, so the suite's hook let Claire's calls through. canopy took Claire's review and moved the card to Verify.
+From then on the lead's hub kept saying, at each of the feature's stages:
 
 ```
 The suite's own checks of verify are not met:
@@ -199,21 +208,25 @@ personal to its pusher)") and `docs/LEARNING_SUITE.md` §18, ask 13 (OPP-4's sha
 *What happened.* On the owner's machine the feature's folder holds what canopy can give back (`stories.json`,
 the intake, canopy's answers) and none of the PRD's text, the design, the plan, the validation plan or the run
 evidence, which live in the lead's plugin cache. At learn, the lesson about the code went to "the knowledge",
-which is a Google Sheet in the driver's own Drive: with none on this machine, `knowledge.py learned` kept the
-rows in the local copy.
+which is a Google Sheet in the lead's own Drive: with none on this machine, `knowledge.py learned` kept the
+rows in the local copy:
+
+```
+"then": "no sheet yet: the rows wait in the local copy"
+```
 
 *Why.* By design, as G-01 cites. The walkthrough used no Drive store on purpose (a local folder stands in), so
 the Drive side is read from the suite's documents, not run.
 
-*What it means.* If the driver is away, nobody else can continue the feature from where it stands; the suite's
+*What it means.* If the lead is away, nobody else can continue the feature from where it stands; the suite's
 hand-over "says how to carry the folder" (`docs/plans/suite-and-canopy.md:2215`). canopy's records (the spec,
 the criteria and their evidence, the decisions, the documents' links, each claim's artifacts) are what the
 team keeps.
 
 <a id="g-06"></a>
-### G-06. Who may plan, delegate and decide follows the role, not the seat
+### G-06. A seat alone does not let a person plan, delegate or decide
 
-**Severity** medium · **Owner** canopy · **Status** new · **Found by** run, acts 5.6 and 5.8
+**Severity** medium · **Owner** canopy · **Status** new · **Found by** run, acts 5.6 and 5.8; after
 
 *What happened.* For the story's sign-off the run asked canopy who may decide:
 
@@ -226,21 +239,28 @@ team keeps.
 | Claire Dubois | the team's director | engineering manager | yes |
 
 The project's owner got `rights: {plan: false, approve: false, delegate: false}` from the handshake on their
-own project, because ownership scopes planning only for planner roles. A manager's seat on the team plans the
-team's sprints, not its projects. And whoever's agent did the work is excluded from deciding on it.
+own project. And whoever's agent did the work is excluded from deciding on it.
+
+*Why.* Planning a project that has owners or a team takes two things together
+(`backend/app/services/access.py:99` to `112`): a planner's role (architect or engineering manager, line 37;
+an admin needs no seat) and one of three seats (an owner of the project's initiative, its team's director, the
+project's own owner). The project's owner has the seat and an engineer's role. The team's manager has the
+role, and a manager's seat is not one of the three: it plans the team's sprints, not its projects. The
+director has the same role as the manager and the opposite answer, because the seat differs.
 
 The dashboard says the opposite of the first. To a reader with a planner's role who may not edit the project,
 its page shows a "read-only" banner: "Planning changes here are made by its owner, Yara Haddad, and the owners
 of Delivery Promise" ([`06-retro.png`](../images/demo/06-retro.png), the manager's view;
-`frontend/src/pages/ProjectView.tsx:384` to `401`). Asked by hand after the run, `GET /projects/5/access`
-answers `"can_edit": false` to that owner.
+`frontend/src/pages/ProjectView.tsx:384` to `401`). Asked after the run
+([RUN-LOG-after.md](./RUN-LOG-after.md)), `GET /projects/5/access` answers `"can_edit": false` to that owner
+and to the manager, and `true` to the director and to each of the initiative's three owners.
 
 *What it means.* On this project a backend plan could be approved only by the product owner, the design owner
 or the director. In the seeded organisation four of the ten projects are owned by someone with the `engineer`
 role, and three by someone with no login at all.
 
-*For a rollout.* Every project needs at least two people who may plan it besides the driver, one of them
-technical. Check with `GET /projects/{id}/access` for each of them before the first plan gate.
+*For a rollout.* Every project needs at least two people who may plan it besides the feature's driver, one
+of them technical. Check with `GET /projects/{id}/access` for each of them before the first plan gate.
 
 *A fix to consider.* Either let a project's owner plan it whatever their role, or say on the project's page
 that its owner cannot (the Overview shows the owner's name with no hint).
@@ -340,7 +360,7 @@ its "agent" chip and no more.
 <a id="g-10"></a>
 ### G-10. A feature's accepted decisions never reach its stories
 
-**Severity** high · **Owner** both · **Status** new · **Found by** run, acts 5.1 and 6.3; code
+**Severity** medium · **Owner** both · **Status** new · **Found by** run, acts 5.1 and 6.3; code; after
 
 *Expected.* The implementer's brief names ADR-0004 (accepted, one-way: "Exports read the inventory replica"),
 and the feature's trace counts it as honored once the stories are done and its fitness rule holds.
@@ -367,6 +387,15 @@ review's `checked` list and citations, so its own record is right; canopy's ledg
 *What it means.* The one thing a decision record is for, reaching the person (or session) about to write the
 code, does not happen unless someone links each task by hand.
 
+*The way around, tried after the run* ([RUN-LOG-after.md](./RUN-LOG-after.md)). A planner links the
+story's task to the decision: **Project → Architecture → Decisions → the decision → Link a task that
+implements it… → Link** (the session's `link_task_to_decision` does the same). With S-1's task linked to
+ADR-0004, its brief named the decision as binding, with its fitness rule, and the feature's trace counted "1
+of 2 honored" ("Its implementing work is done, its fitness rules hold and no drift is open."). The other
+story's brief still had none: the link is per task, and a task names one decision this way
+(`Task.implements_adr_id`), so a story under two decisions gets the second only through its spec or a
+component. It is why this gap is medium and not high: the way around works, and nobody is told to take it.
+
 *A fix to consider.* canopy: in `decisions_for`, add the accepted decisions of the task's feature. Suite: print
 `link_task_to_decision` for each story from the design's map of decisions to criteria.
 
@@ -382,8 +411,8 @@ code, does not happen unless someone links each task by hand.
 *What happened.* The first handshake found no project for the repository, and the hub asked which one. The
 lead answered, the session called `link_repository` and `canopy.py project --use 5`. The run shows what the
 session then kept of canopy's answer: `"projects": [], "rights": {}`, the first handshake's. With that, at
-requirements the hub holds the feature's records. An earlier try of the driver, before the way round was in
-it, got:
+requirements the hub holds the feature's records. An earlier try of the run's script, before the way round was
+in it, got:
 
 ```
 canopy lets a planner of INVENTORY keep INVENTORY-F1's records, and you are not one there: 2 writes wait
@@ -506,6 +535,48 @@ machine the hub asks again: the answer lives in the first machine's cache.
 seeded maps are primary. The project's **Integrations → Repositories** lists it without the "primary" mark
 ([`03-repositories.png`](../images/demo/03-repositories.png)). I saw no effect of it in the run.
 
+<a id="g-36"></a>
+### G-36. The delivery rule the suite proposes from a lesson reaches no brief
+
+**Severity** medium · **Owner** both · **Status** new · **Found by** after the run; code
+
+*Expected.* Once a planner applies the suite's proposal (act 6.4), the lesson "Ask finance for the export's
+limits before the design" is guidance in the brief of the project's next story.
+
+*What happened.* The run applied the proposal and did not look further. Asked afterwards, on a copy of the
+run's database ([RUN-LOG-after.md](./RUN-LOG-after.md)), the rule is the project's:
+
+```
+{"key": "inventory-f1-l-2", "title": "Ask finance for the export's limits before the design", "kind": "guidance", "selector": {"tags": ["lesson"], "components": [], "paths": []}}
+```
+
+and the brief of each story's task carried the workspace's two guidance rules and not this one:
+
+```
+{"rules": {"guidance": ["Who to ask when stuck", "Keep pull requests small"]}}
+```
+
+A task tagged `lesson` got it. So did an untagged task, once a planner had cleared the rule's tag.
+
+*Why.* The suite sends every rule it proposes from a lesson with `"tags": ["lesson"]`
+(`canopy_finish.py:497`). canopy has one meaning for a rule's tags: applying the proposal stores them as the
+rule's selector (`backend/app/services/proposals.py:1414`), and a rule with a tag selector applies only to
+tasks that carry one of the tags (`backend/app/services/rules.py:97` to `99`). The dashboard words it that
+way on the rule ("for every role · tagged lesson") and in its editor ("Only tasks tagged"), and the
+proposal's card lists the rule's kind, title, body and key, and not its tags
+(`frontend/src/lib/proposals.ts:199` to `205`). The suite knows the other half: reading canopy's rules, it
+says of a tagged one "canopy scopes this rule by task tags, which the suite cannot see"
+(`canopy_feature.py:1230`).
+
+*What it means.* [G-04](#g-04) leaves the delivery rule as the team's shared record of a lesson. As sent, that
+rule is filed and never read by a session, and the planner who applied it has no sign of it.
+
+*The way around.* After applying, a planner clears "Only tasks tagged" on the rule (**Project → Governance →
+Rules → the rule → Edit**).
+
+*A fix to consider.* Suite: send no tag on a lesson's rule, since its source is already on the proposal.
+canopy: show a rule item's tags on the proposal's card, in the words the rule's editor uses.
+
 ---
 
 ## D. canopy's plugin, API and dashboard
@@ -599,7 +670,7 @@ feature. The expected kinds are per catalog, not per feature or kind of work.
 <a id="g-25"></a>
 ### G-25. A move with a misnamed field answers 200 and does nothing
 
-**Severity** low · **Owner** canopy · **Status** new · **Found by** an early try of the driver
+**Severity** low · **Owner** canopy · **Status** new · **Found by** an early try of the run's script
 
 `POST /tasks/{id}/move {"status": "Ready"}` answers 200 with the task unchanged; the field is `to_status`. A
 client's typo is silent. The move's request model could refuse unknown fields.
@@ -639,12 +710,13 @@ team's route.
 
 *What happened.* At verify the hub registered the validation report and asked for its review
 (`request_design_doc_review`), saying "A person signs the report off and moves INVENTORY-F1 on to release in
-canopy". canopy's own check "QA is signed off" was already met before the report existed, so the product
-owner pressed **Advance to Release** without approving it; the feature went through release and learn and
-closed. In act 8, after the close, canopy still lists the request for each of the three people the run asked
-(the product owner, the director and the lead): `docs_to_review: 1`, the document "INVENTORY-F1 validation:
-Stock adjustment export (run-1, run-2)", `in_review`. The director's **My work** shows it under **Design docs
-to approve** with an **Approve** button ([`08-my-work.png`](../images/demo/08-my-work.png)).
+canopy". canopy's own check "QA is signed off" was already met before the report existed, so the product owner
+pressed **Advance to Release** without approving it; the feature went through release and learn and closed. In
+act 8, after the close, canopy still lists the request for each of the three people the run asked (the product
+owner, the director and the lead), as it does for every planner who may approve the document
+(`backend/app/services/design_docs.py:1483` to `1503`): `docs_to_review: 1`, the document "INVENTORY-F1
+validation: Stock adjustment export (run-1, run-2)", `in_review`. The director's **My work** shows it under
+**Design docs to approve** with an **Approve** button ([`08-my-work.png`](../images/demo/08-my-work.png)).
 
 *Why.* canopy's check is met by an approved verify-stage document *or* by a story's approved sign-off gate
 (`backend/app/services/lifecycle.py:721` to `731`: `if approved or signed`), and one story's is enough. The
@@ -652,8 +724,8 @@ stories' sign-offs are what a `feature-stories` project always has, so the repor
 canopy waits for there. The suite asks for it all the same, and nothing withdraws the request when the
 feature moves on or closes.
 
-*What it means.* Three people carry an approval nobody needs, for a feature that is closed. On a project with
-several features it is noise in the one list people are asked to keep empty.
+*What it means.* Every planner of the project carries an approval nobody needs, for a feature that is closed.
+On a project with several features it is noise in the one list people are asked to keep empty.
 
 *A fix to consider.* Suite: where canopy's check is already met by the stories' sign-offs, say so and do not
 ask. canopy: when a feature leaves a stage or closes with that stage's document still in review, say it at
@@ -734,12 +806,12 @@ walkthrough could not show that part, and says so.
 
 **Severity** medium · **Owner** suite, platform · **Status** known · **Found by** docs (not run)
 
-The suite's README: "Claude Code cloud sessions (claude.ai/code) do not add marketplaces or plugins declared in
-a repository's settings", and a committed skill copy "gives the skill alone, without the slash commands, the
-bundled subagents or the hook" (`README.md:250` and after). Connected mode rests on the hub's hook: it lets a
-printed call pass once and keeps canopy's answers. So the driver's sessions run in Claude Code on a machine
-with the plugins installed, not in a cloud session. canopy's own plugin is not affected in the same way: its
-MCP server can also be served over HTTP (`docs/PRODUCTION.md`).
+The suite's README: "Claude Code cloud sessions (claude.ai/code) do not add marketplaces or plugins declared
+in a repository's settings", and a committed skill copy "gives the skill alone, without the slash commands,
+the bundled subagents or the hook" (`README.md:250` and after). Connected mode rests on the hub's hook: it
+lets a printed call pass once and keeps canopy's answers. So the sessions of a feature's driver run in Claude
+Code on a machine with the plugins installed, not in a cloud session. canopy's own plugin is not affected in
+the same way: its MCP server can also be served over HTTP (`docs/PRODUCTION.md`).
 
 <a id="g-32"></a>
 ### G-32. canopy's README counts are behind
@@ -763,14 +835,16 @@ designs is what acts 5 and 7 ran.
   one-way door, not for a second person: in act 4.4 the lead accepted ADR-0004 in the dashboard, and the lead's
   session had proposed it. An agent's plan and a sign-off are different: there canopy refuses the requester
   (acts 5.3 and 5.6).
-- **Every build hand-off carries the warning `must_criteria_unmet`.** A criterion whose check is end to end
-  stays open until verify sets it; the warning never blocks.
+- **Every build hand-off carries the warning `must_criteria_unmet`.** canopy reads its own record of each must
+  criterion (`backend/app/services/stage_policy.py:910` to `960`), and only a QA report or a person sets
+  that. The hand-off's own audit does not, so S-2's hand-off carried the warning with its criterion audited
+  as met. The warning never blocks.
 - **The seeded link shows suite 0.34.2** until the first handshake from 0.37.0. That handshake's
   `vocabulary_change` lists eight lens names the newer suite no longer sends; no seeded profile uses them.
 - **`scripts/init.py` has no switch for demo mode**; the README's `echo "DEMO_MODE=true" >> .env` is the way.
 - **The hub keeps a feature's files out of every code repository.** With its cache inside one it moves to a
-  temp folder without failing. The driver's first try from inside this repository met that, which is why its
-  work folder is outside (`driver/README.md`).
+  temp folder without failing. The run's script met that on its first try from inside this repository, which
+  is why its work folder is outside (`driver/README.md`).
 
 ## Read in the documents only, not run
 
@@ -783,5 +857,6 @@ designs is what acts 5 and 7 ran.
   yet."). No webhook was added and nothing was delivered in the run.
 - **The suite's Google Drive store**: the rulebook, the knowledge sheet and the Designs folder. A local folder
   stood in.
-- **A real Jira and a real GitHub.** canopy's offline mock answered for Jira; a pull request's state was given
-  to canopy's ingest by the driver.
+- **A real Jira and a real GitHub.** canopy's offline mock answered for Jira, and no ticket moved in it, so
+  canopy's handling of a cleared move, and of one it did not clear, was not seen. A pull request's state, its
+  approval and its merge included, was given to canopy's ingest by the run's script.

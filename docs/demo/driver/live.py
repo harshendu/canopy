@@ -24,6 +24,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -205,13 +206,16 @@ class Live:
         return str(path)
 
     def person(self, email: str, method: str, path: str, body: Any = None, *, ui: str = "", expect: tuple[int, ...] = (200, 201, 204),
-               params: dict[str, Any] | None = None) -> Any:
-        """A person's act in canopy: the dashboard's own call, with their login (never an agent token)."""
+               params: dict[str, Any] | None = None, pick: Callable[[Any], Any] | None = None) -> Any:
+        """A person's act in canopy: the dashboard's own call, with their login (never an agent token). `pick`
+        chooses what the log shows of the answer, where the log's usual short form would miss the point."""
         status, out = rest(method, path, body, as_=email, params=params)
+        row = {"t": time.strftime("%H:%M:%S"), "act": self.act, "kind": "person", "as": email,
+               "what": f"{method} {path}", "ui": ui, "body": body, "status": status, "out": json.dumps(out)[:6000]}
+        if pick is not None and status in expect:
+            row["shown"] = json.dumps(pick(out), ensure_ascii=False)
         with self.transcript.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"t": time.strftime("%H:%M:%S"), "act": self.act, "kind": "person", "as": email,
-                                 "what": f"{method} {path}", "ui": ui, "body": body, "status": status,
-                                 "out": json.dumps(out)[:6000]}, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
         if status not in expect:
             raise StepError(f"{email}: {method} {path} -> {status}: {json.dumps(out)[:1500]}")
         return out
@@ -256,7 +260,7 @@ class Live:
                 return True
         return False
 
-    def hook(self, event: dict[str, Any], script: str = "connected.py") -> dict[str, Any]:
+    def hook(self, event: dict[str, Any], script: str = "connected.py", quiet: bool = False) -> dict[str, Any]:
         if not self.routed(event, f"/hooks/{script}"):
             return {}
         code, out = self.run([sys.executable, "-B", str(HUB / "hooks" / script)], stdin=json.dumps(event),
@@ -268,12 +272,12 @@ class Live:
             answer = json.loads(out) if out else {}
         except json.JSONDecodeError:
             answer = {"raw": out}
-        if answer:
+        if answer and not quiet:
             self.log("hook", f"{script} {event['hook_event_name']} {event.get('tool_name', '')}".strip(), answer)
         return answer if isinstance(answer, dict) else {}
 
-    def denied(self, name: str, args: dict[str, Any]) -> str:
-        out = self.hook(self.event("PreToolUse", name, args))
+    def denied(self, name: str, args: dict[str, Any], quiet: bool = False) -> str:
+        out = self.hook(self.event("PreToolUse", name, args), quiet=quiet)
         found = out.get("hookSpecificOutput") or {}
         return str(found.get("permissionDecisionReason") or "") if found.get("permissionDecision") == "deny" else ""
 

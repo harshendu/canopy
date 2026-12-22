@@ -10,13 +10,21 @@ screenshots. They are evidence and a way to run it again, not a product feature:
 |---|---|
 | canopy's API and database (SQLite, the seeded `ecommerce` demo dataset) | Jira, GitHub and Drive: canopy's own offline demo connectors |
 | The dashboard, for every screenshot (Chromium through Playwright) | A person clicking: each person's act is the REST call the dashboard makes at that place, with that person's login |
-| canopy's plugin: its real MCP server over stdio, one per session, with that person's agent token | Claude: no model runs. What a model would write (the PRD, the design, the code, a review's findings, a validation case's steps) comes from `fixture/` |
-| The learning suite's hub: its real scripts and its real hooks, called as Claude Code calls them (`SessionStart`, a `PreToolUse` and a `PostToolUse` event around every MCP call, `UserPromptSubmit` for what the person says) | Claude Code itself: the driver plays the session, makes each call the hub prints, and gives the hooks their events. The house checker's finish is its `SubagentStop` event alone |
-| git, in a small repository made for the run; the stories' tests, with pytest | The pull requests: there is no GitHub repository. A pull request's state (open, merged, approved or not) is given to canopy's `ingest_github_pull_requests` tool |
+| canopy's plugin: its real MCP server over stdio, one per session, with that person's agent token | Claude: no model runs. What a model would write is fixed content: the PRD, the design and the code in `fixture/`, a review's findings and the validation cases' steps in `walk.py` |
+| The learning suite's hub: its real scripts and its real hooks, called as Claude Code calls them (`SessionStart`, a `PreToolUse` and a `PostToolUse` event around each MCP call the hub prints, `UserPromptSubmit` for what the person says) | Claude Code itself: the driver plays the session, makes each call the hub prints, and gives the hooks their events. The house checker's finish is its `SubagentStop` event alone |
+| git, in a small repository made for the run; the stories' tests, with pytest | The pull requests: there is no GitHub repository. A pull request's state (open, merged, approved or not, and by whom) is what the script gives canopy's `ingest_github_pull_requests` tool: nobody reviews or merges anything |
 | | The suite's Google Drive context store: a local folder (`RULEBOOK_CACHE`). Nobody's Drive is read or written |
 
 So the run shows what the two products do with each other's calls and answers, and what people are asked and
 refused. It does not show how well a model follows the suite's instructions.
+
+Not every call has the hub's hooks around it. `live.py` puts them around each call the hub prints
+(`through`). These go to canopy's MCP server without them (`canopy`, `saved`): each session's handshake and
+its reads of canopy's levels, the feature's first read, `link_repository`, the pull requests' state, the
+session of act 7 (which has no suite), and four tries that show canopy refusing a session
+(`set_dev_profile` in act 2, `transition_adr` in 4.4, `finalize_draft_plan` in 4.6, `update_outcome` in
+6.6). [RUN-LOG-after.md](../RUN-LOG-after.md) has what the hub's hook says to each of those four: it lets
+three pass and holds the last itself.
 
 ## What you need
 
@@ -38,13 +46,14 @@ refused. It does not show how well a model follows the suite's instructions.
 
 ```bash
 cd docs/demo/driver
-../../../plugin/.venv/bin/python go.py all         # the walkthrough: 40 acts, about five minutes
+../../../plugin/.venv/bin/python go.py all         # the walkthrough: 40 steps, about five minutes
+../../../plugin/.venv/bin/python go.py after       # five checks on the data `all` left: they change it (see below)
 ../../../plugin/.venv/bin/python go.py variation   # the second pass: a second person reviews; a merge with no approval
-python3 go.py publish                              # ../RUN-LOG.md, ../RUN-LOG-variation.md, ../../images/demo/*.png
+python3 go.py publish                              # ../RUN-LOG.md, ../RUN-LOG-variation.md, ../RUN-LOG-after.md, ../../images/demo/*.png
 ```
 
-`go.py from <act>` goes on from an act on the data as it stands, and `go.py <act> …` runs single acts; the
-acts' names are `walk.ALL`.
+`go.py from <step>` goes on from a step on the data as it stands, and `go.py <step> …` runs single steps.
+The steps' names are `walk.ALL`: 40 of them, which make up the walkthrough's eight acts.
 
 | Setting | Default | What it is |
 |---|---|---|
@@ -59,7 +68,7 @@ acts' names are `walk.ALL`.
 
 | File | What it is |
 |---|---|
-| `walk.py` | The acts, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the second pass |
+| `walk.py` | The steps, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the second pass, `AFTER` the checks made after it. It also holds the stood-in reviews' findings and the validation cases' steps |
 | `live.py` | A session: the plugin's MCP server, the hub's scripts and hooks around each call, the transcript |
 | `api.py` | canopy's REST API as a named person (`python api.py --as=<email> METHOD /path '{json}'`) |
 | `cmcp.py` | One call of canopy's MCP server as a person's agent token, for trying a tool by hand |
@@ -72,6 +81,15 @@ Every step lands in the run's `transcript.jsonl` with all of each answer; the pu
 short and name a session's reads without their answers.
 
 The place named beside a person's act (for example *Team → Sprints → Add*) is the script's own note of where
-the dashboard makes that call; canopy does not send it. Eight of those notes were corrected in the published
-logs after the run, to the labels the dashboard uses, and `walk.py` carries the corrected ones. Nothing else
-in the logs differs from what `runlog.py` renders from the run's transcripts.
+the dashboard makes that call; canopy does not send it. Ten of those notes were corrected in the published
+logs after the run (eight in `RUN-LOG.md`, two in `RUN-LOG-variation.md`), to the labels the dashboard uses,
+and `walk.py` carries the corrected ones. Nothing else in the logs differs from what `runlog.py` renders
+from the run's transcripts.
+
+`go.py after` makes five checks that the walkthrough and the gap register cite and the acts do not make:
+what the hub's hook says to the four tries above, a task linked to its decision, where the rule from a lesson
+reaches, the outcome's check alert, and who may plan the project. They go into a transcript of their own
+(`transcript-after.jsonl` in the main run's folder), which `publish` renders as
+[RUN-LOG-after.md](../RUN-LOG-after.md). They change the feature's data, so run them after `all` and before
+`variation`, or do as the published run did: start a second canopy on a copy of the database and point
+`CANOPY_API_BASE_URL` at it.

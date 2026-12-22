@@ -22,12 +22,14 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from api import WORK
 from live import SCRIPTS, Live, StepError
+from runlog import AFTER as AFTER_LOG
 
 HERE = Path(__file__).resolve().parent
 PLACE = WORK / os.environ.get("DEMO_RUN", "run")
@@ -790,7 +792,8 @@ def act6_people(run: Live) -> None:
     for p in mine:
         shoot(run, "06-rule-proposal", AMINA, f"/reviews/{p['id']}", "--full")
         done = run.person(AMINA, "POST", f"/proposals/{p['id']}/apply", None,
-                          ui="Reviews → Changes → INVENTORY-F1: delivery rules from its lessons → Apply", expect=(200, 403, 409, 422))
+                          ui="Reviews → Changes → INVENTORY-F1: delivery rules from its lessons → Apply 1 change",
+                          expect=(200, 403, 409, 422))
         show("Amina applies it", {"applied": done.get("applied"), "skipped": done.get("skipped"),
                                   "status": (done.get("proposal") or {}).get("status"), "refusal": done.get("detail")}, 700)
     rules = run.person(AMINA, "GET", "/rules", params={"scope_level": "project", "scope_id": PROJECT}, expect=(200, 422))
@@ -1112,7 +1115,7 @@ def verify_run(run: Live, story: str, proof: str, reread_feature: bool = False) 
 
 def act5_second_person(run: Live) -> None:
     """What a second person gets. Yara (the project's owner) opens the feature with the suite on a second machine:
-    Yara can read it, and cannot work a story. Jakub (a tech lead on another team) asks canopy for the review with
+    Yara can read it, and cannot work a story. Jakub (an architect of the same team, no seat on the project) asks canopy for the review with
     its own plugin: refused. Nothing changes in canopy."""
     run.act = "5.8"
     yara = machine(run, "yara")
@@ -1384,6 +1387,127 @@ def act8_operate(run: Live) -> None:
     shoot(run, "08-agents", CLAIRE, f"/projects/{PROJECT}?tab=agents", "--full")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# After the run: five things the walkthrough and the gap register cite that the acts did not ask. They change the
+# feature's data (a task's decision and its tags, a rule's selector, the outcome's check date), so they run last,
+# or on a copy of the database, and into a transcript of their own (runlog.py renders it as RUN-LOG-after.md).
+
+DECISION = "Exports read the inventory replica"
+
+
+def aside(run: Live, act: str) -> None:
+    run.act = act
+    run.transcript = run.place / AFTER_LOG
+    run.session("s-amina-1", AMINA)
+
+
+def some(*keys: str) -> Callable[[Any], Any]:
+    """What a step's log shows of an answer: these fields of it."""
+    return lambda found: {key: found.get(key) for key in keys}
+
+
+def after_hook(run: Live) -> None:
+    """The suite's hook, asked about the four calls the acts send straight to canopy to show its refusals (acts 2,
+    4.4, 4.6 and 6.6): does a session with both plugins meet canopy's refusal there, or the suite's own first?"""
+    aside(run, "9.1")
+    adr, plan = adr_of(run, DECISION), plan_of(run)
+    for name, args in (("set_dev_profile", {"project_id": PROJECT, "effort": "light"}),
+                       ("transition_adr", {"adr_id": adr["id"], "status": "accepted"}),
+                       ("finalize_draft_plan", {"plan_id": plan["id"]}),
+                       ("update_outcome", {"outcome_id": int(run.state["outcome_id"]), "status": "on_track"})):
+        reason = run.denied(name, args, quiet=True)
+        said = f"[deny] {reason}" if reason else "nothing printed: the call passes"
+        run.log("asked", f"{name} {json.dumps(args)}", said, limit=900)
+        show(f"the hub's hook on {name}", said, 900)
+
+
+def after_decision_link(run: Live) -> None:
+    """GAPS.md G-10's way around: a planner links a story's task to the decision it implements. Before and after:
+    the brief a session reads for the task, and the feature's trace."""
+    aside(run, "9.2")
+    adr = adr_of(run, DECISION)
+    first, second = task_of(run, "S-1"), task_of(run, "S-2")
+
+    def governing(brief: dict[str, Any]) -> dict[str, Any]:
+        found = brief.get("decisions") or {}
+        return {"decisions": {kind: [{**some("adr", "title", "status", "reversibility", "why")(d),
+                                      "fitness": [rule.get("description") for rule in d.get("fitness") or []]}
+                                     for d in found.get(kind) or []] for kind in ("binding", "unsettled")}}
+
+    def honored(trace: dict[str, Any]) -> dict[str, Any]:
+        mine = next((d for d in trace.get("decisions") or [] if d.get("adr_id") == adr["id"]), {})
+        return {"totals": some("decisions", "decisions_honored")(trace.get("totals") or {}),
+                f"ADR-{int(mine.get('number') or 0):04d}": some("status", "verdict", "reason", "tasks", "done", "merged",
+                                                                "reviews_checked")(mine)}
+
+    trace = f"/lifecycle/features/{run.key}/traceability"
+    run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief a session reads for S-1's task", pick=governing)
+    run.person(AMINA, "GET", trace, ui="Feature → Traceability", pick=honored)
+    run.person(AMINA, "PATCH", f"/tasks/{first}", {"implements_adr_id": adr["id"]}, pick=some("key", "status", "implements_adr_id"),
+               ui="Project → Architecture → Decisions → the decision → Link a task that implements it… → Link")
+    run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, now linked", pick=governing)
+    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, which is not linked", pick=governing)
+    show("the trace, with one task linked", honored(run.person(AMINA, "GET", trace, ui="Feature → Traceability", pick=honored)))
+
+
+def after_rule_reach(run: Live) -> None:
+    """GAPS.md G-36: the rule a planner applied from the suite's lesson proposal (act 6.4), and whose brief it
+    reaches. No untagged task's, until the task is tagged `lesson` or a planner clears the rule's tag."""
+    aside(run, "9.3")
+    first, second = task_of(run, "S-1"), task_of(run, "S-2")
+
+    def reach(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [some("key", "title", "kind", "selector")(row) for row in rows]
+
+    def guidance(brief: dict[str, Any]) -> dict[str, Any]:
+        return {"rules": {"guidance": [rule.get("title") for rule in (brief.get("rules") or {}).get("guidance") or []]}}
+
+    rules = run.person(AMINA, "GET", "/rules", params={"scope_level": "project", "scope_id": PROJECT},
+                       ui="Project → Governance → Rules", pick=reach)
+    rule = next(r for r in rules if "lesson" in ((r.get("selector") or {}).get("tags") or []))
+    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief a session reads for S-2's task", pick=guidance)
+    run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": ["lesson"]}, pick=some("key", "tags"),
+               ui="Project → Execution → Board → the card → Tags → Save, which sends the card's other fields too")
+    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, now tagged", pick=guidance)
+    run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, which has no tag", pick=guidance)
+    run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": {"tags": [], "components": [], "paths": []}},
+               ui='Project → Governance → Rules → the rule → Edit → "Only tasks tagged", cleared', pick=some("key", "selector"))
+    show("the brief of the untagged task, with the rule's tag cleared", guidance(run.person(
+        AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, still with no tag", pick=guidance)))
+
+
+def after_outcome_check(run: Live) -> None:
+    """Act 6.6's last step: once the outcome's check date has come with the verdict unsettled, the project's alerts
+    and the initiative's digest say so. The run set 2027-03-01; here it is moved to yesterday."""
+    aside(run, "9.4")
+    outcome = int(run.state["outcome_id"])
+    initiative = run.person(AMINA, "GET", f"/projects/{PROJECT}")["initiative_id"]
+
+    def due(found: dict[str, Any]) -> dict[str, Any]:
+        alerts = found.get("alerts") or []
+        return {"kinds": [a.get("kind") for a in alerts],
+                "outcome_check_due": [a for a in alerts if a.get("kind") == "outcome_check_due"]}
+
+    run.person(AMINA, "GET", f"/projects/{PROJECT}/alerts", ui="Project → Overview → Needs attention", pick=due)
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    run.person(OLIVER, "PATCH", f"/outcomes/{outcome}", {"check_at": yesterday}, pick=some("id", "status", "check_at"),
+               ui="Project → Overview → Outcomes → the outcome's \"check by\" date")
+    run.person(AMINA, "GET", f"/projects/{PROJECT}/alerts", ui="Project → Overview → Needs attention", pick=due)
+    show("the initiative's digest", some("attention", "outcome_checks_due")(run.person(
+        CLAIRE, "GET", f"/initiatives/{initiative}/digest", ui="Initiatives → Delivery Promise: what needs attention",
+        pick=some("attention", "outcome_checks_due"))))
+
+
+def after_access(run: Live) -> None:
+    """GAPS.md G-06: who may plan Real-Time Inventory, asked of canopy as each person."""
+    aside(run, "9.5")
+    for who, seat in ((YARA, "the project's owner; an engineer by role"), (HANA, "the team's manager; an engineering manager by role"),
+                      (JAKUB, "an architect with no seat on the project"), (AMINA, "the initiative's technical owner"),
+                      (OLIVER, "the initiative's product owner"), (MIRA, "the initiative's design owner"),
+                      (CLAIRE, "the team's director; an engineering manager by role")):
+        show(who, run.person(who, "GET", f"/projects/{PROJECT}/access", ui=seat, pick=some("can_edit", "owner_name")).get("can_edit"))
+
+
 ALL = (
     "act1_org", "act2_project_setup", "act3_handshake", "act3_github",
     "act4_idea", "act4_open", "act4_take_on", "act4_requirements", "act4_prd_approved", "act4_design",
@@ -1403,3 +1527,4 @@ VARIATION = (
     "variation_planner_review", "act5_s2_verify", "variation_unapproved_merge",
     "act6_verify", "act6_to_release", "act6_release", "act6_learn", "act6_people", "act6_close",
 )
+AFTER = ("after_hook", "after_decision_link", "after_rule_reach", "after_outcome_check", "after_access")
