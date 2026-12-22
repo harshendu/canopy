@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  agentsClaimLine,
+  artifactByline,
+  claimRowText,
+  claimWorkingText,
+  criteriaMissingText,
+  criteriaOf,
+  criteriaSummary,
+  criterionLine,
+  CRITERION_VERDICT_TEXT,
+  gateBlockedText,
+  gateClaimText,
+  reviewedCommit,
+  separationText,
+  unmetLine,
   claimAttempt,
   claimLooksStale,
   claimSummary,
@@ -201,5 +215,204 @@ describe("development profiles", () => {
     expect(namedPullRequestNote("keys")).toBeNull();
     expect(namedPullRequestNote(null)).toBeNull();
     expect(namedPullRequestNote(undefined)).toBeNull();
+  });
+});
+
+describe("who holds a claim", () => {
+  const claim = {
+    role: "reviewer",
+    stage: "Review",
+    column_attempt: 1,
+    state: "active" as const,
+    outcome: null,
+    end_reason: null,
+    agent_label: "reviewer-laptop",
+    holder_name: "Claire Dubois",
+  };
+
+  it("names the person in the drawer's active claim", () => {
+    expect(claimWorkingText({ label: "reviewer-laptop", holder_name: "Claire Dubois" })).toBe(
+      "An agent session of Claire Dubois (reviewer-laptop) is working on it",
+    );
+    expect(claimWorkingText({ label: null, holder_name: "Claire Dubois" })).toBe(
+      "An agent session of Claire Dubois is working on it",
+    );
+    // Without a name (an older canopy) it says what it said.
+    expect(claimWorkingText({ label: "reviewer-laptop" })).toBe("reviewer-laptop is working on it");
+    expect(claimWorkingText({ label: null, holder_name: null })).toBe("An agent session is working on it");
+  });
+
+  it("adds the name to claim rows, the gate page's claim and the Agents view", () => {
+    expect(claimRowText(claim)).toBe("reviewer · attempt 1 at Review · working · Claire Dubois");
+    expect(claimRowText({ ...claim, holder_name: null })).toBe("reviewer · attempt 1 at Review · working");
+    expect(gateClaimText(claim)).toBe("reviewer · attempt 1 at Review · working · Claire Dubois");
+    expect(gateClaimText({ ...claim, holder_name: undefined })).toBe(
+      "reviewer-laptop · reviewer · attempt 1 at Review · working",
+    );
+    expect(gateClaimText({ ...claim, holder_name: undefined, agent_label: null })).toBe(
+      "An agent session · reviewer · attempt 1 at Review · working",
+    );
+    expect(agentsClaimLine(claim)).toBe(
+      "Claire Dubois · reviewer-laptop · reviewer · attempt 1 at Review · working",
+    );
+    expect(agentsClaimLine({ ...claim, agent_label: null })).toBe(
+      "Claire Dubois · reviewer · attempt 1 at Review · working",
+    );
+    expect(agentsClaimLine({ ...claim, holder_name: undefined, agent_label: null })).toBe(
+      "agent · reviewer · attempt 1 at Review · working",
+    );
+  });
+
+  it("says who recorded a review or QA report", () => {
+    expect(artifactByline({ author_kind: "agent", author_name: "Claire Dubois" })).toBe(
+      "by Claire Dubois (agent session)",
+    );
+    expect(artifactByline({ author_kind: "human", author_name: "Claire Dubois" })).toBe(
+      "by Claire Dubois",
+    );
+    expect(artifactByline({ author_kind: "agent", author_name: "user 5" })).toBe(
+      "by user 5 (agent session)",
+    );
+    expect(artifactByline({ author_kind: "agent" })).toBe("by an agent");
+    expect(artifactByline({ author_kind: "human", author_name: null })).toBe("");
+  });
+
+  it("says a claim the caller may not have", () => {
+    expect(reasonText("not_permitted")).toBe("Your sessions may not claim it");
+  });
+});
+
+describe("a review's verdict per criterion", () => {
+  const data = {
+    criteria: [
+      { criterion_ref: "AC-2.1", criterion_id: 1, verdict: "met", text: "Card stored" },
+      { criterion_ref: "AC-2.2", criterion_id: 2, verdict: "met", text: "Retries once" },
+      { criterion_ref: "AC-2.3", criterion_id: 3, verdict: "partly", note: "no log" },
+      {
+        criterion_ref: "AC-2.4",
+        criterion_id: 4,
+        verdict: "not_met",
+        note: "times out",
+        deferred_reason: "next sprint",
+        text: "Answers in 2 s",
+      },
+    ],
+  };
+
+  it("reads the verdicts and leaves out anything else", () => {
+    expect(criteriaOf(data).map((c) => c.criterion_ref)).toEqual(["AC-2.1", "AC-2.2", "AC-2.3", "AC-2.4"]);
+    expect(criteriaOf(data)[3]).toEqual({
+      criterion_ref: "AC-2.4",
+      criterion_id: 4,
+      verdict: "not_met",
+      note: "times out",
+      deferred_reason: "next sprint",
+      text: "Answers in 2 s",
+    });
+    for (const junk of [null, undefined, 3, "x", [], {}, { criteria: "all met" }, { criteria: null }]) {
+      expect(criteriaOf(junk)).toEqual([]);
+    }
+    expect(
+      criteriaOf({
+        criteria: [
+          null,
+          "AC-1",
+          { verdict: "met" },
+          { criterion_ref: "AC-1", verdict: "great" },
+          { criterion_ref: "", verdict: "met" },
+          { criterion_ref: "AC-2", verdict: "met", note: 4, deferred_reason: "", text: {} },
+        ],
+      }),
+    ).toEqual([{ criterion_ref: "AC-2", verdict: "met" }]);
+  });
+
+  it("sums them up, leaving out the zero parts", () => {
+    expect(criteriaSummary(criteriaOf(data))).toBe(
+      "Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met",
+    );
+    expect(criteriaSummary([{ criterion_ref: "AC-1", verdict: "cannot_tell" }])).toBe(
+      "Reviewer's verdict per criterion: 1 can't tell",
+    );
+    expect(criteriaSummary([])).toBe("");
+  });
+
+  it("warns when a passing review left a criterion not met", () => {
+    const list = criteriaOf(data);
+    expect(unmetLine("pass", list)).toBe("The review says pass, but 2 criteria are not met.");
+    expect(unmetLine("concerns", list.slice(2, 3))).toBe(
+      "The review says concerns, but 1 criterion is not met.",
+    );
+    // Partly met and cannot tell are not met either.
+    expect(unmetLine("pass", [{ criterion_ref: "AC-1", verdict: "cannot_tell" }])).toBe(
+      "The review says pass, but 1 criterion is not met.",
+    );
+    expect(unmetLine("fail", list)).toBeNull();
+    expect(unmetLine(null, list)).toBeNull();
+    expect(unmetLine("pass", list.slice(0, 2))).toBeNull();
+  });
+
+  it("writes one line per criterion", () => {
+    const [met, , partly, notMet] = criteriaOf(data);
+    expect(CRITERION_VERDICT_TEXT).toEqual({
+      met: "Met",
+      partly: "Partly met",
+      not_met: "Not met",
+      cannot_tell: "Can't tell",
+    });
+    expect(criterionLine(met)).toBe("AC-2.1 · Met");
+    expect(criterionLine(partly)).toBe("AC-2.3 · Partly met: no log");
+    expect(criterionLine(notMet)).toBe(
+      "AC-2.4 · Not met: times out · Reviewer's note on deferring: next sprint (not a waiver)",
+    );
+    expect(criterionLine({ criterion_ref: "AC-3", verdict: "cannot_tell", deferred_reason: "later" })).toBe(
+      "AC-3 · Can't tell · Reviewer's note on deferring: later (not a waiver)",
+    );
+  });
+
+  it("names the commit the reviewer gave, and only a commit", () => {
+    expect(reviewedCommit({ head_sha: "1a2b3c4d5e6f7a8b" })).toBe("Reviewed commit 1a2b3c4");
+    expect(reviewedCommit({ head_sha: "1a2b3c4" })).toBe("Reviewed commit 1a2b3c4");
+    for (const bad of [{}, { head_sha: null }, { head_sha: "1a2b3c" }, { head_sha: "main" }, { head_sha: 1234567 }]) {
+      expect(reviewedCommit(bad)).toBeNull();
+    }
+  });
+
+  it("says when a review of a spec's task judged no criterion", () => {
+    const none = "No verdict per criterion was recorded.";
+    expect(criteriaMissingText({ kind: "review", data: {} }, true)).toBe(none);
+    expect(criteriaMissingText({ kind: "review", data }, true)).toBeNull();
+    expect(criteriaMissingText({ kind: "review", data: {} }, false)).toBeNull();
+    expect(criteriaMissingText({ kind: "qa_report", data: {} }, true)).toBeNull();
+    expect(criteriaMissingText({ kind: "handoff", data: {} }, true)).toBeNull();
+  });
+});
+
+describe("why a person cannot sign off", () => {
+  const who = "the project’s planners";
+
+  it("names the reason", () => {
+    expect(gateBlockedText("handed_off", who)).toBe(
+      "You built part of this task, so someone else decides. It's for the project’s planners.",
+    );
+    expect(gateBlockedText("requester", who)).toBe(
+      "This request came from your own agent session, so someone else decides. It's for the project’s planners.",
+    );
+    expect(gateBlockedText(null, who)).toBe("It's for the project’s planners.");
+    expect(gateBlockedText(undefined, who)).toBe("It's for the project’s planners.");
+  });
+
+  it("notes how far the separation could go", () => {
+    expect(separationText("authors")).toBe(
+      "Everyone else who could decide built part of this, so its reviewer or QA may decide.",
+    );
+    expect(separationText("latest_author")).toBe(
+      "Everyone who can decide built part of this; only the author of the latest hand-off is left out.",
+    );
+    expect(separationText("none")).toBe(
+      "No one else can decide this, so you may, although you worked on it.",
+    );
+    for (const v of ["all", undefined, null, 3, "constructor", "__proto__"]) {
+      expect(separationText(v)).toBeNull();
+    }
   });
 });

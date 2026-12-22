@@ -1,9 +1,11 @@
 import type {
   ChangeClassStats,
   CheckDoc,
+  ClaimantsDoc,
   DecisionDoc,
   DeliveryRule,
   Enforcement,
+  Engineer,
   PipelineRead,
   RuleScope,
   RuleScopeInfo,
@@ -172,6 +174,115 @@ export function workedByText(column: Pick<StageColumn, "worked_by" | "hands_off"
   if (column.worked_by === "human") return "People decide here (a decision column)";
   const what = column.hands_off === "review" ? "a review" : column.hands_off === "qa_report" ? "a QA report" : "a hand-off";
   return `Agents work it as ${column.worked_by}, handing off ${what}`;
+}
+
+/* Who may claim a review or QA column's work on a task assigned to someone else
+ * (StagePolicyDoc.claimants). Only people set it; the server checks every document again. */
+
+export const CLAIMANTS_LABEL = "Who may claim";
+
+export const CLAIMANT_OPTIONS: { value: "" | ClaimantsDoc["also"]; label: string }[] = [
+  { value: "", label: "Only the assignee or a project planner (default)" },
+  { value: "contributors", label: "Also anyone with an engineer record (not viewers)" },
+  { value: "engineers", label: "Also these engineers" },
+];
+
+export const CLAIMANTS_HELP =
+  "Lets more people claim this column's work on tasks assigned to someone else. It does not change the assignee and does not notify anyone: tell them, or their session finds it with find_work. People it lets in can send work back and can hold the task.";
+
+export const CLAIMANTS_REMOVED_TEXT =
+  '"Who may claim" is removed: this column no longer hands off a review or QA report.';
+
+type HandsOff = "handoff" | "review" | "qa_report";
+
+const ROLE_ARTIFACT = new Map<string, HandsOff>([
+  ["reviewer", "review"],
+  ["qa", "qa_report"],
+]);
+
+/** What a session working this column submits: its `artifact`, else by role. */
+export function handsOffOf(doc: StagePolicyDoc): HandsOff {
+  return doc.artifact || (ROLE_ARTIFACT.get(doc.worked_by ?? "") ?? "handoff");
+}
+
+/** May "Who may claim" be set here: an agent column that hands off a review or a QA report. */
+export function mayWidenClaimants(doc: StagePolicyDoc): boolean {
+  return !!doc.worked_by && doc.worked_by !== "human" && handsOffOf(doc) !== "handoff";
+}
+
+/** The document with a new setting; `""` is the default, which is stored as no key. */
+export function withClaimants(
+  doc: StagePolicyDoc,
+  also: "" | ClaimantsDoc["also"],
+  engineerIds: number[] = [],
+): StagePolicyDoc {
+  const next: StagePolicyDoc = { ...doc };
+  delete next.claimants;
+  if (also === "contributors") next.claimants = { also };
+  if (also === "engineers") next.claimants = { also, engineer_ids: [...new Set(engineerIds)] };
+  return next;
+}
+
+/** The document after "Who works it" changed: the setting goes with the review or QA report. */
+export function withWorkedBy(
+  doc: StagePolicyDoc,
+  workedBy: string | null,
+): { doc: StagePolicyDoc; removedClaimants: boolean } {
+  const next: StagePolicyDoc = { ...doc, worked_by: workedBy };
+  if (!next.claimants || mayWidenClaimants(next)) return { doc: next, removedClaimants: false };
+  delete next.claimants;
+  return { doc: next, removedClaimants: true };
+}
+
+/** Why the setting can't be saved, or null. */
+export function claimantsProblem(doc: StagePolicyDoc): string | null {
+  const c = doc.claimants;
+  if (!c || c.also !== "engineers" || !mayWidenClaimants(doc)) return null;
+  return c.engineer_ids?.length ? null : "Pick at least one engineer.";
+}
+
+/** The checkboxes of "Also these engineers": every active engineer, and any already named, so it
+ *  can be taken off. One with no login can't claim anything. */
+export function claimantChoices(
+  engineers: Pick<Engineer, "id" | "name" | "active" | "user_id">[] | undefined,
+  selected: number[],
+): { id: number; label: string; checked: boolean }[] {
+  return (engineers ?? [])
+    .filter((e) => e.active || selected.includes(e.id))
+    .map((e) => ({
+      id: e.id,
+      label: e.user_id == null ? `${e.name} (no login, cannot claim)` : e.name,
+      checked: selected.includes(e.id),
+    }));
+}
+
+/** A column card's line about the setting, or null at the default (or before names load). */
+export function claimantsSummary(
+  doc: StagePolicyDoc | null | undefined,
+  engineers: Pick<Engineer, "id" | "name">[] | undefined,
+): string | null {
+  const c = doc?.claimants;
+  if (!c) return null;
+  if (c.also === "contributors") return "Also claimable by anyone with an engineer record";
+  const ids = c.engineer_ids ?? [];
+  if (!engineers || ids.length === 0) return null;
+  const names = ids.map((id) => engineers.find((e) => e.id === id)?.name ?? `engineer ${id}`);
+  const rest = names.length - 2;
+  return `Also claimable by ${names.slice(0, 2).join(", ")}${rest > 0 ? ` +${rest}` : ""}`;
+}
+
+/** Said when the columns are shared: the setting applies to every project that uses them. */
+export function claimantsScopeNote(scope: PipelineRead["scope"]): string | null {
+  return scope === "team" || scope === "template"
+    ? `Saved for ${SCOPE_LABEL[scope]}: applies to every project that uses these columns.`
+    : null;
+}
+
+/** Applying a template resets the setting; say so when some column has it. */
+export function templateClaimantsNote(columns: Pick<StageColumn, "policy">[]): string | null {
+  return columns.some((c) => c.policy?.claimants)
+    ? '"Who may claim" goes back to the default on every column.'
+    : null;
 }
 
 function paramText(value: unknown): string {

@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryRule } from "../api/types";
+import type { DeliveryRule, StagePolicyDoc } from "../api/types";
 import {
   addableScopes,
+  CLAIMANT_OPTIONS,
+  CLAIMANTS_HELP,
+  CLAIMANTS_LABEL,
+  CLAIMANTS_REMOVED_TEXT,
+  claimantsProblem,
+  claimantsScopeNote,
+  claimantsSummary,
+  claimantChoices,
+  handsOffOf,
+  mayWidenClaimants,
+  templateClaimantsNote,
+  withClaimants,
+  withWorkedBy,
   classEvidenceText,
   checkDef,
   factOf,
@@ -249,6 +262,143 @@ describe("graduated autonomy", () => {
     );
     expect(classEvidenceText({ ...row, decided: {}, reviews: 0, rework_tasks: 0 }, "plan_approval")).toBe(
       "10 tasks, no plan decisions",
+    );
+  });
+});
+
+describe("who may claim (a review or QA column)", () => {
+  const review: StagePolicyDoc = { worked_by: "reviewer" };
+  const engineers = [
+    { id: 3, name: "Bea Ng", active: true, user_id: 30 },
+    { id: 7, name: "Cy Ro", active: true, user_id: null },
+    { id: 8, name: "Di Po", active: true, user_id: 80 },
+    { id: 9, name: "Ed Ka", active: true, user_id: 90 },
+    { id: 10, name: "Old Timer", active: false, user_id: 100 },
+  ];
+
+  it("says what a column hands off, by its artifact or else its role", () => {
+    expect(handsOffOf({ worked_by: "reviewer" })).toBe("review");
+    expect(handsOffOf({ worked_by: "qa" })).toBe("qa_report");
+    expect(handsOffOf({ worked_by: "implementer" })).toBe("handoff");
+    expect(handsOffOf({ worked_by: "security", artifact: "review" })).toBe("review");
+    expect(handsOffOf({ worked_by: "reviewer", artifact: "handoff" })).toBe("handoff");
+    expect(handsOffOf({ worked_by: null })).toBe("handoff");
+    // A role key that is also an object property is just a custom role.
+    expect(handsOffOf({ worked_by: "constructor" })).toBe("handoff");
+  });
+
+  it("widens only an agent column that hands off a review or a QA report", () => {
+    expect(mayWidenClaimants({ worked_by: "reviewer" })).toBe(true);
+    expect(mayWidenClaimants({ worked_by: "qa" })).toBe(true);
+    expect(mayWidenClaimants({ worked_by: "implementer" })).toBe(false);
+    expect(mayWidenClaimants({ worked_by: "human", artifact: "review" })).toBe(false);
+    expect(mayWidenClaimants({ worked_by: null, artifact: "review" })).toBe(false);
+  });
+
+  it("sets the setting, and the default leaves no key", () => {
+    expect(withClaimants(review, "contributors").claimants).toEqual({ also: "contributors" });
+    expect(withClaimants(review, "engineers").claimants).toEqual({ also: "engineers", engineer_ids: [] });
+    const named = withClaimants(review, "engineers", [7, 3, 7]);
+    expect(named.claimants).toEqual({ also: "engineers", engineer_ids: [7, 3] });
+    // Switching to contributors forgets the names; back to the default forgets the key.
+    expect(withClaimants(named, "contributors").claimants).toEqual({ also: "contributors" });
+    expect("claimants" in withClaimants(named, "")).toBe(false);
+  });
+
+  it("drops the setting when the column stops handing off a review or QA report", () => {
+    const set = withClaimants(review, "contributors");
+    const builds = withWorkedBy(set, "implementer");
+    expect(builds.doc.worked_by).toBe("implementer");
+    expect("claimants" in builds.doc).toBe(false);
+    expect(builds.removedClaimants).toBe(true);
+    for (const role of ["human", null]) {
+      expect(withWorkedBy(set, role).removedClaimants).toBe(true);
+    }
+    // A column whose artifact is stored keeps handing off a review under another role.
+    const templated = { ...set, artifact: "review" as const };
+    const custom = withWorkedBy(templated, "security");
+    expect(custom.removedClaimants).toBe(false);
+    expect(custom.doc.claimants).toEqual({ also: "contributors" });
+    expect(withWorkedBy(set, "qa").removedClaimants).toBe(false);
+    // Nothing was set: nothing was removed.
+    expect(withWorkedBy(review, "implementer").removedClaimants).toBe(false);
+  });
+
+  it("asks for an engineer before it saves a named list", () => {
+    expect(claimantsProblem(withClaimants(review, "engineers"))).toBe("Pick at least one engineer.");
+    expect(claimantsProblem(withClaimants(review, "engineers", [3]))).toBeNull();
+    expect(claimantsProblem(withClaimants(review, "contributors"))).toBeNull();
+    expect(claimantsProblem(review)).toBeNull();
+    // A column that hands off a hand-off never carries the setting, so nothing to ask.
+    expect(claimantsProblem({ worked_by: "implementer", claimants: { also: "engineers", engineer_ids: [] } })).toBeNull();
+  });
+
+  it("offers each active engineer, saying which cannot claim", () => {
+    const rows = claimantChoices(engineers, [7]);
+    expect(rows.map((r) => r.label)).toEqual([
+      "Bea Ng",
+      "Cy Ro (no login, cannot claim)",
+      "Di Po",
+      "Ed Ka",
+    ]);
+    expect(rows.filter((r) => r.checked).map((r) => r.id)).toEqual([7]);
+    // One already named stays in the list, so it can be taken off, even when inactive.
+    expect(claimantChoices(engineers, [10]).map((r) => r.id)).toEqual([3, 7, 8, 9, 10]);
+    expect(claimantChoices(undefined, [3])).toEqual([]);
+  });
+
+  it("summarises the setting on a column's card", () => {
+    expect(claimantsSummary(review, engineers)).toBeNull();
+    expect(claimantsSummary(null, engineers)).toBeNull();
+    expect(claimantsSummary(withClaimants(review, "contributors"), undefined)).toBe(
+      "Also claimable by anyone with an engineer record",
+    );
+    expect(claimantsSummary(withClaimants(review, "engineers", [3]), engineers)).toBe(
+      "Also claimable by Bea Ng",
+    );
+    expect(claimantsSummary(withClaimants(review, "engineers", [3, 7]), engineers)).toBe(
+      "Also claimable by Bea Ng, Cy Ro",
+    );
+    expect(claimantsSummary(withClaimants(review, "engineers", [3, 7, 8, 9]), engineers)).toBe(
+      "Also claimable by Bea Ng, Cy Ro +2",
+    );
+    // Names are not loaded yet: say nothing rather than ids.
+    expect(claimantsSummary(withClaimants(review, "engineers", [3]), undefined)).toBeNull();
+    expect(claimantsSummary(withClaimants(review, "engineers", [99]), engineers)).toBe(
+      "Also claimable by engineer 99",
+    );
+  });
+
+  it("says where the setting is saved when the columns are not the project's own", () => {
+    expect(claimantsScopeNote("team")).toBe(
+      "Saved for the team's shared columns: applies to every project that uses these columns.",
+    );
+    expect(claimantsScopeNote("template")).toBe(
+      "Saved for the workspace template: applies to every project that uses these columns.",
+    );
+    expect(claimantsScopeNote("project")).toBeNull();
+    expect(claimantsScopeNote("tracker")).toBeNull();
+  });
+
+  it("warns before a template resets the setting", () => {
+    expect(templateClaimantsNote([{ policy: null }, { policy: { worked_by: "implementer" } }])).toBeNull();
+    expect(
+      templateClaimantsNote([{ policy: withClaimants(review, "contributors") }]),
+    ).toBe('"Who may claim" goes back to the default on every column.');
+  });
+
+  it("uses the control's exact words", () => {
+    expect(CLAIMANTS_LABEL).toBe("Who may claim");
+    expect(CLAIMANT_OPTIONS.map((o) => [o.value, o.label])).toEqual([
+      ["", "Only the assignee or a project planner (default)"],
+      ["contributors", "Also anyone with an engineer record (not viewers)"],
+      ["engineers", "Also these engineers"],
+    ]);
+    expect(CLAIMANTS_HELP).toBe(
+      "Lets more people claim this column's work on tasks assigned to someone else. It does not change the assignee and does not notify anyone: tell them, or their session finds it with find_work. People it lets in can send work back and can hold the task.",
+    );
+    expect(CLAIMANTS_REMOVED_TEXT).toBe(
+      '"Who may claim" is removed: this column no longer hands off a review or QA report.',
     );
   });
 });
