@@ -1547,3 +1547,390 @@ initiative's digest.
 
 **Gaps met here:** none.
 
+### Act 7: a second team, on Jira
+
+*Rahul (owner of One-Page Checkout, in the team Shopping Experience), in canopy and in a session with canopy's
+plugin alone. [Run log](./RUN-LOG.md#act-7-a-second-team-on-jira).*
+
+Not every team will take the suite, and not every team keeps its work in canopy. This one keeps it in Jira.
+canopy mirrors the Jira project: Jira owns each ticket's status and canopy never writes it. The act shows
+what such a team gets from canopy's queue, with no suite installed.
+
+1. **How a card flows.** **Project → Execution → Agents → Pipeline**. The columns are Jira's statuses, and
+   the policy is canopy's built-in default: one agent stage, the build.
+
+   | Jira status | Who works it |
+   |---|---|
+   | To Do | no one (a queue) |
+   | In Progress | an implementer session |
+   | In Review | no one |
+   | Done | no one |
+
+2. **The template is refused.** **… → Start from a template…**, with the template act 2 used:
+
+   ```text
+   {"code": "workflow_externally_owned", "message": "This project's columns are its tracker's statuses, so the template's columns can't be applied — give the tracker's statuses policies instead."}
+   ```
+
+   A review stage, QA and a sign-off exist on this project only once someone writes a policy for each Jira
+   status by hand (**Edit**, on each status in the same panel), and Jira's workflow has those statuses.
+
+3. **A plan becomes tickets.** **Project → Integrations → Draft plans → the plan → push to Jira**, with
+   "Delegate the tasks to agents" and "Open the project's agent intake" ticked. canopy creates the tickets
+   in Jira, content only, and no task of its own:
+
+   ```text
+    "mode": "tracker",
+    "provider": "jira",
+    "created": 4,
+   ```
+
+   The tasks arrive with the next sync (**Project → Integrations → Tracking → Sync now**), and the
+   delegation Rahul ticked is applied then, as Rahul:
+
+   ```text
+   {"provider": "jira", "created": 4, "updated": 2, "skipped": 0}
+   ```
+
+   ![The project's tracking: mirrored from Jira, its binding, Jira's statuses and the last sync](../images/demo/07-tracking.png)
+
+   In the run that last part does not happen. The demo's Jira is an offline mock that answers with its own
+   fixed tickets, so the four the plan created never come back and the plan's stories stay unlinked. A real
+   Jira returns them.
+
+4. **A person cannot move a Jira card in canopy.** **Project → Execution → Board → SHOP-203 (a locked
+   card)**:
+
+   ```text
+   {"code": "status_externally_owned", "message": "This task's status is owned by jira; change it there", "provider": "jira", "url": "https://jira.example.com/browse/SHOP-203"}
+   ```
+
+5. **A session works it all the same.** Rahul delegates SHOP-203 (**the task's panel → Delegate to
+   agents**). canopy answers with what the session will lack on a ticket this thin: "It has no description —
+   say what done looks like.", "It implements no spec, so it has no acceptance criteria.", "It names no
+   architecture component, so the brief can't find the decisions that govern it."
+
+   Rahul's session claims the task with canopy's `claim_work`. canopy cannot move the card, so it clears the
+   move and names the transition for Jira:
+
+   ```text
+    "tracker_transition": {
+     "key": "SHOP-203",
+     "provider": "jira",
+     "from_status": "To Do",
+     "to_status": "In Progress",
+   ```
+
+   The session makes that transition in Jira with its own Jira tools, or the team's Jira automation does.
+   canopy sees it at the next sync and takes it as the move it cleared. A move in Jira that canopy did not
+   clear ends the claim and raises an alert.
+
+6. **The hand-off** clears the next move in the same way:
+
+   ```text
+    "allowed": true,
+    "target": "In Review",
+   ```
+
+   Nothing moved the ticket in the mock, so the card stays in To Do, with the move it is cleared for shown
+   on it ("→ In Review"):
+
+   ![The mirrored board: Jira's four statuses as columns; SHOP-203 in To Do, locked to Jira, cleared for In Review](../images/demo/07-mirrored-board.png)
+
+This team has what acts 5.1 to 5.3 showed for the build: the delegation, the claim, the brief, the plan's
+approval where the policy asks for it, the hand-off with its pull request. It has features too (act 1 showed
+this project's). It does not have the suite's part: the deep review, the verify run, the lessons. And it has
+the later stages only after step 2's work by hand.
+
+**Gaps met here:** [G-29](./GAPS.md#g-29) (a mirrored project cannot take a stage-policy template);
+[G-30](./GAPS.md#g-30) (in demo mode a plan pushed to Jira never comes back as tasks).
+
+### Act 8: running many at once
+
+*Everyone, in canopy. Nothing is changed. [Run log](./RUN-LOG.md#act-8-running-many-at-once).*
+
+Acts 2 to 7 followed one feature and one ticket. This act is the other half of the job: several projects,
+several teams, and the people who must know each day what waits on them and each week where things stand.
+All of it is canopy's, and all of it is read from the records the earlier acts left.
+
+#### Each day: what waits on a person
+
+1. **My work**. One page per person: their tasks, the decisions they own and those they are asked to
+   review, their blockers, their sprints, and the design documents waiting for their approval. For Claire it
+   holds one decision to review and one document:
+
+   ![Claire's My work: a decision to review and, under "Design docs to approve", the closed feature's validation report](../images/demo/08-my-work.png)
+
+   That document is the validation report of act 6.1, for a feature that is closed. It sits on Oliver's and
+   Amina's pages too.
+
+2. **Reviews → Decisions**. Every gate the person may decide, across projects: plans to approve, questions
+   a session asked, sign-offs, tasks that sessions could not finish. After the feature's close three are
+   open, all in the other team's projects:
+
+   ```text
+    "question: Question on ONEPAGE-10 (project 1)",
+    "escalation: 3 sessions did not finish PAYMENTS-10 (project 2)",
+    "signoff: Sign-off: PAYMENTS-9 (project 2)"
+   ```
+
+   They are that team's director's to decide:
+
+   ![Reviews → Decisions as Arjun, on "Waiting on me": a question, a parked task and a sign-off](../images/demo/08-decisions-director.png)
+
+3. **Reviews → Changes**. What sessions inferred and staged for a person to apply, each with where it came
+   from:
+
+   ![Reviews → Changes as Claire: three open proposals from sessions, two for Payments and one for Tracking](../images/demo/08-reviews.png)
+
+That is three places, and a fourth for decisions (**Decisions**). No one page lists the features that wait
+on a person, and some waits are on no list: a plan waiting for "Create tasks", a card waiting for Ready or a
+sprint, a feature whose checks all pass and which waits for someone to press **Advance**.
+
+#### Each week: where the programme stands
+
+4. **Initiatives → Delivery Promise**. The page leads with what needs attention, which is also the digest
+   (**Copy digest** puts it on the clipboard for the weekly note):
+
+   ```text
+     "P85 forecast 2027-04-06 is past the target 2027-02-02.",
+     "2 open blocker(s).",
+     "4 decision(s) awaiting resolution.",
+     "Project needs attention: Delivery Promise & Tracking."
+   ```
+
+   ![The initiative Delivery Promise: the attention list, progress, risk and forecast, the cross-project critical path, leadership notes, outcomes, delivery metrics and the feature lifecycle](../images/demo/08-initiative.png)
+
+   The outcome Oliver judged in act 6.6 is in the digest's outcomes, named with its project. One line on
+   the page is wrong: "Features by stage" says "No features in this initiative's projects yet.", and
+   further down "Feature lifecycle" counts one, closed.
+
+5. **Cross-project critical path**, on the same page: the longest chain of dependent work across the
+   initiative's projects, 71 working days in the run, with the hand-off between projects marked (INVENTORY →
+   TRACKING). The page says why it shows them: hand-offs between projects "are where it most often slips".
+
+6. **Team → Sprint report → Velocity**, for a team that runs sprints: a mean of 48 points a sprint (42 to
+   55), 92% of what was committed completed, and a forecast for the 179 points left of four sprints,
+   2027-02-22.
+
+7. **Business review**, the page leadership lands on: every initiative by team, with its owners, outcomes
+   and the leadership notes still open.
+
+   ![The business review as Elena: five initiatives, none behind target, seven open leadership notes, and what needs attention](../images/demo/08-business-review.png)
+
+8. **Export → PDF** (in a project's, an initiative's or the portfolio's header) gives the same numbers as a
+   file for people outside canopy. The run asked for the project's and got a PDF.
+
+#### Each month: is the way of working working
+
+9. **Project → Execution → Agents → Agent flow**. Team-level, never a person: how long people took to
+   decide, how often a review passed first time, how much work went back.
+
+   ![The project's Agents page as Claire: the intake, the pipeline's policies, agent flow over eight weeks, graduated autonomy](../images/demo/08-agents.png)
+
+   After one feature the numbers are small, and the page already says what to do with them: "A gate
+   approved nearly every time, quickly, isn't protecting anything — narrow it." canopy counts why each gate
+   opened:
+
+   ```text
+       "reason": "Fewer than 5 agent-worked tasks have reached done in this project",
+       "count": 2
+   ```
+
+10. **Graduated autonomy**, on the same page. Once the evidence is there, canopy suggests classes of change
+    whose plans no longer need a person, and a person, never a session, accepts each one. Nothing is
+    suggested after two tasks. A one-way door, a high-criticality component, an unsettled decision or a low-confidence plan
+    always asks a person.
+
+11. **Team → Feature flow** (and **Project → Execution → Delivery → Feature lifecycle**). Time per stage,
+    waits on people, reopens, and the checks that were waived or passed over. INVENTORY has one feature, and
+    canopy says so in place of a number:
+
+    ```text
+     "reason": "No stage has had 5 different features leave it in the last 12 weeks: the times per stage are thin."
+    ```
+
+    The other team has ten features in the seed, which is enough:
+
+    ![Feature flow for Shopping Experience: the slowest stage, the waits on a person, time per stage, and the checks waived or gone on past](../images/demo/08-team-feature-flow.png)
+
+    The last block there is the one to read in a retrospective: "The PRD is approved: gone on past 7" says
+    that team has moved on seven times without the approval.
+
+12. **Feature → Traceability**. For one feature, each story with its pull request, its review, its QA
+    cases and its criteria. For INVENTORY-F1: 2 stories verified, 3 of 3 criteria met, 2 of 2 pull requests
+    merged, 2 reviews, 2 QA reports, and 0 of 2 decisions honored, which is the gap of act 6.3.
+
+**Gaps met here:** [G-21](./GAPS.md#g-21) (no page lists the features that wait on you, and some waits are
+on no list); [G-22](./GAPS.md#g-22) (an initiative whose features are all closed says it has none);
+[G-33](./GAPS.md#g-33) (the closed feature's validation report still asks three people for an approval).
+
+## The variation: a second person reviews, and a pull request merges with no approval
+
+*A second run on a freshly seeded database. It is the main run up to act 5.7, then differs in two places.
+[Run log](./RUN-LOG-variation.md).*
+
+The main run kept to the recommended way: one driver, and the second pair of eyes in GitHub. The variation
+tries the two things a team will ask for next. Can a second person review inside canopy's queue? And can
+canopy itself insist that the pull request was approved?
+
+### A planner of the project reviews the second story
+
+*Claire, on a machine of their own, with their own agent token ("claire-laptop").
+[Run log](./RUN-LOG-variation.md#act-58-a-second-person).*
+
+Act 5.8 showed who cannot take a review: the project's owner through the suite, and a peer through canopy's
+plugin. Claire can, because Claire is a planner of the project. Claire's session never opens the feature in
+the suite. It claims the review with canopy's own `claim_work` and sends it with `submit_review`:
+
+```text
+ "id": 17,
+ "role": "reviewer",
+ "stage": "Review",
+ "session_ref": "s-claire-1"
+```
+
+canopy takes the review, moves the card to Verify, and records what kind of second look it was. The main
+run's reviews say "the same person, a separate session". This one says:
+
+```text
+"distinct": {"level": "person", "label": "a different person", "compared_with": "handoff", …
+```
+
+Amina's third session then verifies the story as before, and Oliver signs it off. So far this is the better
+record: a different person reviewed.
+
+The suite does not see it that way. It takes a story's review from its own files on the driver's machine,
+and there is none. From verify on, the driver's hub keeps saying so:
+
+```text
+The suite's own checks of verify are not met:
+  missing every story still reviewed: S-2 built (…
+```
+
+At learn the suite's trace has a hole where canopy holds a review:
+
+```text
+… 3 criteria, 1 with gaps:
+  AC-2.1: no review verdict
+```
+
+And at the close, with all three of canopy's checks met, the hub prints the call only with a slot for the
+user's own words:
+
+```text
+The suite's own checks of learn are not met:
+  missing the matrix complete for every must criterion: AC-2.1: no review verdict (what each lacks, done (a test named for it, its review, its verify run), or waived)
+```
+
+```text
+set_feature_state {"action": "close", "feature": "INVENTORY-F1", "reason": "learn done. canopy's checks of learn: 3 of 3 met. Gone on without the suite's own checks not met (the matrix complete for every must criterion), at the user's word: \"<the user's exact words>\""}
+```
+
+Amina types "Yes, close INVENTORY-F1 now", and canopy closes the feature. Its history now reads as a feature
+closed past unmet checks, when it had more review than the main run's, not less.
+
+**Gaps met here:** [G-02](./GAPS.md#g-02) (only a planner could do this at all);
+[G-03](./GAPS.md#g-03) (a stage done outside the suite leaves the suite's own checks unmet for good).
+
+### A pull request merges with no approval
+
+*Amina, Oliver; the merge stood in.
+[Run log](./RUN-LOG-variation.md#act-59-the-second-storys-review-verify-and-sign-off).*
+
+Before S-2's sign-off Amina makes Done stricter. **Project → Execution → Agents → Pipeline → Done → Edit**:
+the pull request must be merged, and it must be approved, both blocking. canopy takes the policy without a
+word:
+
+```text
+ {
+  "check": "pr_approved",
+  "enforcement": "block"
+ }
+```
+
+Oliver signs the story off, and the card waits in Sign-off for the merge, as in act 5.6. Then the merge
+reaches canopy, for a pull request nobody approved. The card goes to Done:
+
+```text
+ "key": "INVENTORY-16",
+ "status": "Done",
+ "status_category": "done",
+```
+
+canopy's record of the move, and the alert it raises on the project (**Project → Overview**):
+
+```text
+ "merged_ahead_of_stage: {\"pr\": 102, \"repo\": \"example-shop/inventory\", \"skipped\": [\"Sign-off\"]}"
+```
+
+```text
+ "'Only finance may export' was merged before its Sign-off stage ran"
+```
+
+Both are wrong about what happened. The Sign-off stage ran, and Oliver approved it before the merge. What
+did not hold is the check Amina added to Done, and neither line names it. canopy follows a merge whatever
+the Done column asks. So the approval of a pull request has to be enforced where the merge happens: in
+GitHub's branch protection.
+
+**Gaps met here:** [G-07](./GAPS.md#g-07) (a blocking "the pull request is approved" check on Done never
+holds a card, and the alert names the wrong stage).
+
+## What was not run
+
+The run is evidence for what it ran. These it did not, and the walkthrough claims nothing about them:
+
+- **A model.** No Claude session ran. The run shows what the two products ask, record and refuse. It does
+  not show how well a session follows the suite's instructions, or what the kits' reviews find.
+- **The application under test.** The verify runs started nothing and exercised no case: each case's result
+  was given to the hub (act 5.5).
+- **A real GitHub, Jira or Drive.** canopy's offline demo connectors answered. A pull request's state was
+  given to canopy by the driver, and no pull request was reviewed by anyone. The suite's Drive store (its
+  rulebook, its knowledge sheet, its Designs folder) was a local folder.
+- **Webhooks and notifications.** No inbound webhook was delivered, and no outbound notice (`work.ready`,
+  `feature.waiting`) was sent.
+- **Runners and cloud sessions.** canopy's reference runner (`runners/sdk/`) starts a session when delegated
+  work is ready. I read that it loads canopy's plugin and found no mention of the suite's, so I expect
+  stories worked by a runner to go without the suite. The suite's documents say Claude Code cloud sessions
+  do not load its plugins ([G-31](./GAPS.md#g-31)). Neither was run.
+- **PostgreSQL and MySQL.** The run used SQLite.
+- **More than one feature at a time.** One feature went through. Act 8 reads the seeded data of the other
+  projects; it does not show two drivers working one project at once.
+
+[GAPS.md](./GAPS.md#read-in-the-documents-only-not-run) lists what was read in the documents only.
+
+## Run it again
+
+The whole run is scripted, and [driver/README.md](./driver/README.md) has the details: what it needs, its
+settings and its files. In short, with canopy running locally in demo mode on a throwaway database, and the
+learning suite checked out beside this repository:
+
+```bash
+cd docs/demo/driver
+../../../plugin/.venv/bin/python go.py all         # the walkthrough, about five minutes
+../../../plugin/.venv/bin/python go.py variation   # the second pass
+python3 go.py publish                              # the run logs and the screenshots, into docs/
+```
+
+`go.py all` and `go.py variation` each replace everything in that canopy with the demo dataset first. A run
+makes new identifiers and times, so claim numbers, commit ids and document versions will differ from the
+ones quoted on this page. The text around them should not: where it does, one of the two products has
+changed, and that is what a second run is for.
+
+## The gaps that matter most
+
+[GAPS.md](./GAPS.md) has all 35, each with the step that showed it. Five decide how several teams can work
+with the two products today:
+
+| Gap | What it means for a rollout |
+|---|---|
+| [G-01](./GAPS.md#g-01) A story's stage cannot go to a second person in the suite | A feature has one driver. Plan for it: name the driver when the idea is taken on |
+| [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A peer cannot review inside canopy's queue. The second pair of eyes is the pull request's review |
+| [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | Mixing the suite with canopy's plugin on one feature ends in an override. Keep a feature's stories in one driver's suite |
+| [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The team's shared record of a lesson is the delivery rule and the retrospective in canopy, not the knowledge index |
+| [G-10](./GAPS.md#g-10) A feature's accepted decisions never reach its stories | Until it is built, a planner links each story's task to its decisions by hand, or the implementer's brief has none |
+
+The rest are smaller: a control that does not do what its setting says ([G-07](./GAPS.md#g-07)), steps
+nobody is told about ([G-08](./GAPS.md#g-08), [G-09](./GAPS.md#g-09)), rights that follow the role when a
+team expects the seat ([G-06](./GAPS.md#g-06)), and wording. None of them stopped the run. Each cost a step
+that someone has to know, and the walkthrough says which.
