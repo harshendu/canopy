@@ -211,9 +211,7 @@ async def _may_plan(session: SessionDep, caller: Caller, task: Task) -> bool:
 
 
 async def _ensure_planner_or_assignee(session: SessionDep, caller: Caller, task: Task) -> None:
-    if await _may_plan(session, caller, task):
-        return
-    if caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id:
+    if await work_service.planner_or_assignee(session, caller, task):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -628,6 +626,20 @@ async def advance_check(
     if pr_url is not None and pr_url.strip():
         pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
         ctx = dataclasses.replace(ctx, pull_request=fact)
+    if to_status:
+        # As the submit would answer this session: from the column its claim works, if it holds
+        # the task.
+        held = (await session.get(WorkClaim, task.active_claim_id)
+                if task.active_claim_id else None)
+        stage = current
+        if held is not None and held.user_id == caller.user_id and (
+                held.agent_token_id == caller.token_id):
+            stage = pipeline.stage(held.stage) or current
+        if stage is not None:
+            try:
+                await work_service.check_to_status(session, caller, task, pipeline, stage, target)
+            except WorkError as exc:
+                raise http(exc) from exc
     result = stage_policy.evaluate(target, ctx)
     if with_handoff and current is not None and current.hands_off == ArtifactKind.handoff.value:
         # As `submit_work` warns a hand-off (never a review or a QA report) of an open must
@@ -797,16 +809,10 @@ async def put_components(
     payload: ComponentsRequest,
 ) -> ComponentsResponse:
     """Declare the architecture components a task touches (how the brief finds the decisions
-    that govern it). Planners, the assignee, or the session holding the task's claim."""
+    that govern it). Planners or the assignee, in any session of theirs: holding the task's claim
+    is not enough, as the components choose the decisions that govern it (spec 2.1, D6)."""
     task = await _task(session, task_id)
-    holder = False
-    if task.active_claim_id is not None:
-        claim = await session.get(WorkClaim, task.active_claim_id)
-        holder = claim is not None and claim.user_id == caller.user_id and (
-            claim.agent_token_id == caller.token_id
-        )
-    if not holder:
-        await _ensure_planner_or_assignee(session, caller, task)
+    await _ensure_planner_or_assignee(session, caller, task)
     try:
         ids = await work_service.set_components(session, task, payload.component_ids, caller)
     except WorkError as exc:

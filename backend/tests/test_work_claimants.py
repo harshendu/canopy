@@ -615,3 +615,113 @@ async def test_planners_of_is_project_can_edit_for_everyone(client: Any, db_sess
         assert {u.id for u in found} == expected, project.key
         assert [u.role == UserRole.admin for u in found] == sorted(
             u.role == UserRole.admin for u in found), "admins last"
+
+
+# --------------------------------------------------------------------------- #
+# What an admitted claim may not do (C1.5)
+# --------------------------------------------------------------------------- #
+
+ELSEWHERE = ("You can claim this column's work, so the card moves only to Sign-off or back for "
+             "rework; a planner or the assignee can move it elsewhere.")
+
+
+async def _execution(client: Any, w: World, tid: int) -> dict[str, Any]:
+    resp = await client.get(f"{API}/tasks/{tid}/execution", headers=w.hdr["arch"])
+    assert resp.status_code == 200, resp.text
+    return dict(resp.json())
+
+
+async def _admitted_review(client: Any, w: World, name: str = "Refunds") -> tuple[int, int]:
+    """(task, claim): Rae, admitted by the setting alone, reviewing Eli's task."""
+    await _widen(client, w, {"also": "contributors"})
+    tid = await _built(client, w, name)
+    claim = await _claim(client, w.agent["rae"], task_id=tid)
+    assert claim.status_code == 200, claim.text
+    return tid, int(claim.json()["claim"]["id"])
+
+
+async def _dry(client: Any, headers: dict[str, str], tid: int, **params: Any) -> Any:
+    return await client.get(f"{API}/tasks/{tid}/advance-check", headers=headers, params=params)
+
+
+@pytest.mark.asyncio
+async def test_admitted_reviewer_cannot_move_the_card_elsewhere(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    tid, claim = await _admitted_review(client, w)
+    # Cancelled, past the decision column, back without a fail, and staying put: all refused.
+    for column in ("Cancelled", "Done", "In Progress", "To Do", "In Review"):
+        refused = await _submit(client, w.agent["rae"], claim, to_status=column, **PASS)
+        assert refused.status_code == 422, (column, refused.text)
+        assert refused.json()["detail"] == {"code": "to_status_not_allowed", "message": ELSEWHERE}
+        dry = await _dry(client, w.agent["rae"], tid, to_status=column)
+        assert dry.status_code == 422, (column, dry.text)
+        assert dry.json()["detail"] == {"code": "to_status_not_allowed", "message": ELSEWHERE}
+    after = await _execution(client, w, tid)
+    assert after["stage"] == "In Review" and after["active_claim"]["id"] == claim
+    assert [a["kind"] for a in after["artifacts"]] == ["handoff"]  # nothing was saved
+    assert after["gates"] == []
+
+    # The next column, named or not, is accepted by both.
+    for params in ({}, {"to_status": "sign-off"}):
+        assert (await _dry(client, w.agent["rae"], tid, **params)).status_code == 200
+    done = await _submit(client, w.agent["rae"], claim, to_status="sign-off", **PASS)
+    assert done.status_code == 200, done.text
+    assert done.json()["moved_to"] == "Sign-off"
+
+
+@pytest.mark.asyncio
+async def test_admitted_reviewer_can_send_the_work_back(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    _, claim = await _admitted_review(client, w)
+    back = await _submit(client, w.agent["rae"], claim,
+                         review={"kind": "review", "verdict": "fail"})
+    assert back.status_code == 200, back.text
+    assert back.json()["moved_to"] == "In Progress"
+    assert back.json()["task"]["assignee_engineer_id"] == w.engineer["eli"]
+
+
+@pytest.mark.asyncio
+async def test_a_planner_and_the_assignee_still_choose_the_column(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _widen(client, w, {"also": "contributors"})
+    for who, name in (("arch", "Refunds"), ("eli", "Exports")):
+        tid = await _built(client, w, name)
+        claim = await _claim(client, w.agent[who], task_id=tid)
+        assert claim.status_code == 200, claim.text
+        assert (await _dry(client, w.agent[who], tid, to_status="Done")).status_code == 200
+        done = await _submit(client, w.agent[who], claim.json()["claim"]["id"],
+                             to_status="Done", **PASS)
+        assert done.status_code == 200, done.text
+        assert done.json()["moved_to"] == "Done"
+
+
+@pytest.mark.asyncio
+async def test_admitted_reviewer_cannot_replace_components(
+    client: Any, db_session: Any
+) -> None:
+    from app.models.architecture import ArchitectureComponent
+
+    w = await _world(client, db_session)
+    component = ArchitectureComponent(project_id=w.project_id, name="payments")
+    db_session.add(component)
+    await db_session.commit()
+    tid, _ = await _admitted_review(client, w)
+    url = f"{API}/tasks/{tid}/components"
+    refused = await client.put(url, json={"component_ids": [component.id]},
+                               headers=w.agent["rae"])
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "not_permitted"
+    assert (await client.get(url, headers=w.hdr["arch"])).json()["component_ids"] == []
+    # The assignee's own holder session still can, as can a planner's.
+    mine = await _task(client, w, "Exports")
+    held = await _claim(client, w.agent["eli"], "implementer", mine)
+    assert held.status_code == 200, held.text
+    put = await client.put(f"{API}/tasks/{mine}/components",
+                           json={"component_ids": [component.id]}, headers=w.agent["eli"])
+    assert put.status_code == 200, put.text
+    assert (await client.put(url, json={"component_ids": [component.id]},
+                             headers=w.hdr["arch"])).status_code == 200

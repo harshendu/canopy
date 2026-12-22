@@ -1785,6 +1785,37 @@ def criteria_not_kept(criteria: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def planner_or_assignee(session: AsyncSession, caller: Caller, task: Task) -> bool:
+    """The caller may plan the task's project, or the task is theirs."""
+    if caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id:
+        return True
+    project = await session.get(Project, task.project_id)
+    return project is not None and await project_can_edit(session, caller.user, project)
+
+
+async def check_to_status(
+    session: AsyncSession,
+    caller: Caller,
+    task: Task,
+    pipeline: Pipeline,
+    stage: StageDef,
+    target: StageDef,
+) -> None:
+    """Who is neither a planner nor the assignee moves a card from `stage` only to the next
+    column: whoever a column's claimants let in may not cancel it or skip a column (spec 2.3; a
+    failed verdict sends it back whatever `to_status` says). The dry run asks the same."""
+    if await planner_or_assignee(session, caller, task):
+        return
+    onward = pipeline.next_after(stage)
+    if onward is None:
+        raise WorkError("no_next_stage", "There is no column after this one", 409)
+    if target.key != onward.key:
+        raise WorkError(
+            "to_status_not_allowed",
+            f"You can claim this column's work, so the card moves only to {onward.status_name} or "
+            "back for rework; a planner or the assignee can move it elsewhere.", 422)
+
+
 async def submit_work(
     session: AsyncSession,
     claim: WorkClaim,
@@ -1875,6 +1906,7 @@ async def submit_work(
             if target_or_none is None:
                 raise WorkError("unknown_status", f"{to_status!r} is not a column", 422)
             target = target_or_none
+            await check_to_status(session, caller, task, pipeline, stage, target)
         else:
             next_stage = pipeline.next_after(stage)
             if next_stage is None:
