@@ -25,9 +25,12 @@ met on the way is recorded. Nothing was fixed: the walkthrough works around a ga
 |---|---|
 | canopy's API, database and dashboard (SQLite, the seeded `ecommerce` demo dataset); every screenshot is the dashboard as that person | A person's click: each person's act is the REST call the dashboard makes at that place, with that person's login |
 | canopy's plugin: its MCP server, one per session, with that person's agent token | Claude: no model ran. What a model would write (the PRD, the design, the code, a review's findings, the validation cases) is fixed content in `driver/fixture/` |
-| The learning suite's hub (`deep-context` 0.37.0): its scripts, and its hooks around every call, fed the events Claude Code would feed them | Claude Code itself: the driver plays the session and makes each call the hub prints |
+| The learning suite's hub (`deep-context` 0.37.0): its scripts, and its hooks around every call, fed the events Claude Code would feed them | Claude Code itself: the run's script plays the session and makes each call the hub prints |
 | git in a small repository made for the run; the stories' tests, with pytest | GitHub, Jira and Drive: canopy's offline demo connectors. A pull request's state is given to canopy's `ingest_github_pull_requests` |
 | | The suite's Google Drive store: a local folder. Nobody's Drive was read or written |
+
+The scripts that made the run are in [`driver/`](./driver/README.md). On this page "the driver" is always a
+person: the one whose session takes a feature through its stages.
 
 So the run shows what the two products ask of each other and of people, what they refuse, and where the seam
 between them does not hold. It does not show how well a model follows the suite's instructions, and it says
@@ -727,7 +730,7 @@ canopy waits for a person to finalise INVENTORY-F1's draft plan there (the proje
 ![Integrations → Draft plans: the plan drafted from the design, its epic and two stories, S-2's own profile, the dependency, and "Create tasks"](../images/demo/04-draft-plan.png)
 
 **Gaps met here:** [G-27](./GAPS.md#g-27) (the draft plan's story selector runs out of its panel, in
-`04-draft-plan-selector.png`).
+[`04-draft-plan-selector.png`](../images/demo/04-draft-plan-selector.png)).
 
 #### 4.6 The plan becomes work
 
@@ -1029,9 +1032,9 @@ run has no GitHub.
      AC-1.1 (must): verified by V-2, V-3
    ```
 
-   **This is the run's largest stand-in.** Nothing was started and no case was exercised: the driver gave
-   the hub a result of "passed" and a note as evidence for each case. The run shows the path a result takes
-   from the suite's run to canopy's criterion. It verified nothing.
+   **This is the run's largest stand-in.** Nothing was started and no case was exercised: the run's script
+   gave the hub a result of "passed" and a note as evidence for each case. The run shows the path a result
+   takes from the suite's run to canopy's criterion. It verified nothing.
 
 5. **The QA report.** It carries a case per criterion of the story, and canopy sets the criterion from it:
 
@@ -1085,7 +1088,7 @@ The card itself does not. It sits in Sign-off with nothing on it to say it waits
 ![The board after the sign-off: INVENTORY-15 still in Sign-off, with only its "agent" mark](../images/demo/05-board-signed-off.png)
 
 Now the second pair of eyes: another engineer reviews and approves the pull request in GitHub, and it is
-merged there. In the run the driver tells canopy of the merged pull request through
+merged there. In the run the script tells canopy of the merged pull request through
 `ingest_github_pull_requests`, as the connection's sync or webhook would, and canopy moves the card to Done:
 
 ```text
@@ -1148,7 +1151,7 @@ canopy kept the plan (artifact 17), and a person approves it before the build go
 
 The condition is then in canopy's brief for every later claim on the story: the build's second claim, the
 review's and QA's. At heavy the check of the diff is a separate subagent's, not the session's own (in the
-run, the driver gives the hook that subagent's finish):
+run, the script gives the hook that subagent's finish):
 
 ```text
 Recorded: the check on T-2 passed, by the house-checker subagent. S-2's check: passed at the story's head d5b6b63b0f9d.
@@ -1215,8 +1218,9 @@ Once a story has been claimed, canopy lets only its first claimer or a planner o
 later stages. The refusal does not say so.
 
 So inside the two products a story's review and its verify are the driver's other sessions. A second person
-takes part at the pull request in GitHub and at canopy's gates. [The variation](#the-variation-a-second-person-reviews-and-a-pull-request-merges-with-no-approval)
-runs the one other way there is: a planner of the project, with canopy's plugin and without the suite.
+takes part at the pull request in GitHub and at canopy's gates. [The
+variation](#the-variation-a-second-person-reviews-and-a-pull-request-merges-with-no-approval) runs the one
+other way there is: a planner of the project, with canopy's plugin and without the suite.
 
 **Gaps met here:** [G-01](./GAPS.md#g-01) (a story's stage cannot go to a second person in the suite);
 [G-02](./GAPS.md#g-02) (after the first claim, only the claimer or a planner can claim, and the refusal does
@@ -1738,9 +1742,9 @@ sprint, a feature whose checks all pass and which waits for someone to press **A
    ```
 
 10. **Graduated autonomy**, on the same page. Once the evidence is there, canopy suggests classes of change
-    whose plans no longer need a person, and a person, never a session, accepts each one. Nothing is
-    suggested after two tasks. A one-way door, a high-criticality component, an unsettled decision or a low-confidence plan
-    always asks a person.
+    whose plans no longer need a person, and a person, never a session, accepts each one. Nothing is suggested
+    after two tasks. A one-way door, a high-criticality component, an unsettled decision or a low-confidence
+    plan always asks a person.
 
 11. **Team → Feature flow** (and **Project → Execution → Delivery → Feature lifecycle**). Time per stage,
     waits on people, reopens, and the checks that were waived or passed over. INVENTORY has one feature, and
@@ -1885,14 +1889,15 @@ The run is evidence for what it ran. These it did not, and the walkthrough claim
 - **The application under test.** The verify runs started nothing and exercised no case: each case's result
   was given to the hub (act 5.5).
 - **A real GitHub, Jira or Drive.** canopy's offline demo connectors answered. A pull request's state was
-  given to canopy by the driver, and no pull request was reviewed by anyone. The suite's Drive store (its
+  given to canopy by the run's script, and no pull request was reviewed by anyone. The suite's Drive store (its
   rulebook, its knowledge sheet, its Designs folder) was a local folder.
 - **Webhooks and notifications.** No inbound webhook was delivered, and no outbound notice (`work.ready`,
   `feature.waiting`) was sent.
 - **Runners and cloud sessions.** canopy's reference runner (`runners/sdk/`) starts a session when delegated
-  work is ready. I read that it loads canopy's plugin and found no mention of the suite's, so I expect
-  stories worked by a runner to go without the suite. The suite's documents say Claude Code cloud sessions
-  do not load its plugins ([G-31](./GAPS.md#g-31)). Neither was run.
+  work is ready. Its code gives that session canopy's MCP server and the repository's own project settings,
+  and names no plugin of the suite. Whether such a session can load the suite was not tried, so the
+  recommended way keeps the suite to a driver's own sessions. The suite's documents say Claude Code cloud
+  sessions do not load its plugins ([G-31](./GAPS.md#g-31)). Neither was run.
 - **PostgreSQL and MySQL.** The run used SQLite.
 - **More than one feature at a time.** One feature went through. Act 8 reads the seeded data of the other
   projects; it does not show two drivers working one project at once.
@@ -1919,8 +1924,8 @@ changed, and that is what a second run is for.
 
 ## The gaps that matter most
 
-[GAPS.md](./GAPS.md) has all 35, each with the step that showed it. Five decide how several teams can work
-with the two products today:
+[GAPS.md](./GAPS.md) has all 35, each with the step that showed it. Six are marked high: each stops the
+several-teams way of working, or gives people a wrong picture, with no way around it inside the two products.
 
 | Gap | What it means for a rollout |
 |---|---|
@@ -1928,9 +1933,14 @@ with the two products today:
 | [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A peer cannot review inside canopy's queue. The second pair of eyes is the pull request's review |
 | [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | Mixing the suite with canopy's plugin on one feature ends in an override. Keep a feature's stories in one driver's suite |
 | [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The team's shared record of a lesson is the delivery rule and the retrospective in canopy, not the knowledge index |
+| [G-05](./GAPS.md#g-05) A feature's working files and the suite's knowledge are one person's, on one machine | Nobody else can continue a feature from where it stands. What the team keeps is canopy's record, so see that every stage's records reach canopy |
 | [G-10](./GAPS.md#g-10) A feature's accepted decisions never reach its stories | Until it is built, a planner links each story's task to its decisions by hand, or the implementer's brief has none |
 
-The rest are smaller: a control that does not do what its setting says ([G-07](./GAPS.md#g-07)), steps
+The first four are the ones [the recommended way](#the-recommended-way-in-one-page) is built around: a
+feature has one driver, and the second pair of eyes comes from the pull request's review and from people's
+decisions in canopy.
+
+The other 29 are smaller: a control that does not do what its setting says ([G-07](./GAPS.md#g-07)), steps
 nobody is told about ([G-08](./GAPS.md#g-08), [G-09](./GAPS.md#g-09)), rights that follow the role when a
 team expects the seat ([G-06](./GAPS.md#g-06)), and wording. None of them stopped the run. Each cost a step
 that someone has to know, and the walkthrough says which.

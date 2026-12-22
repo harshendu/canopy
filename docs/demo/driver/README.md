@@ -21,7 +21,8 @@ refused. It does not show how well a model follows the suite's instructions.
 ## What you need
 
 - canopy running locally in demo mode: the backend on `:8000` with `DEMO_MODE=true` in `.env`, and for the
-  screenshots the frontend on `:5173` (the root [README](../../../README.md), "Quickstart" and "Demo mode").
+  screenshots the frontend on `:5173` (the root [README](../../../README.md), "Quickstart": option B, with
+  option A's `DEMO_MODE=true` line added to `.env`).
   **Use a throwaway database: `all` and `variation` replace everything in that canopy with the demo dataset.**
 - The plugin's Python environment (`plugin/.venv`, `pip install -r plugin/mcp_server/requirements.txt`), with
   `pytest` added to it (`pip install pytest`): the sessions' calls go through the plugin's own MCP server, and

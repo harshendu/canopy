@@ -21,6 +21,8 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
   does not do what its setting says; **low** is wording, a repeated question or a cosmetic fault.
 - The suite's file paths are relative to `plugins/deep-context/skills/deep-context/scripts/` unless they say
   otherwise.
+- **The lead** is the person the walkthrough calls the feature's *driver* (Amina Diallo, the initiative's
+  technical owner), and **the owner** is the project's owner (Yara Haddad), as in the run logs.
 
 ## Summary
 
@@ -129,11 +131,12 @@ not_permitted", "reasons": ["not_permitted"], "detail_text": null}, "what_to_do"
 this role; `reasons` says why. find_work lists what is."}
 ```
 
-*Why.* canopy gives an unassigned task to whoever claims it first (`work_service.py:735`), and from then on
-`work_queue.readiness` lets a stage be claimed only by that assignee or by someone who may plan the project
-(`work_queue.py:183` to `187`). A stage policy names an agent *role* for a column, never the people who may
-take it. So a story built by the lead can be reviewed through the queue only by the lead (another session) or
-by a planner of the project: here the director or an initiative owner.
+*Why.* canopy gives an unassigned task to whoever claims it first
+(`backend/app/services/work_service.py:735`), and from then on `work_queue.readiness` lets a stage be claimed
+only by that assignee or by someone who may plan the project (`backend/app/services/work_queue.py:183` to
+`187`). A stage policy names an agent *role* for a column, never the people who may take it. So a story built
+by the lead can be reviewed through the queue only by the lead (another session) or by a planner of the
+project: here the director or an initiative owner.
 
 *What it means.* "Review by a peer" cannot be arranged inside canopy's queue unless the peer is given planning
 rights on the project. And the refusal does not say what would permit it.
@@ -178,8 +181,9 @@ what the mix should say: it had *more* review, not less.
 *What happened.* The lead's session pushed the knowledge index: one lesson of the feature, "Bound every export
 by its month, never a scan of the adjustments table". canopy answered that it keeps it personal. In the
 project's **Governance → Knowledge** the lead sees five entries, and the project's owner four: the lesson is
-missing for the owner, and for everyone else. The two screenshots in act 6.4 show it (`06-knowledge-lead.png`,
-`06-knowledge-owner.png`).
+missing for the owner, and for everyone else. The two screenshots in act 6.4 show it
+([`06-knowledge-lead.png`](../images/demo/06-knowledge-lead.png),
+[`06-knowledge-owner.png`](../images/demo/06-knowledge-owner.png)).
 
 *Why.* An entry follows its home document, and the suite pushes with none. canopy lists it:
 `docs/USER_FLOWS.md` "Not built" ("What the suite does not send yet … a `home_doc_id` (so every pushed entry is
@@ -227,8 +231,9 @@ team's sprints, not its projects. And whoever's agent did the work is excluded f
 
 The dashboard says the opposite of the first. To a reader with a planner's role who may not edit the project,
 its page shows a "read-only" banner: "Planning changes here are made by its owner, Yara Haddad, and the owners
-of Delivery Promise" (`06-retro.png`, the manager's view; `frontend/src/pages/ProjectView.tsx:384` to `401`).
-Asked by hand after the run, `GET /projects/5/access` answers `"can_edit": false` to that owner.
+of Delivery Promise" ([`06-retro.png`](../images/demo/06-retro.png), the manager's view;
+`frontend/src/pages/ProjectView.tsx:384` to `401`). Asked by hand after the run, `GET /projects/5/access`
+answers `"can_edit": false` to that owner.
 
 *What it means.* On this project a backend plan could be approved only by the product owner, the design owner
 or the director. In the seeded organisation four of the ten projects are owned by someone with the `engineer`
@@ -320,13 +325,15 @@ merged, and a pull request a hand-off only *named* never counts. It moved when t
 its webhook, or a session's `ingest_github_pull_requests`; without either, every story stops at Sign-off. The
 walkthrough used the ingest, with the pull request's state stood in (there is no real GitHub repository).
 Second, the wait is said in one place a person has to go looking for. The gate's own page says "Approved — the
-task moves on once the next column's checks are met (e.g. the PR merges)." (`05-signoff-approved.png`), and
-lists the pull request as `example-shop/inventory#101 · unknown` until the sync. **Reviews → Decisions** has the
-words "approved, waiting for the PR" for such a gate (`frontend/src/pages/Reviews.tsx:253`), but its first two
+task moves on once the next column's checks are met (e.g. the PR merges)."
+([`05-signoff-approved.png`](../images/demo/05-signoff-approved.png)), and lists the pull request as
+`example-shop/inventory#101` with the state "unknown" until the sync. **Reviews → Decisions** has the words
+"approved, waiting for the PR" for such a gate (`frontend/src/pages/Reviews.tsx:253`), but its first two
 filters, "Waiting on me" and "All open", list open gates only (`GET /gates` defaults to `status=open`), so the
 row shows under "All" alone. The card says nothing: the board's badge is for an *open* gate
-(`backend/app/services/board.py`, `agent_badges`), and in `05-board-signed-off.png` the signed-off card sits in
-Sign-off with its "agent" chip and no more.
+(`backend/app/services/board.py`, `agent_badges`), and in
+[`05-board-signed-off.png`](../images/demo/05-board-signed-off.png) the signed-off card sits in Sign-off with
+its "agent" chip and no more.
 
 *A fix to consider.* A badge on the card for an approved gate that waits for evidence.
 
@@ -345,10 +352,11 @@ printed canopy's own count:
 canopy's trace of INVENTORY-F1: 2 stories (2 verified), 3 criteria (3 met, 0 unmet, 0 open, 0 waived), 2 decisions (0 honored).
 ```
 
-The closed feature's page says the same, "0/2 decisions honored" (`06-feature-closed.png`): the accepted one
-is marked "No linked work" ("No task implements it or touches what it governs yet"), and the other, ADR-0005,
-"Not binding yet". ADR-0005 (two-way) was proposed at design and is still proposed after the close: canopy's
-design check asks only for the one-way decision, and nothing in either product asked anyone about it again.
+The closed feature's page says the same, "0/2 decisions honored"
+([`06-feature-closed.png`](../images/demo/06-feature-closed.png)): the accepted one is marked "No linked work"
+("No task implements it or touches what it governs yet"), and the other, ADR-0005, "Not binding yet". ADR-0005
+(two-way) was proposed at design and is still proposed after the close: canopy's design check asks only for
+the one-way decision, and nothing in either product asked anyone about it again.
 
 *Why.* `work_service.decisions_for` (`backend/app/services/work_service.py:1294`) reads a task's
 `implements_adr_id`, its spec's decision and its components' decisions. Nothing sets any of them for a
@@ -400,9 +408,9 @@ with the lead's rights.
 
 *What happened.* S-2 has its own profile, heavy. canopy's claim says so, and the hub builds it at heavy (tests
 first, the house checker's verdict). The plan the hub then sent carries `provenance.profile.effort: "medium"`.
-The plan's gate page shows both (the screenshot in act 5.7, `05-plan-gate.png`): under "The session's claim",
-"Profile: build · heavy effort · kits pythonic, design"; under "Recorded by the learning suite", "Profile:
-medium effort".
+The plan's gate page shows both (the screenshot in act 5.7,
+[`05-plan-gate.png`](../images/demo/05-plan-gate.png)): under "The session's claim", "Profile: build · heavy
+effort · kits pythonic, design"; under "Recorded by the learning suite", "Profile: medium effort".
 
 *Why.* `canopy_queue.provenance` reads the feature's effort for the stage, `data["canopy"]["efforts"][stage]`
 (`canopy_queue.py:1047`).
@@ -496,7 +504,7 @@ machine the hub asks again: the answer lives in the first machine's cache.
 
 `link_repository`, as the hub prints it, answers `is_primary: false` for a project's only repository; the
 seeded maps are primary. The project's **Integrations → Repositories** lists it without the "primary" mark
-(`03-repositories.png`). I saw no effect of it in the run.
+([`03-repositories.png`](../images/demo/03-repositories.png)). I saw no effect of it in the run.
 
 ---
 
@@ -566,8 +574,8 @@ that names who may move it.
 After the close the initiative's page says, under **Features by stage**, "0 live" and "No features in this
 initiative's projects yet." (`GET /initiatives/3/features` returns none: closed features are left out by
 default.) Further down the same page, **Feature lifecycle** says "1 feature(s) · 0 active · 1 closed". The
-screenshot in act 8 shows both (`08-initiative.png`). "None open; 1 closed" would be true in the first place
-too.
+screenshot in act 8 shows both ([`08-initiative.png`](../images/demo/08-initiative.png)). "None open; 1
+closed" would be true in the first place too.
 
 <a id="g-23"></a>
 ### G-23. The gate page gives everyone who may not decide the requester's reason
@@ -602,8 +610,8 @@ client's typo is silent. The move's request model could refuse unknown fields.
 **Severity** low · **Owner** canopy · **Status** new · **Found by** screenshot (act 4.3)
 
 Under **Decisions I own**, the product owner's **My work** lists four decisions with two numbers: "ADR-0002"
-twice and "ADR-0003" twice (`04-my-work-product.png`). The numbers are per project and the list leaves the
-project's key out.
+twice and "ADR-0003" twice ([`04-my-work-product.png`](../images/demo/04-my-work-product.png)). The numbers
+are per project and the list leaves the project's key out.
 
 <a id="g-27"></a>
 ### G-27. The draft plan's story selector runs out of its panel
@@ -611,8 +619,8 @@ project's key out.
 **Severity** low · **Owner** canopy · **Status** new · **Found by** screenshot (act 4.5)
 
 In an opened draft plan, a task's story selector is wider than its panel when a story's title is long: on the
-seeded plan "Store inventory rollout" the selector runs past the panel's right edge (`04-draft-plan-selector.png`,
-taken in the run).
+seeded plan "Store inventory rollout" the selector runs past the panel's right edge
+([`04-draft-plan-selector.png`](../images/demo/04-draft-plan-selector.png), taken in the run).
 
 <a id="g-28"></a>
 ### G-28. A team's columns take a template through the API alone
@@ -636,7 +644,7 @@ owner pressed **Advance to Release** without approving it; the feature went thro
 closed. In act 8, after the close, canopy still lists the request for each of the three people the run asked
 (the product owner, the director and the lead): `docs_to_review: 1`, the document "INVENTORY-F1 validation:
 Stock adjustment export (run-1, run-2)", `in_review`. The director's **My work** shows it under **Design docs
-to approve** with an **Approve** button (`08-my-work.png`).
+to approve** with an **Approve** button ([`08-my-work.png`](../images/demo/08-my-work.png)).
 
 *Why.* canopy's check is met by an approved verify-stage document *or* by a story's approved sign-off gate
 (`backend/app/services/lifecycle.py:721` to `731`: `if approved or signed`), and one story's is enough. The
@@ -657,12 +665,13 @@ the **Advance**, and drop or mark the request.
 **Severity** low · **Owner** canopy · **Status** new · **Found by** screenshot (act 6.4); code
 
 While the suite's rule proposal was open, the team's manager opened the project. The page showed two banners,
-one under the other (`06-retro.png`): "read-only", and "staged change proposal for this project await your
-review — nothing touches the plan until you apply them." The second is shown to every reader while the project
-has an open proposal (`frontend/src/pages/ProjectView.tsx:404` to `415`: the only condition is the count),
-and applying a proposal is a planning write on its scope (`backend/app/api/v1/proposals.py`,
-`_ensure_scope_editable`). So people on other teams are told to review what they cannot apply. The same
-wording is on the home page (`frontend/src/pages/MyToday.tsx:60`); I did not check who sees it there.
+one under the other ([`06-retro.png`](../images/demo/06-retro.png)): "read-only", and "staged change proposal
+for this project await your review — nothing touches the plan until you apply them." The second is shown to
+every reader while the project has an open proposal (`frontend/src/pages/ProjectView.tsx:404` to `415`: the
+only condition is the count), and applying a proposal is a planning write on its scope
+(`backend/app/api/v1/proposals.py`, `_ensure_scope_editable`). So people on other teams are told to review
+what they cannot apply. The same wording is on the home page (`frontend/src/pages/MyToday.tsx:60`); I did not
+check who sees it there.
 
 <a id="g-35"></a>
 ### G-35. A closed feature's page tells its owner that its owner moves it
@@ -670,13 +679,13 @@ wording is on the home page (`frontend/src/pages/MyToday.tsx:60`); I did not che
 **Severity** low · **Owner** canopy · **Status** new · **Found by** screenshot (act 6.5); code
 
 The product owner, who is the feature's owner and a planner of its project, opened the feature after its close
-(`06-feature-closed.png`). Where the moves were, the page says "Its owner and the project's planners move it;
-you can read it and its history." That sentence is the page's answer whenever no move is offered
-(`frontend/src/components/lifecycle/FeatureMoves.tsx:80` to `85`), and a closed or abandoned feature offers
-none to anyone (`backend/app/services/lifecycle_service.py:318` to `345`: every move needs a state that is
-not final). That closed is final is canopy's rule (`docs/USER_FLOWS.md`, the feature's "State": "Closed and
-abandoned are final"). The fault is the reason given: the reader is told they lack a right they have, and is
-not told that a closed feature takes no move.
+([`06-feature-closed.png`](../images/demo/06-feature-closed.png)). Where the moves were, the page says "Its
+owner and the project's planners move it; you can read it and its history." That sentence is the page's answer
+whenever no move is offered (`frontend/src/components/lifecycle/FeatureMoves.tsx:80` to `85`), and a closed or
+abandoned feature offers none to anyone (`backend/app/services/lifecycle_service.py:318` to `345`: every move
+needs a state that is not final). That closed is final is canopy's rule (`docs/USER_FLOWS.md`, the feature's
+"State": "Closed and abandoned are final"). The fault is the reason given: the reader is told they lack a
+right they have, and is not told that a closed feature takes no move.
 
 ---
 
@@ -747,6 +756,10 @@ designs is what acts 5 and 7 ran.
   claim names; one person's three sessions pass it, and canopy labels it "the same person, a separate session"
   on the review, the QA report and the gate. That is by design on both sides, and it is why the walkthrough
   puts the second pair of eyes at the pull request in GitHub.
+- **A person may accept a one-way decision that their own session proposed.** canopy asks for a person at a
+  one-way door, not for a second person: in act 4.4 the lead accepted ADR-0004 in the dashboard, and the lead's
+  session had proposed it. An agent's plan and a sign-off are different: there canopy refuses the requester
+  (acts 5.3 and 5.6).
 - **Every build hand-off carries the warning `must_criteria_unmet`.** A criterion whose check is end to end
   stays open until verify sets it; the warning never blocks.
 - **The seeded link shows suite 0.34.2** until the first handshake from 0.37.0. That handshake's
@@ -759,11 +772,12 @@ designs is what acts 5 and 7 ran.
 ## Read in the documents only, not run
 
 - **Runners.** `docs/AGENT_RUNNERS.md` and the reference daemon in `runners/sdk/` start a session when
-  delegated work is ready. The daemon runs canopy's plugin; I found no mention of the learning suite's plugins
-  in it, so stories worked by a runner would go without the suite. Not run here.
+  delegated work is ready. The daemon gives each session canopy's MCP server and the repository's own project
+  settings (`runners/sdk/canopy_runner.py:408` to `417`) and names no plugin of the learning suite. Whether
+  such a session can load the suite, through the repository's settings, was not tried. Not run here.
 - **Outbound notifications** (`work.ready`, `feature.waiting`) to a webhook: the admin page where they are set
-  up is in a screenshot (`01-admin-integrations.png`, "No webhooks yet."). No webhook was added and nothing was
-  delivered in the run.
+  up is in a screenshot ([`01-admin-integrations.png`](../images/demo/01-admin-integrations.png), "No webhooks
+  yet."). No webhook was added and nothing was delivered in the run.
 - **The suite's Google Drive store**: the rulebook, the knowledge sheet and the Designs folder. A local folder
   stood in.
 - **A real Jira and a real GitHub.** canopy's offline mock answered for Jira; a pull request's state was given
