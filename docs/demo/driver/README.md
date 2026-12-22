@@ -70,3 +70,8 @@ acts' names are `walk.ALL`.
 
 Every step lands in the run's `transcript.jsonl` with all of each answer; the published logs cut answers
 short and name a session's reads without their answers.
+
+The place named beside a person's act (for example *Team → Sprints → Add*) is the script's own note of where
+the dashboard makes that call; canopy does not send it. Eight of those notes were corrected in the published
+logs after the run, to the labels the dashboard uses, and `walk.py` carries the corrected ones. Nothing else
+in the logs differs from what `runlog.py` renders from the run's transcripts.
