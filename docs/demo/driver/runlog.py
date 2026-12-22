@@ -64,7 +64,7 @@ AFTER_INTRO = [
     "brackets name the place in the dashboard that makes the call, where there is one; otherwise they say what "
     "is read, and in the last section who is asking. Each answer is cut to the fields the check is about.",
     "- **The hub's hook, asked about** a call is the suite's `hooks/connected.py`, given the `PreToolUse` event "
-    "Claude Code would send for that call in the lead's first session, with the plugin cache as the main run "
+    "Claude Code would send for that call in Amina's first session, with the plugin cache as the main run "
     "left it. Nothing printed means the call passes.", ""]
 READS = ("get_", "list_", "find_")
 CUT = 300

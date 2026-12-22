@@ -43,7 +43,7 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | **B** | **From the plan to the first claim, and to Done** | | | | |
 | [G-08](#g-08) | After "Create tasks" with delegation, each card still needs a person twice (Ready, and the active sprint) before any session can claim it, and neither product says so at the finalise | medium | both | new | run 4.6, 5.1 |
 | [G-09](#g-09) | Done needs the merged pull request in canopy's cache, and the card does not show that it waits for it | medium | canopy | new | run 5.6, code |
-| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace says "0 of 2 honored", until a planner links each task by hand | medium | both | new | run 5.1, 6.3; code; after |
+| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace counts 0 of its 2 decisions honored, until a planner links each task by hand | medium | both | new | run 5.1, 6.3; code; after |
 | **C** | **The seam inside one person's session** | | | | |
 | [G-11](#g-11) | A repository mapped during the session leaves the session "not a planner" until the handshake is made again | medium | suite | new | run 3.1, code |
 | [G-12](#g-12) | A story's records carry the feature's effort, not the story's own | medium | suite | new | run 5.7, code |
@@ -390,9 +390,9 @@ code, does not happen unless someone links each task by hand.
 *The way around, tried after the run* ([RUN-LOG-after.md](./RUN-LOG-after.md)). A planner links the
 story's task to the decision: **Project → Architecture → Decisions → the decision → Link a task that
 implements it… → Link** (the session's `link_task_to_decision` does the same). With S-1's task linked to
-ADR-0004, its brief named the decision as binding, with its fitness rule, and the feature's trace counted "1
-of 2 honored" ("Its implementing work is done, its fitness rules hold and no drift is open."). The other
-story's brief still had none: the link is per task, and a task names one decision this way
+ADR-0004, its brief named the decision as binding, with its fitness rule, and the feature's trace counted 1
+of its 2 decisions honored ("Its implementing work is done, its fitness rules hold and no drift is open.").
+The other story's brief still had none: the link is per task, and a task names one decision this way
 (`Task.implements_adr_id`), so a story under two decisions gets the second only through its spec or a
 component. It is why this gap is medium and not high: the way around works, and nobody is told to take it.
 

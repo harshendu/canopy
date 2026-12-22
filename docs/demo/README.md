@@ -169,9 +169,9 @@ be: the driver needs to be a planner of the project only to send the feature's r
   is seen there only by the driver ([G-04](./GAPS.md#g-04)). What the team keeps is canopy's record.
 - **Link each story's task to the decision it implements, by hand** (**Project → Architecture → Decisions →
   the decision → Link a task that implements it… → Link**, a planner). A feature's accepted decisions do not
-  reach its stories' briefs otherwise ([G-10](./GAPS.md#g-10)). The run did not make the link. Made
-  after the run, on a copy of its database, the brief then named the decision and the feature's trace counted it
-  honored ([RUN-LOG-after.md](./RUN-LOG-after.md)).
+  reach its stories' briefs otherwise ([G-10](./GAPS.md#g-10)). The run did not make the link. Made after the
+  run, on a copy of its database, it put the decision in the task's brief, and the feature's trace counted
+  the decision honored ([RUN-LOG-after.md](./RUN-LOG-after.md)).
 - **After applying a rule the suite proposed from a lesson, clear its "Only tasks tagged" field** (**Project →
   Governance → Rules → the rule → Edit**). The suite sends the rule with the tag `lesson`, and canopy
   reads a rule's tags as the tasks it applies to, so the rule reaches no brief until then
@@ -1654,9 +1654,9 @@ the call straight to canopy's MCP server:
 ```
 
 Once the check date has come and the outcome is neither validated nor invalidated (on track does not settle
-it), canopy raises an alert in the project's alerts and the initiative's digest. The run ended months before
-1 March. With the date set to the day before, on a
-copy of the run's database, both carried it ([RUN-LOG-after.md](./RUN-LOG-after.md)):
+it), canopy raises an alert in the project's alerts and the initiative's digest. The run ended months before 1
+March 2027. With the check date moved back to 21 December, the day before this was asked, on a copy of the
+run's database, both carried it ([RUN-LOG-after.md](./RUN-LOG-after.md)):
 
 ```text
 "message": "Outcome 'Finance reconciles a month's stock adjustments within an hour' was due for a check on 2026-12-21: measure it and decide the verdict"
