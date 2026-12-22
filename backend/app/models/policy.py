@@ -12,6 +12,8 @@
   wins unless a higher rule is locked. Not called `Rule`: `RULE` is a PostgreSQL keyword.
 """
 
+from typing import Any
+
 from sqlalchemy import JSON, Column, Text, UniqueConstraint
 from sqlmodel import Field
 
@@ -38,6 +40,8 @@ class StagePolicy(TimestampMixin, table=True):
     lease_minutes: int | None = None
     max_attempts: int | None = None
     max_rework: int | None = None
+    # Who may claim this column's work besides the assignee and the planners; NULL = nobody else.
+    claimants: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
     updated_by_user_id: int | None = None  # audit metadata (plain integer, never blocks deletes)
 
 
