@@ -12,6 +12,7 @@ from app.core.security import hash_password
 from app.models.base import UserRole, WriteStrategy
 from app.models.gate import Gate
 from app.models.integration import IntegrationSetting, Provider
+from app.models.learning import ProjectRepository
 from app.models.project import Project
 from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
@@ -752,6 +753,10 @@ async def test_gate_read_says_why_the_caller_cannot_decide(
 async def test_the_response_keys_the_suite_reads(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session, spec=False)
     await _connect(client, db_session)
+    # The project's code lives in acme/payments, so the hand-off's pull request is linked.
+    db_session.add(ProjectRepository(project_id=w.project_id, repo="acme/payments",
+                                     is_primary=True))
+    await db_session.commit()
     feature = await client.post(f"{API}/projects/{w.project_id}/features", headers=w.hdr["arch"],
                                 json={"title": "Faster refunds", "no_outcome": True})
     assert feature.status_code == 201, feature.text
@@ -803,5 +808,5 @@ async def test_the_response_keys_the_suite_reads(client: Any, db_session: Any) -
     assert {"built", "reviewed", "has_handoff", "review_verdict", "has_qa_report", "category",
             "merged_at", "pull_requests"} <= set(task)
     assert task["has_handoff"] and task["has_qa_report"] and task["review_verdict"] == "pass"
-    for pull in task["pull_requests"]:
-        assert {"repo", "number", "merged", "url"} <= set(pull)
+    [pull] = task["pull_requests"]
+    assert {"repo", "number", "merged", "url"} <= set(pull)
