@@ -39,7 +39,15 @@ from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
+from app.services import (
+    design_docs,
+    doc_kinds,
+    policy_service,
+    review_criteria,
+    rules,
+    work_queue,
+    work_service,
+)
 from app.services.stage_policy import Pipeline, StageDef, must_criteria_warning
 from app.services.workflow import category_of_task
 
@@ -52,6 +60,7 @@ CAPS = {"decisions": 12, "docs": 20, "rules": 20, "attempts": 8, "notes": 5, "cr
 # Zero-width, bidirectional-control and other invisible formatting characters.
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_HEAD_FORM = re.compile(r"[0-9a-fA-F]{7,64}")
 
 
 def sanitize(text: str | None) -> str:
@@ -191,6 +200,34 @@ async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, An
     return intent
 
 
+def _named_head(handoff: TaskArtifact) -> dict[str, str]:
+    """The hand-off's commit for the reviewer to name (D13): only when it reads as one."""
+    head = handoff.head_sha or ""
+    return {"head_sha": head} if _HEAD_FORM.fullmatch(head) else {}
+
+
+def _criteria_not_met(artifact: TaskArtifact) -> dict[str, Any]:
+    """What a rework round must fix: a failed review's criteria that are not met."""
+    if artifact.kind != ArtifactKind.review.value or artifact.verdict != "fail":
+        return {}
+    lines = review_criteria.rework_lines(artifact.data or {})
+    return {"criteria_not_met": lines} if lines else {}
+
+
+async def _reviewed_at_heavy(
+    session: AsyncSession, task: Task, role: str | None, claim: WorkClaim | None
+) -> bool:
+    """Whether the learning suite is connected and the review is made at heavy effort: the
+    claim's profile, or without a claim the one a claim would be made under."""
+    from app.services import learning_suite
+
+    if not await learning_suite.is_connected(session):
+        return False
+    profile = claim.profile if claim is not None else (
+        await claim_profile(session, task, role or "reviewer"))
+    return (profile or {}).get("effort") == "heavy"
+
+
 async def build_brief(
     session: AsyncSession,
     task: Task,
@@ -251,13 +288,20 @@ async def build_brief(
         from app.services.gates import rework_rounds
 
         rework = await rework_rounds(session, task, stage.status_name)
+    contract = exit_contract(pipeline, stage) if stage else None
+    if stage is not None and contract is not None and (
+        stage.hands_off == ArtifactKind.review.value
+    ):
+        contract["review_criteria"] = review_criteria.REVIEW_INSTRUCTION
+        if await _reviewed_at_heavy(session, task, role or stage.worked_by, claim):
+            contract["review_heavy"] = review_criteria.HEAVY_SENTENCE
     brief["stage"] = {
         "trust": POLICY,
         "column": stage.status_name if stage else task.status,
         "role": role or (stage.worked_by if stage else None),
         "worked_by": stage.worked_by if stage else None,
         "instructions": (stage.instructions if stage else "") or "",
-        "exit_contract": exit_contract(pipeline, stage) if stage else None,
+        "exit_contract": contract,
         "claim_checks": [
             {"check": c.label(), "enforcement": c.enforcement}
             for c in (stage.enter_checks if stage else [])
@@ -511,6 +555,7 @@ async def build_brief(
         ),
         "handoff": (
             {"revision": handoff.revision, "body": cut(handoff.body, 2000)[0],
+             **_named_head(handoff),
              "data": {k: _clean_value(handoff.data.get(k))
                       for k in ("summary", "pr_url", "branch", "known_gaps", "follow_ups")
                       if handoff.data and handoff.data.get(k)}}
@@ -538,7 +583,7 @@ async def build_brief(
         "findings": [
             {"kind": a.kind, "revision": a.revision, "verdict": a.verdict,
              "findings": (a.data or {}).get("findings") or [],
-             "body": cut(a.body, 1500)[0]}
+             "body": cut(a.body, 1500)[0], **_criteria_not_met(a)}
             for a in reviews[-3:]
         ],
         "notes": [{"author_kind": n.author_kind, "body": cut(n.body, 600)[0],

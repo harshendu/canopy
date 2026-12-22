@@ -14,6 +14,7 @@ from app.models.project import Project
 from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
+from app.services import review_criteria
 
 API = "/api/v1"
 
@@ -200,13 +201,18 @@ def _verdict(ref: str, verdict: str = "met", **extra: Any) -> dict[str, Any]:
     return {"criterion_ref": ref, "verdict": verdict, **extra}
 
 
-async def _connect(client: Any, db: Any) -> None:
+async def _connect(client: Any, db: Any) -> dict[str, str]:
+    """An admin turns the learning-suite link on."""
     db.add(User(email="admin@e.com", role=UserRole.admin,
                 hashed_password=hash_password("secret123")))
     await db.commit()
     admin = await _login(client, "admin@e.com")
-    resp = await client.put(f"{API}/admin/learning-suite", json={"mode": "connected"},
-                            headers=admin)
+    await _mode(client, admin, "connected")
+    return admin
+
+
+async def _mode(client: Any, admin: dict[str, str], mode: str) -> None:
+    resp = await client.put(f"{API}/admin/learning-suite", json={"mode": mode}, headers=admin)
     assert resp.status_code == 200, resp.text
 
 
@@ -340,3 +346,260 @@ async def test_a_malformed_verdict_is_refused(
     refused = await _review(client, w, bad)
     assert refused.status_code == 422, refused.text
     assert await _reviews(client, w) == []
+
+
+# --------------------------------------------------------------------------- #
+# Advisories (C3.2)
+# --------------------------------------------------------------------------- #
+
+
+def _judged(**verdicts: str) -> list[dict[str, Any]]:
+    return [{"criterion_ref": ref.replace("_", "-", 1).replace("_", "."), "verdict": verdict}
+            for ref, verdict in verdicts.items()]
+
+
+def _codes(out: list[dict[str, Any]]) -> list[str]:
+    return [a["code"] for a in out]
+
+
+def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
+    must = ["AC-1.1", "AC-1.2", "AC-0.1"]
+    judged = _judged(AC_1_1="met", AC_1_2="partly")
+    out = review_criteria.advisories("pass", judged, must, connected=False, effort=None)
+    assert out == [
+        {"code": "review_criteria_unmet", "criteria": ["AC-1.2"], "omitted": 0,
+         "message": "The review says pass, but 1 must criteria are not met: AC-1.2."},
+        {"code": "review_criteria_missing", "criteria": ["AC-0.1"], "omitted": 0,
+         "message": "No verdict for AC-0.1."},
+    ]
+    # Concerns are warned as a pass is; a fail says so itself, and only what is missing.
+    assert _codes(review_criteria.advisories(
+        "concerns", judged, must, connected=False, effort=None))[0] == "review_criteria_unmet"
+    assert _codes(review_criteria.advisories(
+        "fail", judged, must, connected=False, effort=None)) == ["review_criteria_missing"]
+    # not_met and cannot_tell are not met either.
+    every = _judged(AC_1_1="not_met", AC_1_2="cannot_tell", AC_0_1="met")
+    [unmet] = review_criteria.advisories("pass", every, must, connected=False, effort=None)
+    assert unmet["message"] == ("The review says pass, but 2 must criteria are not met: "
+                                "AC-1.1, AC-1.2.")
+    # Connected, the missing one says what the suite will do; at heavy, that it will not count.
+    out = review_criteria.advisories("pass", judged, must, connected=True, effort="heavy")
+    assert _codes(out) == ["review_criteria_unmet", "review_criteria_missing",
+                           "review_heavy_suite_only"]
+    assert out[1]["message"] == f"No verdict for AC-0.1. {COUNTED_SENTENCE}"
+    assert out[2] == {"code": "review_heavy_suite_only", "criteria": [], "omitted": 0,
+                      "message": HEAVY_SENTENCE}
+    # Heavy alone, with every must judged; not heavy, nothing.
+    done = _judged(AC_1_1="met", AC_1_2="met", AC_0_1="met")
+    assert _codes(review_criteria.advisories(
+        "pass", done, must, connected=True, effort="heavy")) == ["review_heavy_suite_only"]
+    assert review_criteria.advisories(
+        "pass", done, must, connected=False, effort="heavy") == []
+    assert review_criteria.advisories(
+        "pass", done, must, connected=True, effort="medium") == []
+    # A task with no must criterion gets none, whatever else.
+    assert review_criteria.advisories("pass", [], [], connected=True, effort="heavy") == []
+    # Ten references are named, the rest counted.
+    many = [f"AC-{n}" for n in range(1, 13)]
+    [missing] = review_criteria.advisories("fail", [], many, connected=False, effort=None)
+    assert missing["criteria"] == many[:10] and missing["omitted"] == 2
+    assert missing["message"] == f"No verdict for {', '.join(many[:10])} and 2 more."
+
+
+async def test_a_pass_with_an_unmet_must_is_accepted_and_warned(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-1.1", "not_met"),
+                                     _verdict("AC-1.2", "not_met")])
+    assert done.status_code == 200, done.text
+    assert done.json()["moved_to"] == "QA"
+    # AC-1.2 is a should; AC-0.1 is a feature-wide must with no verdict.
+    assert done.json()["evaluation"]["advisories"] == [
+        {"code": "review_criteria_unmet", "criteria": ["AC-1.1"], "omitted": 0,
+         "message": "The review says pass, but 1 must criteria are not met: AC-1.1."},
+        {"code": "review_criteria_missing", "criteria": ["AC-0.1"], "omitted": 0,
+         "message": "No verdict for AC-0.1."},
+    ]
+    assert done.json()["warnings"] == []
+
+
+async def test_a_failed_review_is_advised_of_what_is_missing(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-1.1", "not_met")], verdict="fail")
+    assert done.status_code == 200, done.text
+    assert done.json()["moved_to"] == "In Progress"
+    assert _codes(done.json()["evaluation"]["advisories"]) == ["review_criteria_missing"]
+
+
+async def test_connected_and_heavy_the_answer_says_so(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _connect(client, db_session)
+    await _heavy(client, w)
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-1.1"), _verdict("AC-0.1")])
+    assert done.status_code == 200, done.text
+    assert done.json()["evaluation"]["advisories"] == [
+        {"code": "review_heavy_suite_only", "criteria": [], "omitted": 0,
+         "message": HEAVY_SENTENCE}]
+
+
+async def test_connected_a_missing_verdict_says_the_suite_will_not_count_it(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _connect(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w)
+    [advisory] = done.json()["evaluation"]["advisories"]
+    assert advisory["message"] == f"No verdict for AC-1.1, AC-0.1. {COUNTED_SENTENCE}"
+
+
+async def test_a_review_call_as_suite_038_sends_it_is_unchanged(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, None, checked=["services/refunds.py", "AC-1.1"])
+    assert done.status_code == 200, done.text
+    assert done.json()["moved_to"] == "QA" and done.json()["criteria_dropped"] == []
+    [review] = await _reviews(client, w)
+    assert "criteria" not in review["data"] and "head_sha" not in review["data"]
+    assert review["data"]["checked"] == ["services/refunds.py", "AC-1.1"]
+
+
+async def test_a_replayed_review_answers_with_nothing_dropped(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    claim = (await _claim(client, w, "arch", "reviewer"))["claim"]
+    assert (await _review(client, w, [_verdict("AC-9.9")], claim_id=claim["id"])
+            ).json()["criteria_dropped"] == ["AC-9.9"]
+    again = await _review(client, w, [_verdict("AC-9.9")], claim_id=claim["id"])
+    assert again.status_code == 200, again.text
+    assert again.json()["criteria_dropped"] == []
+    assert again.json()["evaluation"] == {"replayed": True}
+
+
+async def test_a_gated_review_answers_dropped_refs_and_advisories(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    gated = {**POLICIES, "In Review": {**POLICIES["In Review"], "checkpoints": {
+        "handoff": {"required": True, "approval_when": ["always"]}}}}
+    saved = await client.put(f"{API}/projects/{w.project_id}/workflow/policy",
+                             headers=w.hdr["arch"], json={"policies": gated})
+    assert saved.status_code == 200, saved.text
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-9.9")])
+    assert done.status_code == 200, done.text
+    assert done.json()["gate"] is not None and done.json()["moved_to"] is None
+    assert done.json()["criteria_dropped"] == ["AC-9.9"]
+    assert _codes(done.json()["evaluation"]["advisories"]) == ["review_criteria_missing"]
+
+
+# --------------------------------------------------------------------------- #
+# The brief (C3.2)
+# --------------------------------------------------------------------------- #
+
+
+async def _brief(client: Any, w: World, role: str, task_id: int | None = None) -> dict[str, Any]:
+    resp = await client.get(f"{API}/tasks/{task_id or w.task_id}/brief",
+                            params={"role": role}, headers=w.hdr["arch"])
+    assert resp.status_code == 200, resp.text
+    return dict(resp.json())
+
+
+@pytest.mark.parametrize(("head", "shown"), [
+    ("1a2b3c4", "1a2b3c4"),
+    ("ABCDEF0123456789abcdef0123456789abcdef01", "ABCDEF0123456789abcdef0123456789abcdef01"),
+    ("abc123", None),
+    ("main", None),
+    ("1a2b3c4; rm -rf /", None),
+    ("a" * 64, "a" * 64),
+])
+async def test_the_brief_names_the_handoff_head_and_asks_per_criterion(
+    client: Any, db_session: Any, head: str, shown: str | None
+) -> None:
+    w = await _world(client, db_session)
+    build = await _claim(client, w, "eli", "implementer")
+    assert "review_criteria" not in build["brief"]["stage"]["exit_contract"]
+    done = await _submit(client, w, "eli", build["claim"]["id"],
+                         {"handoff": {"summary": "Built it", "head_sha": head}})
+    assert done.status_code == 200, done.text
+    review = await _claim(client, w, "arch", "reviewer")
+    brief = review["brief"]
+    assert brief["history"]["handoff"].get("head_sha") == shown
+    assert brief["stage"]["exit_contract"]["review_criteria"] == VERDICT_INSTRUCTION
+    assert "review_heavy" not in brief["stage"]["exit_contract"]
+
+
+async def test_the_brief_says_heavy_only_connected_and_heavy(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    admin = await _connect(client, db_session)
+    await _heavy(client, w)
+    await _mode(client, admin, "standalone")  # a stored profile says nothing while it is off
+    await _build(client, w)
+    first = await _claim(client, w, "arch", "reviewer")
+    alone = first["brief"]["stage"]["exit_contract"]
+    assert "review_heavy" not in alone and "review_criteria" in alone
+    assert (await _review(client, w, claim_id=first["claim"]["id"])).status_code == 200
+    second = await _task(client, w, "Exports")
+    await _mode(client, admin, "connected")
+    await _build(client, w, second)
+    review = await _claim(client, w, "arch", "reviewer", second)
+    contract = review["brief"]["stage"]["exit_contract"]
+    assert contract["review_heavy"] == HEAVY_SENTENCE
+    assert contract["review_criteria"] == VERDICT_INSTRUCTION
+    # Asked again without a claim, the same; the build column says neither.
+    again = (await _brief(client, w, "reviewer", second))["stage"]["exit_contract"]
+    assert again["review_heavy"] == HEAVY_SENTENCE
+    built = (await _brief(client, w, "implementer", second))["stage"]["exit_contract"]
+    assert "review_heavy" not in built and "review_criteria" not in built
+    qa = (await _brief(client, w, "qa", second))["stage"]["exit_contract"]
+    assert "review_heavy" not in qa and "review_criteria" not in qa
+
+
+async def test_rework_brief_carries_the_criteria_not_met(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, [
+        _verdict("AC-1.1", "not_met", note="<!-- hidden --> " + "n" * 400),
+        _verdict("AC-0.1", "met", note="fine"),
+        _verdict("AC-1.2", "partly"),
+    ], verdict="fail")
+    assert done.status_code == 200, done.text
+    brief = (await _claim(client, w, "eli", "implementer"))["brief"]
+    [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
+    assert finding["criteria_not_met"] == [
+        {"criterion_ref": "AC-1.1", "verdict": "not_met", "note": " " + "n" * 298 + "…"},
+        {"criterion_ref": "AC-1.2", "verdict": "partly"},
+    ]
+
+
+def test_rework_lines_are_at_most_twenty_and_only_those_not_met() -> None:
+    data = {"criteria": [
+        {"criterion_ref": f"AC-{n}", "verdict": "met" if n % 2 else "cannot_tell"}
+        for n in range(1, 61)]}
+    lines = review_criteria.rework_lines(data)
+    assert len(lines) == 20 and lines[0] == {"criterion_ref": "AC-2", "verdict": "cannot_tell"}
+    assert {x["verdict"] for x in lines} == {"cannot_tell"}
+    assert review_criteria.rework_lines({}) == []
+
+
+async def test_a_passed_review_adds_no_criteria_to_the_brief(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    assert (await _review(client, w, [_verdict("AC-1.1", "partly")])).status_code == 200
+    brief = (await _claim(client, w, "arch", "qa"))["brief"]
+    [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
+    assert "criteria_not_met" not in finding

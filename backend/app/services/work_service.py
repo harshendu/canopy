@@ -1924,6 +1924,10 @@ async def submit_work(
     criteria = (await criteria_from_qa(session, task, artifact, claim=claim, caller=caller)
                 if kind == ArtifactKind.qa_report else None)
     returning = kind in (ArtifactKind.review, ArtifactKind.qa_report) and verdict == "fail"
+    # canopy's advice on a review's criteria (never blocking), beside the column's checks.
+    advice = (await review_criteria.advisories_for(
+        session, task, verdict, data.get("criteria") or [], claim.profile)
+        if kind == ArtifactKind.review else [])
     evaluation: dict[str, Any]
     if returning:
         target = pipeline.rework_target(stage)
@@ -1932,7 +1936,7 @@ async def submit_work(
                             409, **({"criteria": criteria_not_kept(criteria)}
                                     if criteria is not None else {}))
         evaluation = {"target": target.status_name, "allowed": True, "failures": [],
-                      "warnings": [], "results": [], "advisories": []}
+                      "warnings": [], "results": [], "advisories": advice}
     else:
         if to_status is not None:
             target_or_none = pipeline.stage(to_status)
@@ -1962,6 +1966,7 @@ async def submit_work(
                                if pr_link is not None else {}),
                             **({"criteria": criteria_not_kept(criteria)}
                                if criteria is not None else {}))
+        evaluation["advisories"] = [*evaluation["advisories"], *advice]
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
             reasons, waived, cls = await gates.checkpoint_decision(
