@@ -36,6 +36,7 @@ from app.models.learning import (
     DevProfile,
     KnowledgeComponentLink,
     KnowledgeEntry,
+    KnowledgeShare,
     ProjectRepository,
     SuiteLink,
 )
@@ -119,6 +120,7 @@ __all__ = [
     "IntegrationSetting",
     "KnowledgeComponentLink",
     "KnowledgeEntry",
+    "KnowledgeShare",
     "LeadershipNote",
     "Milestone",
     "OutboundWebhook",
