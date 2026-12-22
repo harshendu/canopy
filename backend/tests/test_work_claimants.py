@@ -668,6 +668,8 @@ async def test_planners_of_is_project_can_edit_for_everyone(client: Any, db_sess
 
 ELSEWHERE = ("You can claim this column's work, so the card moves only to Sign-off or back for "
              "rework; a planner or the assignee can move it elsewhere.")
+NOT_THEIR_PLAN = ("You can claim this column's work, so you can't replace the task's plan; a "
+                  "planner or the assignee can.")
 
 
 async def _execution(client: Any, w: World, tid: int) -> dict[str, Any]:
@@ -683,6 +685,20 @@ async def _admitted_review(client: Any, w: World, name: str = "Refunds") -> tupl
     claim = await _claim(client, w.agent["rae"], task_id=tid)
     assert claim.status_code == 200, claim.text
     return tid, int(claim.json()["claim"]["id"])
+
+
+async def _plan(client: Any, headers: dict[str, str], claim_id: int, body: str, path: str,
+                component: int | None = None) -> Any:
+    data = {"approach": body, "affected_paths": [path],
+            "affected_component_ids": [component] if component is not None else []}
+    return await client.post(f"{API}/work/claims/{claim_id}/artifacts", headers=headers,
+                             json={"kind": "plan", "body": body, "data": data})
+
+
+async def _beat(client: Any, headers: dict[str, str], claim_id: int, step: str,
+                **body: Any) -> Any:
+    return await client.post(f"{API}/work/claims/{claim_id}/heartbeat", headers=headers,
+                             json={"steps": [{"content": step}], **body})
 
 
 async def _dry(client: Any, headers: dict[str, str], tid: int, **params: Any) -> Any:
@@ -770,3 +786,82 @@ async def test_admitted_reviewer_cannot_replace_components(
     assert put.status_code == 200, put.text
     assert (await client.put(url, json={"component_ids": [component.id]},
                              headers=w.hdr["arch"])).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_admitted_reviewer_cannot_replace_the_plan(client: Any, db_session: Any) -> None:
+    """The latest plan supplies the components that choose the governing decisions, the paths
+    rules select on and what `plan_approved` judges, and the plan's steps are the builder's
+    (spec 2.1 D6, 8.1)."""
+    from app.models.architecture import ArchitectureComponent
+
+    w = await _world(client, db_session)
+    payments, docs = (ArchitectureComponent(project_id=w.project_id, name=name)
+                      for name in ("payments", "docs"))
+    db_session.add_all([payments, docs])
+    await db_session.commit()
+    await _widen(client, w, {"also": "contributors"})
+    tid = await _task(client, w, "Refunds")
+    build = await _claim(client, w.agent["eli"], "implementer", tid)
+    assert build.status_code == 200, build.text
+    built = int(build.json()["claim"]["id"])
+    planned = await _plan(client, w.agent["eli"], built, "BUILDER PLAN", "pay/x.py", payments.id)
+    assert planned.status_code == 200, planned.text
+    assert (await _beat(client, w.agent["eli"], built, "eli step")).status_code == 200
+    done = await _submit(client, w.agent["eli"], built, handoff={"summary": "done"})
+    assert done.status_code == 200, done.text
+    claim = await _claim(client, w.agent["rae"], task_id=tid)
+    assert claim.status_code == 200, claim.text
+    review = int(claim.json()["claim"]["id"])
+
+    refused = await _plan(client, w.agent["rae"], review, "REVIEWER PLAN", "docs/readme", docs.id)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == {"code": "not_permitted", "message": NOT_THEIR_PLAN}
+    # The heartbeat still keeps the lease and the note; it leaves the plan's steps alone.
+    beat = await _beat(client, w.agent["rae"], review, "rae step", note="reading the diff")
+    assert beat.status_code == 200, beat.text
+    assert beat.json()["directive"] == "continue"
+
+    brief = (await client.get(f"{API}/tasks/{tid}/brief", headers=w.hdr["arch"])).json()
+    plan = brief["history"]["plan"]
+    assert (plan["revision"], plan["body"]) == (1, "BUILDER PLAN")
+    assert plan["steps"] == [{"content": "eli step", "status": "pending"}]
+    assert [c["id"] for c in brief["components"]] == [payments.id]
+    held = (await _execution(client, w, tid))["active_claim"]
+    assert held["id"] == review and held["progress_note"] == "reading the diff"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["eli", "arch"])
+async def test_a_planner_and_the_assignee_still_plan_in_review(
+    client: Any, db_session: Any, who: str
+) -> None:
+    w = await _world(client, db_session)
+    await _widen(client, w, {"also": "contributors"})
+    tid = await _built(client, w)
+    claim = await _claim(client, w.agent[who], task_id=tid)
+    assert claim.status_code == 200, claim.text
+    cid = int(claim.json()["claim"]["id"])
+    planned = await _plan(client, w.agent[who], cid, "HOW I WILL REVIEW", "pay/x.py")
+    assert planned.status_code == 200, planned.text
+    assert (await _beat(client, w.agent[who], cid, "read the diff")).status_code == 200
+    brief = (await client.get(f"{API}/tasks/{tid}/brief", headers=w.hdr["arch"])).json()
+    assert brief["history"]["plan"]["steps"] == [{"content": "read the diff",
+                                                  "status": "pending"}]
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_without_the_claim_is_not_refused(client: Any, db_session: Any) -> None:
+    """The rule is about a submit, which only the claim's holder makes: anyone else asking what
+    a column requires gets the checks."""
+    w = await _world(client, db_session)
+    tid = await _task(client, w, "Unassigned", assignee=None)
+    for who in ("rae", "vee"):
+        dry = await _dry(client, w.hdr[who], tid, to_status="In Review")
+        assert dry.status_code == 200, (who, dry.text)
+        assert dry.json()["target"] == "In Review"
+    # Nor another session of the holder, which could not submit under the claim.
+    held, _ = await _admitted_review(client, w, "Refunds")
+    other = await _mint(client, w.hdr["rae"], label="rae-other")
+    for headers in (other, w.hdr["rae"], w.hdr["vee"]):
+        assert (await _dry(client, headers, held, to_status="Done")).status_code == 200

@@ -1062,7 +1062,9 @@ async def heartbeat(
     now: datetime | None = None,
 ) -> Directive:
     """Renew the lease (and leave a progress note). A claim that is no longer active gets a
-    `stop` directive with the reason rather than an error, so a runner can stop cleanly."""
+    `stop` directive with the reason rather than an error, so a runner can stop cleanly.
+    `steps` rewrite the latest plan's, only for a holder who may write it
+    (`may_write_plan`); anyone else's are dropped, the lease and the note kept."""
     ensure_holder(claim, caller)
     now = now or utcnow()
     interval = work_queue.heartbeat_interval_s(claim.lease_minutes)
@@ -1083,7 +1085,7 @@ async def heartbeat(
         return Directive("stop", claim.end_reason or claim.state, None, interval)
     if note:
         claim.progress_note = note[:2000]
-    if steps is not None:
+    if steps is not None and await may_write_plan(session, claim, caller, task):
         plan = await latest_artifact(session, claim.task_id, ArtifactKind.plan)
         if plan is not None:
             plan.data = {**(plan.data or {}), "steps": _clean_steps(steps)}
@@ -1444,11 +1446,17 @@ async def submit_plan(
 ) -> PlanResult:
     """Record a plan revision; answer with the decisions that govern the paths it touches and
     whether a person must approve it (the plan checkpoint, §9.3). A required approval opens a
-    gate and ends the claim (`gated`)."""
+    gate and ends the claim (`gated`). 403 `not_permitted` for a holder who may not write the
+    task's plan (`may_write_plan`)."""
     ensure_holder(claim, caller)
     await renew(session, claim)
     task = await session.get(Task, claim.task_id)
     assert task is not None and task.id is not None
+    if not await may_write_plan(session, claim, caller, task):
+        raise WorkError(
+            "not_permitted",
+            "You can claim this column's work, so you can't replace the task's plan; a planner "
+            "or the assignee can.", 403)
     paths = [str(p) for p in data.get("affected_paths") or []][:200]
     from_paths = await components_for_paths(session, task.project_id, paths)
     declared = [int(c) for c in data.get("affected_component_ids") or []]
@@ -1796,6 +1804,23 @@ async def planner_or_assignee(session: AsyncSession, caller: Caller, task: Task)
         return True
     project = await session.get(Project, task.project_id)
     return project is not None and await project_can_edit(session, caller.user, project)
+
+
+async def may_write_plan(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task
+) -> bool:
+    """Whether the holder of `claim` may write the task's plan. The latest plan supplies the
+    components that choose the governing decisions, the paths rules select on and what
+    `plan_approved` judges, so on a review or QA column, where the column's claimants let more
+    people in, only a planner or the assignee writes it (spec 2.1, D6)."""
+    if await planner_or_assignee(session, caller, task):
+        return True
+    project = await session.get(Project, task.project_id)
+    if project is None:
+        return False
+    pipeline = await policy_service.resolve_pipeline(session, project)
+    stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
+    return stage is not None and stage.hands_off not in stage_policy.CLAIMANT_ARTIFACTS
 
 
 async def check_to_status(
