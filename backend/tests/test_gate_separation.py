@@ -27,6 +27,7 @@ HANDED_OFF = "You handed off work on this task, so someone else decides it"
 REQUESTER = "The person whose token produced this work can't approve it"
 MERGED_BY_AUTHOR = "The pull request was merged by someone who worked on this task"
 ONLY_AUTHORS = "Everyone named here built part of this task: name someone who did not."
+ONLY_REQUESTER = "Everyone named here made this request themselves: name someone else."
 
 COLUMNS = [
     ("To Do", "todo"), ("In Progress", "in_progress"), ("In Review", "in_progress"),
@@ -699,6 +700,26 @@ async def test_reassign_to_only_excluded_people_is_refused(
         col(WorkEvent.kind) == WorkEventKind.gate_reassigned.value))).scalars().all()
     assert events == []
     assert await _mine(client, w, "tess") == [gate_id]
+
+
+@pytest.mark.asyncio
+async def test_reassigning_to_only_the_requester_does_not_say_they_built_it(
+    client: Any, db_session: Any
+) -> None:
+    """A plan approval excludes its requester alone: nobody excluded handed anything off."""
+    build = {"checkpoints": {"plan": {"required": False, "approval_when": "always"}}}
+    w = await _world(client, db_session, "bea", "ben", build=build)
+    claim = await _claim(client, w, "ben", "implementer")
+    plan = await client.post(f"{API}/work/claims/{claim['id']}/artifacts",
+                             json={"kind": "plan", "body": "Do it",
+                                   "data": {"approach": "Do it"}}, headers=w.agent["ben"])
+    assert plan.status_code == 200, plan.text
+    gate_id = plan.json()["approval"]["gate_id"]
+    gate = await _gate(db_session, gate_id)
+    assert _separation(gate) == ("all", _set(w, "ben"), [])
+    refused = await _reassign(client, w, "bea", gate_id, "ben")
+    assert _refusal(refused) == (422, "no_eligible_decider", ONLY_REQUESTER)
+    assert (await _reassign(client, w, "bea", gate_id, "bea")).status_code == 200
 
 
 @pytest.mark.asyncio

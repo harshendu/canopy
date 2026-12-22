@@ -769,9 +769,12 @@ async def reassign(
     excluded = excluded_users(gate)
     if excluded and not await _anyone_outside_may_decide(session, gate, excluded):
         gate.approvers, gate.approver_engineer_ids = was_approvers, was_engineers
-        raise WorkError("no_eligible_decider",
-                        "Everyone named here built part of this task: name someone who did not.",
-                        422)
+        raise WorkError(
+            "no_eligible_decider",
+            "Everyone named here built part of this task: name someone who did not."
+            if (gate.evidence or {}).get("handed_off_user_ids")
+            else "Everyone named here made this request themselves: name someone else.",
+            422)
     record_event(session, kind=WorkEventKind.gate_reassigned, project_id=gate.project_id,
                  task_id=gate.task_id, caller=caller, gate_id=gate.id,
                  data={"from": previous, "to": wanted})
