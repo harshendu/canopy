@@ -3,8 +3,10 @@
 **The only writer** of `Gate.status` and `Gate.decision` (`tests/test_work_invariants.py`).
 Deciding is human-only (the API refuses agent tokens; there is no MCP tool for it). Who may
 decide follows the gate's approver rule, widened over time by escalation (the project owner,
-then the initiative's owners, then the team's directors); with `exclude_requester` the person
-whose token the producing agent ran under can't approve. A decision names the subject revision
+then the initiative's owners, then the team's directors). With `exclude_requester` the person
+whose token the producing agent ran under can't approve, and on the gates that judge the work
+(a decision column's, a hand-off approval) nor can anyone who handed off work on the task
+(`_separate`, fixed when the gate opens, `excluded_users`). A decision names the subject revision
 the approver looked at (`409 stale_subject` otherwise) and routes the task: approve → onward,
 request changes → rework, reject → cancelled, answer / retry → ready again, take over →
 undelegated. Nothing is ever approved by a timeout. A gate may also be satisfied by evidence: a
@@ -176,9 +178,10 @@ async def open_gate(
     )
     session.add(gate)
     await session.flush()
-    if exclude and requester is not None and not await _anyone_else_may_decide(session, gate):
-        gate.exclude_requester = False
-        gate.evidence = {**gate.evidence, "self_approval_allowed": "no one else may decide"}
+    if exclude:
+        judges_work = origin == "column" or kind_value == GateKind.handoff_approval.value
+        await _separate(session, gate,
+                        authors=await _handoff_authors(session, task.id) if judges_work else [])
     record_event(session, kind=WorkEventKind.gate_opened, project_id=task.project_id,
                  task_id=task.id, caller=caller,
                  actor_kind=None if caller else ActorKind.system.value,
@@ -408,17 +411,86 @@ async def _is_team_director(session: AsyncSession, project: Project, engineers: 
     return bool(engineers & set(rows))
 
 
-async def _anyone_else_may_decide(session: AsyncSession, gate: Gate) -> bool:
+# --------------------------------------------------------------------------- #
+# Separation of duties
+# --------------------------------------------------------------------------- #
+
+
+async def _handoff_authors(session: AsyncSession, task_id: int) -> list[int]:
+    """Who handed off work on the task under a claim, oldest hand-off first (a person who did
+    it twice is listed twice: the last entry is the latest hand-off's author)."""
+    rows = (
+        await session.execute(
+            select(TaskArtifact.author_user_id)
+            .where(TaskArtifact.task_id == task_id,
+                   TaskArtifact.kind == ArtifactKind.handoff.value,
+                   col(TaskArtifact.work_claim_id).is_not(None))
+            .order_by(col(TaskArtifact.id))
+        )
+    ).scalars().all()
+    return [r for r in rows if r is not None]
+
+
+async def _anyone_outside_may_decide(
+    session: AsyncSession, gate: Gate, excluded: set[int]
+) -> bool:
+    """Whether the gate's approver rule admits an active user who is not in `excluded`."""
     users = (
         await session.execute(select(User).where(col(User.is_active).is_(True)))
     ).scalars().all()
     for user in users:
-        if user.id == gate.requested_by_user_id:
+        if user.id in excluded:
             continue
         ok, _ = await may_decide(session, gate, user)
         if ok:
             return True
     return False
+
+
+async def _separate(session: AsyncSession, gate: Gate, *, authors: list[int]) -> None:
+    """Choose who the new gate excludes, keeping someone able to decide: every hand-off author
+    and the requester; else the authors; else the latest hand-off's author; else nobody (recorded
+    as `self_approval_allowed`). The choice is stored and never made again."""
+    requester = gate.requested_by_user_id
+    ladder: list[tuple[str, set[int]]] = [
+        ("all", set(authors) | ({requester} if requester is not None else set())),
+        ("authors", set(authors)),
+        ("latest_author", set(authors[-1:])),
+    ]
+    level, excluded = ladder[0]
+    if excluded:
+        level, excluded = "none", set()
+        for name, who in ladder:
+            if who and await _anyone_outside_may_decide(session, gate, who):
+                level, excluded = name, who
+                break
+    gate.exclude_requester = requester in excluded
+    evidence = {**(gate.evidence or {}), "separation": level,
+                "excluded_user_ids": sorted(excluded),
+                "handed_off_user_ids": sorted(set(authors))}
+    if level == "none":
+        evidence["self_approval_allowed"] = "no one else may decide"
+    gate.evidence = evidence
+
+
+def excluded_users(gate: Gate) -> set[int]:
+    """Who may not decide this gate. A gate opened before the separation was recorded keeps the
+    rule it opened under: its requester, when `exclude_requester` is set. Pure."""
+    evidence = gate.evidence or {}
+    if "separation" in evidence:
+        return {int(u) for u in evidence.get("excluded_user_ids") or []}
+    if gate.exclude_requester and gate.requested_by_user_id is not None:
+        return {gate.requested_by_user_id}
+    return set()
+
+
+def blocked_for(gate: Gate, user_id: int) -> str | None:
+    """Why separation of duties stops this person deciding: `handed_off` (they handed off work
+    on the task) or `requester`; None when it does not stop them. Pure."""
+    if user_id not in excluded_users(gate):
+        return None
+    handed_off = (gate.evidence or {}).get("handed_off_user_ids") or []
+    return "handed_off" if user_id in handed_off else "requester"
 
 
 # --------------------------------------------------------------------------- #
@@ -577,12 +649,17 @@ async def decide(
     if decision not in (gate.allowed_decisions or allowed_for(gate.kind)):
         raise WorkError("decision_not_allowed", f"{decision!r} isn't a response to this gate",
                         422, allowed=list(gate.allowed_decisions or []))
+    blocked = blocked_for(gate, caller.user_id)
+    if blocked is not None:
+        raise WorkError(
+            "self_approval_blocked",
+            "You handed off work on this task, so someone else decides it"
+            if blocked == "handed_off"
+            else "The person whose token produced this work can't approve it",
+            403)
     ok, why = await may_decide(session, gate, caller.user)
     if not ok:
         raise WorkError("not_an_approver", "You can't decide this gate", 403, reason=why)
-    if gate.exclude_requester and gate.requested_by_user_id == caller.user_id:
-        raise WorkError("self_approval_blocked",
-                        "The person whose token produced this work can't approve it", 403)
     clean_note = (note or "").strip() or None
     if decision in NOTE_REQUIRED and not clean_note:
         raise WorkError("note_required", "Say what should change (a note is required)", 422)
@@ -760,7 +837,7 @@ async def gates_for(session: AsyncSession, user: User, *, open_only: bool = True
     out: list[Gate] = []
     for gate in (await session.execute(stmt.order_by(col(Gate.created_at)))).scalars().all():
         ok, _ = await may_decide(session, gate, user)
-        if ok and not (gate.exclude_requester and gate.requested_by_user_id == user.id):
+        if ok and user.id not in excluded_users(gate):
             out.append(gate)
     return out
 

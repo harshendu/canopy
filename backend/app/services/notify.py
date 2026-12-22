@@ -239,15 +239,15 @@ def email_enabled() -> bool:
 
 
 async def deciders(session: AsyncSession, gate: Gate) -> list[User]:
-    """The active people with an email address who may decide this gate (not its requester
-    when separation of duties applies)."""
+    """The active people with an email address who may decide this gate (nobody separation of
+    duties excludes, `gates.excluded_users`)."""
     from app.services import gates
 
     out: list[User] = []
     for user in (await session.execute(
         select(User).where(col(User.is_active).is_(True))
     )).scalars().all():
-        if not user.email or (gate.exclude_requester and user.id == gate.requested_by_user_id):
+        if not user.email or user.id in gates.excluded_users(gate):
             continue
         ok, _ = await gates.may_decide(session, gate, user)
         if ok:
