@@ -1059,9 +1059,13 @@ async def share_index(
     _refuse_impersonation(impersonator)
     project = await _project_or_404(session, project_id)
     mine = home_key_for(None, user.id)
-    rows = [e for e in await _index_rows(session, project_id, index_key) if e.home_key == mine]
+    # The caller's key is compared here as well as in SQL: MariaDB's and MySQL's collations
+    # ignore case, and a share stored under another spelling is one no read would match.
+    rows = [e for e in await _index_rows(session, project_id, index_key)
+            if e.home_key == mine and e.index_key == index_key]
     share = await _share_of(session, index_key)
-    if share is not None and (share.owner_user_id != user.id or share.scope_id != project_id):
+    if share is not None and (share.index_key, share.owner_user_id, share.scope_id) != (
+            index_key, user.id, project_id):
         share = None
     if not rows and share is None:
         raise KnowledgeError(

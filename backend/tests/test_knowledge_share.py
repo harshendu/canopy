@@ -427,6 +427,33 @@ async def test_stop_then_share_again(client, db_session) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_key_is_matched_exactly(client, db_session) -> None:
+    """MariaDB's and MySQL's collations ignore case: another spelling of one's own key is not
+    that key, on any database (a share stored under it would publish entries that the lists still
+    call their owner's alone)."""
+    w = await _world(client, db_session)
+    await _push(client, w, "arch", [_rule("[ORG:a1]")])
+    mine = await _mine(client, w, "arch")
+    other_case = mine["index_key"].upper()
+    nothing = {"code": "not_found",
+               "message": "You have no entries under that repository in this project."}
+
+    async def refused() -> None:
+        resp = await _share(client, w, "arch", mine, index_key=other_case)
+        assert (resp.status_code, resp.json()["detail"]) == (404, nothing), resp.text
+
+    await refused()
+    assert await _entry_seen(client, w, "eng") == []
+    assert (await db_session.execute(select(KnowledgeShare))).scalars().all() == []
+    # nor does it find the share made under the key itself, stopped or not
+    share_id = (await _share(client, w, "arch", mine)).json()["share_id"]
+    await refused()
+    assert (await _stop(client, w, "arch", share_id)).status_code == 200
+    await refused()
+    assert await _entry_seen(client, w, "eng") == []
+
+
+@pytest.mark.asyncio
 async def test_two_shares_at_once_make_one_row(client, db_session, monkeypatch) -> None:
     """The second of two concurrent shares finds none, then loses to the unique key."""
     w = await _world(client, db_session)
