@@ -161,6 +161,10 @@ describe("shareChip", () => {
     }
   });
 
+  it("has no chip for a payload that carries no share at all", () => {
+    expect(shareChip({ personal: false, yours: false, home_url: link } as never)).toBeNull();
+  });
+
   it("has no chip for an entry seen through its shared home document", () => {
     expect(shareChip(entry({ personal: false, yours: true, home_url: link }))).toBeNull();
   });

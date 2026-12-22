@@ -5,7 +5,7 @@ import type { Component, ComponentKnowledge, KnowledgeEntry } from "../../api/ty
 import { refusalText } from "../../lib/execution";
 import { countsText, stateBadge } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
-import KnowledgeEntryRow from "./KnowledgeEntryRow";
+import KnowledgeEntryRow, { ShareChip } from "./KnowledgeEntryRow";
 
 /**
  * "What reviewers know" about a component (docs/LEARNING_SUITE.md §7): its house rules,
@@ -93,6 +93,7 @@ export default function ComponentKnowledgePanel({
                         {badge.label}
                       </span>
                     )}
+                    <ShareChip entry={p} className="ml-1" />
                     {countsText(p.counts) && <span className="text-xs text-slate-500"> · {countsText(p.counts)}</span>}
                   </span>
                 );

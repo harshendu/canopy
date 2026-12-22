@@ -144,7 +144,7 @@ export function linkHost(url: string | null): string {
 export function shareChip(
   entry: Pick<KnowledgeEntry, "personal" | "shared_by" | "yours" | "home_url">,
 ): { label: string; title: string; tone: string } | null {
-  if (entry.shared_by !== null) {
+  if (entry.shared_by != null) {
     const host = linkHost(entry.home_url);
     return {
       label: entry.yours ? "shared by you" : `shared by ${entry.shared_by}`,

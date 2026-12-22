@@ -1,6 +1,23 @@
 import type { KnowledgeEntry } from "../../api/types";
-import { countsText, scopeText, stateBadge, targetText } from "../../lib/knowledge";
+import { countsText, scopeText, shareChip, stateBadge, targetText } from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
+
+/** Who sees an entry ("only you", "shared by …"); nothing where its home document says it. */
+export function ShareChip({
+  entry,
+  className = "",
+}: {
+  entry: Parameters<typeof shareChip>[0];
+  className?: string;
+}) {
+  const chip = shareChip(entry);
+  if (!chip) return null;
+  return (
+    <span title={chip.title} className={`rounded px-1.5 py-0.5 text-xs ${chip.tone} ${className}`}>
+      {chip.label}
+    </span>
+  );
+}
 
 /**
  * One knowledge-index entry: its title (a link to where it lives in the suite), its reference,
@@ -38,6 +55,7 @@ export default function KnowledgeEntryRow({
           {badge.label}
         </span>
       )}
+      <ShareChip entry={entry} />
       {counts && <span className="text-xs text-slate-500">{counts}</span>}
       {entry.targets.length > 0 && (
         <span className="text-xs text-slate-500">runs: {entry.targets.map(targetText).join(" · ")}</span>
