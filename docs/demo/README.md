@@ -175,7 +175,7 @@ be: the driver needs to be a planner of the project only to send the feature's r
 1. **Integrations → Repositories → Development profile.** How hard this project's work is reviewed (the
    effort), which of the suite's kits review it, and the floor nobody goes below without a recorded reason.
    A project's profile and every floor are a person's to set; a session that tries is refused (act 2).
-2. **Execution → Agents → Pipeline → Start from a template… → Feature stories.** The columns become Backlog,
+2. **Execution → Agents → Pipeline → Start from a template… → A feature's stories.** The columns become Backlog,
    Ready, Build, Review, Verify, Sign-off, Done, Cancelled, each with who works it and what a card needs to
    enter it. The preview says which cards move.
 3. **Execution → Agents → Agent intake → On.** Off is the kill switch: no session can claim anything.
@@ -329,7 +329,7 @@ The demo dataset is already a working organisation, so the first act only looks.
    {"effort": "medium", "kits": ["pythonic", "design"], "lead": "pythonic", "minimum": "medium", "required": ["security"], "note": "Stock numbers feed finance: never below medium, and security always runs."}
    ```
 
-2. **Project → Execution → Agents → Pipeline → Start from a template… → Feature stories.** The preview shows
+2. **Project → Execution → Agents → Pipeline → Start from a template… → A feature's stories.** The preview shows
    the columns before and after and the cards that move with them (five from To Do to Ready, one from In
    Progress to Build, one from In Review to Review). Amina applies it. From then on a story flows like this,
    in the dashboard's own words:
@@ -649,7 +649,7 @@ Then the people act.
    ```
 
    Ingrid, an architect with no seat on the initiative, tries in the dashboard (**Decisions → ADR-0004 →
-   status: accepted**):
+   Move to: Accepted → Apply**):
 
    ```text
    "code": "not_initiative_lead",
@@ -664,9 +664,9 @@ Then the people act.
    canopy has no component named stock-exports (INVENTORY-F1's design names it): the suite never makes one; a person adds it in canopy. Until then the decisions go without it, and a fitness rule that names it waits.
    ```
 
-3. **Decisions → ADR-0004 → status: accepted**, as Amina, in person, as the initiative's technical owner.
-   canopy asks for a person here, not for a second person: the driver may accept a decision the driver's own
-   session proposed.
+3. **Decisions → ADR-0004 → Move to: Accepted → Apply**, as Amina, in person, as the initiative's technical
+   owner. canopy asks for a person here, not for a second person: the driver may accept a decision the
+   driver's own session proposed.
 4. **My work → Design docs to approve → Approve 18c29b06**, as Claire, the team's director.
 
 On its next read the session sends what waited for the component, a rule the drift scan can check:
@@ -823,8 +823,9 @@ moves it when a hand-off meets the next column's entry checks.
 
    This team runs sprints, and canopy offers agents only the work of the active sprint.
 
-2. **The task's panel → Sprint: OPS Sprint 4** (or **Team → Sprints → Add**), as Hana, the team's manager,
-   for both stories.
+2. **Team → Sprints → Add**, on each of the two stories in the sprint's backlog, as Hana, the team's manager.
+   A planner of the project can do the same on the task's own panel, under **Sprint**; the manager is not
+   one ([G-06](./GAPS.md#g-06)), and plans the sprint from the team's page.
 
    ![Team → Sprints, as the manager: the active sprint and its capacity, the backlog to add from, and the sprint's cards](../images/demo/05-sprint.png)
 
@@ -1472,8 +1473,8 @@ implementer's brief in act 5.1, and not the trace here).
 
    ![The project's knowledge as Yara sees it: the four house rules and no lesson](../images/demo/06-knowledge-owner.png)
 
-2. **The retrospective.** **Project → Governance → Retros → New retrospective (seeded from the records)**, as
-   Hana. canopy fills it from what it holds: the outcomes, what shipped, the agents' work, the feature's
+2. **The retrospective.** **Project → Governance → Retros → New retrospective**, as Hana. canopy
+   seeds it from the records it holds: the outcomes, what shipped, the agents' work, the feature's
    stages and waits. Two of its seeded lines:
 
    ```text
@@ -1537,7 +1538,7 @@ record the number. The verdict is a person's, and canopy holds that line when th
 {"ok": false, "status_code": 403, "error": {"code": "human_only", "message": "An outcome's verdict (its status) is a person's.", "field": "status", "what_to_do": "Record what you measured (current_value) and tell the user what it shows: whether the bet is on track, at risk, validated or invalidated is theirs to set, in canopy."}, …
 ```
 
-**Project → Overview → Outcomes → the outcome → verdict: On track**, as Oliver:
+**Project → Overview → Outcomes → the outcome's verdict → on_track**, as Oliver:
 
 ```text
  "status": "on_track",
@@ -1579,7 +1580,7 @@ what such a team gets from canopy's queue, with no suite installed.
    A review stage, QA and a sign-off exist on this project only once someone writes a policy for each Jira
    status by hand (**Edit**, on each status in the same panel), and Jira's workflow has those statuses.
 
-3. **A plan becomes tickets.** **Project → Integrations → Draft plans → the plan → push to Jira**, with
+3. **A plan becomes tickets.** **Project → Integrations → Draft plans → the plan → Create Jira tickets**, with
    "Delegate the tasks to agents" and "Open the project's agent intake" ticked. canopy creates the tickets
    in Jira, content only, and no task of its own:
 

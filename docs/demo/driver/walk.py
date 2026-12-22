@@ -362,7 +362,7 @@ def act2_project_setup(run: Live) -> None:
                      ui="Project → Integrations → Repositories → Development profile → Edit the project's")
     show("the project's development profile", out.get("profile") or out, 900)
     preview = run.person(AMINA, "POST", f"/projects/{PROJECT}/workflow/apply-template", {"template": "feature-stories"},
-                         ui="Project → Execution → Agents → Pipeline → Start from a template… → Feature stories (the preview)")
+                         ui="Project → Execution → Agents → Pipeline → Start from a template… → A feature's stories (the preview)")
     show("the template's preview", {"from": preview.get("current_columns"), "to": [c["name"] for c in preview["columns"]],
                                     "cards that move": preview.get("moves")}, 900)
     out = run.person(AMINA, "POST", f"/projects/{PROJECT}/workflow/apply-template",
@@ -554,7 +554,7 @@ def act4_design_people(run: Live) -> None:
     show("the session tries to accept the one-way decision", {"failed": failed, "answer": text[:600]})
     # 2. a planner outside the initiative's owners is refused too (ownership scopes planning writes)
     out = run.person(INGRID, "PATCH", f"/architecture/adrs/{adr['id']}", {"status": "accepted"}, expect=(403,),
-                     ui="Decisions → ADR-0004 → status: accepted")
+                     ui="Decisions → ADR-0004 → Move to: Accepted → Apply")
     show("Ingrid (architect, not an owner of Delivery Promise) tries", out)
     # 3. Amina adds the component the design names, in the system map
     comp = run.person(AMINA, "POST", "/architecture/components", {
@@ -564,7 +564,7 @@ def act4_design_people(run: Live) -> None:
     show("component", {k: comp.get(k) for k in ("id", "name", "kind")})
     # 4. Amina, the initiative's technical owner, accepts the one-way decision in person, in the dashboard
     out = run.person(AMINA, "PATCH", f"/architecture/adrs/{adr['id']}", {"status": "accepted"},
-                     ui="Decisions → ADR-0004 → status: accepted")
+                     ui="Decisions → ADR-0004 → Move to: Accepted → Apply")
     show("ADR-0004", {k: out.get(k) for k in ("number", "title", "status", "reversibility")})
     # 5. Claire, the team's director, approves the design
     doc = the_doc(run, "tech_design")
@@ -778,7 +778,7 @@ def act6_people(run: Live) -> None:
     run.act = "6.4"
     retro = run.person(HANA, "POST", f"/projects/{PROJECT}/retrospectives",
                        {"kind": "project_retro", "title": "INVENTORY-F1 Stock adjustment export: retrospective"},
-                       ui="Project → Governance → Retros → New retrospective (seeded from the records)", expect=(200, 201, 403, 422))
+                       ui="Project → Governance → Retros → New retrospective", expect=(200, 201, 403, 422))
     show("Hana: a retrospective", {k: retro.get(k) for k in ("id", "kind", "title", "status", "code", "message", "detail")}, 900)
     if retro.get("body"):
         show("its seeded body (first lines)", "\n".join(str(retro["body"]).splitlines()[:28]), 2500)
@@ -837,7 +837,7 @@ def act5_s1_sprint(run: Live) -> None:
     active = next(s for s in sprints if s["state"] == "active")
     out = run.person(HANA, "POST", f"/sprints/{active['id']}/tasks",
                      {"task_ids": [task_of(run, "S-1"), task_of(run, "S-2")]},
-                     ui=f"the task's panel → Sprint: {active['name']} (or Team → Sprints)")
+                     ui="Team → Sprints → Add, on each story in the backlog")
     show("added to the sprint", {"sprint": active["name"], "answer": {k: out.get(k) for k in list(out)[:6]} if isinstance(out, dict) else out}, 900)
     shoot(run, "05-sprint", HANA, f"/teams/{TEAM}?tab=sprints", "--full")
     run.session("s-amina-1", AMINA)
@@ -1274,7 +1274,7 @@ def act6_verdict(run: Live) -> None:
     text, failed = run.canopy("update_outcome", {"outcome_id": outcome, "status": "on_track"})
     show("the session tries the verdict (update_outcome status)", text, 900)
     out = run.person(OLIVER, "PATCH", f"/outcomes/{outcome}", {"status": "on_track"},
-                     ui="Project → Overview → Outcomes → the outcome → verdict: On track")
+                     ui="Project → Overview → Outcomes → the outcome's verdict → on_track")
     show("Oliver: on track", {k: out.get(k) for k in ("id", "status", "current_value", "target_value", "check_at", "progress_ratio")})
 
 
@@ -1295,7 +1295,7 @@ def act7_mirrored(run: Live) -> None:
     plans = run.person(RAHUL, "GET", f"/projects/{MIRRORED}/draft-plans")
     plan = next(p for p in plans if p["status"] == "draft")
     out = run.person(RAHUL, "POST", f"/draft-plans/{plan['id']}/finalize", {"delegate": True, "open_intake": True},
-                     ui="Project → Integrations → Draft plans → the plan → push to Jira")
+                     ui="Project → Integrations → Draft plans → the plan → Create Jira tickets")
     show("Rahul finalises the plan", {"mode": out.get("mode"), "provider": out.get("provider"), "created": out.get("created"),
                                      "tickets": [r.get("external_key") for r in out.get("results") or []],
                                      "canopy tasks made": [r.get("task_id") for r in out.get("results") or []],
