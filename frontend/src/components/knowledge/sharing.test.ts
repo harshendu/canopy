@@ -61,6 +61,7 @@ function index(over: Partial<KnowledgeIndex>): KnowledgeIndex {
     shared_at: null,
     stopped_at: null,
     stopped_by: null,
+    stopped_by_owner: false,
     entries: 3,
     titles: [title({})],
     digest: "d1",
@@ -165,10 +166,17 @@ describe("a row of the Sharing section", () => {
       text: `example-shop/checkout: Priya Nair stopped sharing it on ${day(AT)}. Only you see it.`,
       button: "Share again…",
     });
-    expect(sharingRow({ ...stopped, stopped_by: "Rahul Iyer" }).text).toBe(
+    expect(sharingRow({ ...stopped, stopped_by: "Rahul Iyer", stopped_by_owner: true }).text).toBe(
       `example-shop/checkout: you stopped sharing it on ${day(AT)}. Only you see it.`,
     );
     expect(sharingRow({ ...stopped, can_share: false }).button).toBeNull();
+  });
+
+  it("says you only of your own stop: a namesake is named, and so is another owner", () => {
+    const stopped = index({ share_id: 4, shared_at: AT, stopped_at: AT, stopped_by: "Rahul Iyer" });
+    const named = `example-shop/checkout: Rahul Iyer stopped sharing it on ${day(AT)}. Only you see it.`;
+    expect(sharingRow(stopped).text).toBe(named);
+    expect(sharingRow({ ...stopped, yours: false, stopped_by_owner: true }).text).toBe(named);
   });
 
   it("says there is nothing live to share", () => {

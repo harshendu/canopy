@@ -187,8 +187,8 @@ export function sharingRow(index: KnowledgeIndex): { text: string; button: strin
   }
   if (index.entries === 0) return { text: `${label}: nothing live to share.`, button: null };
   if (index.stopped_at) {
-    // canopy names people, not ids: the owner stopping their own share carries their name
-    const who = index.stopped_by === index.owner ? "you" : (index.stopped_by ?? "someone");
+    // never by comparing names: two people may share one
+    const who = index.yours && index.stopped_by_owner ? "you" : (index.stopped_by ?? "someone");
     return {
       text: `${label}: ${who} stopped sharing it on ${indexDay(index.stopped_at)}. Only you see it.`,
       button: index.can_share ? "Share again…" : null,

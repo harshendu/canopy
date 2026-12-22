@@ -369,6 +369,7 @@ async def test_who_may_stop(client, db_session) -> None:
     stopped = (await _stop(client, w, "arch", share_id)).json()
     assert (stopped["shared"], stopped["share_id"], stopped["stopped_by"],
             stopped["can_stop"]) == (False, share_id, f"user {w['users']['arch']}", False)
+    assert stopped["stopped_by_owner"] is False
     assert stopped["stopped_at"]
     # a stopped share gives nobody a count of the owner's now personal entries
     await _push(client, w, "owner", [_rule("[ORG:later]")])
@@ -381,6 +382,7 @@ async def test_who_may_stop(client, db_session) -> None:
     theirs = await _mine(client, w, "owner")
     assert (theirs["stopped_by"], theirs["entries"], theirs["shared"],
             theirs["can_share"]) == (f"user {w['users']['arch']}", 2, False, False)  # a viewer
+    assert theirs["stopped_by_owner"] is False
 
 
 @pytest.mark.asyncio
@@ -392,11 +394,14 @@ async def test_the_owner_stops_their_own_and_an_admin_anyones(client, db_session
     first = await _stop(client, w, "arch", share_id)
     assert first.status_code == 200
     assert first.json()["stopped_by"] == f"user {w['users']['arch']}"
+    assert first.json()["stopped_by_owner"] is True
     assert (await _stop(client, w, "arch", share_id)).status_code == 200
     assert (await _share(client, w, "arch", await _mine(client, w, "arch"))).status_code == 200
     by_admin = await _stop(client, w, "admin", share_id)
     assert by_admin.status_code == 200
     assert by_admin.json()["stopped_by"] == f"user {w['users']['admin']}"
+    assert by_admin.json()["stopped_by_owner"] is False
+    assert (await _mine(client, w, "arch"))["stopped_by_owner"] is False
 
 
 @pytest.mark.asyncio
@@ -417,10 +422,12 @@ async def test_stop_then_share_again(client, db_session) -> None:
         False, True, first["share_id"])
     # shared again, the same row: the stop is forgotten
     await _push(client, w, "arch", [_rule("[ORG:a2]")])
+    assert stopped["stopped_by_owner"] is True
     assert _code(await _share(client, w, "arch", stopped)) == (409, "index_changed")
     back = (await _share(client, w, "arch", await _mine(client, w, "arch"))).json()
     assert (back["share_id"], back["shared"], back["stopped_at"], back["stopped_by"]) == (
         first["share_id"], True, None, None)
+    assert back["stopped_by_owner"] is False
     assert await _entry_seen(client, w, "eng") == ["[ORG:a1]", "[ORG:a2]"]
     rows = (await db_session.execute(select(KnowledgeShare))).scalars().all()
     assert len(rows) == 1
@@ -758,3 +765,19 @@ async def test_every_read_carries_who_shared(client, db_session) -> None:
     assert resp.status_code == 200, resp.text
     assert await carried("viewer") == [("Ana Lima", False)] * 4
     assert await carried("arch") == [("Ana Lima", True)] * 4
+
+
+@pytest.mark.asyncio
+async def test_a_name_that_is_an_address_is_never_shown(client, db_session) -> None:
+    """The same rule as the queue's holder names (`work_queue.person_name`)."""
+    w = await _world(client, db_session)
+    for who, name in (("arch", "arch@example.com"), ("admin", "Ann Admin")):
+        user = await db_session.get(User, w["users"][who])
+        assert user is not None
+        user.full_name = name
+    await db_session.commit()
+    await _push(client, w, "arch", [_rule("[ORG:a1]")])
+    mine = await _mine(client, w, "arch")
+    assert mine["owner"] == f"user {w['users']['arch']}"
+    share_id = (await _share(client, w, "arch", mine)).json()["share_id"]
+    assert (await _stop(client, w, "admin", share_id)).json()["stopped_by"] == "Ann Admin"

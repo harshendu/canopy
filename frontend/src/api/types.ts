@@ -3602,6 +3602,8 @@ export interface KnowledgeIndex {
   shared_at: string | null;
   stopped_at: string | null;
   stopped_by: string | null;
+  /** the person who stopped it is its owner */
+  stopped_by_owner: boolean;
   /** live entries */
   entries: number;
   /** yours only */

@@ -177,6 +177,7 @@ class KnowledgeIndexRead(BaseModel):
     shared_at: datetime | None
     stopped_at: datetime | None
     stopped_by: str | None  # a name
+    stopped_by_owner: bool
     entries: int  # live ones; 0 for another person's unshared index
     titles: list[KnowledgeIndexTitle]  # yours only
     digest: str | None  # yours only

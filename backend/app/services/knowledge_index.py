@@ -114,6 +114,7 @@ from app.services import access, design_docs
 from app.services.doc_urls import DocUrlError, classify_doc_url
 from app.services.repositories import normalize_repo
 from app.services.work_brief import sanitize
+from app.services.work_queue import person_name
 
 SOURCE = "learning-suite"
 PUSH_LIMIT = 500  # entries in one push, and references it retires (§15)
@@ -293,6 +294,7 @@ class IndexView:
     shared_at: datetime | None
     stopped_at: datetime | None
     stopped_by: str | None
+    stopped_by_owner: bool  # the owner stopped it: names alone cannot say (namesakes)
     entries: int  # live ones; 0 where the caller may not know (another's unshared)
     titles: list[IndexTitle]  # yours only
     digest: str | None  # yours only
@@ -401,16 +403,16 @@ def _planner_or_admin(user: User) -> bool:
 
 
 async def _person_names(session: AsyncSession, user_ids: Iterable[int | None]) -> dict[int, str]:
-    """Each account's name on one line, clipped, or `user <id>` when it has none (never its
-    email)."""
+    """Each account's name on one line, clipped, or `user <id>` when it has none to show
+    (`work_queue.person_name`: never an email address)."""
     ids = sorted({i for i in user_ids if i is not None})
     if not ids:
         return {}
     names: dict[int | None, str | None] = {
         row[0]: row[1] for row in (await session.execute(
             select(col(User.id), col(User.full_name)).where(col(User.id).in_(ids)))).all()}
-    return {i: " ".join(sanitize(names.get(i)).split())[:NAME_LIMIT].rstrip() or f"user {i}"
-            for i in ids}
+    lines = {i: " ".join(sanitize(names.get(i)).split()) for i in ids}
+    return {i: (person_name(lines[i]) or f"user {i}")[:NAME_LIMIT].rstrip() for i in ids}
 
 
 async def _share_of(
@@ -983,6 +985,7 @@ def _index_view(
         shared_at=share.shared_at if share is not None else None,
         stopped_at=share.stopped_at if share is not None else None,
         stopped_by=names[stopped_by] if stopped_by is not None else None,
+        stopped_by_owner=stopped_by == owner_id,
         entries=len(live) if seen else 0,
         titles=_titles(rows) if yours else [],
         digest=index_digest(live) if yours else None,
