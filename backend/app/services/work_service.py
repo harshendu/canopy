@@ -52,6 +52,7 @@ from app.models.base import (
     GateKind,
     GateStatus,
     TaskType,
+    UserRole,
     WorkEventKind,
     utcnow,
 )
@@ -62,7 +63,7 @@ from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import flow, policy_service, specs, stage_policy, work_queue
-from app.services.access import project_can_edit
+from app.services.access import engineer_ids_for_user, project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
 from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
 from app.services.work_queue import CallerFacts, ClaimFact, Readiness, TaskFacts
@@ -386,12 +387,16 @@ async def load_project_work(
 
 
 async def caller_facts(session: AsyncSession, caller: Caller, project: Project) -> CallerFacts:
+    from app.services.dev_profile_service import CONTRIBUTOR_ROLES  # it imports this module
+
     token = caller.token
     return CallerFacts(
         may_plan=await project_can_edit(session, caller.user, project),
         engineer_id=caller.engineer_id,
         roles_allowed=list(token.roles or []) if token is not None else [],
         project_ids_allowed=list(token.project_ids or []) if token is not None else [],
+        contributor=UserRole(caller.user.role) in CONTRIBUTOR_ROLES,
+        engineer_ids=await engineer_ids_for_user(session, caller.user),
     )
 
 

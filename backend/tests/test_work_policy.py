@@ -148,6 +148,65 @@ def test_claimants_parse_and_round_trip() -> None:
                     claimants={"also": "engineers", "engineer_ids": [unknown]})
 
 
+REVIEWED = stage_policy.pipeline_from_policies(COLUMNS, {
+    "In Progress": {"worked_by": "implementer", "pulls_from": ["To Do"]},
+    "In Review": {"worked_by": "reviewer"},
+})
+
+
+def _review_ready(claimants: Claimants | None, caller: CallerFacts,
+                  **task: object) -> work_queue.Readiness:
+    """A review of a task assigned to engineer 8, in the review column."""
+    pipeline = stage_policy.pipeline_from_policies(COLUMNS, {
+        "In Progress": {"worked_by": "implementer"},
+        "In Review": {"worked_by": "reviewer",
+                      **({"claimants": claimants.to_doc()} if claimants else {})},
+    })
+    fields: dict[str, object] = {"assignee_engineer_id": 8, **task}
+    return work_queue.readiness(_task("In Review", **fields), pipeline, "reviewer", intake="on",
+                                caller=caller, now=NOW)
+
+
+def _engineer(*ids: int, **kw: object) -> CallerFacts:
+    """A caller who may not plan, with these engineer records (none: no record at all)."""
+    args: dict[str, object] = {"may_plan": False, "engineer_id": ids[0] if ids else None,
+                               "engineer_ids": set(ids), "contributor": True, **kw}
+    return CallerFacts(**args)  # type: ignore[arg-type]
+
+
+def test_claimants_admit_only_on_an_assigned_task() -> None:
+    contributors = Claimants("contributors")
+    named = Claimants("engineers", (5,))
+    # By default only the assignee and the planners.
+    assert _review_ready(None, _engineer(5)).reason == "not_permitted"
+    assert _review_ready(None, _engineer(8)).ready
+    assert _review_ready(None, CallerFacts(may_plan=True, engineer_id=1)).ready
+    # Widened: a contributor with an engineer record, or a named engineer (by any record).
+    assert _review_ready(contributors, _engineer(5)).ready
+    assert _review_ready(named, _engineer(5)).ready
+    assert _review_ready(named, _engineer(6, 5)).ready
+    assert _review_ready(named, _engineer(6)).reason == "not_permitted"
+    for claimants in (contributors, named):
+        # A viewer and a user with no engineer record are never admitted.
+        assert _review_ready(claimants, _engineer(5, contributor=False)).reason == "not_permitted"
+        assert _review_ready(claimants, _engineer()).reason == "not_permitted"
+        # A token's role and project limits still narrow.
+        narrowed = _engineer(5, roles_allowed=["implementer"])
+        assert _review_ready(claimants, narrowed).reason == "role_not_allowed"
+        elsewhere = _engineer(5, project_ids_allowed=[99])
+        assert _review_ready(claimants, elsewhere).reason == "not_permitted"
+    # An unassigned task is as before: a record claims it (and becomes its owner), none cannot.
+    for claimants in (None, contributors, named):
+        assert _review_ready(claimants, _engineer(6), assignee_engineer_id=None).ready
+        assert _review_ready(claimants, _engineer(contributor=False),
+                             assignee_engineer_id=None).reason == "no_accountable_owner"
+    # The claim-time checks come after being admitted.
+    verdict = work_queue.readiness(
+        _task("In Review", assignee_engineer_id=8), REVIEWED, "reviewer", intake="on",
+        caller=_engineer(5), now=NOW, claim_failures=["distinct_actor"])
+    assert verdict.reason == "not_permitted"
+
+
 # --------------------------------------------------------------------------- #
 # Readiness
 # --------------------------------------------------------------------------- #

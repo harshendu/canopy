@@ -12,13 +12,13 @@ The database side (`app/services/work_service.py`) gathers the facts.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from app.models.base import AgentIntake, ClaimOutcome, ClaimState
 from app.services import flow
-from app.services.stage_policy import Pipeline, StageDef
+from app.services.stage_policy import Claimants, Pipeline, StageDef
 
 # Why delegated work is not ready (the counts `GET /work/queue` reports).
 REASON_INTAKE_OFF = "intake_off"
@@ -84,13 +84,16 @@ class TaskFacts:
 
 @dataclass
 class CallerFacts:
-    """Who is asking: may they plan the project, which engineer they are, and the token's
-    narrowing (empty lists = whatever the issuer may do)."""
+    """Who is asking: may they plan the project, which engineer they are (all their records in
+    `engineer_ids`), whether they contribute (not a viewer), and the token's narrowing (empty
+    lists = whatever the issuer may do)."""
 
     may_plan: bool = False
     engineer_id: int | None = None
     roles_allowed: Sequence[str] = ()
     project_ids_allowed: Sequence[int] = ()
+    contributor: bool = False
+    engineer_ids: Collection[int] = ()
 
 
 @dataclass
@@ -114,6 +117,16 @@ def claim_is_live(claim: ClaimFact | None, now: datetime) -> bool:
         and claim.state == ClaimState.active.value
         and claim.lease_expires_at > now
     )
+
+
+def claimant_admits(claimants: Claimants | None, caller: CallerFacts) -> bool:
+    """A column's claimants setting lets this caller claim another person's task: a contributor
+    with an engineer record — any such, or one of the engineers named."""
+    if claimants is None or not caller.contributor or not caller.engineer_ids:
+        return False
+    if claimants.also == "contributors":
+        return True
+    return not set(claimants.engineer_ids).isdisjoint(caller.engineer_ids)
 
 
 def locate(task: TaskFacts, pipeline: Pipeline, role: str) -> tuple[StageDef | None, bool]:
@@ -183,7 +196,8 @@ def readiness(
         return Readiness.no(REASON_NOT_PERMITTED, stage=name)
     if not caller.may_plan:
         mine = caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id
-        if task.assignee_engineer_id is not None and not mine:
+        if (task.assignee_engineer_id is not None and not mine
+                and not claimant_admits(stage.claimants, caller)):
             return Readiness.no(REASON_NOT_PERMITTED, stage=name)
     if task.assignee_engineer_id is None and caller.engineer_id is None:
         return Readiness.no(REASON_NO_OWNER, stage=name)
