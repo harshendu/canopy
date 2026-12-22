@@ -1,21 +1,23 @@
 """Sign-off separation (the high-gaps design, 2.1 D7-D8 and 2.5): the gates that judge the work
 exclude everyone who handed off work on the task, a ladder keeps someone able to decide, the set
-is fixed when the gate opens."""
+is fixed when the gate opens, and GitHub and reassignment follow it."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import pytest
-from sqlmodel import select
+from sqlmodel import col, select
 
+from app.connectors.github import GitHubConnector
 from app.core.security import hash_password
-from app.models.base import Provider, UserRole
+from app.models.base import Provider, UserRole, WorkEventKind
 from app.models.gate import Gate
 from app.models.integration import Connection
-from app.models.project import Project
+from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
+from app.models.work import WorkEvent
 from app.services import gates as gate_service
 from app.services import notify
 
@@ -23,6 +25,8 @@ API = "/api/v1"
 
 HANDED_OFF = "You handed off work on this task, so someone else decides it"
 REQUESTER = "The person whose token produced this work can't approve it"
+MERGED_BY_AUTHOR = "The pull request was merged by someone who worked on this task"
+ONLY_AUTHORS = "Everyone named here built part of this task: name someone who did not."
 
 COLUMNS = [
     ("To Do", "todo"), ("In Progress", "in_progress"), ("In Review", "in_progress"),
@@ -440,3 +444,206 @@ async def test_gate_without_the_key_keeps_the_old_rule(client: Any, db_session: 
     assert _refusal(await _decide(client, w, "rob", gate.id or 0)) == (
         403, "self_approval_blocked", REQUESTER)
     assert (await _decide(client, w, "bea", gate.id or 0)).status_code == 200
+
+
+# --------------------------------------------------------------------------- #
+# GitHub evidence
+# --------------------------------------------------------------------------- #
+
+
+async def _pr(client: Any, w: World, **fields: Any) -> None:
+    pr = {"number": 7, "title": "PAY-1 Card vault", "state": "open", "head_sha": "abc",
+          "checks_state": "passing", **fields}
+    resp = await client.post(
+        f"{API}/connectors/connections/{w.connection_id}/ingest/pull-requests",
+        json={"pull_requests": [pr]}, headers=w.person[next(iter(w.person))])
+    assert resp.status_code == 200, resp.text
+
+
+async def _change_request(db: Any, w: World, login: str, at: str) -> None:
+    connection = await db.get(Connection, w.connection_id)
+    await GitHubConnector(connection, db).handle_webhook({
+        "_github_event": "pull_request_review",
+        "repository": {"full_name": "acme/payments"},
+        "pull_request": {"number": 7, "title": "PAY-1 Card vault", "state": "open",
+                         "head": {"ref": "pay-1-card-vault", "sha": "abc"}},
+        "review": {"user": {"login": login}, "state": "changes_requested",
+                   "commit_id": "abc", "submitted_at": at, "body": f"{login} wants changes"},
+    })
+
+
+async def _signoff_after_two_builders(client: Any, db: Any) -> tuple[World, int]:
+    """bea and ben each handed off, rob passed the review: tess alone may decide."""
+    w = await _world(client, db, "bea", "ben", "rob", "tess")
+    await _build(client, w, "bea")
+    await _review(client, w, "rob", "fail")
+    await _build(client, w, "ben")
+    return w, int((await _review(client, w, "rob"))["gate"]["id"])
+
+
+@pytest.mark.asyncio
+async def test_authors_github_approval_does_not_satisfy_the_gate(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff_after_two_builders(client, db_session)
+    for login in ("bea-gh", "BEA-GH", "ben-gh", "rob-gh"):
+        await _pr(client, w, approved_by=[login], review_decision="approved")
+        assert (await _gate(db_session, gate_id)).status == "open", login
+    await _pr(client, w, approved_by=["ben-gh", "tess-gh"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.decided_by_label) == (
+        "approved", "pr_review", "tess-gh")
+    assert gate.response_note == "Approved on GitHub by tess-gh"
+
+
+@pytest.mark.asyncio
+async def test_a_requester_the_ladder_let_in_may_approve_on_github(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    await _pr(client, w, approved_by=["rob-gh"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via) == ("approved", "pr_review")
+
+
+@pytest.mark.asyncio
+async def test_a_gate_without_the_key_keeps_the_old_rule_on_github(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff_after_two_builders(client, db_session)
+    gate = await _gate(db_session, gate_id)
+    gate.evidence = {k: v for k, v in gate.evidence.items() if k != "separation"}
+    gate.exclude_requester = True
+    await db_session.commit()
+    await _pr(client, w, approved_by=["ROB-gh"], review_decision="approved")  # the requester
+    assert (await _gate(db_session, gate_id)).status == "open"
+    await _pr(client, w, approved_by=["bea-gh"], review_decision="approved")
+    assert (await _gate(db_session, gate_id)).status == "approved"
+
+
+@pytest.mark.asyncio
+async def test_their_change_request_does_not_decide_it(client: Any, db_session: Any) -> None:
+    w, gate_id = await _signoff_after_two_builders(client, db_session)
+    await _pr(client, w)
+    await _change_request(db_session, w, "Bea-GH", "2026-12-22T12:00:00Z")
+    assert (await _gate(db_session, gate_id)).status == "open"
+    # Someone who may decide still can, though an author asked for changes later.
+    await _change_request(db_session, w, "tess-gh", "2026-12-22T11:00:00Z")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.decided_by_label) == (
+        "changes_requested", "pr_review", "tess-gh")
+    assert gate.response_note == "tess-gh wants changes"
+    task = await db_session.get(Task, w.task_id)
+    await db_session.refresh(task)
+    assert task.status == "In Progress"
+
+
+@pytest.mark.asyncio
+async def test_a_merge_by_an_author_is_noted(client: Any, db_session: Any) -> None:
+    w, gate_id = await _signoff_after_two_builders(client, db_session)
+    await _pr(client, w, merged=True, state="closed", merged_by="Bea-GH")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via) == ("approved", "pr_merge")
+    assert gate.response_note == MERGED_BY_AUTHOR
+
+
+@pytest.mark.asyncio
+async def test_a_merge_by_someone_else_keeps_the_plain_note(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff_after_two_builders(client, db_session)
+    await _pr(client, w, merged=True, state="closed", merged_by="tess-gh")
+    assert (await _gate(db_session, gate_id)).response_note == "The pull request was merged"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("merger", "note"), [
+    ("bea-gh", MERGED_BY_AUTHOR), ("tess-gh", "merged_ahead")])
+async def test_a_merge_that_closes_a_gate_notes_an_author_too(
+    client: Any, db_session: Any, merger: str, note: str
+) -> None:
+    """A column that takes no GitHub evidence: the merge closes its gate as it moves on."""
+    w = await _world(client, db_session, "bea", "rob", "tess",
+                     signoff={"satisfied_by": ["canopy"]})
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    await _pr(client, w, merged=True, state="closed", merged_by=merger)
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.response_note) == (
+        "cancelled", "pr_merge", note)
+    task = await db_session.get(Task, w.task_id)
+    await db_session.refresh(task)
+    assert task.status == "Done"
+
+
+# --------------------------------------------------------------------------- #
+# Reassignment
+# --------------------------------------------------------------------------- #
+
+
+async def _reassign(client: Any, w: World, who: str, gate_id: int, *names: str) -> Any:
+    return await client.post(
+        f"{API}/gates/{gate_id}/reassign",
+        json={"approver_engineer_ids": [w.engineer_id[n] for n in names]},
+        headers=w.person[who])
+
+
+@pytest.mark.asyncio
+async def test_reassign_never_shrinks_the_excluded_set(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session, "bea", "rob", "tess")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    before = _separation(await _gate(db_session, gate_id))
+    moved = await _reassign(client, w, "bea", gate_id, "bea", "tess")
+    assert moved.status_code == 200, moved.text
+    gate = await _gate(db_session, gate_id)
+    assert gate.approvers == "engineers" and _separation(gate) == before
+    assert _refusal(await _decide(client, w, "bea", gate_id)) == (
+        403, "self_approval_blocked", HANDED_OFF)
+    assert await _mine(client, w, "bea") == [] and await _deciders(db_session, w, gate) == {
+        "tess"}
+    assert (await _decide(client, w, "tess", gate_id)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_an_admin_keeps_a_reassignment_to_authors_decidable(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob", "tess", admins=("ann",))
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    moved = await _reassign(client, w, "bea", gate_id, "bea")
+    assert moved.status_code == 200, moved.text
+    assert _refusal(await _decide(client, w, "bea", gate_id))[1] == "self_approval_blocked"
+    assert await _deciders(db_session, w, await _gate(db_session, gate_id)) == {"ann"}
+
+
+@pytest.mark.asyncio
+async def test_reassign_to_only_excluded_people_is_refused(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob", "tess")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    for names in (("bea",), ("bea", "rob")):
+        refused = await _reassign(client, w, "tess", gate_id, *names)
+        assert _refusal(refused) == (422, "no_eligible_decider", ONLY_AUTHORS), names
+    gate = await _gate(db_session, gate_id)
+    assert (gate.approvers, gate.approver_engineer_ids) == ("project_planners", [])
+    events = (await db_session.execute(select(WorkEvent).where(
+        col(WorkEvent.kind) == WorkEventKind.gate_reassigned.value))).scalars().all()
+    assert events == []
+    assert await _mine(client, w, "tess") == [gate_id]
+
+
+@pytest.mark.asyncio
+async def test_reassigning_a_gate_that_excludes_nobody_is_not_refused(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "bea"))["gate"]["id"]
+    assert (await _reassign(client, w, "bea", gate_id, "bea")).status_code == 200
+    assert (await _decide(client, w, "bea", gate_id)).status_code == 200

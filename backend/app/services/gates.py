@@ -10,7 +10,7 @@ whose token the producing agent ran under can't approve, and on the gates that j
 the approver looked at (`409 stale_subject` otherwise) and routes the task: approve → onward,
 request changes → rework, reject → cancelled, answer / retry → ready again, take over →
 undelegated. Nothing is ever approved by a timeout. A gate may also be satisfied by evidence: a
-GitHub approval from someone other than the requester, or the merge.
+GitHub approval from someone the gate does not exclude, or the merge.
 """
 
 from __future__ import annotations
@@ -749,7 +749,8 @@ async def reassign(
     session: AsyncSession, gate: Gate, caller: Caller, engineer_ids: Sequence[int]
 ) -> Gate:
     """Hand the decision to named engineers (a planner, human-only). Escalation still widens
-    it over time; separation of duties still applies."""
+    it over time; separation of duties still applies, with the set the gate opened with — so a
+    reassignment that leaves nobody outside it to decide is refused."""
     if gate.status != GateStatus.open.value:
         raise WorkError("gate_closed", "This gate was already decided", 409)
     wanted = sorted({int(e) for e in engineer_ids})
@@ -760,9 +761,16 @@ async def reassign(
     missing = [e for e in wanted if e not in found]
     if missing:
         raise WorkError("unknown_engineer", f"No such engineers: {missing}", 422)
-    previous = {"approvers": gate.approvers, "engineer_ids": list(gate.approver_engineer_ids or [])}
+    was_approvers, was_engineers = gate.approvers, list(gate.approver_engineer_ids or [])
+    previous = {"approvers": was_approvers, "engineer_ids": was_engineers}
     gate.approvers = "engineers"
     gate.approver_engineer_ids = wanted
+    excluded = excluded_users(gate)
+    if excluded and not await _anyone_outside_may_decide(session, gate, excluded):
+        gate.approvers, gate.approver_engineer_ids = was_approvers, was_engineers
+        raise WorkError("no_eligible_decider",
+                        "Everyone named here built part of this task: name someone who did not.",
+                        422)
     record_event(session, kind=WorkEventKind.gate_reassigned, project_id=gate.project_id,
                  task_id=gate.task_id, caller=caller, gate_id=gate.id,
                  data={"from": previous, "to": wanted})
@@ -772,10 +780,11 @@ async def reassign(
 async def close_open_gates(
     session: AsyncSession, task: Task, *, reason: str, caller: Caller | None = None,
     via: DecidedVia = DecidedVia.policy, unless_stage: str | None = None,
+    notes: dict[int, str] | None = None,
 ) -> int:
     """Close every open gate on a task because it left the queue (undelegated, taken over,
     merged ahead) — or, with `unless_stage`, the gates that held it in another column (a person
-    moved the card)."""
+    moved the card). `notes` gives a gate (by id) its own note in place of the reason."""
     rows = [
         gate for gate in (
             await session.execute(
@@ -786,7 +795,8 @@ async def close_open_gates(
     ]
     for gate in rows:
         _finish(gate, GateDecision.cancelled.value, via=via.value,
-                user=caller.user if caller else None, label=None, note=reason, data={})
+                user=caller.user if caller else None, label=None,
+                note=(notes or {}).get(gate.id or 0, reason), data={})
         record_event(session, kind=WorkEventKind.gate_decided, project_id=task.project_id,
                      task_id=task.id, caller=caller,
                      actor_kind=None if caller else ActorKind.system.value, gate_id=gate.id,
@@ -863,6 +873,25 @@ class PullRequestEffects:
     merged_ahead: bool = False
 
 
+async def _excluded_logins(
+    session: AsyncSession, gate: Gate, requesters: set[int]
+) -> frozenset[str]:
+    """The GitHub logins (case-folded: GitHub's are case-insensitive) whose approval, change
+    request or merge does not count as someone else's on this gate. A gate opened before the
+    separation was recorded keeps the old rule: every requester of a gate on the task."""
+    users = excluded_users(gate)
+    if "separation" not in (gate.evidence or {}):
+        users |= requesters
+    logins = await policy_service.github_logins(session, users)
+    return frozenset(login.strip().casefold() for login in logins if login.strip())
+
+
+def _merged_note(pr: PullRequest, excluded: frozenset[str]) -> str | None:
+    if (pr.merged_by or "").strip().casefold() in excluded:
+        return "The pull request was merged by someone who worked on this task"
+    return None
+
+
 async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequestEffects:
     """React to a PR's new review / merge state (called after the PR cache is updated): satisfy
     gates that accept GitHub evidence, retry approved gates waiting for it, and — when a PR is
@@ -880,9 +909,6 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
             await session.execute(select(Gate).where(Gate.task_id == task.id))
         ).scalars().all() if g.requested_by_user_id is not None
     }
-    requester_logins = await policy_service.github_logins(session, requester_ids)
-    approvers = [login for login in (pr.approved_by or []) if login not in requester_logins]
-    change_request = pr_signals.latest_change_request(pr.reviews or [])
     open_gates = (
         await session.execute(
             select(Gate).where(Gate.task_id == task.id, Gate.status == GateStatus.open.value)
@@ -890,9 +916,16 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
     ).scalars().all()
     for gate in open_gates:
         satisfied_by = set(gate.satisfied_by or [])
+        excluded = await _excluded_logins(session, gate, requester_ids)
+        approvers = [login for login in (pr.approved_by or [])
+                     if login.strip().casefold() not in excluded]
+        change_request = pr_signals.latest_change_request(
+            r for r in pr.reviews or []
+            if str(r.get("login") or "").strip().casefold() not in excluded)
         if "pr_merge" in satisfied_by and pr.merged:
             _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_merge.value,
-                    user=None, label=pr.merged_by, note="The pull request was merged", data={})
+                    user=None, label=pr.merged_by,
+                    note=_merged_note(pr, excluded) or "The pull request was merged", data={})
         elif "pr_approval" in satisfied_by and approvers:
             user = await _user_for_login(session, approvers[0])
             _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_review.value,
@@ -902,8 +935,6 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
             pr.review_decision == "changes_requested"
         ):
             login = str(change_request.get("login") or "")
-            if login in requester_logins:
-                continue
             _finish(gate, GateDecision.request_changes.value, via=DecidedVia.pr_review.value,
                     user=await _user_for_login(session, login), label=login,
                     note=str(change_request.get("body") or "Changes requested on GitHub"),
@@ -949,7 +980,19 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
                 and (s.is_agent_stage or s.is_decision_column)
             ]
             await work_service.supersede_claims(session, task, "merged_ahead")
-            await close_open_gates(session, task, reason="merged_ahead", via=DecidedVia.pr_merge)
+            notes: dict[int, str] = {}
+            still_open = (
+                await session.execute(
+                    select(Gate).where(Gate.task_id == task.id,
+                                       Gate.status == GateStatus.open.value)
+                )
+            ).scalars().all()
+            for gate in still_open:
+                noted = _merged_note(pr, await _excluded_logins(session, gate, requester_ids))
+                if gate.id is not None and noted is not None:
+                    notes[gate.id] = noted
+            await close_open_gates(session, task, reason="merged_ahead", via=DecidedVia.pr_merge,
+                                   notes=notes)
             if await _move(session, task, done.status_name, author="canopy (PR merged)",
                            actor_kind=ActorKind.system.value):
                 record_event(session, kind=WorkEventKind.merged_ahead_of_stage,
