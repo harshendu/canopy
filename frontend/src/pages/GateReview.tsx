@@ -216,13 +216,15 @@ export default function GateReview() {
               {separation}
             </p>
           )}
-          {/* A decided gate shows its note with the decision; an open one can carry one too
-              (its pull request was merged by someone who worked on the task). */}
+          {/* A note given when a gate is decided or closed replaces the merge note in
+              response_note, so the merge note is also read from the evidence. */}
           {mergeNote && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {mergeNote}
             </p>
           )}
+          {/* A decided gate shows its note with the decision; an open one can carry one too
+              (its pull request was merged by someone who worked on the task). */}
           {gate.status === "open" && gate.response_note && (
             <p className="whitespace-pre-wrap rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {gate.response_note}
