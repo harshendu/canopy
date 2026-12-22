@@ -64,7 +64,7 @@ FINDINGS_S2 = [{"id": "security.F-1", "severity": "fix-when-touching", "where": 
 
 
 def live() -> Live:
-    """The lead's machine: her checkout of the repository and her plugin cache, made on the first run."""
+    """The lead's machine: a checkout of the repository and a plugin cache, made on the first run."""
     repo = PLACE / "inventory"
     if not repo.is_dir():
         repo.mkdir(parents=True)
@@ -399,8 +399,8 @@ def rights_kept(run: Live) -> dict[str, Any]:
 
 def act3_handshake(run: Live) -> None:
     """Amina's first session in the inventory checkout: the handshake, the repository mapped to its project (the
-    hub prints the call at her word), canopy's levels. Then the way round GAPS.md G-11: the handshake made again, so
-    the session knows she plans the project."""
+    hub prints the call at the lead's word), canopy's levels. Then the way round GAPS.md G-11: the handshake made again, so
+    the session knows the lead plans the project."""
     run.act = "3.1"
     run.sid, run.email = "s-amina-1", AMINA
     run.sessions.setdefault("s-amina-1", AMINA)
@@ -562,7 +562,7 @@ def act4_design_people(run: Live) -> None:
         "description": "Exports of stock adjustments for finance (INVENTORY-F1)"},
         ui="Project → Architecture → Architecture → Add component")
     show("component", {k: comp.get(k) for k in ("id", "name", "kind")})
-    # 4. Amina, the initiative's technical owner, accepts the one-way decision herself, in the dashboard
+    # 4. Amina, the initiative's technical owner, accepts the one-way decision in person, in the dashboard
     out = run.person(AMINA, "PATCH", f"/architecture/adrs/{adr['id']}", {"status": "accepted"},
                      ui="Decisions → ADR-0004 → status: accepted")
     show("ADR-0004", {k: out.get(k) for k in ("number", "title", "status", "reversibility")})
@@ -678,7 +678,7 @@ def act5_s1_handoff(run: Live) -> None:
     # the requester's own approval is refused: the person whose agent did the work cannot approve it
     out = run.person(AMINA, "POST", f"/gates/{gate}/decide", {"decision": "approve"}, expect=(403, 409),
                      ui="Reviews → Decisions → Approve the plan for INVENTORY-15")
-    show("Amina tries to approve her own agent's plan", out)
+    show("Amina tries to approve their own agent's plan", out)
     out = run.person(CLAIRE, "POST", f"/gates/{gate}/decide",
                      {"decision": "approve", "note": "Bounded by the month: good. Keep the replica read for S-2's check."},
                      ui="Reviews → Decisions → Approve the plan for INVENTORY-15 → Approve")
@@ -1111,15 +1111,15 @@ def verify_run(run: Live, story: str, proof: str, reread_feature: bool = False) 
 
 
 def act5_second_person(run: Live) -> None:
-    """What a second person gets. Yara (the project's owner) opens the feature with the suite on her own machine:
-    she can read it, and cannot work a story. Jakub (a tech lead on another team) asks canopy for the review with
+    """What a second person gets. Yara (the project's owner) opens the feature with the suite on a second machine:
+    Yara can read it, and cannot work a story. Jakub (a tech lead on another team) asks canopy for the review with
     its own plugin: refused. Nothing changes in canopy."""
     run.act = "5.8"
     yara = machine(run, "yara")
     yara.act = run.act
     try:
         yara.session("s-yara-1", YARA)
-        show("Yara's handshake: canopy's rights for her", rights_kept(yara))
+        show("Yara's handshake: canopy's rights for Yara", rights_kept(yara))
         yara.said(f"/deep-context:feature {run.key}")
         out = yara.step("start", yara.cf("start", "--feature", run.key))
         (read,) = yara.printed(out)
@@ -1129,7 +1129,7 @@ def act5_second_person(run: Live) -> None:
         yara.log("hub", "canopy_feature.py work start --story S-2 --stage review", out, code=code)
         show(f"Yara: work start --story S-2 --stage review (exit {code})", out, 1500)
         held = yara.denied("claim_work", {"task_id": task_of(run, "S-2"), "role": "reviewer"})
-        show("the hub's gate on her own claim_work (canopy's plugin)", held or "let through", 1500)
+        show("the hub's gate on Yara's own claim_work (canopy's plugin)", held or "let through", 1500)
         show("Yara's folder of the feature", sorted(p.name for p in yara.folder().iterdir()))
     finally:
         yara.close()
@@ -1137,14 +1137,14 @@ def act5_second_person(run: Live) -> None:
     jakub.act = run.act
     try:
         jakub.session("s-jakub-1", JAKUB)
-        show("Jakub's handshake: canopy's rights for him", rights_kept(jakub))
+        show("Jakub's handshake: canopy's rights for Jakub", rights_kept(jakub))
         show("Jakub: claim_work (reviewer), with canopy's plugin", jakub.through("claim_work", {"task_id": task_of(run, "S-2"), "role": "reviewer"}), 1200)
     finally:
         jakub.close()
 
 
 def variation_planner_review(run: Live) -> None:
-    """Not part of the main line: a planner of the project (Claire, the director) reviews S-2 from her own machine
+    """Not part of the main line: a planner of the project (Claire, the director) reviews S-2 from a second machine
     with canopy's plugin. canopy takes it ("a different person"); the suite's own record of the story then stays
     behind (GAPS.md G-03). It stands in for act5_s2_review."""
     run.act = "5.8"

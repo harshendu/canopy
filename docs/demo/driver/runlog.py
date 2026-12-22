@@ -6,7 +6,7 @@
 One line per step, with the answer cut short. A session's reads of canopy are named without their answers, and
 the look-ups this driver makes for itself are left out; the whole of every answer stays in the run's
 `transcript.jsonl`. Paths of this machine are shortened: $HUB is the learning suite's hub scripts, $RUN the run's
-folder (the lead's checkout and her plugin cache).
+folder (the lead's checkout and plugin cache).
 """
 from __future__ import annotations
 
