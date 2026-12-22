@@ -23,6 +23,7 @@ from app.schemas.entities import (
     RoleCreate,
     RoleRead,
 )
+from app.services import policy_store
 from app.services.capacity import (
     AllocationSpan,
     AvailabilitySpan,
@@ -94,6 +95,8 @@ async def delete_engineer(session: SessionDep, _: PlannerWriter, engineer_id: in
             .where(col(ProductFeature.owner_engineer_id) == engineer_id)
             .values(owner_engineer_id=None)
         )
+        # And they are named by no board column any more.
+        await policy_store.forget_engineer(session, engineer_id)
         await session.delete(engineer)
         await session.commit()
 

@@ -21,6 +21,7 @@ from sqlmodel import col, select
 
 from app.models.base import utcnow
 from app.models.policy import StagePolicy
+from app.models.team import Engineer
 from app.services import flow, stage_policy
 from app.services.stage_policy import Pipeline
 
@@ -38,7 +39,7 @@ def owner_of(view: Any) -> tuple[str, int] | None:
     return (WORKFLOW, int(workflow_id)) if workflow_id is not None else None
 
 _FIELDS = ("worked_by", "artifact", "instructions", "pulls_from", "enter", "on_changes",
-           "decision", "checkpoints", "lease_minutes", "max_attempts", "max_rework")
+           "decision", "checkpoints", "lease_minutes", "max_attempts", "max_rework", "claimants")
 
 
 def row_to_doc(row: StagePolicy) -> dict[str, Any]:
@@ -62,6 +63,7 @@ def _row_values(doc: Mapping[str, Any]) -> dict[str, Any]:
         "lease_minutes": doc.get("lease_minutes"),
         "max_attempts": doc.get("max_attempts"),
         "max_rework": doc.get("max_rework"),
+        "claimants": doc.get("claimants") or None,
     }
 
 
@@ -136,6 +138,37 @@ def validate(
     return stage_policy.pipeline_from_policies(columns, clean)
 
 
+async def _check_engineers(session: AsyncSession, pipeline: Pipeline) -> None:
+    """Every engineer a column's claimants name exists (raises `stage_policy.PolicyError`,
+    before anything is written)."""
+    named = [(stage.status_name, engineer_id) for stage in pipeline.stages
+             if stage.claimants is not None for engineer_id in stage.claimants.engineer_ids]
+    if not named:
+        return
+    found = set((await session.execute(
+        select(Engineer.id).where(col(Engineer.id).in_([i for _, i in named]))
+    )).scalars().all())
+    for column, engineer_id in named:
+        if engineer_id not in found:
+            raise stage_policy.PolicyError(f"No such engineer: {engineer_id}", column=column)
+
+
+async def forget_engineer(session: AsyncSession, engineer_id: int) -> None:
+    """Drop a deleted engineer from every column's claimants; a list left empty is the default
+    again. Does not commit."""
+    rows = (await session.execute(select(StagePolicy))).scalars().all()
+    for row in rows:
+        claimants = row.claimants
+        if not claimants or claimants.get("also") != "engineers":
+            continue
+        named = list(claimants.get("engineer_ids") or [])
+        kept = [i for i in named if i != engineer_id]
+        if len(kept) != len(named):
+            # A new object: the column's JSON is not tracked for changes in place.
+            row.claimants = {"also": "engineers", "engineer_ids": kept} if kept else None
+            row.updated_at = utcnow()
+
+
 async def save(
     session: AsyncSession,
     *,
@@ -149,6 +182,7 @@ async def save(
     binding (`workflow_id` is then the binding's id) — validated first. An empty set returns it
     to the built-in default. Does not commit."""
     pipeline = validate(columns, policies)
+    await _check_engineers(session, pipeline)
     for row in await rows_for(session, workflow_id, owner_type):
         await session.delete(row)
     await session.flush()
