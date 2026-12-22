@@ -28,6 +28,9 @@ REQUESTER = "The person whose token produced this work can't approve it"
 MERGED_BY_AUTHOR = "The pull request was merged by someone who worked on this task"
 ONLY_AUTHORS = "Everyone named here built part of this task: name someone who did not."
 ONLY_REQUESTER = "Everyone named here made this request themselves: name someone else."
+AUTHORS_AND_REQUESTER = (
+    "Everyone named here built part of this task or made this request: name someone else.")
+NO_ACCOUNT = "No one named here has an account that could decide this: name someone else."
 
 COLUMNS = [
     ("To Do", "todo"), ("In Progress", "in_progress"), ("In Review", "in_progress"),
@@ -691,9 +694,15 @@ async def test_reassign_to_only_excluded_people_is_refused(
     w = await _world(client, db_session, "bea", "rob", "tess")
     await _build(client, w, "bea")
     gate_id = (await _review(client, w, "rob"))["gate"]["id"]
-    for names in (("bea",), ("bea", "rob")):
+    # bea built it; rob only reviewed, so he is excluded as the requester alone
+    assert _separation(await _gate(db_session, gate_id)) == (
+        "all", _set(w, "bea", "rob"), _set(w, "bea"))
+    for names, message in (
+        (("bea",), ONLY_AUTHORS), (("rob",), ONLY_REQUESTER),
+        (("bea", "rob"), AUTHORS_AND_REQUESTER),
+    ):
         refused = await _reassign(client, w, "tess", gate_id, *names)
-        assert _refusal(refused) == (422, "no_eligible_decider", ONLY_AUTHORS), names
+        assert _refusal(refused) == (422, "no_eligible_decider", message), names
     gate = await _gate(db_session, gate_id)
     assert (gate.approvers, gate.approver_engineer_ids) == ("project_planners", [])
     events = (await db_session.execute(select(WorkEvent).where(
@@ -720,6 +729,29 @@ async def test_reassigning_to_only_the_requester_does_not_say_they_built_it(
     refused = await _reassign(client, w, "bea", gate_id, "ben")
     assert _refusal(refused) == (422, "no_eligible_decider", ONLY_REQUESTER)
     assert (await _reassign(client, w, "bea", gate_id, "bea")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_reassigning_to_people_with_no_account_to_decide_with_says_so(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob", "tess", "gus")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    loose = Engineer(name="Ed", email="ed@e.com")
+    db_session.add(loose)
+    gone = await db_session.get(User, w.user_id["gus"])
+    assert gone is not None
+    gone.is_active = False
+    await db_session.commit()
+    assert loose.id is not None
+    w.engineer_id["ed"] = loose.id
+    for names in (("ed",), ("gus",), ("ed", "gus")):
+        refused = await _reassign(client, w, "tess", gate_id, *names)
+        assert _refusal(refused) == (422, "no_eligible_decider", NO_ACCOUNT), names
+    # beside an author, the account that could decide is the one the reason is about
+    refused = await _reassign(client, w, "tess", gate_id, "ed", "bea")
+    assert _refusal(refused) == (422, "no_eligible_decider", ONLY_AUTHORS)
 
 
 @pytest.mark.asyncio

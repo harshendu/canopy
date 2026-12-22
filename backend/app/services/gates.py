@@ -769,6 +769,31 @@ async def cancel(session: AsyncSession, gate: Gate, caller: Caller, *, as_planne
     return gate
 
 
+async def _accounts_of(session: AsyncSession, engineer_ids: Sequence[int]) -> set[int]:
+    """The active user accounts of these engineers: who among them could decide at all."""
+    rows = (
+        await session.execute(
+            select(User.id)
+            .join(Engineer, col(Engineer.user_id) == col(User.id))
+            .where(col(Engineer.id).in_(engineer_ids), col(User.is_active).is_(True))
+        )
+    ).scalars().all()
+    return {r for r in rows if r is not None}
+
+
+def _no_decider_reason(named: set[int], authors: set[int]) -> str:
+    """Why nobody named may decide, by who they are: `named` is their accounts, `authors`
+    who handed off work on the task (the others are excluded as the requester). Pure."""
+    if not named:
+        return "No one named here has an account that could decide this: name someone else."
+    if named <= authors:
+        return "Everyone named here built part of this task: name someone who did not."
+    if not named & authors:
+        return "Everyone named here made this request themselves: name someone else."
+    return ("Everyone named here built part of this task or made this request: "
+            "name someone else.")
+
+
 async def reassign(
     session: AsyncSession, gate: Gate, caller: Caller, engineer_ids: Sequence[int]
 ) -> Gate:
@@ -792,12 +817,10 @@ async def reassign(
     excluded = excluded_users(gate)
     if excluded and not await _anyone_outside_may_decide(session, gate, excluded):
         gate.approvers, gate.approver_engineer_ids = was_approvers, was_engineers
+        authors = {int(u) for u in (gate.evidence or {}).get("handed_off_user_ids") or []}
         raise WorkError(
             "no_eligible_decider",
-            "Everyone named here built part of this task: name someone who did not."
-            if (gate.evidence or {}).get("handed_off_user_ids")
-            else "Everyone named here made this request themselves: name someone else.",
-            422)
+            _no_decider_reason(await _accounts_of(session, wanted), authors), 422)
     record_event(session, kind=WorkEventKind.gate_reassigned, project_id=gate.project_id,
                  task_id=gate.task_id, caller=caller, gate_id=gate.id,
                  data={"from": previous, "to": wanted})
