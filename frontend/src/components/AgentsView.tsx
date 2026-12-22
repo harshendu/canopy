@@ -6,8 +6,8 @@ import { api } from "../api/client";
 import type { AgentIntake, AgentsView as AgentsViewData, IntakeResponse } from "../api/types";
 import {
   INTAKE_OPTIONS,
+  agentsClaimLine,
   claimLooksStale,
-  claimSummary,
   gateLabel,
   heartbeatPhrase,
   reasonText,
@@ -232,7 +232,7 @@ export default function AgentsView({
                     {w.task_name}
                   </button>
                   <span className="text-xs text-slate-500">
-                    {w.claim.agent_label ?? "agent"} · {claimSummary(w.claim)}
+                    {agentsClaimLine(w.claim)}
                   </span>
                   <span className={`text-xs ${stale ? "font-medium text-amber-700" : "text-slate-400"}`}>
                     checked in {heartbeatPhrase(w.heartbeat_age_s)}

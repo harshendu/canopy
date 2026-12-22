@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type {
   CheckDoc,
+  ClaimantsDoc,
   DecisionDoc,
   Enforcement,
+  Engineer,
   PipelineRead,
   StageColumn,
   StagePolicyDoc,
@@ -16,15 +18,27 @@ import { refusalText } from "../lib/execution";
 import {
   APPROVERS,
   CHECKS,
+  CLAIMANTS_HELP,
+  CLAIMANTS_LABEL,
+  CLAIMANTS_REMOVED_TEXT,
+  CLAIMANT_OPTIONS,
   CONDITIONS,
   ENFORCEMENTS,
   SCOPE_LABEL,
   TEMPLATES,
   checksSummary,
+  claimantChoices,
+  claimantsProblem,
+  claimantsScopeNote,
+  claimantsSummary,
   factOf,
   gateSummary,
+  mayWidenClaimants,
   policyPath,
+  templateClaimantsNote,
   templateLabel,
+  withClaimants,
+  withWorkedBy,
   workedByText,
 } from "../lib/policy";
 
@@ -45,6 +59,10 @@ export default function StagePolicyPanel({
   const pipeline = useQuery({
     queryKey: ["pipeline", projectId],
     queryFn: () => api.get<PipelineRead>(`/projects/${projectId}/workflow/policy`),
+  });
+  const engineers = useQuery({
+    queryKey: ["engineers"],
+    queryFn: () => api.get<Engineer[]>("/team/engineers"),
   });
   const [editing, setEditing] = useState<StageColumn | null>(null);
   const [preview, setPreview] = useState<TemplatePreview | null>(null);
@@ -137,6 +155,9 @@ export default function StagePolicyPanel({
             </div>
             <div className="min-w-0 flex-1 space-y-0.5 text-xs text-slate-600">
               <div className={c.worked_by ? "text-violet-800" : "text-slate-400"}>{workedByText(c)}</div>
+              {claimantsSummary(c.policy, engineers.data) && (
+                <div className="text-violet-800">{claimantsSummary(c.policy, engineers.data)}</div>
+              )}
               {checksSummary(c.policy).map((line) => (
                 <div key={line}>{line}</div>
               ))}
@@ -168,6 +189,7 @@ export default function StagePolicyPanel({
           column={editing}
           pipeline={data}
           path={path}
+          engineers={engineers.data}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -179,6 +201,7 @@ export default function StagePolicyPanel({
         <TemplateDialog
           preview={preview}
           busy={applyTemplate.isPending}
+          claimantsNote={templateClaimantsNote(data.columns)}
           onCancel={() => setPreview(null)}
           onApply={() => applyTemplate.mutate(preview.template)}
         />
@@ -187,14 +210,16 @@ export default function StagePolicyPanel({
   );
 }
 
-function TemplateDialog({
+export function TemplateDialog({
   preview,
   busy,
+  claimantsNote,
   onCancel,
   onApply,
 }: {
   preview: TemplatePreview;
   busy: boolean;
+  claimantsNote: string | null;
   onCancel: () => void;
   onApply: () => void;
 }) {
@@ -208,6 +233,7 @@ function TemplateDialog({
           Saves these columns and their stage policies as this project’s own, with WIP limits
           enforced (<code>{preview.wip_enforcement}</code>). WIP limits themselves are yours to set.
         </p>
+        {claimantsNote && <p className="mt-1 text-sm text-amber-800">{claimantsNote}</p>}
         <ol className="mt-3 space-y-1 text-sm">
           {preview.columns.map((c) => (
             <li key={c.name} className="flex gap-2">
@@ -256,21 +282,26 @@ function TemplateDialog({
 
 const ROLE_CHOICES = ["", "implementer", "reviewer", "qa", "human"];
 
-function PolicyDrawer({
+export function PolicyDrawer({
   column,
   pipeline,
   path,
+  engineers,
   onClose,
   onSaved,
 }: {
   column: StageColumn;
   pipeline: PipelineRead;
   path: string;
+  engineers: Engineer[] | undefined;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const initial: StagePolicyDoc = column.policy ?? { worked_by: column.worked_by };
   const [doc, setDoc] = useState<StagePolicyDoc>(structuredClone(initial));
+  // "Who may claim" went with the review or QA report this column no longer hands off.
+  const [removedClaimants, setRemovedClaimants] = useState(false);
+  const problem = claimantsProblem(doc);
   const names = pipeline.columns.map((c) => c.status);
   const save = useMutation({
     mutationFn: (next: StagePolicyDoc | null) => {
@@ -313,7 +344,11 @@ function PolicyDrawer({
             <span className="text-xs font-medium text-slate-600">Who works it</span>
             <select
               value={doc.worked_by ?? ""}
-              onChange={(e) => setDoc({ ...doc, worked_by: e.target.value || null })}
+              onChange={(e) => {
+                const changed = withWorkedBy(doc, e.target.value || null);
+                setDoc(changed.doc);
+                if (changed.removedClaimants) setRemovedClaimants(true);
+              }}
               className="mt-1 w-full rounded border border-slate-300 px-2 py-1"
             >
               {ROLE_CHOICES.map((r) => (
@@ -323,6 +358,22 @@ function PolicyDrawer({
               ))}
             </select>
           </label>
+
+          {mayWidenClaimants(doc) ? (
+            <ClaimantsControl
+              doc={doc}
+              scope={pipeline.scope}
+              engineers={engineers}
+              onChange={setDoc}
+              problem={problem}
+            />
+          ) : (
+            removedClaimants && (
+              <p role="status" className="text-xs text-amber-800">
+                {CLAIMANTS_REMOVED_TEXT}
+              </p>
+            )
+          )}
 
           {agentStage && (
             <label className="block">
@@ -554,7 +605,7 @@ function PolicyDrawer({
               <button
                 type="button"
                 onClick={() => save.mutate(doc)}
-                disabled={save.isPending}
+                disabled={save.isPending || problem !== null}
                 className="rounded bg-canopy-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-canopy-700 disabled:opacity-50"
               >
                 {save.isPending ? "Saving…" : "Save policy"}
@@ -563,6 +614,77 @@ function PolicyDrawer({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** "Who may claim" (a review or QA column): besides the assignee and the planners, no one,
+ *  any contributor, or named engineers. */
+function ClaimantsControl({
+  doc,
+  scope,
+  engineers,
+  onChange,
+  problem,
+}: {
+  doc: StagePolicyDoc;
+  scope: PipelineRead["scope"];
+  engineers: Engineer[] | undefined;
+  onChange: (next: StagePolicyDoc) => void;
+  problem: string | null;
+}) {
+  const also = doc.claimants?.also ?? "";
+  const ids = doc.claimants?.engineer_ids ?? [];
+  const scopeNote = claimantsScopeNote(scope);
+  return (
+    <div className="space-y-1">
+      <label className="block">
+        <span className="text-xs font-medium text-slate-600">{CLAIMANTS_LABEL}</span>
+        <select
+          value={also}
+          aria-describedby="claimants-help"
+          onChange={(e) => onChange(withClaimants(doc, e.target.value as "" | ClaimantsDoc["also"], ids))}
+          className="mt-1 w-full rounded border border-slate-300 px-2 py-1"
+        >
+          {CLAIMANT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id="claimants-help" className="text-[11px] text-slate-500">
+        {CLAIMANTS_HELP}
+      </p>
+      {scopeNote && <p className="text-[11px] text-amber-800">{scopeNote}</p>}
+      {also === "engineers" && (
+        <fieldset>
+          <legend className="text-xs font-medium text-slate-600">Also these engineers</legend>
+          <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
+            {claimantChoices(engineers, ids).map((choice) => (
+              <li key={choice.id}>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={choice.checked}
+                    onChange={(e) =>
+                      onChange(
+                        withClaimants(
+                          doc,
+                          "engineers",
+                          e.target.checked ? [...ids, choice.id] : ids.filter((id) => id !== choice.id),
+                        ),
+                      )
+                    }
+                  />
+                  {choice.label}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
+      {problem && <p className="text-xs text-red-700">{problem}</p>}
     </div>
   );
 }
