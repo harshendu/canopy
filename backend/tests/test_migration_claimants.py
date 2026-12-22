@@ -55,6 +55,16 @@ async def _columns(engine: Any) -> dict[str, dict[str, Any]]:
             lambda sync: {c["name"]: dict(c) for c in inspect(sync).get_columns("stagepolicy")})
 
 
+def test_ci_runs_this_migration_on_each_server() -> None:
+    """CI's dialect steps name their test files one by one: a file left out runs on SQLite
+    alone, and no server ever runs the downgrade."""
+    workflow = (BACKEND.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    dialect_runs = [line for line in workflow.splitlines()
+                    if "run: pytest" in line and "tests/test_claim_race.py" in line]
+    assert len(dialect_runs) == 3  # PostgreSQL, MySQL, MariaDB
+    assert all(f"tests/{Path(__file__).name}" in line.split() for line in dialect_runs)
+
+
 @pytest.mark.asyncio
 async def test_claimants_column_is_added_and_dropped(tmp_path: Path) -> None:
     url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}" if IS_SQLITE else TEST_DATABASE_URL
