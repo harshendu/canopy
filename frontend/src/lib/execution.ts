@@ -277,12 +277,38 @@ const SEPARATION_TEXT = new Map<unknown, string>([
     "latest_author",
     "Everyone who can decide built part of this; only the author of the latest hand-off is left out.",
   ],
-  ["none", "No one else can decide this, so you may, although you worked on it."],
+  ["none", "No one else can decide this, so someone who worked on it may."],
 ]);
 
-/** The note about how far separation of duties could go (`gate.evidence.separation`). */
-export function separationText(separation: unknown): string | null {
+/**
+ * The note about how far separation of duties could go (`gate.evidence.separation`). When
+ * nobody was left out, only a viewer who worked on the task and may decide is told "you".
+ */
+export function separationText(
+  separation: unknown,
+  { decided = false, worked = false }: { decided?: boolean; worked?: boolean } = {},
+): string | null {
+  if (separation === "none") {
+    if (decided) return "No one else could decide this, so someone who worked on it was allowed to.";
+    if (worked) return "No one else can decide this, so you may, although you worked on it.";
+  }
   return SEPARATION_TEXT.get(separation) ?? null;
+}
+
+/** Whether this person worked on what the gate judges: handed off work on it, or asked. */
+export function workedOnGate(
+  gate: Pick<Gate, "evidence" | "requested_by_user_id">,
+  userId: number | undefined,
+): boolean {
+  if (userId === undefined) return false;
+  const authors = gate.evidence?.handed_off_user_ids;
+  return gate.requested_by_user_id === userId || (Array.isArray(authors) && authors.includes(userId));
+}
+
+/** The merge noted on the gate (`evidence.merge_note`), unless the gate's note already says it. */
+export function mergeNoteText(gate: Pick<Gate, "evidence" | "response_note">): string | null {
+  const note = gate.evidence?.merge_note;
+  return typeof note === "string" && note !== gate.response_note ? note : null;
 }
 
 /** "just now" | "4 min ago" | "2 h ago" for a heartbeat age in seconds. */

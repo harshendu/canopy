@@ -17,10 +17,12 @@ import {
   gateClaimText,
   gateLabel,
   isParked,
+  mergeNoteText,
   refusalText,
   separationText,
   trackerMoveText,
   waitedPhrase,
+  workedOnGate,
 } from "../lib/execution";
 import { evidenceChecks, type EvidenceCheck } from "../lib/policy";
 import {
@@ -35,6 +37,7 @@ import {
   qaCasesOf,
 } from "../lib/provenance";
 import { timeAgo } from "../lib/proposals";
+import { useCurrentUser } from "../lib/useCurrentUser";
 import { PageHeader } from "../components/PageHeader";
 import ReviewCriteria from "../components/ReviewCriteria";
 
@@ -48,6 +51,7 @@ import ReviewCriteria from "../components/ReviewCriteria";
 export default function GateReview() {
   const { gateId } = useParams();
   const id = Number(gateId);
+  const { data: me } = useCurrentUser();
   const detail = useQuery({
     queryKey: ["gate", id],
     queryFn: () => api.get<GateDetail>(`/gates/${id}`),
@@ -70,7 +74,11 @@ export default function GateReview() {
   const claimProfile = claimProfileText(claim?.profile);
   const pr = (gate.evidence?.pull_request ?? null) as Record<string, unknown> | null;
   const checks = evidenceChecks(gate.evidence);
-  const separation = separationText(gate.evidence?.separation);
+  const separation = separationText(gate.evidence?.separation, {
+    decided: gate.status !== "open",
+    worked: gate.may_decide && workedOnGate(gate, me?.id),
+  });
+  const mergeNote = mergeNoteText(gate);
   const hasSpec = task.spec_id != null;
 
   return (
@@ -210,6 +218,11 @@ export default function GateReview() {
           )}
           {/* A decided gate shows its note with the decision; an open one can carry one too
               (its pull request was merged by someone who worked on the task). */}
+          {mergeNote && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {mergeNote}
+            </p>
+          )}
           {gate.status === "open" && gate.response_note && (
             <p className="whitespace-pre-wrap rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               {gate.response_note}

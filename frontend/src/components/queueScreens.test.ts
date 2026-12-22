@@ -205,7 +205,7 @@ const GATE: Gate = {
   waiting_for_evidence: false,
 };
 
-function gatePage(gate: Gate, over: Partial<GateDetail> = {}): string {
+function gatePage(gate: Gate, over: Partial<GateDetail> = {}, viewerId?: number): string {
   const detail: GateDetail = {
     gate,
     task: TASK,
@@ -220,7 +220,10 @@ function gatePage(gate: Gate, over: Partial<GateDetail> = {}): string {
   return text(
     render(
       createElement(Routes, null, createElement(Route, { path: "/reviews/gates/:gateId", element: createElement(GateReview) })),
-      [[["gate", 3], detail]],
+      [
+        [["gate", 3], detail],
+        ...(viewerId === undefined ? [] : [[["me"], { id: viewerId }] as [unknown[], unknown]]),
+      ],
       "/reviews/gates/3",
     ),
   );
@@ -248,12 +251,50 @@ describe("the sign-off page", () => {
     expect(gatePage({ ...GATE, status: "approved", decision: "approve", decided_at: "2026-12-22T11:00:00" }))
       .toContain(note);
     expect(gatePage({ ...GATE, evidence: { separation: "all" } })).not.toContain("built part of this");
-    expect(gatePage({ ...GATE, evidence: { separation: "none" }, may_decide: true })).toContain(
-      "No one else can decide this, so you may, although you worked on it.",
-    );
     expect(gatePage({ ...GATE, evidence: { separation: "latest_author" } })).toContain(
       "Everyone who can decide built part of this; only the author of the latest hand-off is left out.",
     );
+  });
+
+  it("tells only someone who worked on the task that they may sign off their own work", () => {
+    const you = "No one else can decide this, so you may, although you worked on it.";
+    const other = "No one else can decide this, so someone who worked on it may.";
+    const past = "No one else could decide this, so someone who worked on it was allowed to.";
+    const none: Gate = {
+      ...GATE, may_decide: true, evidence: { separation: "none", handed_off_user_ids: [7] },
+    };
+    // A hand-off author, and the requester (user 4).
+    for (const id of [7, 4]) expect(gatePage(none, {}, id)).toContain(you);
+    for (const id of [9, undefined]) {
+      expect(gatePage(none, {}, id)).toContain(other);
+      expect(gatePage(none, {}, id)).not.toContain("so you may");
+    }
+    // Someone who worked on it but is not an approver is not told they may.
+    const blocked = gatePage({ ...none, may_decide: false }, {}, 7);
+    expect(blocked).toContain(other);
+    expect(blocked).not.toContain("so you may");
+    const decided: Gate = {
+      ...none, may_decide: false, status: "approved", decision: "approve", decided_at: "2026-12-22T11:00:00",
+    };
+    for (const id of [7, 9]) {
+      expect(gatePage(decided, {}, id)).toContain(past);
+      expect(gatePage(decided, {}, id)).not.toContain("can decide this, so");
+    }
+  });
+
+  it("shows the merge note beside a decider's own note, once", () => {
+    const merged = "The pull request was merged by someone who worked on this task";
+    const count = (page: string) => page.split(merged).length - 1;
+    const decided: Gate = {
+      ...GATE, status: "changes_requested", decision: "request_changes", decided_at: "2026-12-22T11:00:00",
+      evidence: { merge_note: merged }, response_note: "because",
+    };
+    const page = gatePage(decided);
+    expect(page).toContain("because");
+    expect(count(page)).toBe(1);
+    expect(count(gatePage({ ...decided, response_note: merged }))).toBe(1);
+    expect(count(gatePage({ ...GATE, evidence: { merge_note: merged }, response_note: merged }))).toBe(1);
+    expect(count(gatePage({ ...decided, evidence: {} }))).toBe(0);
   });
 
   it("shows a note canopy put on a gate that is still open", () => {

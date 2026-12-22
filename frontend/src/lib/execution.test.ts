@@ -13,7 +13,9 @@ import {
   gateBlockedText,
   gateClaimText,
   reviewedCommit,
+  mergeNoteText,
   separationText,
+  workedOnGate,
   unmetLine,
   claimAttempt,
   claimLooksStale,
@@ -408,11 +410,40 @@ describe("why a person cannot sign off", () => {
     expect(separationText("latest_author")).toBe(
       "Everyone who can decide built part of this; only the author of the latest hand-off is left out.",
     );
-    expect(separationText("none")).toBe(
-      "No one else can decide this, so you may, although you worked on it.",
-    );
+    expect(separationText("none")).toBe("No one else can decide this, so someone who worked on it may.");
     for (const v of ["all", undefined, null, 3, "constructor", "__proto__"]) {
       expect(separationText(v)).toBeNull();
     }
+  });
+
+  it("says 'you' for a self-approval only to a viewer who worked on the task", () => {
+    const you = "No one else can decide this, so you may, although you worked on it.";
+    const other = "No one else can decide this, so someone who worked on it may.";
+    const past = "No one else could decide this, so someone who worked on it was allowed to.";
+    expect(separationText("none", { decided: false, worked: true })).toBe(you);
+    expect(separationText("none", { decided: false, worked: false })).toBe(other);
+    expect(separationText("none", { decided: true, worked: true })).toBe(past);
+    expect(separationText("none", { decided: true, worked: false })).toBe(past);
+    // The other levels read the same for everyone.
+    expect(separationText("authors", { decided: true, worked: true })).toBe(separationText("authors"));
+  });
+
+  it("counts a hand-off author and the requester as having worked on the task", () => {
+    const gate = { evidence: { handed_off_user_ids: [2, 3] }, requested_by_user_id: 4 };
+    expect(workedOnGate(gate, 2)).toBe(true);
+    expect(workedOnGate(gate, 4)).toBe(true);
+    expect(workedOnGate(gate, 5)).toBe(false);
+    expect(workedOnGate(gate, undefined)).toBe(false);
+    expect(workedOnGate({ evidence: {}, requested_by_user_id: null }, 1)).toBe(false);
+    expect(workedOnGate({ evidence: { handed_off_user_ids: "2" }, requested_by_user_id: null }, 2)).toBe(false);
+  });
+
+  it("gives the merge note only when the gate's own note does not already say it", () => {
+    const merged = "The pull request was merged by someone who worked on this task";
+    expect(mergeNoteText({ evidence: { merge_note: merged }, response_note: "because" })).toBe(merged);
+    expect(mergeNoteText({ evidence: { merge_note: merged }, response_note: null })).toBe(merged);
+    expect(mergeNoteText({ evidence: { merge_note: merged }, response_note: merged })).toBeNull();
+    expect(mergeNoteText({ evidence: {}, response_note: null })).toBeNull();
+    expect(mergeNoteText({ evidence: { merge_note: 3 }, response_note: null })).toBeNull();
   });
 });
