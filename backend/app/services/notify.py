@@ -54,6 +54,7 @@ from app.models.notify import OutboundWebhook, OutboxMessage
 from app.models.project import Project, Task
 from app.models.user import User
 from app.models.work import WorkEvent
+from app.services import review_criteria
 from app.services.features import feature_enabled
 
 log = logging.getLogger(__name__)
@@ -373,7 +374,9 @@ async def queue_plan_comment(
         plan = await latest_artifact(session, task.id, ArtifactKind.plan)
     if plan is None:
         return None
-    who = (approver.full_name or approver.email) if approver is not None else "a person"
+    who = "a person"
+    if approver is not None and approver.id is not None:
+        who = (await review_criteria.names_of(session, {approver.id}))[approver.id]
     steps = [str(s.get("content")) for s in (plan.data or {}).get("steps") or []
              if isinstance(s, dict) and s.get("content")]
     body = (f"canopy: plan approved by {who} (revision {plan.revision}).\n\n"

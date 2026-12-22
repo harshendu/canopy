@@ -6,15 +6,18 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.security import hash_password
-from app.models.base import UserRole
+from app.models.base import UserRole, WriteStrategy
+from app.models.gate import Gate
+from app.models.integration import IntegrationSetting, Provider
 from app.models.project import Project
 from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
 from app.services import review_criteria
+from tests.test_outbound import _mirrored_plan_gate, _rows
 
 API = "/api/v1"
 
@@ -603,3 +606,202 @@ async def test_a_passed_review_adds_no_criteria_to_the_brief(
     brief = (await _claim(client, w, "arch", "qa"))["brief"]
     [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
     assert "criteria_not_met" not in finding
+
+
+# --------------------------------------------------------------------------- #
+# Names and the reasons a person cannot decide (C3.3)
+# --------------------------------------------------------------------------- #
+
+
+NAMES: dict[str, tuple[str | None, UserRole, str]] = {
+    "arch": ("Ari\nArch \t the\x00 " + "y" * 200, UserRole.architect, "Ari"),
+    "eli": (None, UserRole.engineer, "eli@e.com"),  # a record a tracker named by its email
+    "bea": (None, UserRole.architect, "Bea Ng"),  # no account name, a named engineer record
+}
+LONG_NAME = "Ari Arch the " + "y" * 66 + "…"
+
+
+async def test_reads_name_the_author_and_holder(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session, people=NAMES)
+    await _build(client, w)
+    build = (await _execution(client, w))["claims"][0]
+    anonymous = f"user {w.user['eli']}"
+    assert build["holder_name"] == anonymous
+    claim = (await _claim(client, w, "arch", "reviewer"))["claim"]
+    assert claim["holder_name"] == LONG_NAME and len(claim["holder_name"]) == 80
+    listed = (await client.get(f"{API}/work/claims", headers=w.hdr["arch"])).json()
+    assert {c["holder_name"] for c in listed} == {LONG_NAME, anonymous}
+    board = (await client.get(f"{API}/projects/{w.project_id}/board",
+                              headers=w.hdr["arch"])).json()
+    badge = next(t["claim"] for lane in board["lanes"] for t in lane["tasks"]
+                 if t["id"] == w.task_id)
+    assert badge["holder_name"] == LONG_NAME
+    working = (await client.get(f"{API}/projects/{w.project_id}/agents",
+                                headers=w.hdr["arch"])).json()["working"]
+    assert [x["claim"]["holder_name"] for x in working] == [LONG_NAME]
+    assert (await _review(client, w, claim_id=claim["id"])).status_code == 200
+
+    execution = await _execution(client, w)
+    names = {a["kind"]: a["author_name"] for a in execution["artifacts"]}
+    assert names == {"handoff": anonymous, "review": LONG_NAME}
+    assert {c["holder_name"] for c in execution["claims"]} == {LONG_NAME, anonymous}
+    assert "@e.com" not in str([c["holder_name"] for c in execution["claims"]])
+
+    # An account with no name but a named engineer record reads as the record.
+    assert (await review_criteria.names_of(db_session, {w.user["bea"]})) == {
+        w.user["bea"]: "Bea Ng"}
+    assert (await review_criteria.names_of(db_session, {987654})) == {987654: "user 987654"}
+    assert await review_criteria.names_of(db_session, set()) == {}
+
+
+async def test_gate_labels_never_show_an_email(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session, people={
+        "arch": (None, UserRole.architect, "arch@e.com"),
+        "eli": (None, UserRole.engineer, "eli@e.com"),
+    })
+    await _build(client, w)
+    assert (await _review(client, w)).status_code == 200
+    claim = (await _claim(client, w, "arch", "qa"))["claim"]
+    passed = await _submit(client, w, "arch", claim["id"],
+                           {"review": {"kind": "qa_report", "verdict": "pass"}})
+    gate_id = passed.json()["gate"]["id"]
+    assert passed.json()["gate"]["requester_name"] == f"user {w.user['arch']}"
+    admin = User(email="boss@e.com", role=UserRole.admin,
+                 hashed_password=hash_password("secret123"))
+    db_session.add(admin)
+    await db_session.commit()
+    boss = await _login(client, "boss@e.com")
+    decided = await client.post(f"{API}/gates/{gate_id}/decide", headers=boss,
+                                json={"decision": "approve"})
+    assert decided.status_code == 200, decided.text
+    label = f"user {admin.id}"
+    assert decided.json()["decided_by_label"] == label
+    execution = await _execution(client, w)
+    assert execution["gates"][0]["decided_by_label"] == label
+    assert execution["gates"][0]["requester_name"] == f"user {w.user['arch']}"
+    brief = await _brief(client, w, "implementer")
+    assert [d["decided_by"] for d in brief["history"]["decisions"]] == [label]
+
+    # A label an earlier version stored as an address reads as the person's id; a login stays.
+    await db_session.commit()
+    row = await db_session.get(Gate, gate_id)
+    assert row is not None
+    row.decided_by_label = "boss@e.com"
+    await db_session.commit()
+    shown = (await client.get(f"{API}/gates/{gate_id}", headers=boss)).json()["gate"]
+    assert shown["decided_by_label"] == label
+    brief = await _brief(client, w, "implementer")
+    assert [d["decided_by"] for d in brief["history"]["decisions"]] == [label]
+    await db_session.refresh(row)
+    row.decided_by_label, row.decided_by_user_id = "ari-gh", None
+    await db_session.commit()
+    shown = (await client.get(f"{API}/gates/{gate_id}", headers=boss)).json()["gate"]
+    assert shown["decided_by_label"] == "ari-gh"
+
+
+async def test_the_tracker_comment_of_an_approved_plan_never_holds_an_email(
+    client: Any, db_session: Any
+) -> None:
+    db_session.add(IntegrationSetting(provider=Provider.jira, write_strategy=WriteStrategy.mcp))
+    await db_session.commit()
+    admin, _task_id, gate_id = await _mirrored_plan_gate(client, db_session)
+    row = (await db_session.execute(
+        select(User).where(col(User.email) == "admin@e.com"))).scalars().one()
+    row.full_name = None
+    await db_session.commit()
+    decided = (await client.post(f"{API}/gates/{gate_id}/decide", headers=admin,
+                                 json={"decision": "approve", "subject_revision": 1})).json()
+    body = decided["response_data"]["tracker_comment"]["body"]
+    assert f"plan approved by user {row.id} " in body and "@e.com" not in body
+    assert await _rows(db_session, channel="tracker_comment") == []
+
+
+async def test_gate_read_says_why_the_caller_cannot_decide(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, people={
+        **PEOPLE, "rae": ("Rae Reviewer", UserRole.architect, "Rae Reviewer"),
+        "tess": ("Tess Third", UserRole.architect, "Tess Third")})
+    await _build(client, w)
+    review = (await _claim(client, w, "arch", "reviewer"))["claim"]
+    assert (await _review(client, w, claim_id=review["id"])).status_code == 200
+    claim = (await _claim(client, w, "rae", "qa"))["claim"]
+    passed = await _submit(client, w, "rae", claim["id"],
+                           {"review": {"kind": "qa_report", "verdict": "pass"}})
+    gate_id = passed.json()["gate"]["id"]
+
+    async def read(who: str) -> tuple[bool, str | None]:
+        shown = (await client.get(f"{API}/gates/{gate_id}", headers=w.hdr[who])).json()["gate"]
+        return shown["may_decide"], shown["blocked_reason"]
+
+    assert await read("eli") == (False, "handed_off")
+    assert await read("rae") == (False, "requester")
+    assert await read("tess") == (True, None)
+    assert await read("arch") == (True, None)
+    # Its holder's own session is told why too, though no token may decide.
+    agent = (await client.get(f"{API}/gates/{gate_id}", headers=w.agent["rae"])).json()["gate"]
+    assert (agent["may_decide"], agent["blocked_reason"]) == (False, "requester")
+    listed = (await client.get(f"{API}/gates", headers=w.hdr["eli"])).json()
+    assert [(g["id"], g["blocked_reason"]) for g in listed] == [(gate_id, "handed_off")]
+    decided = await client.post(f"{API}/gates/{gate_id}/decide", headers=w.hdr["tess"],
+                                json={"decision": "approve"})
+    assert decided.status_code == 200, decided.text
+    assert await read("eli") == (False, None)  # a decided gate blocks nobody
+
+
+async def test_the_response_keys_the_suite_reads(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session, spec=False)
+    await _connect(client, db_session)
+    feature = await client.post(f"{API}/projects/{w.project_id}/features", headers=w.hdr["arch"],
+                                json={"title": "Faster refunds", "no_outcome": True})
+    assert feature.status_code == 201, feature.text
+    await _spec(client, w, feature_id=feature.json()["id"])
+
+    build = (await _claim(client, w, "eli", "implementer"))["claim"]
+    plan = await client.post(f"{API}/work/claims/{build['id']}/artifacts",
+                             headers=w.agent["eli"], json={
+                                 "kind": "plan", "body": "Do it",
+                                 "data": {"approach": "x", "affected_paths": ["services/a.py"],
+                                          "criteria_map": {"AC-1.1": "services/a.py"}}})
+    assert plan.status_code == 200, plan.text
+    handed = await _submit(client, w, "eli", build["id"], {"handoff": {
+        "summary": "Built it", "head_sha": "1a2b3c4", "branch": "pay-1-refunds",
+        "pr_url": "https://github.com/acme/payments/pull/7",
+        "provenance": {"suite": "0.39.0"}}})
+    assert handed.status_code == 200, handed.text
+    reviewed = await _review(client, w, [_verdict("AC-1.1")], head_sha="1a2b3c4",
+                             findings=[{"note": "Fine"}],
+                             provenance={"suite": "0.39.0"})
+    assert reviewed.status_code == 200, reviewed.text
+    claim = (await _claim(client, w, "arch", "qa"))["claim"]
+    passed = await _submit(client, w, "arch", claim["id"], {"review": {
+        "kind": "qa_report", "verdict": "pass",
+        "cases": [{"criterion_ref": "AC-1.1", "result": "pass"}]}})
+    assert passed.status_code == 200, passed.text
+
+    execution = await _execution(client, w)
+    by_kind = {a["kind"]: a for a in execution["artifacts"]}
+    for artifact in by_kind.values():
+        assert {"id", "kind", "revision", "verdict", "author_kind", "author_name",
+                "author_user_id", "work_claim_id", "created_at", "distinct", "data"} <= set(
+                    artifact)
+    for kind in ("review", "qa_report"):
+        assert {"level", "handoff_id"} <= set(by_kind[kind]["distinct"])
+    data = {"handoff": {"head_sha", "branch", "pr_url", "provenance"},
+            "review": {"head_sha", "findings", "cases", "criteria", "provenance"},
+            "qa_report": {"cases"}, "plan": {"affected_paths", "criteria_map"}}
+    for kind, keys in data.items():
+        assert keys <= set(by_kind[kind]["data"]), kind
+    for claimed in execution["claims"]:
+        assert {"branch", "pr_url", "holder_name"} <= set(claimed)
+    assert {"decision", "decided_at", "decided_by_label"} <= set(execution["gates"][0])
+
+    shown = await client.get(f"{API}/lifecycle/features/{feature.json()['id']}",
+                             headers=w.hdr["arch"])
+    assert shown.status_code == 200, shown.text
+    [task] = [t for t in shown.json()["tasks"] if t["id"] == w.task_id]
+    assert {"built", "reviewed", "has_handoff", "review_verdict", "has_qa_report", "category",
+            "merged_at", "pull_requests"} <= set(task)
+    assert task["has_handoff"] and task["has_qa_report"] and task["review_verdict"] == "pass"
+    for pull in task["pull_requests"]:
+        assert {"repo", "number", "merged", "url"} <= set(pull)

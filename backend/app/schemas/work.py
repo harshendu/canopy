@@ -60,6 +60,8 @@ class ClaimRead(BaseModel):
     # The profile the claim was made under (docs/LEARNING_SUITE.md §6.6): shown only while the
     # learning suite is connected.
     profile: dict[str, Any] | None = None
+    # The holder's name: never an email address, `user <id>` when the account has none.
+    holder_name: str | None = None
 
 
 class ClaimResponse(BaseModel):
@@ -157,6 +159,8 @@ class ArtifactRead(BaseModel):
     created_at: datetime
     # A review or a QA report: how distinct its session was from the hand-off's (§6.2).
     distinct: DistinctnessRead | None = None
+    # The author's name: never an email address, `user <id>` when the account has none.
+    author_name: str | None = None
 
 
 class DecisionRead(BaseModel):
@@ -374,6 +378,9 @@ class GateRead(BaseModel):
     requester_name: str | None = None
     age_hours: float = 0.0
     may_decide: bool = False
+    # Why separation of duties stops the caller deciding this open gate: they handed off work
+    # on the task, or made the request.
+    blocked_reason: Literal["requester", "handed_off"] | None = None
     waiting_for_evidence: bool = False
     # A mirrored task this gate cleared to move: make the move in its tracker (§17).
     tracker_transition: dict[str, Any] | None = None

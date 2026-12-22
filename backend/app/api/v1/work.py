@@ -81,6 +81,7 @@ from app.schemas.work import (
 from app.services import (
     learning_suite,
     policy_service,
+    review_criteria,
     stage_policy,
     work_brief,
     work_queue,
@@ -132,23 +133,27 @@ def decision_read(d: GoverningDecision) -> DecisionRead:
 
 
 async def gate_read(session: SessionDep, gate: Gate, caller: Caller | None = None) -> GateRead:
-    from app.models.user import User
     from app.services import gates as gate_service
 
     task = await session.get(Task, gate.task_id)
     project = await session.get(Project, gate.project_id)
-    requester = (
-        await session.get(User, gate.requested_by_user_id) if gate.requested_by_user_id else None
-    )
+    requester = gate.requested_by_user_id
     may = False
-    if caller is not None and not caller.is_agent and gate.status == GateStatus.open.value:
-        ok, _ = await gate_service.may_decide(session, gate, caller.user)
-        may = ok and not (gate.exclude_requester and gate.requested_by_user_id == caller.user_id)
+    blocked = None
+    if caller is not None and gate.status == GateStatus.open.value:
+        blocked = gate_service.blocked_for(gate, caller.user_id)
+        if not caller.is_agent:
+            ok, _ = await gate_service.may_decide(session, gate, caller.user)
+            may = ok and blocked is None
     read = GateRead.model_validate(gate)
     read.task_key = task.key if task is not None else None
     read.task_name = task.name if task is not None else None
     read.project_key = project.key if project is not None else None
-    read.requester_name = (requester.full_name or requester.email) if requester else None
+    read.requester_name = (
+        (await review_criteria.names_of(session, {requester}))[requester] if requester else None
+    )
+    read.decided_by_label = gate_service.shown_label(gate)
+    read.blocked_reason = blocked
     read.age_hours = round(max(0.0, (utcnow() - gate.created_at).total_seconds()) / 3600, 1)
     read.may_decide = may
     read.waiting_for_evidence = gate.status == GateStatus.approved.value and gate.routed_at is None
@@ -167,11 +172,15 @@ async def artifact_reads(
     `citations` (§6.3) only while it is connected."""
     distinct = await work_service.artifact_distinctness(session, artifacts)
     connected = await learning_suite.is_connected(session) if artifacts else False
+    names = await review_criteria.names_of(
+        session, {a.author_user_id for a in artifacts if a.author_user_id is not None})
     out: list[ArtifactRead] = []
     for artifact in artifacts:
         read = ArtifactRead.model_validate(artifact)
         if not connected:
             read.data = learning_suite.hide_artifact_fields(dict(read.data))
+        if artifact.author_user_id is not None:
+            read.author_name = names[artifact.author_user_id]
         found = distinct.get(int(artifact.id or 0))
         if found is not None:
             read.distinct = DistinctnessRead.model_validate(found)
@@ -190,11 +199,13 @@ async def claim_reads(session: SessionDep, claims: Sequence[WorkClaim]) -> list[
         await learning_suite.is_connected(session) if any(c.profile for c in claims) else False
     )
     column = await work_service.column_attempts_of(session, claims)
+    names = await review_criteria.names_of(session, {c.user_id for c in claims})
     out: list[ClaimRead] = []
     for claim in claims:
         read = ClaimRead.model_validate(claim)
         assert claim.id is not None
         read.column_attempt = column[claim.id]
+        read.holder_name = names[claim.user_id]
         if not connected:
             read.profile = None
         out.append(read)

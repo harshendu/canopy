@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -48,7 +48,15 @@ from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, policy_service, pr_signals, stage_policy, work_service
+from app.services import (
+    flow,
+    policy_service,
+    pr_signals,
+    review_criteria,
+    stage_policy,
+    work_queue,
+    work_service,
+)
 from app.services.access import project_can_edit
 from app.services.org import project_team_id
 from app.services.stage_policy import ConditionFacts, DecisionFact, DecisionSpec, StageDef
@@ -484,7 +492,7 @@ def excluded_users(gate: Gate) -> set[int]:
     return set()
 
 
-def blocked_for(gate: Gate, user_id: int) -> str | None:
+def blocked_for(gate: Gate, user_id: int) -> Literal["requester", "handed_off"] | None:
     """Why separation of duties stops this person deciding: `handed_off` (they handed off work
     on the task) or `requester`; None when it does not stop them. Pure."""
     if user_id not in excluded_users(gate):
@@ -620,13 +628,28 @@ async def _route_reject(session: AsyncSession, gate: Gate, task: Task, *, author
                     actor_kind=ActorKind.human.value, gate_id=gate.id)
 
 
-def _finish(gate: Gate, decision: str, *, via: str, user: User | None, label: str | None,
-            note: str | None, data: dict[str, Any] | None) -> None:
+def shown_label(gate: Gate) -> str | None:
+    """Who decided, as a read shows it: one line, and never an email address (a gate decided
+    before names were guarded may have kept the decider's)."""
+    label = gate.decided_by_label
+    if label is None:
+        return None
+    if work_queue.person_name(label) is None:
+        user_id = gate.decided_by_user_id
+        return f"user {user_id}" if user_id is not None else None
+    return work_queue.one_line(label, review_criteria.NAME_LIMIT)
+
+
+async def _finish(session: AsyncSession, gate: Gate, decision: str, *, via: str,
+                  user: User | None, label: str | None, note: str | None,
+                  data: dict[str, Any] | None) -> None:
+    if label is None and user is not None and user.id is not None:
+        label = (await review_criteria.names_of(session, {user.id}))[user.id]
     gate.decision = decision
     gate.status = STATUS_OF.get(decision, GateStatus.cancelled.value)
     gate.decided_via = via
     gate.decided_by_user_id = user.id if user is not None else None
-    gate.decided_by_label = label or (user.full_name or user.email if user is not None else None)
+    gate.decided_by_label = label
     gate.decided_at = utcnow()
     # A decision without a note of its own keeps the merge noted while the gate was open.
     gate.response_note = note or (gate.evidence or {}).get("merge_note")
@@ -700,8 +723,8 @@ async def decide(
         )
         gate.subject_artifact_id = revised.id
         data = {"revision": revised.revision}
-    _finish(gate, decision, via=DecidedVia.canopy.value, user=caller.user, label=None,
-            note=clean_note, data=data)
+    await _finish(session, gate, decision, via=DecidedVia.canopy.value, user=caller.user,
+                  label=None, note=clean_note, data=data)
     record_event(session, kind=WorkEventKind.gate_decided, project_id=task.project_id,
                  task_id=task.id, caller=caller, gate_id=gate.id,
                  data={"decision": decision, "status": gate.status, "via": "canopy",
@@ -738,8 +761,8 @@ async def cancel(session: AsyncSession, gate: Gate, caller: Caller, *, as_planne
         raise WorkError("gate_closed", "This gate was already decided", 409)
     if not as_planner and gate.requested_by_user_id != caller.user_id:
         raise WorkError("not_requester", "Only who asked (or a planner) can withdraw it", 403)
-    _finish(gate, GateDecision.cancelled.value, via=DecidedVia.canopy.value, user=caller.user,
-            label=None, note="withdrawn", data={})
+    await _finish(session, gate, GateDecision.cancelled.value, via=DecidedVia.canopy.value,
+                  user=caller.user, label=None, note="withdrawn", data={})
     record_event(session, kind=WorkEventKind.gate_decided, project_id=gate.project_id,
                  task_id=gate.task_id, caller=caller, gate_id=gate.id,
                  data={"decision": GateDecision.cancelled.value, "status": gate.status})
@@ -798,9 +821,9 @@ async def close_open_gates(
         if unless_stage is None or (gate.stage or "").casefold() != unless_stage.casefold()
     ]
     for gate in rows:
-        _finish(gate, GateDecision.cancelled.value, via=via.value,
-                user=caller.user if caller else None, label=None,
-                note=(notes or {}).get(gate.id or 0, reason), data={})
+        await _finish(session, gate, GateDecision.cancelled.value, via=via.value,
+                      user=caller.user if caller else None, label=None,
+                      note=(notes or {}).get(gate.id or 0, reason), data={})
         record_event(session, kind=WorkEventKind.gate_decided, project_id=task.project_id,
                      task_id=task.id, caller=caller,
                      actor_kind=None if caller else ActorKind.system.value, gate_id=gate.id,
@@ -932,22 +955,24 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
             r for r in pr.reviews or []
             if str(r.get("login") or "").strip().casefold() not in excluded)
         if "pr_merge" in satisfied_by and pr.merged:
-            _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_merge.value,
-                    user=None, label=pr.merged_by,
-                    note=merged_note or "The pull request was merged", data={})
+            await _finish(session, gate, GateDecision.approve.value,
+                          via=DecidedVia.pr_merge.value, user=None, label=pr.merged_by,
+                          note=merged_note or "The pull request was merged", data={})
         elif "pr_approval" in satisfied_by and approvers:
             user = await _user_for_login(session, approvers[0])
-            _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_review.value,
-                    user=user, label=approvers[0],
-                    note=merged_note or f"Approved on GitHub by {', '.join(approvers)}", data={})
+            await _finish(session, gate, GateDecision.approve.value,
+                          via=DecidedVia.pr_review.value, user=user, label=approvers[0],
+                          note=merged_note or f"Approved on GitHub by {', '.join(approvers)}",
+                          data={})
         elif "pr_approval" in satisfied_by and change_request is not None and (
             pr.review_decision == "changes_requested"
         ):
             login = str(change_request.get("login") or "")
-            _finish(gate, GateDecision.request_changes.value, via=DecidedVia.pr_review.value,
-                    user=await _user_for_login(session, login), label=login,
-                    note=str(change_request.get("body") or "Changes requested on GitHub"),
-                    data={})
+            await _finish(session, gate, GateDecision.request_changes.value,
+                          via=DecidedVia.pr_review.value,
+                          user=await _user_for_login(session, login), label=login,
+                          note=str(change_request.get("body") or "Changes requested on GitHub"),
+                          data={})
             record_event(session, kind=WorkEventKind.gate_decided, project_id=task.project_id,
                          task_id=task.id, actor_kind=ActorKind.system.value, gate_id=gate.id,
                          data={"decision": gate.decision, "via": gate.decided_via})

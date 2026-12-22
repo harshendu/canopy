@@ -48,6 +48,7 @@ from app.services import (
     work_queue,
     work_service,
 )
+from app.services.gates import shown_label
 from app.services.stage_policy import Pipeline, StageDef, must_criteria_warning
 from app.services.workflow import category_of_task
 
@@ -574,7 +575,7 @@ async def build_brief(
              "note": cut(g.response_note, LIMITS["note"])[0] or None,
              "option": (g.response_data or {}).get("option"),
              "question": cut(g.prompt, 600)[0] if g.kind == "question" else None,
-             "decided_by": g.decided_by_label, "decided_via": g.decided_via,
+             "decided_by": shown_label(g), "decided_via": g.decided_via,
              "decided_at": g.decided_at.isoformat() if g.decided_at else None}
             for g in gates if g.status != GateStatus.open.value
         ],

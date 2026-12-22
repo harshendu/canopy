@@ -900,6 +900,8 @@ class BoardClaimRead(BaseModel):
     label: str | None = None
     since: datetime
     heartbeat_age_s: int
+    # The holder's name: never an email address, `user <id>` when the account has none.
+    holder_name: str | None = None
 
 
 class BoardGateRead(BaseModel):
