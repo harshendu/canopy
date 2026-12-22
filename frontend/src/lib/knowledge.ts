@@ -200,6 +200,34 @@ export function sharingRow(index: KnowledgeIndex): { text: string; button: strin
     : { text: `${only} Sharing them needs a part in this project; viewers cannot.`, button: null };
 }
 
+/** What a row's button does: open the share dialog, or stop the share once the person confirms. */
+export function actionFor(
+  index: KnowledgeIndex,
+  confirm: (question: string) => boolean,
+): "dialog" | { stop: number } | null {
+  if (!index.shared) return "dialog";
+  if (index.share_id !== null && confirm(stopConfirm(index))) return { stop: index.share_id };
+  return null;
+}
+
+/** The body of a share: the index as it was listed, so exactly what was read is shared. */
+export function shareBody(projectId: number, index: Pick<KnowledgeIndex, "index_key" | "digest">) {
+  return { project_id: projectId, index_key: index.index_key, digest: index.digest };
+}
+
+/**
+ * After a share is refused as out of date (409) and the list is read again: the dialog stays, on
+ * the new list, or closes with the reason when the index is not listed any more.
+ */
+export function afterRefusal(
+  sentKey: string,
+  fresh: KnowledgeIndex[],
+  message: string,
+): { dialog: { index: KnowledgeIndex; error: string }; problem: null } | { dialog: null; problem: string } {
+  const next = fresh.find((i) => i.index_key === sentKey);
+  return next ? { dialog: { index: next, error: message }, problem: null } : { dialog: null, problem: message };
+}
+
 /** What the confirm asks before a share is stopped. */
 export function stopConfirm(index: KnowledgeIndex): string {
   const label = indexLabel(index);

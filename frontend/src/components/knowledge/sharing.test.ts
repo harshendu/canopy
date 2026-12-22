@@ -13,6 +13,9 @@ import type {
   KnowledgeList,
 } from "../../api/types";
 import {
+  actionFor,
+  afterRefusal,
+  shareBody,
   shareRefusalText,
   sharedNotice,
   sharingRow,
@@ -21,7 +24,7 @@ import {
 } from "../../lib/knowledge";
 import FeatureTraceability from "../lifecycle/FeatureTraceability";
 import ComponentKnowledgePanel from "./ComponentKnowledgePanel";
-import KnowledgeSharing from "./KnowledgeSharing";
+import KnowledgeSharing, { SharingSection } from "./KnowledgeSharing";
 import KnowledgeTab from "./KnowledgeTab";
 import ShareIndexDialog from "./ShareIndexDialog";
 
@@ -227,6 +230,54 @@ describe("after a share", () => {
   });
 });
 
+describe("sharing an index", () => {
+  it("sends what was listed: that index's key and digest", () => {
+    expect(shareBody(7, index({ index_key: "k9", digest: "d9" }))).toEqual({
+      project_id: 7,
+      index_key: "k9",
+      digest: "d9",
+    });
+  });
+
+  it("keeps the dialog open on the list read after a 409", () => {
+    const changed = index({ digest: "d2", entries: 4 });
+    expect(afterRefusal("k1", [LEO, changed], "The entries changed.")).toEqual({
+      dialog: { index: changed, error: "The entries changed." },
+      problem: null,
+    });
+  });
+
+  it("closes the dialog and keeps the reason when the index is not listed any more", () => {
+    expect(afterRefusal("k1", [LEO], "There is nothing to share.")).toEqual({
+      dialog: null,
+      problem: "There is nothing to share.",
+    });
+  });
+});
+
+describe("a row's button", () => {
+  const unasked = (): boolean => {
+    throw new Error("nothing to confirm");
+  };
+  const shared = index({ shared: true, share_id: 4, shared_at: AT, can_stop: true });
+
+  it("opens the share dialog for an index that is not shared", () => {
+    expect(actionFor(index({}), unasked)).toBe("dialog");
+    expect(actionFor(index({ share_id: 4, stopped_at: AT, stopped_by: "Rahul Iyer" }), unasked)).toBe("dialog");
+  });
+
+  it("stops a share only once the person confirms", () => {
+    const asked: string[] = [];
+    const answer = (yes: boolean) => (question: string) => {
+      asked.push(question);
+      return yes;
+    };
+    expect(actionFor(shared, answer(false))).toBeNull();
+    expect(actionFor(shared, answer(true))).toEqual({ stop: 4 });
+    expect(asked).toEqual([stopConfirm(shared), stopConfirm(shared)]);
+  });
+});
+
 describe("the dialog's Tab key", () => {
   it("wraps within the dialog", () => {
     expect(wrapFocus(3, 2, false)).toBe(0);
@@ -359,6 +410,34 @@ describe("the Sharing section", () => {
 
   it("tells a viewer with library entries that those stay theirs", () => {
     expect(section([index({})], true)).toContain(FOOTNOTE);
+  });
+
+  // a refused share can leave no row: the last entry retired after the list was read
+  function emptied(problem: string | null, dialog: string | null): string {
+    return renderToString(
+      createElement(
+        SharingSection,
+        { rows: [], hasPersonalGlobal: true, notice: "", problem, onAct: () => {} },
+        dialog && createElement("div", { role: "dialog" }, dialog),
+      ),
+    );
+  }
+
+  it("still says why a share was refused when the list has emptied", () => {
+    const html = text(emptied("There is nothing to share.", null));
+    expect(html).toMatch(/<p[^>]*role="alert"[^>]*>There is nothing to share\.<\/p>/);
+    expect(html).not.toContain("<ul");
+    expect(html).not.toContain(FOOTNOTE);
+  });
+
+  it("keeps an open dialog when the list empties under it", () => {
+    const html = emptied(null, "Share 1 entry");
+    expect(html).toContain('<div role="dialog">Share 1 entry</div>');
+    expect(html).not.toContain("<ul");
+  });
+
+  it("is nothing with no row, no refusal and no dialog", () => {
+    expect(emptied(null, null)).toBe("");
   });
 });
 
