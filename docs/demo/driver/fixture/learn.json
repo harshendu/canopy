@@ -1,0 +1,43 @@
+{
+ "outcome": {
+  "statement": "Finance reconciles a month's stock adjustments within an hour",
+  "metric": "hours to reconcile a month",
+  "unit": "hours",
+  "baseline": 16,
+  "target": 1,
+  "value": 3,
+  "check_at": "2027-03-01",
+  "words": "We saw the March reconciliation take 3 hours; read it again on the first of March"
+ },
+ "deploy": {
+  "words": "It is out on staging now, from main.",
+  "environment": "staging",
+  "ref": "main",
+  "version": "1.4.0",
+  "rollback": "https://docs.example.com/inventory-f1-way-back"
+ },
+ "links": {
+  "prd": "https://docs.example.com/inventory-f1-prd",
+  "design": "https://docs.example.com/inventory-f1-design",
+  "page": "https://pages.example.com/inventory-f1-s-1-review",
+  "report": "https://docs.example.com/inventory-f1-validation",
+  "evidence": "https://files.example.com/folders/inventory-f1-evidence",
+  "notes": "https://docs.example.com/inventory-f1-release-notes",
+  "record": "https://docs.example.com/inventory-f1-feature-record"
+ },
+ "lessons": [
+  {
+   "about": "code",
+   "component": "stock-exports",
+   "text": "Bound every export by its month, never a scan of the adjustments table",
+   "words": "Keep the lesson about bounding the export"
+  },
+  {
+   "about": "process",
+   "text": "Ask finance for the export's limits before the design",
+   "words": "Keep the lesson about asking for the limits"
+  }
+ ],
+ "close_words": "Yes, close INVENTORY-F1 now",
+ "go_on_words": "Go on to learn as it is"
+}

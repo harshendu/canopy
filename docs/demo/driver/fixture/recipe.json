@@ -1,0 +1,5 @@
+{
+ "environments": [
+  {"kind": "processes", "name": "local", "start": "python3 -m http.server 8813", "health": "http://127.0.0.1:8813/"}
+ ]
+}

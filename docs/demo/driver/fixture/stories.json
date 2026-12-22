@@ -1,0 +1,54 @@
+{
+ "feature": "INVENTORY-F1",
+ "stories": [
+  {
+   "id": "S-0",
+   "title": "The export as a whole",
+   "criteria": [
+    {
+     "id": "AC-0.1",
+     "text": "A month's export (up to 10,000 stock adjustments) completes within 30 s",
+     "priority": "must",
+     "kind": "performance",
+     "number": 30,
+     "unit": "s",
+     "source": "the user's word",
+     "verify": "nfr"
+    }
+   ]
+  },
+  {
+   "id": "S-1",
+   "title": "Export a month's stock adjustments as CSV",
+   "as_a": "finance analyst",
+   "i_want": "a month's stock adjustments as a CSV",
+   "so_that": "I reconcile the stock ledger in an hour",
+   "criteria": [
+    {
+     "id": "AC-1.1",
+     "given": "stock adjustments exist for March",
+     "when": "I request March's export",
+     "then": "I receive a CSV with one row per adjustment",
+     "priority": "must",
+     "kind": "functional",
+     "verify": "e2e:api"
+    }
+   ]
+  },
+  {
+   "id": "S-2",
+   "title": "Only finance may export",
+   "criteria": [
+    {
+     "id": "AC-2.1",
+     "given": "a user outside finance",
+     "when": "they request an export",
+     "then": "the answer is 403 and nothing is exported",
+     "priority": "must",
+     "kind": "security",
+     "verify": "integration"
+    }
+   ]
+  }
+ ]
+}
