@@ -38,6 +38,8 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
     component_ids: [],
     targets: [],
     pushed_at: null,
+    shared_by: null,
+    yours: false,
     ...over,
   };
 }
