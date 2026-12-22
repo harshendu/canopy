@@ -7,12 +7,15 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
 from app.services import alerts, stage_policy, work_brief, work_queue
 from app.services.flow import ColumnDef
 from app.services.stage_policy import (
     ActorFact,
     ArtifactFact,
     CheckSpec,
+    Claimants,
     EvalContext,
     PullRequestFact,
 )
@@ -78,6 +81,71 @@ def test_a_workflow_without_an_in_progress_column_has_no_agent_stage() -> None:
     pipeline = stage_policy.default_pipeline([ColumnDef("Open", "todo", 0),
                                               ColumnDef("Closed", "done", 1)])
     assert pipeline.roles() == []
+
+
+# --------------------------------------------------------------------------- #
+# Who may claim (claimants)
+# --------------------------------------------------------------------------- #
+
+NAMES = [c.name for c in COLUMNS]
+
+
+def _parsed(column: str, **doc: object) -> stage_policy.StageDef:
+    """The stage `apply_policy_doc` makes of one column's document."""
+    stage = next(s for s in stage_policy.bare_stages(COLUMNS) if s.status_name == column)
+    stage_policy.apply_policy_doc(stage, doc, NAMES)
+    return stage
+
+
+def test_claimants_parse_and_round_trip() -> None:
+    review = {"worked_by": "reviewer"}
+    everyone = _parsed("In Review", **review, claimants={"also": "contributors"})
+    assert everyone.claimants == Claimants("contributors")
+    assert everyone.policy_doc()["claimants"] == {"also": "contributors"}
+    named = _parsed("In Review", **review,
+                    claimants={"also": "engineers", "engineer_ids": [7, 3, 7]})
+    assert named.claimants == Claimants("engineers", (7, 3))
+    assert named.policy_doc()["claimants"] == {"also": "engineers", "engineer_ids": [7, 3]}
+    # A QA column, and a custom role whose artifact is a review, hand off one too.
+    assert _parsed("In Review", worked_by="qa", claimants={"also": "contributors"}).claimants
+    custom = _parsed("In Review", worked_by="security", artifact="review",
+                     claimants={"also": "contributors"})
+    assert custom.claimants == Claimants("contributors")
+    # The default: nothing, `{}` or a null `also` — and the document leaves the key out.
+    for unset in (None, {}, {"also": None}, {"also": None, "engineer_ids": [1]}):
+        stage = _parsed("In Review", **review, claimants=unset)
+        assert stage.claimants is None and "claimants" not in stage.policy_doc(), unset
+    assert "claimants" not in _parsed("In Review", **review).policy_doc()
+    # Re-reading the stored form keeps it.
+    assert _parsed("In Review", **named.policy_doc()).claimants == named.claimants
+
+    # Only a column that hands off a review or a QA report can widen it: a hand-off column, a
+    # decision column, a queue column, and a reviewer role that hands off a hand-off.
+    refused = "Only a column that hands off a review or a QA report can widen who may claim"
+    for column, doc in (("In Progress", {"worked_by": "implementer"}),
+                        ("In Review", {"worked_by": "human"}),
+                        ("To Do", {"worked_by": None}),
+                        ("In Review", {"worked_by": "reviewer", "artifact": "handoff"}),
+                        ("In Review", {"worked_by": "security"})):
+        with pytest.raises(stage_policy.PolicyError, match=refused) as err:
+            _parsed(column, **doc, claimants={"also": "contributors"})
+        assert err.value.column == column
+
+    also = r"claimants\.also must be contributors \| engineers"
+    for bad in ({"also": "everyone"}, {"also": 1}, "contributors", ["contributors"]):
+        with pytest.raises(stage_policy.PolicyError, match=also):
+            _parsed("In Review", **review, claimants=bad)
+    for ids in (None, [], "3", 3, ["3"], [True], list(range(1, 52))):
+        doc = {"also": "engineers", **({"engineer_ids": ids} if ids is not None else {})}
+        with pytest.raises(stage_policy.PolicyError, match="Name 1 to 50 engineers"):
+            _parsed("In Review", **review, claimants=doc)
+    assert len(_parsed("In Review", **review, claimants={
+        "also": "engineers", "engineer_ids": list(range(1, 51))}).claimants.engineer_ids) == 50
+    # An id no database holds is refused by name, not sent to the database.
+    for unknown in (0, -4, 2**31):
+        with pytest.raises(stage_policy.PolicyError, match=f"No such engineer: {unknown}"):
+            _parsed("In Review", **review,
+                    claimants={"also": "engineers", "engineer_ids": [unknown]})
 
 
 # --------------------------------------------------------------------------- #

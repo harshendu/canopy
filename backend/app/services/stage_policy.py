@@ -74,6 +74,13 @@ SATISFIED_BY = frozenset({"canopy", "pr_approval", "pr_merge"})
 ARTIFACTS = ("handoff", "review", "qa_report")
 _ROLE_ARTIFACT = {"reviewer": "review", "qa": "qa_report"}
 CHECKPOINTS = ("plan", "handoff")
+# Who a column's claimants setting lets claim besides the assignee and the planners, and only on
+# a column that hands off one of these (docs/AGENT_EXECUTION.md §9).
+CLAIMANT_MODES = ("contributors", "engineers")
+CLAIMANT_ARTIFACTS = ("review", "qa_report")
+CLAIMANT_ENGINEERS_MAX = 50
+# An engineer id a database column can hold (a larger one is nobody, not a query).
+_ID_MAX = 2**31 - 1
 
 DEFAULT_LEASE_MINUTES = 30
 DEFAULT_MAX_ATTEMPTS = 3
@@ -170,6 +177,22 @@ class CheckpointSpec:
         return doc
 
 
+@dataclass(frozen=True)
+class Claimants:
+    """Who may claim a review or QA column's work besides the assignee and the project's
+    planners: any contributor with an engineer record (`contributors`), or the engineers named
+    (`engineers`)."""
+
+    also: str
+    engineer_ids: tuple[int, ...] = ()
+
+    def to_doc(self) -> dict[str, Any]:
+        doc: dict[str, Any] = {"also": self.also}
+        if self.also == "engineers":
+            doc["engineer_ids"] = list(self.engineer_ids)
+        return doc
+
+
 @dataclass
 class StageDef:
     """One column of a pipeline, with its policy (a column without one has every default)."""
@@ -188,6 +211,7 @@ class StageDef:
     lease_minutes: int = DEFAULT_LEASE_MINUTES
     max_attempts: int = DEFAULT_MAX_ATTEMPTS
     max_rework: int = DEFAULT_MAX_REWORK
+    claimants: Claimants | None = None  # None = only the assignee and the planners
     has_policy: bool = False
     source: str = "none"  # policy | default | none
 
@@ -217,7 +241,8 @@ class StageDef:
         return self.category in (flow.DONE, flow.CANCELLED)
 
     def policy_doc(self) -> dict[str, Any]:
-        """The stored form of this column's policy."""
+        """The stored form of this column's policy (`claimants` only when it is widened)."""
+        widened = {"claimants": self.claimants.to_doc()} if self.claimants is not None else {}
         return {
             "worked_by": self.worked_by,
             "artifact": self.artifact,
@@ -230,6 +255,7 @@ class StageDef:
             "lease_minutes": self.lease_minutes,
             "max_attempts": self.max_attempts,
             "max_rework": self.max_rework,
+            **widened,
         }
 
 
@@ -486,6 +512,31 @@ def parse_decision(doc: Mapping[str, Any], names: Sequence[str], column: str) ->
     )
 
 
+def parse_claimants(raw: Any, stage: StageDef, column: str) -> Claimants | None:
+    """A column's claimants setting (None, `{}` or a null `also` is the default), accepted only
+    where the column hands off a review or a QA report."""
+    if raw is None or raw == {} or (isinstance(raw, Mapping) and raw.get("also") is None):
+        return None
+    if not stage.is_agent_stage or stage.hands_off not in CLAIMANT_ARTIFACTS:
+        raise PolicyError("Only a column that hands off a review or a QA report can widen who may "
+                          "claim", column=column)
+    also = raw.get("also") if isinstance(raw, Mapping) else None
+    if also not in CLAIMANT_MODES:
+        raise PolicyError("claimants.also must be contributors | engineers", column=column)
+    if also == "contributors":
+        return Claimants(also)
+    ids = raw.get("engineer_ids")
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+        raise PolicyError(f"Name 1 to {CLAIMANT_ENGINEERS_MAX} engineers", column=column)
+    named = tuple(dict.fromkeys(ids))
+    if not 1 <= len(named) <= CLAIMANT_ENGINEERS_MAX:
+        raise PolicyError(f"Name 1 to {CLAIMANT_ENGINEERS_MAX} engineers", column=column)
+    for engineer_id in named:
+        if not 1 <= engineer_id <= _ID_MAX:
+            raise PolicyError(f"No such engineer: {engineer_id}", column=column)
+    return Claimants(also, named)
+
+
 def apply_policy_doc(stage: StageDef, doc: Mapping[str, Any], names: Sequence[str]) -> None:
     """Validate one stored policy document and apply it to `stage` (raises PolicyError)."""
     column = stage.status_name
@@ -511,6 +562,7 @@ def apply_policy_doc(stage: StageDef, doc: Mapping[str, Any], names: Sequence[st
         stage.artifact = artifact
     else:
         stage.artifact = None
+    stage.claimants = parse_claimants(doc.get("claimants"), stage, column)
     stage.instructions = str(doc.get("instructions") or "")[:8000]
     pulls = doc.get("pulls_from")
     if pulls is not None:
