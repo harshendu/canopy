@@ -524,6 +524,7 @@ async def submit(
                  if result.pr_link is not None else None),
         criteria=(QACriteriaRead.model_validate(result.criteria)
                   if result.criteria is not None else None),
+        criteria_dropped=result.criteria_dropped,
         provenance_dropped=dropped,
     )
 

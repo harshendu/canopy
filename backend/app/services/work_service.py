@@ -62,7 +62,7 @@ from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, CriterionEvent
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, policy_service, specs, stage_policy, work_queue
+from app.services import flow, policy_service, review_criteria, specs, stage_policy, work_queue
 from app.services.access import engineer_ids_for_user, planners_of, project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
 from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
@@ -1545,6 +1545,8 @@ class SubmitResult:
     pr_link: dict[str, Any] | None = None
     # What a QA report's cases did to the criteria they name (§6.5).
     criteria: dict[str, Any] | None = None
+    # A review's criterion references the task does not have, as sent.
+    criteria_dropped: list[str] = field(default_factory=list)
 
 
 async def handoff_pull_request(
@@ -1897,6 +1899,7 @@ async def submit_work(
         raise WorkError("plan_missing",
                         f"{stage.status_name} requires a plan before the hand-off — "
                         "submit_plan first", 409)
+    criteria_dropped = await review_criteria.prepare(session, task, kind, data)
     if kind == ArtifactKind.qa_report:
         await check_qa_cases(session, task, data)
     from app.services import gates, ingest
@@ -1985,7 +1988,8 @@ async def submit_work(
                                 outcome=ClaimOutcome.gated, reason="handoff_approval",
                                 caller=caller, usage=usage)
                 return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate,
-                                    pr_link=pr_link, criteria=criteria)
+                                    pr_link=pr_link, criteria=criteria,
+                                    criteria_dropped=criteria_dropped)
     record_event(session, kind=WorkEventKind.checks_evaluated, project_id=task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id, data=evaluation)
     rework_exhausted = False
@@ -2019,7 +2023,7 @@ async def submit_work(
                        moved_to=None if mirrored else target.status_name,
                        cleared_to=target.status_name if mirrored else None,
                        warnings=[w["check"] for w in evaluation.get("warnings", [])],
-                       pr_link=pr_link, criteria=criteria)
+                       pr_link=pr_link, criteria=criteria, criteria_dropped=criteria_dropped)
     if rework_exhausted:
         out.gate = await gates.open_gate(
             session, task, kind=GateKind.escalation, origin="system", stage=target.status_name,

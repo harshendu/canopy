@@ -265,6 +265,17 @@ class QACase(BaseModel):
     evidence_url: str | None = None
 
 
+class CriterionVerdictIn(BaseModel):
+    """A reviewer's verdict on one acceptance criterion, named by its reference (`AC-1.2`). It
+    is kept on the review and writes no criterion's status. `deferred_reason` is the reviewer's
+    word, never a waiver."""
+
+    criterion_ref: str = Field(min_length=1, max_length=32)
+    verdict: Literal["met", "partly", "not_met", "cannot_tell"]
+    note: str | None = Field(default=None, max_length=2000)
+    deferred_reason: str | None = Field(default=None, max_length=1000)
+
+
 class ReviewIn(BaseModel):
     kind: Literal["review", "qa_report"] = "review"
     verdict: Literal["pass", "concerns", "fail"]
@@ -276,6 +287,8 @@ class ReviewIn(BaseModel):
     # reads it for the decisions it names.
     checked: list[Annotated[str, StringConstraints(min_length=1, max_length=300)]] = Field(
         default=[], max_length=100)
+    # A verdict per acceptance criterion (a review only, never a QA report).
+    criteria: list[CriterionVerdictIn] = Field(default=[], max_length=100)
     head_sha: str | None = Field(default=None, max_length=64)
     # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected, in
     # their own fields; the traceability ledger reads the citations only while connected.
@@ -516,6 +529,8 @@ class SubmitResponse(BaseModel):
     warnings: list[str] = []
     pr_link: PullRequestLinkRead | None = None
     criteria: QACriteriaRead | None = None
+    # A review's references the task does not have, as sent: their verdicts were not kept.
+    criteria_dropped: list[str] = []
     # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
     provenance_dropped: list[str] = []
 
