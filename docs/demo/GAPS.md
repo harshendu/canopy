@@ -671,7 +671,10 @@ every reader while the project has an open proposal (`frontend/src/pages/Project
 only condition is the count), and applying a proposal is a planning write on its scope
 (`backend/app/api/v1/proposals.py`, `_ensure_scope_editable`). So people on other teams are told to review
 what they cannot apply. The same wording is on the home page (`frontend/src/pages/MyToday.tsx:60`); I did not
-check who sees it there.
+check who sees it there. **Reviews → Changes** opens with a like promise, "Changes staged by Claude (and
+teammates) that only land after *you* review and apply them" (`frontend/src/pages/Reviews.tsx:64`), and in act
+8 it listed two proposals of the other team to the director of Commerce Operations
+([`08-reviews.png`](../images/demo/08-reviews.png)); I did not check whether that reader may apply them.
 
 <a id="g-35"></a>
 ### G-35. A closed feature's page tells its owner that its owner moves it
