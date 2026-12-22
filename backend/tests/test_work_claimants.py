@@ -327,6 +327,23 @@ async def test_a_named_engineer_reviews_and_others_do_not(client: Any, db_sessio
 
 
 @pytest.mark.asyncio
+async def test_narrowing_leaves_a_held_claim(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    tid, claim = await _admitted_review(client, w)
+    await _widen(client, w, None)
+    held = await _claim(client, w.agent["rae"], task_id=tid)
+    assert held.status_code == 200 and held.json()["claim"]["id"] == claim, held.text
+    beat = await client.post(f"{API}/work/claims/{claim}/heartbeat", json={},
+                             headers=w.agent["rae"])
+    assert beat.status_code == 200 and beat.json()["directive"] == "continue", beat.text
+    done = await _submit(client, w.agent["rae"], claim, **PASS)
+    assert done.status_code == 200, done.text
+    # The next one is refused again.
+    other = await _built(client, w, "Exports")
+    assert (await _claim(client, w.agent["rae"], task_id=other)).status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_distinct_actor_still_refuses_the_builder(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session)
     distinct = {"check": "distinct_actor", "params": {"role": "implementer"}}
@@ -528,6 +545,34 @@ async def test_an_account_with_no_name_is_never_shown_as_an_email(
     await db_session.commit()
     detail = await _refusal(client, w.agent["rae"], built)
     assert f"planner (user {planner.id})" in detail and "@" not in detail
+
+
+@pytest.mark.asyncio
+async def test_a_name_is_printable_and_never_an_email_address(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    built = await _built(client, w)
+    # A record a tracker made from an address alone, and a name carrying control characters.
+    assignee = await db_session.get(Engineer, w.engineer["eli"])
+    assignee.name = "eli@corp.example"
+    planner = (await db_session.execute(
+        select(User).where(User.email == "arch@e.com"))).scalar_one()
+    planner.full_name = "\x1b[31mAri\u202e Arch\x00"
+    await db_session.commit()
+    detail = await _refusal(client, w.agent["rae"], built)
+    assert detail.startswith(
+        "Assigned to Eli Eng: only they or a planner ([31mAri Arch) can claim it.")
+    # With no other name for the person, nobody is named rather than their address.
+    user = (await db_session.execute(
+        select(User).where(User.email == "eli@e.com"))).scalar_one()
+    user.full_name = "eli@e.com"
+    planner.full_name = "arch@e.com"
+    await db_session.commit()
+    detail = await _refusal(client, w.agent["rae"], built)
+    assert detail.startswith(
+        f"Assigned to someone else: only they or a planner (user {planner.id}) can claim it.")
+    assert "@" not in detail
 
 
 @pytest.mark.asyncio

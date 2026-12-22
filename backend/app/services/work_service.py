@@ -414,10 +414,15 @@ async def who_may_claim(
     named = [u for u in planners if u.role != UserRole.admin]
     theirs = assignee.user_id if assignee is not None else None
     named.sort(key=lambda u: u.id == theirs)
+    account = await session.get(User, theirs) if theirs is not None else None
+    who = work_queue.person_name(
+        assignee.name if assignee is not None else None,
+        account.full_name if account is not None else None,
+    )
     view = await resolve_workflow(session, project)
     return work_queue.not_permitted_detail(
-        assignee=assignee.name if assignee is not None else "someone else",
-        planner=(" ".join((named[0].full_name or "").split()) or f"user {named[0].id}")
+        assignee=who or "someone else",
+        planner=(work_queue.person_name(named[0].full_name) or f"user {named[0].id}")
         if named else None,
         others=len(planners) - 1, column=stage.status_name, hands_off=stage.hands_off,
         claimants=stage.claimants, columns_from=view.scope,

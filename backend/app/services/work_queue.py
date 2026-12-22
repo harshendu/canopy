@@ -12,6 +12,7 @@ The database side (`app/services/work_service.py`) gathers the facts.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -125,11 +126,23 @@ NAME_LIMIT = 20
 OTHER_PROJECTS_ONLY = "This agent token is limited to other projects."
 
 
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
 def one_line(text: str, limit: int) -> str:
-    """A name as canopy prints it in a sentence: one line, at most `limit` characters (an
-    ellipsis marks a cut)."""
-    line = " ".join(text.split())
+    """A name as canopy prints it in a sentence: one line of printable characters, at most
+    `limit` of them (an ellipsis marks a cut)."""
+    line = " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
     return line if len(line) <= limit else line[: limit - 1].rstrip() + "\u2026"
+
+
+def person_name(*candidates: str | None) -> str | None:
+    """The first of `candidates` that can be shown as a person's name: not blank, and no email
+    address (a record a tracker made from an address alone is named by it)."""
+    for text in candidates:
+        if text and one_line(text, NAME_LIMIT) and not _EMAIL.search(text):
+            return text
+    return None
 
 
 def not_permitted_detail(
