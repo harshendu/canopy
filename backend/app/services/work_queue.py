@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from app.models.base import AgentIntake, ClaimOutcome, ClaimState
 from app.services import flow
-from app.services.stage_policy import Claimants, Pipeline, StageDef
+from app.services.stage_policy import CLAIMANT_ARTIFACTS, Claimants, Pipeline, StageDef
 
 # Why delegated work is not ready (the counts `GET /work/queue` reports).
 REASON_INTAKE_OFF = "intake_off"
@@ -117,6 +117,49 @@ def claim_is_live(claim: ClaimFact | None, now: datetime) -> bool:
         and claim.state == ClaimState.active.value
         and claim.lease_expires_at > now
     )
+
+
+# The longest a refusal's detail runs, and each name or column in it (spec 2.3).
+DETAIL_LIMIT = 200
+NAME_LIMIT = 20
+OTHER_PROJECTS_ONLY = "This agent token is limited to other projects."
+
+
+def one_line(text: str, limit: int) -> str:
+    """A name as canopy prints it in a sentence: one line, at most `limit` characters (an
+    ellipsis marks a cut)."""
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "\u2026"
+
+
+def not_permitted_detail(
+    *, assignee: str, planner: str | None, others: int, column: str, hands_off: str,
+    claimants: Claimants | None, columns_from: str,
+) -> str:
+    """Who may claim another person's task (spec 2.3): the assignee by name, one planner with
+    `+N` for the rest (none: an admin), and — for a review or QA column nobody widened — who can
+    widen it, by where the columns come from (`columns_from`: project | tracker | team |
+    template)."""
+    a, c = one_line(assignee, NAME_LIMIT), one_line(column, NAME_LIMIT)
+    p = f"({one_line(planner, NAME_LIMIT)}{f' +{others}' if others else ''})" if planner else ""
+    someone = f"a planner {p}" if planner else "an admin"
+    if hands_off not in CLAIMANT_ARTIFACTS:
+        owner = f"a project planner {p}" if planner else "an admin"
+        text = f"Assigned to {a}: only they or {owner} can claim it."
+    elif claimants is None:
+        widen = {
+            "team": f"A director or manager of the team can widen it on {c}.",
+            "template": f"An admin can widen it on {c}.",
+        }.get(columns_from,
+              f"A planner can widen this: Agents > Pipeline > {c} > Who may claim.")
+        text = f"Assigned to {a}: only they or {someone} can claim it. {widen}"
+    elif claimants.also == "engineers":
+        text = (f"Assigned to {a}: only they, {someone} or the engineers named for {c} can "
+                "claim it.")
+    else:
+        text = (f"Assigned to {a}: they, a planner or anyone with an engineer record (not a "
+                "viewer) can claim it.")
+    return one_line(text, DETAIL_LIMIT)
 
 
 def claimant_admits(claimants: Claimants | None, caller: CallerFacts) -> bool:

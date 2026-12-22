@@ -149,6 +149,38 @@ async def project_can_edit(session: AsyncSession, user: User, project: Project) 
     )
 
 
+async def planners_of(session: AsyncSession, project: Project) -> list[User]:
+    """The active users who may plan `project`: `project_can_edit` for everyone at once, in at
+    most four queries. Planners in id order, admins last."""
+    eligible: set[int] = set()
+    governed = project.owner_engineer_id is not None
+    if project.owner_engineer_id is not None:
+        eligible.add(project.owner_engineer_id)
+    if project.initiative_id is not None:  # as `_initiative_facts` reads one initiative
+        initiative = await session.get(Initiative, project.initiative_id)
+        team_id = initiative.team_id if initiative is not None else None
+        leads = set((await session.execute(
+            select(InitiativeLead.engineer_id).where(
+                InitiativeLead.initiative_id == project.initiative_id))).scalars().all())
+        if leads or team_id is not None:
+            governed = True
+            eligible |= leads
+            if team_id is not None:
+                eligible |= set((await session.execute(
+                    select(TeamMember.engineer_id).where(
+                        TeamMember.team_id == team_id,
+                        TeamMember.role == TeamRole.director))).scalars().all())
+    roles = [UserRole.admin, *OWNERSHIP_ROLES]
+    users = list((await session.execute(
+        select(User).where(col(User.is_active).is_(True), col(User.role).in_(roles))
+        .order_by(col(User.id)))).scalars().all())
+    if governed:
+        allowed = set((await session.execute(
+            select(Engineer.user_id).where(col(Engineer.id).in_(eligible)))).scalars().all())
+        users = [u for u in users if u.role == UserRole.admin or u.id in allowed]
+    return sorted(users, key=lambda u: u.role == UserRole.admin)
+
+
 async def plannable_project_ids(
     session: AsyncSession, user: User, projects: list[Project]
 ) -> set[int]:

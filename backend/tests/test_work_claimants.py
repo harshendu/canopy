@@ -392,3 +392,226 @@ async def test_next_ready_offers_admitted_reviews_only_within_token_roles_and_pr
         f"{API}/work/claims?task_id={tid}", headers=w.hdr["arch"])).json()] == ["implementer"]
     taken = await _claim(client, reviewer)
     assert taken.json()["claim"]["task_id"] == tid, taken.text
+
+
+# --------------------------------------------------------------------------- #
+# The refusal says who may (C1.4)
+# --------------------------------------------------------------------------- #
+
+BUILD = "Assigned to {a}: only they or a project planner ({p}) can claim it."
+DEFAULT = "Assigned to {a}: only they or a planner ({p}) can claim it. {w}"
+NAMED = "Assigned to {a}: only they, a planner ({p}) or the engineers named for {c} can claim it."
+CONTRIBUTORS = ("Assigned to {a}: they, a planner or anyone with an engineer record (not a viewer) "
+                "can claim it.")
+PROJECT_W = "A planner can widen this: Agents > Pipeline > {c} > Who may claim."
+TEAM_W = "A director or manager of the team can widen it on {c}."
+TEMPLATE_W = "An admin can widen it on {c}."
+
+
+async def _refusal(client: Any, headers: dict[str, str], tid: int, role: str = "reviewer") -> str:
+    """The `{detail}` a claim is refused with, checked in every place it is said."""
+    refused = await _claim(client, headers, role, tid)
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["detail"]
+    assert error["code"] == "not_ready" and error["reasons"] == ["not_permitted"], error
+    detail = error["detail_text"]
+    assert error["message"] == f"Task isn't ready for {role}: {detail}"
+    assert len(detail) <= 200 and "\n" not in detail, detail
+    read = await client.get(f"{API}/tasks/{tid}/execution", headers=headers)
+    assert read.status_code == 200, read.text
+    assert read.json()["readiness"]["by_role"][role]["detail"] == detail
+    return str(detail)
+
+
+@pytest.mark.asyncio
+async def test_refusal_names_who_may_on_each_column(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    built = await _built(client, w)
+    open_task = await _task(client, w, "Unbuilt")
+    who = {"a": "Eli Eng", "p": "Ari Arch"}
+    assert await _refusal(client, w.agent["rae"], open_task, "implementer") == BUILD.format(**who)
+    assert await _refusal(client, w.agent["rae"], built) == DEFAULT.format(
+        **who, w=PROJECT_W.format(c="In Review"))
+    # A contributor who may not: no engineer record, or a viewer (who reads it on the drawer).
+    await _widen(client, w, {"also": "contributors"})
+    assert await _refusal(client, w.agent["nel"], built) == CONTRIBUTORS.format(a="Eli Eng")
+    viewer = (await client.get(f"{API}/tasks/{built}/execution", headers=w.hdr["vee"])).json()
+    assert viewer["readiness"]["by_role"]["reviewer"]["detail"] == CONTRIBUTORS.format(a="Eli Eng")
+    await _widen(client, w, {"also": "engineers", "engineer_ids": [w.engineer["vee"]]})
+    assert await _refusal(client, w.agent["rae"], built) == NAMED.format(**who, c="In Review")
+
+    # A token limited to other projects says so, whatever the column.
+    other = Project(key="OTH", name="Other")
+    db_session.add(other)
+    await db_session.commit()
+    narrowed = await _mint(client, w.hdr["rae"], label="rae-oth", project_ids=[other.id])
+    assert await _refusal(client, narrowed, built) == (
+        "This agent token is limited to other projects.")
+    assert await _refusal(client, narrowed, open_task, "implementer") == (
+        "This agent token is limited to other projects.")
+
+    # Other reasons keep their words.
+    await client.post(f"{API}/projects/{w.project_id}/agent-intake", headers=w.hdr["arch"],
+                      json={"state": "paused"})
+    paused = await _claim(client, w.agent["rae"], task_id=built)
+    assert paused.json()["detail"]["message"] == "Task isn't ready for reviewer: intake_paused"
+
+
+@pytest.mark.asyncio
+async def test_refusal_counts_the_other_planners_and_names_an_admin_when_none(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    built = await _built(client, w)
+    for email, name, role in (("ana@e.com", "Ana Arch", UserRole.architect),
+                              ("root@e.com", "Ro Admin", UserRole.admin)):
+        db_session.add(User(email=email, full_name=name, role=role,
+                            hashed_password=hash_password("secret123")))
+    await db_session.commit()
+    detail = await _refusal(client, w.agent["rae"], built)
+    assert detail.startswith("Assigned to Eli Eng: only they or a planner (Ari Arch +2) can")
+
+    # No planner left but an admin.
+    for user in (await db_session.execute(select(User).where(
+            col(User.role) == UserRole.architect))).scalars().all():
+        user.role = UserRole.viewer if user.email == "ana@e.com" else UserRole.admin
+    await db_session.commit()
+    assert await _refusal(client, w.agent["rae"], built) == (
+        "Assigned to Eli Eng: only they or an admin can claim it. "
+        + PROJECT_W.format(c="In Review"))
+    open_task = await _task(client, w, "Unbuilt")
+    assert await _refusal(client, w.agent["rae"], open_task, "implementer") == (
+        "Assigned to Eli Eng: only they or an admin can claim it.")
+
+
+@pytest.mark.asyncio
+async def test_refusal_clips_names_and_fits_200(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    long_column = "Review by someone else entirely, twice"
+    columns = [{"name": long_column if n == "In Review" else n, "category": c,
+                "previous_name": n} for n, c in COLUMNS]
+    assert (await client.put(f"{API}/projects/{w.project_id}/workflow", headers=w.hdr["arch"],
+                             json={"columns": columns})).status_code == 200
+    built = await _task(client, w, "Refunds")
+    claim = await _claim(client, w.agent["eli"], "implementer", built)
+    assert (await _submit(client, w.agent["eli"], claim.json()["claim"]["id"],
+                          handoff={"summary": "done"})).json()["moved_to"] == long_column
+    assignee = await db_session.get(Engineer, w.engineer["eli"])
+    assignee.name = "Eli\nEng " + "Longname " * 8
+    planner = (await db_session.execute(
+        select(User).where(User.email == "arch@e.com"))).scalar_one()
+    planner.full_name = "Ari\tArch " + "Verylong " * 8
+    for n in range(12):
+        db_session.add(User(email=f"p{n}@e.com", full_name=f"Planner {n}",
+                            role=UserRole.architect,
+                            hashed_password=hash_password("secret123")))
+    await db_session.commit()
+    clipped = {"a": "Eli Eng Longname Lo\u2026", "p": "Ari Arch Verylong V\u2026 +12"}
+    column = "Review by someone e\u2026"
+    assert await _refusal(client, w.agent["rae"], built) == DEFAULT.format(
+        **clipped, w=PROJECT_W.format(c=column))
+    named = {"also": "engineers", "engineer_ids": [w.engineer["vee"]]}
+    await _policies(client, w, {**{k: v for k, v in POLICIES.items() if k != "In Review"},
+                                long_column: {**REVIEW, "claimants": named}})
+    assert await _refusal(client, w.agent["rae"], built) == NAMED.format(**clipped, c=column)
+
+
+@pytest.mark.asyncio
+async def test_an_account_with_no_name_is_never_shown_as_an_email(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    built = await _built(client, w)
+    planner = (await db_session.execute(
+        select(User).where(User.email == "arch@e.com"))).scalar_one()
+    planner.full_name = None
+    await db_session.commit()
+    detail = await _refusal(client, w.agent["rae"], built)
+    assert f"planner (user {planner.id})" in detail and "@" not in detail
+
+
+@pytest.mark.asyncio
+async def test_team_and_template_columns_say_who_widens_them(
+    client: Any, db_session: Any
+) -> None:
+    from app.models.org import Pod, Team
+
+    w = await _world(client, db_session)
+    team = Team(key="core", name="Core")
+    db_session.add(team)
+    await db_session.flush()
+    pod = Pod(team_id=team.id, name="one")
+    db_session.add(pod)
+    await db_session.flush()
+    project = await db_session.get(Project, w.project_id)
+    project.pod_id = pod.id
+    root = User(email="root@e.com", full_name="Ro Admin", role=UserRole.admin,
+                hashed_password=hash_password("secret123"))
+    db_session.add(root)
+    await db_session.commit()
+    admin = await _login(client, "root@e.com")
+    columns = [{"name": n, "category": c} for n, c in COLUMNS]
+    assert (await client.delete(f"{API}/projects/{w.project_id}/workflow",
+                                headers=admin)).status_code == 204
+    built: dict[str, int] = {}
+    for where, scope, widen in (("template", "/workflows/template", TEMPLATE_W),
+                                (f"teams/{team.id}", f"/teams/{team.id}/workflow", TEAM_W)):
+        assert (await client.put(f"{API}{scope}", headers=admin,
+                                 json={"columns": columns})).status_code == 200, where
+        put = await client.put(f"{API}{scope}/policy", headers=admin,
+                               json={"policies": POLICIES})
+        assert put.status_code == 200, put.text
+        built[where] = await _built(client, w, f"Refunds {len(built)}")
+        assert await _refusal(client, w.agent["rae"], built[where]) == DEFAULT.format(
+            a="Eli Eng", p="Ari Arch +1", w=widen.format(c="In Review"))
+
+
+@pytest.mark.asyncio
+async def test_planners_of_is_project_can_edit_for_everyone(client: Any, db_session: Any) -> None:
+    from app.models.leadership import InitiativeLead
+    from app.models.org import Team, TeamMember
+    from app.models.project import Initiative
+    from app.services import access
+
+    roles = [UserRole.admin, UserRole.architect, UserRole.engineering_manager, UserRole.member,
+             UserRole.engineer, UserRole.viewer]
+    people: list[tuple[User, Engineer]] = []
+    for n, role in enumerate(roles * 3):
+        user = User(email=f"u{n}@e.com", full_name=f"U {n}", role=role, hashed_password="x")
+        db_session.add(user)
+        await db_session.flush()
+        engineer = Engineer(name=f"U {n}", user_id=user.id)
+        db_session.add(engineer)
+        await db_session.flush()
+        people.append((user, engineer))
+    inactive = people[1][0]
+    inactive.is_active = False
+    team = Team(key="t", name="T")
+    db_session.add(team)
+    await db_session.flush()
+    led = Initiative(key="LED", name="Led")
+    teamed = Initiative(key="TMD", name="Teamed", team_id=team.id)
+    loose = Initiative(key="LSE", name="Loose")
+    db_session.add_all([led, teamed, loose])
+    await db_session.flush()
+    # One lead and one director of each role; the director seat only counts where governed.
+    for _, engineer in people[0:6]:
+        db_session.add(InitiativeLead(initiative_id=led.id, engineer_id=engineer.id))
+    for _, engineer in people[6:12]:
+        db_session.add(TeamMember(team_id=team.id, engineer_id=engineer.id, role="director"))
+    db_session.add(TeamMember(team_id=team.id, engineer_id=people[13][1].id, role="manager"))
+    owner = people[14][1]
+    projects = [
+        Project(key=f"P{n}", name=f"P{n}", initiative_id=initiative, owner_engineer_id=who)
+        for n, (initiative, who) in enumerate(
+            (i, o) for i in (None, led.id, teamed.id, loose.id) for o in (None, owner.id))
+    ]
+    db_session.add_all(projects)
+    await db_session.commit()
+    for project in projects:
+        expected = {u.id for u, _ in people
+                    if u.is_active and await access.project_can_edit(db_session, u, project)}
+        found = await access.planners_of(db_session, project)
+        assert {u.id for u in found} == expected, project.key
+        assert [u.role == UserRole.admin for u in found] == sorted(
+            u.role == UserRole.admin for u in found), "admins last"

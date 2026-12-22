@@ -674,7 +674,7 @@ async def execution(
         verdicts = {}
         for role in pipeline.roles():
             verdict = await work_service.readiness_of(
-                session, work, task, role, facts, asking, utcnow()
+                session, work, task, role, facts, asking, utcnow(), explain=True
             )
             verdicts[role] = {"ready": verdict.ready, "reason": verdict.reason,
                               "stage": verdict.stage, "detail": verdict.detail}

@@ -63,7 +63,7 @@ from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import flow, policy_service, specs, stage_policy, work_queue
-from app.services.access import engineer_ids_for_user, project_can_edit
+from app.services.access import engineer_ids_for_user, planners_of, project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
 from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
 from app.services.work_queue import CallerFacts, ClaimFact, Readiness, TaskFacts
@@ -400,6 +400,30 @@ async def caller_facts(session: AsyncSession, caller: Caller, project: Project) 
     )
 
 
+async def who_may_claim(
+    session: AsyncSession, project: Project, task: Task, stage: StageDef
+) -> str:
+    """The `{detail}` of a `not_permitted` refusal of another person's task at `stage`: who may
+    claim it, and who can widen it (spec 2.3; `work_queue.not_permitted_detail`). Names are never
+    emails."""
+    assignee = (await session.get(Engineer, task.assignee_engineer_id)
+                if task.assignee_engineer_id is not None else None)
+    planners = await planners_of(session, project)
+    # An admin is never the planner named: with no other, the sentence says "an admin". The
+    # assignee names themselves already, so another planner is named before them.
+    named = [u for u in planners if u.role != UserRole.admin]
+    theirs = assignee.user_id if assignee is not None else None
+    named.sort(key=lambda u: u.id == theirs)
+    view = await resolve_workflow(session, project)
+    return work_queue.not_permitted_detail(
+        assignee=assignee.name if assignee is not None else "someone else",
+        planner=(" ".join((named[0].full_name or "").split()) or f"user {named[0].id}")
+        if named else None,
+        others=len(planners) - 1, column=stage.status_name, hands_off=stage.hands_off,
+        claimants=stage.claimants, columns_from=view.scope,
+    )
+
+
 async def readiness_of(
     session: AsyncSession,
     work: ProjectWork,
@@ -408,7 +432,11 @@ async def readiness_of(
     caller: CallerFacts,
     actor: ActorFact | None,
     now: datetime,
+    *,
+    explain: bool = False,
 ) -> Readiness:
+    """`explain` fills a `not_permitted` verdict's detail with who may claim it (a few reads the
+    queue's counts don't need)."""
     assert task.id is not None
     facts = work.facts[task.id]
     stage, pull = work_queue.locate(facts, work.pipeline, role)
@@ -425,10 +453,16 @@ async def readiness_of(
         claim_failures = [
             r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
         ]
-    return work_queue.readiness(
+    verdict = work_queue.readiness(
         facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
         entry_failures=entry_failures, claim_failures=claim_failures, wip_full=work.wip_full,
     )
+    if explain and verdict.reason == work_queue.REASON_NOT_PERMITTED:
+        if caller.project_ids_allowed and task.project_id not in caller.project_ids_allowed:
+            verdict.detail = work_queue.OTHER_PROJECTS_ONLY
+        elif stage is not None:
+            verdict.detail = await who_may_claim(session, work.project, task, stage)
+    return verdict
 
 
 # --------------------------------------------------------------------------- #
@@ -816,13 +850,15 @@ async def claim_work(
         work = await load_project_work(session, project, task_ids=[task_id])
         verdict = await readiness_of(
             session, work, task, role, await caller_facts(session, caller, project),
-            caller.actor_fact(agent.session_ref), now,
+            caller.actor_fact(agent.session_ref), now, explain=True,
         )
         if not verdict.ready:
             code = ("already_claimed" if verdict.reason == work_queue.REASON_CLAIMED
                     else "no_accountable_owner" if verdict.reason == work_queue.REASON_NO_OWNER
                     else "not_ready")
-            raise WorkError(code, f"Task isn't ready for {role}: {verdict.reason}", 409,
+            why = (verdict.detail if verdict.reason == work_queue.REASON_NOT_PERMITTED
+                   and verdict.detail else verdict.reason)
+            raise WorkError(code, f"Task isn't ready for {role}: {why}", 409,
                             reasons=[verdict.reason], detail_text=verdict.detail)
         stage = work.pipeline.stage(verdict.stage)
         assert stage is not None
