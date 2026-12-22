@@ -628,7 +628,8 @@ def _finish(gate: Gate, decision: str, *, via: str, user: User | None, label: st
     gate.decided_by_user_id = user.id if user is not None else None
     gate.decided_by_label = label or (user.full_name or user.email if user is not None else None)
     gate.decided_at = utcnow()
-    gate.response_note = note
+    # A decision without a note of its own keeps the merge noted while the gate was open.
+    gate.response_note = note or (gate.evidence or {}).get("merge_note")
     gate.response_data = data or {}
 
 
@@ -917,6 +918,11 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
     for gate in open_gates:
         satisfied_by = set(gate.satisfied_by or [])
         excluded = await _excluded_logins(session, gate, requester_ids)
+        merged_note = _merged_note(pr, excluded) if pr.merged else None
+        if merged_note is not None:
+            # Noted whatever the merge decides: a gate it leaves open shows it, too.
+            gate.evidence = {**(gate.evidence or {}), "merge_note": merged_note}
+            gate.response_note = merged_note
         approvers = [login for login in (pr.approved_by or [])
                      if login.strip().casefold() not in excluded]
         change_request = pr_signals.latest_change_request(
@@ -925,12 +931,12 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
         if "pr_merge" in satisfied_by and pr.merged:
             _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_merge.value,
                     user=None, label=pr.merged_by,
-                    note=_merged_note(pr, excluded) or "The pull request was merged", data={})
+                    note=merged_note or "The pull request was merged", data={})
         elif "pr_approval" in satisfied_by and approvers:
             user = await _user_for_login(session, approvers[0])
             _finish(gate, GateDecision.approve.value, via=DecidedVia.pr_review.value,
                     user=user, label=approvers[0],
-                    note=f"Approved on GitHub by {', '.join(approvers)}", data={})
+                    note=merged_note or f"Approved on GitHub by {', '.join(approvers)}", data={})
         elif "pr_approval" in satisfied_by and change_request is not None and (
             pr.review_decision == "changes_requested"
         ):

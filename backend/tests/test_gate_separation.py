@@ -578,6 +578,69 @@ async def test_a_merge_that_closes_a_gate_notes_an_author_too(
     assert task.status == "Done"
 
 
+@pytest.mark.asyncio
+async def test_a_merge_by_an_author_is_noted_when_an_approval_decides_the_gate(
+    client: Any, db_session: Any
+) -> None:
+    """A column that takes PR approvals but not the merge: one event carries both."""
+    w = await _world(client, db_session, "bea", "rob", "tess",
+                     signoff={"satisfied_by": ["canopy", "pr_approval"]})
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    await _pr(client, w, merged=True, state="closed", merged_by="bea-gh",
+              approved_by=["tess-gh"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.decided_by_label) == (
+        "approved", "pr_review", "tess-gh")
+    assert gate.response_note == MERGED_BY_AUTHOR
+
+
+async def _mirrored_signoff(client: Any, db: Any) -> tuple[World, int]:
+    """An open sign-off that takes no GitHub evidence, on a task whose status its tracker owns:
+    a merge neither decides nor closes it."""
+    w = await _world(client, db, "bea", "rob", "tess", signoff={"satisfied_by": ["canopy"]})
+    await _build(client, w, "bea")
+    gate_id = int((await _review(client, w, "rob"))["gate"]["id"])
+    await db.commit()
+    task = await db.get(Task, w.task_id)
+    await db.refresh(task)
+    task.status_owner = "jira"
+    await db.commit()
+    return w, gate_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("decision", "own_note", "kept"), [
+    ("approve", None, MERGED_BY_AUTHOR), ("request_changes", "because", "because")])
+async def test_a_merge_by_an_author_is_noted_on_a_gate_that_stays_open(
+    client: Any, db_session: Any, decision: str, own_note: str | None, kept: str
+) -> None:
+    w, gate_id = await _mirrored_signoff(client, db_session)
+    await _pr(client, w, merged=True, state="closed", merged_by="Bea-GH")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.response_note) == ("open", MERGED_BY_AUTHOR)
+    shown = (await client.get(f"{API}/gates/{gate_id}", headers=w.person["tess"])).json()
+    assert shown["gate"]["response_note"] == MERGED_BY_AUTHOR
+
+    # The decider's own note is the gate's note; without one the merge stays noted.
+    decided = await _decide(client, w, "tess", gate_id, decision)
+    assert decided.status_code == 200, decided.text
+    gate = await _gate(db_session, gate_id)
+    assert gate.response_note == kept and own_note in (None, gate.response_note)
+    assert gate.evidence["merge_note"] == MERGED_BY_AUTHOR
+
+
+@pytest.mark.asyncio
+async def test_a_merge_by_someone_else_notes_nothing_on_an_open_gate(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _mirrored_signoff(client, db_session)
+    await _pr(client, w, merged=True, state="closed", merged_by="tess-gh")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.response_note) == ("open", None)
+    assert "merge_note" not in gate.evidence
+
+
 # --------------------------------------------------------------------------- #
 # Reassignment
 # --------------------------------------------------------------------------- #
