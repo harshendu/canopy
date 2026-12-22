@@ -44,7 +44,8 @@ and initiatives; a feature and its nine stages; requirements as stories and acce
 (ADRs); plans; a board whose columns are also an agent work queue; the gates where a person approves or signs
 off; and the measures across all of it. People use its dashboard. Claude sessions use its plugin (version
 0.9.3: an MCP server with 200 tools, 23 skills, 11 subagents), with an **agent token** that acts as the person
-who made it but can never take a person's decision.
+who made it but can never take a person's decision. (canopy's own README still gives older counts:
+[G-32](./GAPS.md#g-32).)
 
 **The learning suite** (`harshendu/learning`, read here at commit `21236e6`, every plugin at 0.37.0) is a set
 of Claude Code plugins that work inside one person's session: the hub `deep-context`, six kits that review a
@@ -858,7 +859,9 @@ The card moved to Build with the claim and shows the session's role. The second 
 **Gaps met here:** [G-08](./GAPS.md#g-08) (the sprint is the second thing a person must do, and nothing said
 so at "Create tasks"); [G-15](./GAPS.md#g-15) (the session does not see a person's move for ten minutes
 unless it reads again); [G-10](./GAPS.md#g-10) (the brief shows none of the feature's decisions);
-[G-24](./GAPS.md#g-24) (the brief lists a `design` document as missing for a backend story).
+[G-24](./GAPS.md#g-24) (the brief lists a `design` document as missing for a backend story). An early try of
+the script, not this run, met one more at step 1: [G-25](./GAPS.md#g-25) (the same move sent with a misnamed
+field answers 200 and moves nothing).
 
 #### 5.2 The build
 
