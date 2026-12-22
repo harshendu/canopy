@@ -18,7 +18,7 @@ was fixed: the walkthrough works around a gap and says so.
 | This page | The way of working, the setup, and the walkthrough act by act |
 | [GAPS.md](./GAPS.md) | The 36 gaps: the step that showed each, why, and a fix to consider |
 | [RUN-LOG.md](./RUN-LOG.md) | Every call of the run in order, with canopy's and the suite's answers cut short |
-| [RUN-LOG-variation.md](./RUN-LOG-variation.md) | The second pass: a second person reviews a story; a pull request merges with no approval |
+| [RUN-LOG-variation.md](./RUN-LOG-variation.md) | The variation: a second person reviews a story; a pull request merges with no approval |
 | [RUN-LOG-after.md](./RUN-LOG-after.md) | Five checks made after the runs, on a copy of the main run's database, which this page and the gaps cite |
 | [driver/](./driver/README.md) | The scripts and the stand-in content that made the runs, to run them again |
 
@@ -37,12 +37,15 @@ person: the one whose session takes a feature through its stages.
 
 Two things about how the script played the session matter for reading the acts:
 
-- The hub's hook stood in front of every call the hub printed for the feature. A few calls went to canopy's
-  MCP server without it: each session's handshake and its reads of canopy's levels, `link_repository`, the
-  pull requests' state, act 7's session (which has no suite), and the four tries that show canopy refusing a
-  session (acts 2, 4.4, 4.6 and 6.6). The hook was asked about those four after the run
-  ([RUN-LOG-after.md](./RUN-LOG-after.md)). It lets the first three pass, so canopy's refusal is what a
-  session meets there. It holds the fourth itself, and act 6.6 shows both answers.
+- The hub's hooks ran around every call the hub printed for the feature: before a write, to pass or hold it,
+  and after a call, to keep canopy's answer. Some calls went to canopy's MCP server without them: each
+  session's handshake and its reads of canopy's levels, the reads that open the feature in a session (the
+  first four of act 4.2 and a second person's first in act 5.8: the script gave the hub their answers by
+  hand), `link_repository`, the pull requests' state, act 7's session (which has no suite), and the four tries
+  that show canopy refusing a session (acts 2, 4.4, 4.6 and 6.6). What a session with the suite meets at those
+  four was asked after the run ([RUN-LOG-after.md](./RUN-LOG-after.md)). The suite routes no hook to two of
+  them and its hook lets a third pass, so canopy's refusal is what a session meets there. The hook holds the
+  fourth itself, and act 6.6 shows both answers.
 - The script ran in a cloud container, and the hub's scripts noticed. Where the logs say "this session: no
   machine name (a cloud session, recognised from its environment)", they mean that container, not the
   driver's own machine that the walkthrough assumes.
@@ -174,8 +177,9 @@ be: the driver needs to be a planner of the project only to send the feature's r
   the decision honored ([RUN-LOG-after.md](./RUN-LOG-after.md)).
 - **After applying a rule the suite proposed from a lesson, clear its "Only tasks tagged" field** (**Project →
   Governance → Rules → the rule → Edit**). The suite sends the rule with the tag `lesson`, and canopy
-  reads a rule's tags as the tasks it applies to, so the rule reaches no brief until then
-  ([G-36](./GAPS.md#g-36)).
+  reads a rule's tags as the tasks it applies to, so canopy's briefs do not carry the rule until then
+  ([G-36](./GAPS.md#g-36)). A session with the suite reads the rule either way; a session with canopy's
+  plugin alone works from the brief.
 - **If a second person must review inside canopy's queue**, they must be a planner of the project
   ([G-02](./GAPS.md#g-02)), they claim with canopy's own `claim_work` on a machine where the suite has not
   opened the feature, and the driver's suite then closes the feature only on the driver's override
@@ -1006,8 +1010,9 @@ canopy advises (must_criteria_unmet): Must criteria not met in canopy's records:
 The review is another claim, in a separate session (the same person, a separate session): tell the user to start one and run `python3 …/canopy_feature.py work start --feature INVENTORY-F1 --story S-1 --stage review` there.
 ```
 
-The warning comes with every build hand-off of the run, whatever the hand-off's own audit says. canopy reads
-its own record of each criterion, and only a QA report or a person sets that.
+The warning came with both stories' build hand-offs, whatever the hand-off's own audit said. canopy reads
+its own record of each criterion, and a hand-off's audit does not write that record. A QA report's cases do,
+and so does a verdict or evidence sent for the criterion itself, by a session or a person (act 6.1 has one).
 
 **Gaps met here:** none. Plan for the refusal, though: whoever approves an agent's plan must be a planner of
 the project other than the driver ([G-06](./GAPS.md#g-06), met in act 5.6).
@@ -1481,8 +1486,8 @@ stage, until it reads canopy's levels again).
    ```
 
 3. **The lessons.** The hub drafts a lesson from a finding a review refuted, a case that failed and then
-   passed, a deviation from the plan, a waiver or a deferred criterion. None of those happened here (both
-   reviews' findings were confirmed), so it drafted none:
+   passed, a deviation from the design or a house rule, a waiver or a deferred criterion. None of those
+   happened here (both reviews' findings were confirmed), so it drafted none:
 
    ```text
    Nothing to learn from the records; the user may add one: …
@@ -1583,17 +1588,25 @@ in act 5.1, and not the trace here).
 
    ![The suite's proposal: one delivery rule for the project, with where it came from](../images/demo/06-rule-proposal.png)
 
-   The rule "Ask finance for the export's limits before the design" is now the project's, and it reaches no
-   brief yet. The suite sends each rule it proposes with the tag `lesson`, and canopy keeps a rule's tags as
-   the tasks the rule applies to: this one reads "for every role · tagged lesson", and no task of the
-   project has that tag. The run did not look. Asked after the run
-   ([RUN-LOG-after.md](./RUN-LOG-after.md)), each story's brief held the workspace's two guidance rules and
-   not this one, until a planner cleared the rule's "Only tasks tagged" field (**Project → Governance →
-   Rules → the rule → Edit**).
+   The rule "Ask finance for the export's limits before the design" is now the project's, and canopy puts it
+   in no brief yet. The suite sends each rule it proposes with the tag `lesson`, and canopy keeps a rule's
+   tags as the tasks the rule applies to: this one reads "for every role · tagged lesson", and no task of the
+   project has that tag. The page above is the proposal as it opens, on its **Plan** tab, with **Apply 1
+   change** at its foot. The tag is on the rule's card, under **Changes (1)**, as one fact among the others
+   ("Tags lesson"), and nothing there says what a tag does. The same card, once applied:
+
+   ![The applied proposal, opened after the run: the rule's card lists its body, key, kind and "Tags lesson"](../images/demo/06-rule-proposal-card.png)
+
+   The run did not look further. Asked after the run ([RUN-LOG-after.md](./RUN-LOG-after.md)), each story's
+   brief held the workspace's two guidance rules and not this one, until a planner cleared the rule's "Only
+   tasks tagged" field (**Project → Governance → Rules → the rule → Edit**). A session with the suite does
+   not depend on the brief for it. The suite reads the project's rules itself, when a feature opens and
+   again after a day, and its recorder, given canopy's rules as they stood after the run, kept all five as
+   the feature's guidance, this one among them. A session with canopy's plugin alone has only the brief.
 
 **Gaps met here:** [G-04](./GAPS.md#g-04) (what the suite learned shows in canopy only to the person who
-pushed it); [G-36](./GAPS.md#g-36) (the rule proposed from a lesson reaches no brief until a planner clears
-its tag); [G-34](./GAPS.md#g-34) (the project's page tells every reader, Hana here, that proposals await
+pushed it); [G-36](./GAPS.md#g-36) (canopy puts the rule proposed from a lesson in no brief until a planner
+clears its tag); [G-34](./GAPS.md#g-34) (the project's page tells every reader, Hana here, that proposals await
 their review).
 
 #### 6.5 The close
@@ -1898,7 +1911,7 @@ an approval).
 
 ## The variation: a second person reviews, and a pull request merges with no approval
 
-*A second run on a freshly seeded database. It runs acts 2 to 5.7 as the main run did, differs in the two
+*A separate run on a freshly seeded database. It runs acts 2 to 5.7 as the main run did, differs in the two
 places below, and goes on through acts 6.1 to 6.5. It leaves out act 1's reading, act 5.8's tries, the
 knowledge index of act 6.4, and acts 6.6, 7 and 8. [Run log](./RUN-LOG-variation.md).*
 
@@ -2033,6 +2046,9 @@ The run is evidence for what it ran. These it did not, and the walkthrough claim
   and names no plugin of the suite. Whether such a session can load the suite was not tried, so the
   recommended way keeps the suite to a driver's own sessions. The suite's documents say Claude Code cloud
   sessions do not load its plugins ([G-31](./GAPS.md#g-31)). Neither was run.
+- **The suite's pack of canopy's rules.** Where the suite's Settings name the repository, it files the
+  project's rules as a pack `canopy.<project>` that its reviews draw on. The demo's store names none, so the
+  suite kept the rules as the feature's guidance and filed no pack.
 - **PostgreSQL and MySQL.** The run used SQLite.
 - **More than one feature at a time.** One feature went through. Act 8 reads the seeded data of the other
   projects; it does not show two drivers working one project at once.
@@ -2048,8 +2064,8 @@ learning suite checked out beside this repository:
 ```bash
 cd docs/demo/driver
 ../../../plugin/.venv/bin/python go.py all         # the walkthrough, about five minutes
-../../../plugin/.venv/bin/python go.py after       # the five checks of RUN-LOG-after.md: they change the run's data
-../../../plugin/.venv/bin/python go.py variation   # the second pass
+../../../plugin/.venv/bin/python go.py after       # the five checks of RUN-LOG-after.md
+../../../plugin/.venv/bin/python go.py variation   # the variation
 python3 go.py publish                              # the run logs and the screenshots, into docs/
 ```
 
@@ -2069,7 +2085,7 @@ give the work to a different person or to override a product's own check.
 | [G-01](./GAPS.md#g-01) A story's stage cannot go to a second person in the suite | A feature has one driver. Plan for it: name the driver when the idea is taken on |
 | [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A peer cannot review inside canopy's queue. The second pair of eyes is the pull request's review |
 | [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | Mixing the suite with canopy's plugin on one feature ends in an override. Keep a feature's stories in one driver's suite |
-| [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The team's shared record of a lesson is the delivery rule (once its tag is cleared, [G-36](./GAPS.md#g-36)) and the retrospective in canopy, not the knowledge index |
+| [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The team's shared record of a lesson is the delivery rule (with its tag cleared, so that canopy's briefs carry it: [G-36](./GAPS.md#g-36)) and the retrospective in canopy, not the knowledge index |
 | [G-05](./GAPS.md#g-05) A feature's working files and the suite's knowledge are one person's, on one machine | Nobody else can continue a feature from where it stands. What the team keeps is canopy's record, so see that every stage's records reach canopy |
 
 The first four are the ones [the recommended way](#the-recommended-way-in-one-page) is built around: a
@@ -2077,12 +2093,12 @@ feature has one driver, and the second pair of eyes comes from the pull request'
 decisions in canopy.
 
 The other 31 are smaller. Two of them cost a step by hand that nobody is told to make, and without it
-something a team relies on does not reach the next session's brief:
+something a team relies on is missing from the brief canopy gives the next session:
 
 | Gap | The step by hand |
 |---|---|
 | [G-10](./GAPS.md#g-10) A feature's accepted decisions never reach its stories | A planner links each story's task to the decision it implements. Tried after the run: the brief then names the decision, and the trace counts it honored |
-| [G-36](./GAPS.md#g-36) The rule the suite proposes from a lesson reaches no brief | After applying it, a planner clears the rule's "Only tasks tagged" field. Tried after the run: the next brief then carries it |
+| [G-36](./GAPS.md#g-36) canopy puts the rule the suite proposes from a lesson in no brief | After applying it, a planner clears the rule's "Only tasks tagged" field. Tried after the run: the next brief then carries it. A session with the suite reads the rule either way |
 
 The rest: a control that does not do what its setting says ([G-07](./GAPS.md#g-07)), steps nobody is told
 about ([G-08](./GAPS.md#g-08), [G-09](./GAPS.md#g-09)), planning rights that take a role and a seat when a

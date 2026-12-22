@@ -2,12 +2,14 @@
 
 Every act is one function: it says who acts (a person through canopy's REST API, as the dashboard does; or a Claude
 Code session through canopy's MCP server with the learning suite's hooks on), makes the calls, and logs each step to
-the run's `transcript.jsonl`. What a model would write in a real session (the PRD, the design, the code, a review's
-findings, a validation case's steps) comes from `fixture/`; everything else is the products' own code running.
+the run's `transcript.jsonl`. What a model would write in a real session is fixed content: the PRD, the design and
+the code come from `fixture/`, a review's findings and a validation case's steps are written here. Everything else
+is the products' own code running.
 
 `ALL` is the walkthrough (docs/demo/README.md). `VARIATION` is the same feature with two changes near its end: a
 second person reviews a story with canopy's own plugin (what the suite then says of its own records: GAPS.md G-03),
-and a pull request merged with no approval meets a Done column that asks for one (G-07).
+and a pull request merged with no approval meets a Done column that asks for one (G-07). `AFTER` is five checks made
+once `ALL` has run, which the documents cite and the acts do not make.
 
 Environment: DEMO_WORK is where a run's files go (default `canopy-demo` in the temp folder; outside every git
 repository, see api.py), DEMO_RUN the run's folder in it (default `run`); DEMO_SHOTS=0 takes no screenshots.
@@ -1388,11 +1390,13 @@ def act8_operate(run: Live) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# After the run: five things the walkthrough and the gap register cite that the acts did not ask. They change the
-# feature's data (a task's decision and its tags, a rule's selector, the outcome's check date), so they run last,
-# or on a copy of the database, and into a transcript of their own (runlog.py renders it as RUN-LOG-after.md).
+# After the run: five things the walkthrough and the gap register cite that the acts did not ask. Three of them
+# change something to see what follows (a task's decision, a task's tags and a rule's selector, the outcome's check
+# date) and put it back at their end, so they can be made again. They go into a transcript of their own, which
+# go.py starts afresh each time and runlog.py renders as RUN-LOG-after.md.
 
 DECISION = "Exports read the inventory replica"
+PUT_BACK = "put back as the run left it"
 
 
 def aside(run: Live, act: str) -> None:
@@ -1406,6 +1410,21 @@ def some(*keys: str) -> Callable[[Any], Any]:
     return lambda found: {key: found.get(key) for key in keys}
 
 
+@contextlib.contextmanager
+def cache_copy(run: Live) -> Iterator[Path]:
+    """The session's plugin cache, copied for something the hub is to record that the run did not: the run's own
+    cache stays as the run left it. Gives the folder that holds the copy, which is removed at the end."""
+    kept, folder = run.cache, run.place / "after-copy"
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(kept, folder / "cache", symlinks=True)
+    run.cache, run.env["RULEBOOK_CACHE"] = folder / "cache", str(folder / "cache")
+    try:
+        yield folder
+    finally:
+        run.cache, run.env["RULEBOOK_CACHE"] = kept, str(kept)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def after_hook(run: Live) -> None:
     """The suite's hook, asked about the four calls the acts send straight to canopy to show its refusals (acts 2,
     4.4, 4.6 and 6.6): does a session with both plugins meet canopy's refusal there, or the suite's own first?"""
@@ -1415,15 +1434,20 @@ def after_hook(run: Live) -> None:
                        ("transition_adr", {"adr_id": adr["id"], "status": "accepted"}),
                        ("finalize_draft_plan", {"plan_id": plan["id"]}),
                        ("update_outcome", {"outcome_id": int(run.state["outcome_id"]), "status": "on_track"})):
-        reason = run.denied(name, args, quiet=True)
-        said = f"[deny] {reason}" if reason else "nothing printed: the call passes"
+        event = run.event("PreToolUse", name, args)
+        if not run.routed(event):
+            said = "the suite routes no hook to this call (its hooks.json): the call goes to canopy"
+        else:
+            found = run.hook(event, quiet=True).get("hookSpecificOutput") or {}
+            said = (f"[deny] {found.get('permissionDecisionReason')}" if found.get("permissionDecision") == "deny"
+                    else "the hook printed nothing: the call passes")
         run.log("asked", f"{name} {json.dumps(args)}", said, limit=900)
         show(f"the hub's hook on {name}", said, 900)
 
 
 def after_decision_link(run: Live) -> None:
     """GAPS.md G-10's way around: a planner links a story's task to the decision it implements. Before and after:
-    the brief a session reads for the task, and the feature's trace."""
+    the brief a session reads for the task, and the feature's trace. The link is taken off again at the end."""
     aside(run, "9.2")
     adr = adr_of(run, DECISION)
     first, second = task_of(run, "S-1"), task_of(run, "S-2")
@@ -1443,16 +1467,21 @@ def after_decision_link(run: Live) -> None:
     trace = f"/lifecycle/features/{run.key}/traceability"
     run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief a session reads for S-1's task", pick=governing)
     run.person(AMINA, "GET", trace, ui="Feature → Traceability", pick=honored)
-    run.person(AMINA, "PATCH", f"/tasks/{first}", {"implements_adr_id": adr["id"]}, pick=some("key", "status", "implements_adr_id"),
-               ui="Project → Architecture → Decisions → the decision → Link a task that implements it… → Link")
-    run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, now linked", pick=governing)
-    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, which is not linked", pick=governing)
-    show("the trace, with one task linked", honored(run.person(AMINA, "GET", trace, ui="Feature → Traceability", pick=honored)))
+    try:
+        run.person(AMINA, "PATCH", f"/tasks/{first}", {"implements_adr_id": adr["id"]}, pick=some("key", "status", "implements_adr_id"),
+                   ui="Project → Architecture → Decisions → the decision → Link a task that implements it… → Link")
+        run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, now linked", pick=governing)
+        run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, which is not linked", pick=governing)
+        show("the trace, with one task linked", honored(run.person(AMINA, "GET", trace, ui="Feature → Traceability", pick=honored)))
+    finally:
+        run.person(AMINA, "PATCH", f"/tasks/{first}", {"implements_adr_id": None}, ui=PUT_BACK, pick=some("key", "implements_adr_id"))
 
 
 def after_rule_reach(run: Live) -> None:
-    """GAPS.md G-36: the rule a planner applied from the suite's lesson proposal (act 6.4), and whose brief it
-    reaches. No untagged task's, until the task is tagged `lesson` or a planner clears the rule's tag."""
+    """GAPS.md G-36: the rule a planner applied from the suite's lesson proposal (act 6.4), and whom it reaches.
+    The suite keeps it at its next read of the project's rules. canopy puts it in no untagged task's brief, until
+    the task is tagged `lesson` or a planner clears the rule's tag. The task's tags and the rule's are put back at
+    the end."""
     aside(run, "9.3")
     first, second = task_of(run, "S-1"), task_of(run, "S-2")
 
@@ -1464,23 +1493,43 @@ def after_rule_reach(run: Live) -> None:
 
     rules = run.person(AMINA, "GET", "/rules", params={"scope_level": "project", "scope_id": PROJECT},
                        ui="Project → Governance → Rules", pick=reach)
-    rule = next(r for r in rules if "lesson" in ((r.get("selector") or {}).get("tags") or []))
+    rule = next((r for r in rules if "lesson" in ((r.get("selector") or {}).get("tags") or [])), None)
+    if rule is None:
+        raise StepError(f"no rule of the project carries the tag `lesson`, as act 6.4 leaves one: {reach(rules)}")
+    tags = run.person(AMINA, "GET", f"/tasks/{second}").get("tags") or []
+    # what the planner was shown of the tag: the card of the proposal act 6.4 applied
+    applied = next((p for p in run.person(AMINA, "GET", "/proposals") if p.get("status") == "applied"
+                    and str(p.get("title") or "").startswith(f"{run.key}: delivery rules")), None)
+    if applied:
+        shoot(run, "06-rule-proposal-card", AMINA, f"/reviews/{applied['id']}", "--h=620")
+    # A session with the suite does not have the rule from the brief: the suite reads the project's rules itself
+    # (list_rules, when a feature opens and again after a day). The run read them before this rule existed, so here
+    # the hub's own recorder is given canopy's answer as it is now, on a copy of the plugin cache.
+    with cache_copy(run) as folder:
+        (folder / "list_rules.json").write_text(run.canopy("list_rules", {"project_id": PROJECT})[0], encoding="utf-8")
+        show("the suite's recorder on canopy's rules as they are now", run.step("record list_rules", run.cf(
+            "record", "--feature", run.key, "--answer", str(folder / "list_rules.json"))))
     run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief a session reads for S-2's task", pick=guidance)
-    run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": ["lesson"]}, pick=some("key", "tags"),
-               ui="Project → Execution → Board → the card → Tags → Save, which sends the card's other fields too")
-    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, now tagged", pick=guidance)
-    run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, which has no tag", pick=guidance)
-    run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": {"tags": [], "components": [], "paths": []}},
-               ui='Project → Governance → Rules → the rule → Edit → "Only tasks tagged", cleared', pick=some("key", "selector"))
-    show("the brief of the untagged task, with the rule's tag cleared", guidance(run.person(
-        AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, still with no tag", pick=guidance)))
+    try:
+        run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": ["lesson"]}, pick=some("key", "tags"),
+                   ui="Project → Execution → Board → the card → Tags → Save, which sends the card's other fields too")
+        run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, now tagged", pick=guidance)
+        run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, which has no tag", pick=guidance)
+        run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": {"tags": [], "components": [], "paths": []}},
+                   ui='Project → Governance → Rules → the rule → Edit → "Only tasks tagged", cleared', pick=some("key", "selector"))
+        show("the brief of the untagged task, with the rule's tag cleared", guidance(run.person(
+            AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, still with no tag", pick=guidance)))
+    finally:
+        run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": rule["selector"]}, ui=PUT_BACK, pick=some("key", "selector"))
+        run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": tags}, ui=PUT_BACK, pick=some("key", "tags"))
 
 
 def after_outcome_check(run: Live) -> None:
     """Act 6.6's last step: once the outcome's check date has come with the verdict unsettled, the project's alerts
-    and the initiative's digest say so. The run set 2027-03-01; here it is moved to yesterday."""
+    and the initiative's digest say so. The run set 2027-03-01; here it is moved to yesterday, and then back."""
     aside(run, "9.4")
     outcome = int(run.state["outcome_id"])
+    check_at = run.person(OLIVER, "GET", f"/outcomes/{outcome}").get("check_at")
     initiative = run.person(AMINA, "GET", f"/projects/{PROJECT}")["initiative_id"]
 
     def due(found: dict[str, Any]) -> dict[str, Any]:
@@ -1490,12 +1539,15 @@ def after_outcome_check(run: Live) -> None:
 
     run.person(AMINA, "GET", f"/projects/{PROJECT}/alerts", ui="Project → Overview → Needs attention", pick=due)
     yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
-    run.person(OLIVER, "PATCH", f"/outcomes/{outcome}", {"check_at": yesterday}, pick=some("id", "status", "check_at"),
-               ui="Project → Overview → Outcomes → the outcome's \"check by\" date")
-    run.person(AMINA, "GET", f"/projects/{PROJECT}/alerts", ui="Project → Overview → Needs attention", pick=due)
-    show("the initiative's digest", some("attention", "outcome_checks_due")(run.person(
-        CLAIRE, "GET", f"/initiatives/{initiative}/digest", ui="Initiatives → Delivery Promise: what needs attention",
-        pick=some("attention", "outcome_checks_due"))))
+    try:
+        run.person(OLIVER, "PATCH", f"/outcomes/{outcome}", {"check_at": yesterday}, pick=some("id", "status", "check_at"),
+                   ui="Project → Overview → Outcomes → the outcome's \"check by\" date")
+        run.person(AMINA, "GET", f"/projects/{PROJECT}/alerts", ui="Project → Overview → Needs attention", pick=due)
+        show("the initiative's digest", some("attention", "outcome_checks_due")(run.person(
+            CLAIRE, "GET", f"/initiatives/{initiative}/digest", ui="Initiatives → Delivery Promise: what needs attention",
+            pick=some("attention", "outcome_checks_due"))))
+    finally:
+        run.person(OLIVER, "PATCH", f"/outcomes/{outcome}", {"check_at": check_at}, ui=PUT_BACK, pick=some("id", "status", "check_at"))
 
 
 def after_access(run: Live) -> None:

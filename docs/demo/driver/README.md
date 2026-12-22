@@ -19,12 +19,15 @@ So the run shows what the two products do with each other's calls and answers, a
 refused. It does not show how well a model follows the suite's instructions.
 
 Not every call has the hub's hooks around it. `live.py` puts them around each call the hub prints
-(`through`). These go to canopy's MCP server without them (`canopy`, `saved`): each session's handshake and
-its reads of canopy's levels, the feature's first read, `link_repository`, the pull requests' state, the
-session of act 7 (which has no suite), and four tries that show canopy refusing a session
-(`set_dev_profile` in act 2, `transition_adr` in 4.4, `finalize_draft_plan` in 4.6, `update_outcome` in
-6.6). [RUN-LOG-after.md](../RUN-LOG-after.md) has what the hub's hook says to each of those four: it lets
-three pass and holds the last itself.
+(`through`): the `PreToolUse` event where the suite's `hooks.json` routes one to the tool (no read has one,
+and not every write), then the call, then `PostToolUse`. These go to canopy's MCP server without them
+(`canopy`, `saved`): each session's handshake and its reads of canopy's levels, the reads that open the
+feature in a session (the four at the start of act 4.2 and the second person's first in act 5.8: the script
+gives the hub each answer with `--answer`), `link_repository`, the pull requests' state, the session of act 7
+(which has no suite), and four tries that show canopy refusing a session (`set_dev_profile` in act 2,
+`transition_adr` in 4.4, `finalize_draft_plan` in 4.6, `update_outcome` in 6.6).
+[RUN-LOG-after.md](../RUN-LOG-after.md) has what a session with the suite meets at each of those four: the
+suite routes no hook to two of them, its hook lets a third pass, and it holds the last itself.
 
 ## What you need
 
@@ -47,8 +50,8 @@ three pass and holds the last itself.
 ```bash
 cd docs/demo/driver
 ../../../plugin/.venv/bin/python go.py all         # the walkthrough: 40 steps, about five minutes
-../../../plugin/.venv/bin/python go.py after       # five checks on the data `all` left: they change it (see below)
-../../../plugin/.venv/bin/python go.py variation   # the second pass: a second person reviews; a merge with no approval
+../../../plugin/.venv/bin/python go.py after       # five checks on the data `all` left, each put back as it was (see below)
+../../../plugin/.venv/bin/python go.py variation   # the variation: a second person reviews; a merge with no approval
 python3 go.py publish                              # ../RUN-LOG.md, ../RUN-LOG-variation.md, ../RUN-LOG-after.md, ../../images/demo/*.png
 ```
 
@@ -68,7 +71,7 @@ The steps' names are `walk.ALL`: 40 of them, which make up the walkthrough's eig
 
 | File | What it is |
 |---|---|
-| `walk.py` | The steps, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the second pass, `AFTER` the checks made after it. It also holds the stood-in reviews' findings and the validation cases' steps |
+| `walk.py` | The steps, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the variation, `AFTER` the checks made after the main run. It also holds the stood-in reviews' findings and the validation cases' steps |
 | `live.py` | A session: the plugin's MCP server, the hub's scripts and hooks around each call, the transcript |
 | `api.py` | canopy's REST API as a named person (`python api.py --as=<email> METHOD /path '{json}'`) |
 | `cmcp.py` | One call of canopy's MCP server as a person's agent token, for trying a tool by hand |
@@ -86,10 +89,12 @@ logs after the run (eight in `RUN-LOG.md`, two in `RUN-LOG-variation.md`), to th
 and `walk.py` carries the corrected ones. Nothing else in the logs differs from what `runlog.py` renders
 from the run's transcripts.
 
-`go.py after` makes five checks that the walkthrough and the gap register cite and the acts do not make:
-what the hub's hook says to the four tries above, a task linked to its decision, where the rule from a lesson
-reaches, the outcome's check alert, and who may plan the project. They go into a transcript of their own
-(`transcript-after.jsonl` in the main run's folder), which `publish` renders as
-[RUN-LOG-after.md](../RUN-LOG-after.md). They change the feature's data, so run them after `all` and before
-`variation`, or do as the published run did: start a second canopy on a copy of the database and point
-`CANOPY_API_BASE_URL` at it.
+`go.py after` makes five checks that the walkthrough and the gap register cite and the acts do not make: what
+a session with the suite meets at the four tries above, a task linked to its decision, where the rule from a
+lesson reaches, the outcome's check alert, and who may plan the project. It needs the data and the run folder
+that `all` left, so it runs after `all` and before `variation`, which resets the dataset. Three of the checks
+change something and put it back at their end, so `after` can be run again. One has the hub record canopy's
+rules, on a copy of the plugin cache that it removes, so the run's own cache stays as the run left it. Each
+time `after` starts its transcript afresh (`transcript-after.jsonl` in the main run's folder), and `publish`
+renders that as [RUN-LOG-after.md](../RUN-LOG-after.md). The published checks were made on a copy of the main
+run's database all the same: canopy was started on the copy for them.

@@ -2,7 +2,7 @@
 
     python go.py all               # the walkthrough, act by act (walk.ALL), from a fresh demo dataset
     python go.py variation         # the second pass (walk.VARIATION), from a fresh dataset, into its own folder
-    python go.py after             # five checks on the main run's data as it stands (walk.AFTER): they change it
+    python go.py after             # five checks on the main run's data (walk.AFTER), each put back as it was
     python go.py from <act>        # go on from an act of the walkthrough, on the data as it stands
     python go.py <act> [<act> …]   # these acts only
     python go.py reseed            # only reset canopy's demo dataset
@@ -56,6 +56,11 @@ def main(argv: list[str]) -> int:
         if reseed():
             return 1
         shutil.rmtree(walk.PLACE, ignore_errors=True)
+    if argv[0] == "after":
+        if not (walk.PLACE / "transcript.jsonl").exists():
+            print(f"no run in {walk.PLACE}: `python go.py all` first")
+            return 1
+        (walk.PLACE / walk.AFTER_LOG).unlink(missing_ok=True)  # the checks' log starts afresh each time
     run = walk.live()
     try:
         for name in names:

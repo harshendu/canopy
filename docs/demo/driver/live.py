@@ -276,8 +276,8 @@ class Live:
             self.log("hook", f"{script} {event['hook_event_name']} {event.get('tool_name', '')}".strip(), answer)
         return answer if isinstance(answer, dict) else {}
 
-    def denied(self, name: str, args: dict[str, Any], quiet: bool = False) -> str:
-        out = self.hook(self.event("PreToolUse", name, args), quiet=quiet)
+    def denied(self, name: str, args: dict[str, Any]) -> str:
+        out = self.hook(self.event("PreToolUse", name, args))
         found = out.get("hookSpecificOutput") or {}
         return str(found.get("permissionDecisionReason") or "") if found.get("permissionDecision") == "deny" else ""
 

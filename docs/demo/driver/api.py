@@ -7,10 +7,12 @@ dataset's accounts are `<first name>@shop.example.com`, all with the seed's pass
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,10 +46,20 @@ def first_superuser() -> tuple[str, str]:
     return found["FIRST_SUPERUSER_EMAIL"], found["FIRST_SUPERUSER_PASSWORD"]
 
 
+def lasts(token: str) -> bool:
+    """Whether a kept login still has a minute to run: its `exp` claim, read without checking the signature."""
+    try:
+        claims = token.split(".")[1]
+        return float(json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["exp"]) > time.time() + 60
+    except (IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def login(email: str, password: str | None = None) -> str:
+    """A person's login, kept in the work folder until it lapses (canopy's default is eight hours)."""
     WORK.mkdir(parents=True, exist_ok=True)
     cache = json.loads(TOKENS.read_text()) if TOKENS.exists() else {}
-    if email in cache:
+    if email in cache and lasts(str(cache[email])):
         return str(cache[email])
     body = urllib.parse.urlencode({"username": email, "password": password or DEMO_PASSWORD}).encode()
     req = urllib.request.Request(BASE + "/api/v1/auth/login", data=body,

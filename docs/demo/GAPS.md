@@ -6,7 +6,7 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 ## How to read this
 
 - **Found by** says how sure each entry is. *Run* means the step is in a run log: [RUN-LOG.md](./RUN-LOG.md) for
-  the walkthrough, [RUN-LOG-variation.md](./RUN-LOG-variation.md) for the second pass. *Code* means I read the
+  the walkthrough, [RUN-LOG-variation.md](./RUN-LOG-variation.md) for the variation. *Code* means I read the
   cause in the source, at the place named. *Docs* means the product's own documentation says it and I did not
   run it. *After* means a check made once the main run had ended (`go.py after`), on a copy of its
   database: each of those is in [RUN-LOG-after.md](./RUN-LOG-after.md).
@@ -54,12 +54,12 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-17](#g-17) | A component the design names waits for a person to add it in canopy | low | suite | by design | run 4.4 |
 | [G-18](#g-18) | A question the suite asks "once" is asked again on each machine | low | suite | new | run 5.8 |
 | [G-19](#g-19) | The repository the session maps is not marked the project's primary one | low | both | new | run 3.1 |
-| [G-36](#g-36) | The delivery rule the suite proposes from a lesson reaches no brief: canopy reads its `lesson` tag as "only tasks tagged lesson" | medium | both | new | after, code |
+| [G-36](#g-36) | canopy puts the delivery rule the suite proposes from a lesson in no brief: it reads the rule's `lesson` tag as a filter on tasks | medium | both | new | after, code |
 | **D** | **canopy's plugin, API and dashboard** | | | | |
 | [G-20](#g-20) | 121 of the plugin's 200 tools answer a refusal with the bare HTTP error: the reason and the way on are lost | medium | canopy | new | run 4.4, code |
 | [G-21](#g-21) | No page lists the features that wait on you, and some waits are on no list at all | medium | canopy | known in part | docs, run 4.3, code |
 | [G-22](#g-22) | An initiative whose features are all closed says it has none | low | canopy | new | run 8 |
-| [G-23](#g-23) | The gate page gives everyone who may not decide the requester's reason | low | canopy | new | run 5.6 |
+| [G-23](#g-23) | The gate page gives everyone who may not decide the requester's reason | low | canopy | new | run 5.6, code |
 | [G-24](#g-24) | The brief lists a `design` document as missing for a backend story whose technical design is approved | low | canopy | new | run 5.1 |
 | [G-25](#g-25) | A move with a misnamed field answers 200 and does nothing | low | canopy | new | run (an early try) |
 | [G-26](#g-26) | Decisions of different projects show the same number on My work | low | canopy | new | screenshot (act 4.3) |
@@ -143,7 +143,7 @@ this role; `reasons` says why. find_work lists what is."}
 only by that assignee or by someone who may plan the project (`backend/app/services/work_queue.py:183` to
 `187`). A stage policy names an agent *role* for a column, never the people who may take it. So a story built
 by the lead can be reviewed through the queue only by the lead (another session) or by a planner of the
-project: here the director, the product owner or the design owner.
+project: here the director, the product owner or the design owner, or an admin.
 
 *What it means.* "Review by a peer" cannot be arranged inside canopy's queue unless the peer is given planning
 rights on the project. And the refusal does not say what would permit it.
@@ -157,7 +157,7 @@ the column's policy; and a `not_permitted` that names who may.
 **Severity** high · **Owner** suite · **Status** new · **Found by** variation, acts 5.8 to 6.5
 
 *Expected.* The director reviews the second story from another machine with canopy's own calls (a planner of
-the project, so one of the three other people who can: see G-02); the lead's suite sees canopy's record of
+the project, so one of the few other people who can: see G-02); the lead's suite sees canopy's record of
 that review and goes on.
 
 *What happened.* Claire's machine had both plugins, with the suite connected and the feature never opened in
@@ -242,11 +242,12 @@ The project's owner got `rights: {plan: false, approve: false, delegate: false}`
 own project. And whoever's agent did the work is excluded from deciding on it.
 
 *Why.* Planning a project that has owners or a team takes two things together
-(`backend/app/services/access.py:99` to `112`): a planner's role (architect or engineering manager, line 37;
-an admin needs no seat) and one of three seats (an owner of the project's initiative, its team's director, the
-project's own owner). The project's owner has the seat and an engineer's role. The team's manager has the
-role, and a manager's seat is not one of the three: it plans the team's sprints, not its projects. The
-director has the same role as the manager and the opposite answer, because the seat differs.
+(`backend/app/services/access.py:99` to `112`): a planner's role (architect or engineering manager, and the
+legacy `member` role with them: line 37; an admin needs no seat) and one of three seats (an owner of the
+project's initiative, its team's director, the project's own owner). The project's owner has the seat and an
+engineer's role. The team's manager has the role, and a manager's seat is not one of the three: it plans the
+team's sprints, not its projects. The director has the same role as the manager and the opposite answer,
+because the seat differs.
 
 The dashboard says the opposite of the first. To a reader with a planner's role who may not edit the project,
 its page shows a "read-only" banner: "Planning changes here are made by its owner, Yara Haddad, and the owners
@@ -256,8 +257,8 @@ of Delivery Promise" ([`06-retro.png`](../images/demo/06-retro.png), the manager
 and to the manager, and `true` to the director and to each of the initiative's three owners.
 
 *What it means.* On this project a backend plan could be approved only by the product owner, the design owner
-or the director. In the seeded organisation four of the ten projects are owned by someone with the `engineer`
-role, and three by someone with no login at all.
+or the director, or by an admin. In the seeded organisation four of the ten projects are owned by someone with
+the `engineer` role, and three by someone with no login at all.
 
 *For a rollout.* Every project needs at least two people who may plan it besides the feature's driver, one
 of them technical. Check with `GET /projects/{id}/access` for each of them before the first plan gate.
@@ -382,7 +383,7 @@ the one-way decision, and nothing in either product asked anyone about it again.
 `implements_adr_id`, its spec's decision and its components' decisions. Nothing sets any of them for a
 feature's story: the decisions carry the feature's id, the finalise links the story, the spec and the
 dependencies, and the suite prints no `link_task_to_decision`. The suite does send the decisions' keys in each
-review's `checked` list and citations, so its own record is right; canopy's ledger and brief are not.
+review's `checked` list, so its own record is right; canopy's ledger and brief are not.
 
 *What it means.* The one thing a decision record is for, reaching the person (or session) about to write the
 code, does not happen unless someone links each task by hand.
@@ -472,7 +473,7 @@ clears it.
 
 After the session read S-2's levels (as the hub suggests before a story's build), `feature.py next` for the
 feature's own stage still said the effort of the task. The run shows its first line before and after the
-session reads the feature's levels again:
+session reads canopy's levels for the project again:
 
 ```
 INVENTORY-F1 "Stock adjustment export" in example-shop/inventory: stage 7 of 9, verify, effort heavy (canopy task INVENTORY-16).
@@ -536,7 +537,7 @@ seeded maps are primary. The project's **Integrations → Repositories** lists i
 ([`03-repositories.png`](../images/demo/03-repositories.png)). I saw no effect of it in the run.
 
 <a id="g-36"></a>
-### G-36. The delivery rule the suite proposes from a lesson reaches no brief
+### G-36. canopy puts the delivery rule the suite proposes from a lesson in no brief
 
 **Severity** medium · **Owner** both · **Status** new · **Found by** after the run; code
 
@@ -544,7 +545,8 @@ seeded maps are primary. The project's **Integrations → Repositories** lists i
 limits before the design" is guidance in the brief of the project's next story.
 
 *What happened.* The run applied the proposal and did not look further. Asked afterwards, on a copy of the
-run's database ([RUN-LOG-after.md](./RUN-LOG-after.md)), the rule is the project's:
+run's database ([RUN-LOG-after.md](./RUN-LOG-after.md)), the rule is the project's, with the tag as its
+selector:
 
 ```
 {"key": "inventory-f1-l-2", "title": "Ask finance for the export's limits before the design", "kind": "guidance", "selector": {"tags": ["lesson"], "components": [], "paths": []}}
@@ -562,20 +564,39 @@ A task tagged `lesson` got it. So did an untagged task, once a planner had clear
 (`canopy_finish.py:497`). canopy has one meaning for a rule's tags: applying the proposal stores them as the
 rule's selector (`backend/app/services/proposals.py:1414`), and a rule with a tag selector applies only to
 tasks that carry one of the tags (`backend/app/services/rules.py:97` to `99`). The dashboard words it that
-way on the rule ("for every role · tagged lesson") and in its editor ("Only tasks tagged"), and the
-proposal's card lists the rule's kind, title, body and key, and not its tags
-(`frontend/src/lib/proposals.ts:199` to `205`). The suite knows the other half: reading canopy's rules, it
-says of a tagged one "canopy scopes this rule by task tags, which the suite cannot see"
-(`canopy_feature.py:1230`).
+way on the rule ("for every role · tagged lesson") and in its editor ("Only tasks tagged"). The proposal does
+not. While it is open, its page opens on the **Plan** tab (`frontend/src/pages/ReviewWorkspace.tsx:72`): the
+schedule, "1 proposed rule" above it and **Apply 1 change** at its foot
+([`06-rule-proposal.png`](../images/demo/06-rule-proposal.png), act 6.4). The rule's card is under **Changes
+(1)**. It lists the tag as one fact beside the rule's body, key and kind, "Tags lesson"
+([`06-rule-proposal-card.png`](../images/demo/06-rule-proposal-card.png): the same proposal, opened after the
+run). The card's editor offers the rule's title, body, key and kind and not its tags: the rule's fields have
+no wording for them, and a list is not among the kinds the editor edits
+(`frontend/src/lib/proposals.ts:199` to `205`, and `543` to `550`).
 
-*What it means.* [G-04](#g-04) leaves the delivery rule as the team's shared record of a lesson. As sent, that
-rule is filed and never read by a session, and the planner who applied it has no sign of it.
+*What it means.* The rule reaches a session by one road and not the other. A session with the suite reads the
+project's rules itself (`list_rules`, which lists a rule whatever its tags), when a feature opens and again
+after a day, and keeps them as the feature's guidance. The run read them before this rule existed. Given
+canopy's answer as it stood after the run, the hub's own recorder kept five rules, this one last:
+
+```
+Kept the project's 5 rules as guidance (2 a hand-off attests): Who to ask when stuck; Keep pull requests small; Tests added at the right level; Runbook updated for operational changes; Ask finance for the export's limits before the design.
+```
+
+Where the suite's Settings name the repository, it also files the rules as a pack `canopy.<project>` for its
+reviews, and there a tagged guidance rule is context, with the note "canopy scopes this rule by task tags,
+which the suite cannot see" (`canopy_feature.py:1196` to `1252`; the demo's store names no repository, so the
+run filed no pack). canopy's brief is the other road, and the only one for a session with canopy's plugin
+alone: a second person's review with canopy's own calls ([G-02](#g-02)), a runner, a team without the suite.
+It does not carry the rule, and the planner who applied the proposal was shown nothing that says so.
+[G-04](#g-04) leaves this rule as the team's shared record of a lesson.
 
 *The way around.* After applying, a planner clears "Only tasks tagged" on the rule (**Project → Governance →
 Rules → the rule → Edit**).
 
 *A fix to consider.* Suite: send no tag on a lesson's rule, since its source is already on the proposal.
-canopy: show a rule item's tags on the proposal's card, in the words the rule's editor uses.
+canopy: word a rule item's tags on the proposal's card as the rule's editor does, and let the card change
+them.
 
 ---
 
@@ -835,10 +856,12 @@ designs is what acts 5 and 7 ran.
   one-way door, not for a second person: in act 4.4 the lead accepted ADR-0004 in the dashboard, and the lead's
   session had proposed it. An agent's plan and a sign-off are different: there canopy refuses the requester
   (acts 5.3 and 5.6).
-- **Every build hand-off carries the warning `must_criteria_unmet`.** canopy reads its own record of each must
-  criterion (`backend/app/services/stage_policy.py:910` to `960`), and only a QA report or a person sets
-  that. The hand-off's own audit does not, so S-2's hand-off carried the warning with its criterion audited
-  as met. The warning never blocks.
+- **Both stories' build hand-offs carried the warning `must_criteria_unmet`.** canopy reads its own record of
+  each must criterion (`backend/app/services/stage_policy.py:910` to `960`). A hand-off's own audit does not
+  write that record, so S-2's hand-off carried the warning with its criterion audited as met. A QA report's
+  cases write it, and so does a verdict or evidence sent for the criterion itself, by a session or a person
+  (`backend/app/api/v1/specs.py:446` and `510`). The warning never blocks. Act 7's hand-off had none: its task
+  has no spec.
 - **The seeded link shows suite 0.34.2** until the first handshake from 0.37.0. That handshake's
   `vocabulary_change` lists eight lens names the newer suite no longer sends; no seeded profile uses them.
 - **`scripts/init.py` has no switch for demo mode**; the README's `echo "DEMO_MODE=true" >> .env` is the way.
