@@ -1,0 +1,30 @@
+{
+ "elements": [
+  {"id": "DE-1", "what": "POST /stock-adjustments/exports starts a job", "kind": "interface", "section": "4.1", "meets": ["AC-1.1", "AC-0.1"]},
+  {"id": "DE-2", "what": "the export checks the finance role", "kind": "interface", "section": "4.2", "meets": ["AC-2.1"]}
+ ],
+ "not_met": [],
+ "decisions": [
+  {
+   "id": "D-1",
+   "title": "Exports read the inventory replica",
+   "door": "one-way",
+   "alternatives": ["read the primary"],
+   "reason": "a month's export must not load the primary",
+   "fitness": "stock exports never call the inventory database's writer",
+   "components": ["inventory-db"],
+   "fitness_rule": {"kind": "forbid", "from": "stock-exports", "to": "inventory-db"}
+  },
+  {
+   "id": "D-2",
+   "title": "Exports are CSV files",
+   "door": "two-way",
+   "alternatives": ["XLSX"],
+   "reason": "finance's tools read CSV"
+  }
+ ],
+ "components": [
+  {"name": "inventory-db", "paths": ["README.md"]},
+  {"name": "stock-exports", "paths": ["exports/**"], "new": true}
+ ]
+}
