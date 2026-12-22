@@ -324,6 +324,30 @@ describe("who may claim (a review or QA column)", () => {
     expect(withWorkedBy(review, "implementer").removedClaimants).toBe(false);
   });
 
+  it("leaves nothing only an agent column may carry once no agent works the column", () => {
+    // The server refuses `artifact` and `checkpoints` on a queue or decision column, and the
+    // drawer shows no control for either there.
+    const templated = withClaimants(
+      { ...review, artifact: "review", checkpoints: { plan: { required: true } } },
+      "contributors",
+    );
+    for (const role of ["human", null]) {
+      const changed = withWorkedBy(templated, role);
+      expect(changed.doc.worked_by).toBe(role);
+      expect("artifact" in changed.doc).toBe(false);
+      expect("checkpoints" in changed.doc).toBe(false);
+      expect("claimants" in changed.doc).toBe(false);
+      expect(changed.removedClaimants).toBe(true);
+    }
+    // Without the setting there is nothing to announce, and the column still saves.
+    const unset = withWorkedBy({ worked_by: "qa", artifact: "qa_report" }, "human");
+    expect("artifact" in unset.doc).toBe(false);
+    expect(unset.removedClaimants).toBe(false);
+    // The document passed in is not changed.
+    expect(templated.artifact).toBe("review");
+    expect(templated.checkpoints).toBeDefined();
+  });
+
   it("asks for an engineer before it saves a named list", () => {
     expect(claimantsProblem(withClaimants(review, "engineers"))).toBe("Pick at least one engineer.");
     expect(claimantsProblem(withClaimants(review, "engineers", [3]))).toBeNull();

@@ -223,12 +223,17 @@ export function withClaimants(
   return next;
 }
 
-/** The document after "Who works it" changed: the setting goes with the review or QA report. */
+/** The document after "Who works it" changed: the setting goes with the review or QA report.
+ *  A column no agent works keeps no `artifact` or `checkpoints`: the server refuses both. */
 export function withWorkedBy(
   doc: StagePolicyDoc,
   workedBy: string | null,
 ): { doc: StagePolicyDoc; removedClaimants: boolean } {
   const next: StagePolicyDoc = { ...doc, worked_by: workedBy };
+  if (!workedBy || workedBy === "human") {
+    delete next.artifact;
+    delete next.checkpoints;
+  }
   if (!next.claimants || mayWidenClaimants(next)) return { doc: next, removedClaimants: false };
   delete next.claimants;
   return { doc: next, removedClaimants: true };
