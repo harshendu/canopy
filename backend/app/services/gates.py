@@ -15,7 +15,7 @@ GitHub approval from someone the gate does not exclude, or the merge.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -769,26 +769,32 @@ async def cancel(session: AsyncSession, gate: Gate, caller: Caller, *, as_planne
     return gate
 
 
-async def _accounts_of(session: AsyncSession, engineer_ids: Sequence[int]) -> set[int]:
-    """The active user accounts of these engineers: who among them could decide at all."""
+async def _accounts_of(session: AsyncSession, engineer_ids: Sequence[int]) -> dict[int, int]:
+    """Engineer to active user account, for those of these engineers who have one: who among
+    them could decide at all."""
     rows = (
         await session.execute(
-            select(User.id)
-            .join(Engineer, col(Engineer.user_id) == col(User.id))
+            select(Engineer.id, User.id)
+            .join(User, col(User.id) == col(Engineer.user_id))
             .where(col(Engineer.id).in_(engineer_ids), col(User.is_active).is_(True))
         )
-    ).scalars().all()
-    return {r for r in rows if r is not None}
+    ).all()
+    return {e: u for e, u in rows if e is not None and u is not None}
 
 
-def _no_decider_reason(named: set[int], authors: set[int]) -> str:
-    """Why nobody named may decide, by who they are: `named` is their accounts, `authors`
-    who handed off work on the task (the others are excluded as the requester). Pure."""
-    if not named:
+def _no_decider_reason(
+    named: Sequence[int], accounts: Mapping[int, int], authors: set[int]
+) -> str:
+    """Why nobody named may decide, by who they are: `named` engineers, `accounts` theirs
+    (see `_accounts_of`), `authors` the users who handed off work on the task (any other account
+    here is excluded as the requester). Only when every one named has an account may the reason
+    speak of what everyone named did. Pure."""
+    if any(e not in accounts for e in named):
         return "No one named here has an account that could decide this: name someone else."
-    if named <= authors:
+    users = set(accounts.values())
+    if users <= authors:
         return "Everyone named here built part of this task: name someone who did not."
-    if not named & authors:
+    if not users & authors:
         return "Everyone named here made this request themselves: name someone else."
     return ("Everyone named here built part of this task or made this request: "
             "name someone else.")
@@ -820,7 +826,7 @@ async def reassign(
         authors = {int(u) for u in (gate.evidence or {}).get("handed_off_user_ids") or []}
         raise WorkError(
             "no_eligible_decider",
-            _no_decider_reason(await _accounts_of(session, wanted), authors), 422)
+            _no_decider_reason(wanted, await _accounts_of(session, wanted), authors), 422)
     record_event(session, kind=WorkEventKind.gate_reassigned, project_id=gate.project_id,
                  task_id=gate.task_id, caller=caller, gate_id=gate.id,
                  data={"from": previous, "to": wanted})

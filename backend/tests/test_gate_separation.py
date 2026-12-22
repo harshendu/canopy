@@ -746,11 +746,19 @@ async def test_reassigning_to_people_with_no_account_to_decide_with_says_so(
     await db_session.commit()
     assert loose.id is not None
     w.engineer_id["ed"] = loose.id
-    for names in (("ed",), ("gus",), ("ed", "gus")):
+    # ed never touched the task, so beside an author or the requester nothing may be said of
+    # "everyone named here"
+    for names in (("ed",), ("gus",), ("ed", "gus"), ("ed", "bea"), ("ed", "rob"),
+                  ("gus", "rob"), ("ed", "bea", "rob")):
         refused = await _reassign(client, w, "tess", gate_id, *names)
         assert _refusal(refused) == (422, "no_eligible_decider", NO_ACCOUNT), names
-    # beside an author, the account that could decide is the one the reason is about
-    refused = await _reassign(client, w, "tess", gate_id, "ed", "bea")
+    # two engineer records of one account: both have an account that could decide
+    second = Engineer(name="Bea again", email="bea2@e.com", user_id=w.user_id["bea"])
+    db_session.add(second)
+    await db_session.commit()
+    assert second.id is not None
+    w.engineer_id["bea2"] = second.id
+    refused = await _reassign(client, w, "tess", gate_id, "bea", "bea2")
     assert _refusal(refused) == (422, "no_eligible_decider", ONLY_AUTHORS)
 
 
