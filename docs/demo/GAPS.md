@@ -1,6 +1,6 @@
 # Gaps found on the way
 
-What the [walkthrough](./README.md) ran into: 34 gaps, each with the step that showed it, what was expected,
+What the [walkthrough](./README.md) ran into: 35 gaps, each with the step that showed it, what was expected,
 what happened, and a fix to consider. Nothing here was fixed: the walkthrough records, and works around.
 
 ## How to read this
@@ -60,6 +60,7 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-28](#g-28) | A team's columns take a template through the API alone | low | canopy | known | docs |
 | [G-33](#g-33) | The validation report's approval request outlives the feature: canopy's check was already met without it, and it stays on three people's My work after the close | low | both | new | run 6.1, 8; code |
 | [G-34](#g-34) | The project's page tells everyone who opens it that proposals await *their* review, a reader who may not apply them included | low | canopy | new | screenshot (act 6.4), code |
+| [G-35](#g-35) | A closed feature's page tells its own owner and planners "Its owner and the project's planners move it; you can read it and its history." | low | canopy | new | screenshot (act 6.5), code |
 | **E** | **A team on Jira** | | | | |
 | [G-29](#g-29) | A mirrored project cannot take a stage-policy template: its review, QA and sign-off stages are set up by hand, per tracker status | medium | canopy | by design | run 7 |
 | [G-30](#g-30) | In demo mode a plan pushed to Jira never comes back as tasks | low | canopy | known | run 7 |
@@ -662,6 +663,20 @@ has an open proposal (`frontend/src/pages/ProjectView.tsx:404` to `415`: the onl
 and applying a proposal is a planning write on its scope (`backend/app/api/v1/proposals.py`,
 `_ensure_scope_editable`). So people on other teams are told to review what they cannot apply. The same
 wording is on the home page (`frontend/src/pages/MyToday.tsx:60`); I did not check who sees it there.
+
+<a id="g-35"></a>
+### G-35. A closed feature's page tells its owner that its owner moves it
+
+**Severity** low · **Owner** canopy · **Status** new · **Found by** screenshot (act 6.5); code
+
+The product owner, who is the feature's owner and a planner of its project, opened the feature after its close
+(`06-feature-closed.png`). Where the moves were, the page says "Its owner and the project's planners move it;
+you can read it and its history." That sentence is the page's answer whenever no move is offered
+(`frontend/src/components/lifecycle/FeatureMoves.tsx:80` to `85`), and a closed or abandoned feature offers
+none to anyone (`backend/app/services/lifecycle_service.py:318` to `345`: every move needs a state that is
+not final). That closed is final is canopy's rule (`docs/USER_FLOWS.md`, the feature's "State": "Closed and
+abandoned are final"). The fault is the reason given: the reader is told they lack a right they have, and is
+not told that a closed feature takes no move.
 
 ---
 

@@ -14,7 +14,7 @@ met on the way is recorded. Nothing was fixed: the walkthrough works around a ga
 | Read | For |
 |---|---|
 | This page | The way of working, the setup, and the walkthrough act by act |
-| [GAPS.md](./GAPS.md) | The 34 gaps: the step that showed each, why, and a fix to consider |
+| [GAPS.md](./GAPS.md) | The 35 gaps: the step that showed each, why, and a fix to consider |
 | [RUN-LOG.md](./RUN-LOG.md) | Every call of the run in order, with canopy's and the suite's answers cut short |
 | [RUN-LOG-variation.md](./RUN-LOG-variation.md) | The second pass: a second person reviews a story; a pull request merges with no approval |
 | [driver/](./driver/README.md) | The scripts and the stand-in content that made the runs, to run them again |
@@ -1096,4 +1096,454 @@ merged there. In the run the driver tells canopy of the merged pull request thro
 rights follow the role, not the seat); [G-09](./GAPS.md#g-09) (the card does not show that it waits for the
 merge, and without a GitHub connection it waits for good); [G-23](./GAPS.md#g-23) (the gate's page tells
 everyone who may not decide that it is because they are the requester).
+
+#### 5.7 The second story, at heavy
+
+*Amina in canopy and in the first session; Claire in canopy.
+[Run log](./RUN-LOG.md#act-57-the-second-story-at-heavy).*
+
+Amina moves INVENTORY-16 to Ready (it is already in the sprint) and the session claims its build. S-2 has its
+own profile from the plan, and canopy's levels now show it on the task:
+
+```text
+canopy's levels for this session: task INVENTORY-16 {"effort": "heavy"}, feature INVENTORY-F1 {}, project INVENTORY {"effort": "medium", "kits": ["pythonic", "design"], "lead": "pythonic", "minimum": "medium", "required": ["security"], "note": "Stock numbers feed finance: never below medium, and security always runs."}. …
+```
+
+```text
+S-2 "Only finance may export" (effort heavy, the session works on it now): build it on INVENTORY-16-only-finance-may-export, from INVENTORY-15-export-a-month-s-stock-adjustments-as.
+```
+
+Heavy changes how the story is built. The tests come first and fail before the code exists:
+
+```text
+exports/access.py:9: NotImplementedError
+```
+
+```text
+FAILED tests/test_ac_2_1_finance_only.py::test_ac_2_1_outside_finance_gets_403_and_nothing
+```
+
+Then they pass:
+
+```text
+tests/test_ac_2_1_finance_only.py::test_ac_2_1_outside_finance_gets_403_and_nothing PASSED [ 50%]
+tests/test_ac_2_1_finance_only.py::test_ac_2_1_finance_may_export PASSED [100%]
+```
+
+The plan declares what kind of change this is, `"change_classes": ["security_boundary"]`, and canopy now has
+two reasons to ask a person:
+
+```text
+canopy kept the plan (artifact 17), and a person approves it before the build goes on (The plan declares security boundary; Fewer than 5 agent-worked tasks have reached done in this project): http://127.0.0.1:5173/reviews/gates/7. …
+```
+
+**Reviews → Decisions → Approve the plan for INVENTORY-16 → Approve with conditions**, as Claire:
+
+![The plan's approval for INVENTORY-16: what is asked, why a person is asked, the claim at heavy effort, the plan with its change class, and the five decisions](../images/demo/05-plan-gate.png)
+
+```text
+ "decision": "approve_with_conditions",
+ "response_note": "Approve; log each refused export for audit."
+```
+
+The condition is then in canopy's brief for every later claim on the story: the build's second claim, the
+review's and QA's. At heavy the check of the diff is a separate subagent's, not the session's own (in the
+run, the driver gives the hook that subagent's finish):
+
+```text
+Recorded: the check on T-2 passed, by the house-checker subagent. S-2's check: passed at the story's head d5b6b63b0f9d.
+```
+
+The hand-off goes as S-1's did, this time with the criterion audited as met by its tests:
+
+```text
+canopy took the hand-off: S-2 moved to Review, and the build's claim ended. Warnings: must_criteria_unmet.
+```
+
+**Gaps met here:** [G-12](./GAPS.md#g-12) (the plan's record says "Profile: medium effort" for a story built
+at heavy: the suite sends the feature's effort, not the story's own; it shows on the gate's page above).
+
+#### 5.8 A second person
+
+*Yara (the project's owner) and Jakub (an architect of another team), each on a machine of their own. Nothing
+in canopy changes. [Run log](./RUN-LOG.md#act-58-a-second-person).*
+
+S-2 is in Review. This act asks what happens when someone other than the driver wants to take that review.
+
+**Yara, with the suite installed.** The handshake finds the project by the repository map of act 3, with
+Yara's own rights, which are none:
+
+```text
+ "rights": {
+  "5": {
+   "plan": false,
+   "approve": false,
+   "delegate": false
+  }
+ }
+```
+
+`/deep-context:feature INVENTORY-F1` opens the feature from canopy, and the requirements arrive:
+
+```text
+INVENTORY-F1's stories as canopy has them (stories.json): S-1 added; S-2 added; AC-0.1 added; AC-1.1 added; AC-2.1 added.
+Kept INVENTORY-F1's PRD link from canopy: https://docs.example.com/inventory-f1-prd
+```
+
+The plan does not. The stories' branches and tasks are files on Amina's machine, so on Yara's the suite knows
+no story to review:
+
+```text
+canopy_feature.py work: name a story of INVENTORY-F1's plan (--story S-<n>: none). Nothing is printed.
+```
+
+Going around the suite on the same machine, with canopy's own `claim_work`, does not work either. The suite's
+hook holds the call:
+
+```text
+deep-context: this claim_work is for a story of INVENTORY-F1, a feature canopy keeps, and the queue's calls for its stories go only as canopy_feature.py printed them, once. No such call is printed for it. …
+```
+
+**Jakub, with canopy's plugin, on a machine that never opened the feature.** The call reaches canopy, and
+canopy refuses it:
+
+```text
+{"ok": false, "status_code": 409, "error": {"code": "not_ready", "message": "Task isn't ready for reviewer: not_permitted", "reasons": ["not_permitted"], "detail_text": null}, "what_to_do": "The task isn't ready for this role; `reasons` says why. find_work lists what is."}
+```
+
+Once a story has been claimed, canopy lets only its first claimer or a planner of the project claim its
+later stages. The refusal does not say so.
+
+So inside the two products a story's review and its verify are the driver's other sessions. A second person
+takes part at the pull request in GitHub and at canopy's gates. [The variation](#the-variation-a-second-person-reviews-and-a-pull-request-merges-with-no-approval)
+runs the one other way there is: a planner of the project, with canopy's plugin and without the suite.
+
+**Gaps met here:** [G-01](./GAPS.md#g-01) (a story's stage cannot go to a second person in the suite);
+[G-02](./GAPS.md#g-02) (after the first claim, only the claimer or a planner can claim, and the refusal does
+not say who may); [G-05](./GAPS.md#g-05) (the feature's working files are on one machine);
+[G-06](./GAPS.md#g-06) (the project's owner has no rights on the project);
+[G-18](./GAPS.md#g-18) (the hub asks Yara the house-rule question Amina already answered).
+
+#### 5.9 The second story's review, verify and sign-off
+
+*Amina's second and third sessions; Oliver in canopy.
+[Run log](./RUN-LOG.md#act-59-the-second-storys-review-verify-and-sign-off).*
+
+The review and verify go as S-1's did. The review's one finding is the condition Claire set on the plan:
+
+```text
+"findings": [{"line": 18, "note": "security.F-1: Log each refused export for audit, as the plan's approval asked (confirmed)", "path": "exports/access.py", "severity": "minor"}]
+```
+
+```text
+canopy took the review: S-2 moved to Verify, and the claim ended.
+```
+
+Verify runs S-2's cases and the feature-wide one again (with the same stand-in as act 5.5):
+
+```text
+run-2 of INVENTORY-F1 on local at d5b6b63b0f9d: healthy.
+  AC-0.1 (must): verified by V-1
+  AC-2.1 (must): verified by V-5, V-6
+```
+
+Here the suite stumbles once. Its report of the two runs is refused with a message about the other story,
+which is Done:
+
+```text
+feature.py verify report: canopy's queue holds S-1, and canopy keeps its stage: a hand-off moved it in Sign-off, read 0 min ago, and the stage of that column is canopy's to say. Read it again: …
+```
+
+Reading the feature again from canopy (`canopy_feature.py next`) clears it, and the report covers both
+stories:
+
+```text
+The validation report of INVENTORY-F1 (run-1 (S-1), run-2 (S-2)): …
+```
+
+```text
+canopy took the QA report: S-2 moved to Sign-off, and the claim ended.
+Criteria set by the cases: AC-2.1 met.
+A person signs S-2 off in canopy: gate 8 (signoff, open: Sign-off: INVENTORY-16), in canopy at http://127.0.0.1:5173/reviews/gates/8. The suite never does.
+```
+
+**Reviews → Decisions → Sign-off: INVENTORY-16 → Approve**, as Oliver ("A warehouse account gets 403; finance
+gets the file."). The pull request merges, and both stories are Done:
+
+![The board with both stories in Done](../images/demo/05-board-done.png)
+
+canopy has followed the stories and moved the feature itself: from build to review when both were built,
+and on to verify when both were reviewed. At verify one of canopy's checks is still open, "Every criterion
+is met, or waived with a reason": the feature-wide criterion AC-0.1 belongs to no story, so no story's QA
+report set it.
+
+**Gaps met here:** [G-13](./GAPS.md#g-13) (the second story's validation report is refused with a message
+about the first).
+
+### Act 6: verify, release, learn, close
+
+The stories are done. What is left is the feature's own: its last criterion, the release, what was learned,
+and whether the bet paid.
+
+#### 6.1 The feature's verify
+
+*Amina's first session; Oliver in canopy. [Run log](./RUN-LOG.md#act-61-the-features-verify).*
+
+The session sends canopy the validation report of both runs, as a tracked document, and the verdict of the
+one criterion no story's report carried:
+
+```text
+[AC-0.1:verdict] record_criterion_evidence {"client_ref": "example-shop/inventory:INVENTORY-F1:AC-0.1:run-1:e3518fbe", "criterion_id": 44, "evidence_url": "https://files.example.com/folders/inventory-f1-evidence", "note": "run-1 on local at 4981cd7cabc2, effort medium: verified by V-1 passed.", "verdict": "met"}
+```
+
+It then asks for the report's review (`request_design_doc_review`), and reads canopy's checks:
+
+```text
+canopy's checks of verify (effort medium):
+  met     QA has reported
+  met     Every criterion is met, or waived with a reason
+  met     QA is signed off
+```
+
+```text
+A person signs the report off and moves INVENTORY-F1 on to release in canopy: the suite's calls of verify hold no move (contract 2.1).
+```
+
+**Feature → Advance to Release**, as Oliver. canopy moves the feature, with no check recorded as unmet.
+
+Oliver did not approve the report first, and canopy did not ask: its check "QA is signed off" was already
+met by the stories' sign-off gates. The request for the report's review stays open, and comes back in act 8.
+
+**Gaps met here:** [G-33](./GAPS.md#g-33) (the suite asks for an approval canopy does not wait for, and the
+request outlives the feature).
+
+#### 6.2 Release
+
+*Amina's first session. [Run log](./RUN-LOG.md#act-62-release).*
+
+canopy's checks of release name what is missing, each with what to do:
+
+```text
+canopy's checks of release (effort medium):
+  met     Every story's task is done
+  missing It is deployed: Record the deploy (a deploy in the activity feed after the stories' merges).
+  missing The release notes are written: Register the release notes and link them to the feature.
+  n/a     The way back is written down
+```
+
+1. **The release notes.** The hub writes them from the records:
+
+   ```text
+   … the stories, the criteria's verdicts, the decisions, the validation and what was left out.
+   ```
+
+   With the user's yes they go to a Google Doc (in the run, a link on `docs.example.com` stands in):
+
+   ```text
+   Recorded the release of INVENTORY-F1: https://docs.example.com/inventory-f1-release-notes
+   ```
+
+2. **The deploy.** The suite never deploys. It records a deploy at the user's word, or from a deploy tool's
+   record. Amina types "It is out on staging now, from main.":
+
+   ```text
+   Recorded: INVENTORY-F1 deployed to staging at 2026-12-22T02:36:43Z (main), commit a85756819342, at the user's word: "It is out on staging now, from main.".
+   ```
+
+3. **To canopy.** Both go as records: the deploy into the project's activity feed, where canopy's delivery
+   measures read it too, and the notes as a tracked document:
+
+   ```text
+   [deploy:D-eec44ddc6e7c] record_activity {"kind": "deploy", "project_id": 5, "reference": "main", "summary": "INVENTORY-F1 deployed to staging, main at a85756819342: Stock adjustment export"}
+   ```
+
+4. **The move.** With every check met the session may move the feature itself, and the hub prints the call:
+
+   ```text
+   canopy's checks of release pass, and the suite's own: move it to learn:
+   advance_feature {"feature": "INVENTORY-F1", "note": "release done. canopy's checks of release: 3 of 3 met. Moved as canopy's checks and the suite's own are met.", "target": "learn"}
+   ```
+
+   ```text
+   canopy advanced INVENTORY-F1 to learn.
+   ```
+
+Before step 1, the suite's own status line was behind twice over: it gave the feature the last story's
+effort, and the stage as the session had last read it (verify, when canopy already had release):
+
+```text
+INVENTORY-F1 "Stock adjustment export" in example-shop/inventory: stage 7 of 9, verify, effort heavy (canopy task INVENTORY-16).
+```
+
+`canopy_feature.py next` reads canopy again and puts both right.
+
+**Gaps met here:** [G-14](./GAPS.md#g-14) (the session keeps the last story's level for the feature's own
+stage).
+
+#### 6.3 Learn
+
+*Amina's first session. [Run log](./RUN-LOG.md#act-63-learn).*
+
+1. **What was observed.** Amina types "We saw the March reconciliation take 3 hours; read it again on the
+   first of March":
+
+   ```text
+   Kept: the outcome observed at 3, to be read again on 2027-03-01. The feature record shows it; whether the bet paid is the outcome's owner's to say.
+   ```
+
+2. **The trace.** Every criterion against its test, its review and its verify run:
+
+   ```text
+   … 3 criteria, complete.
+   ```
+
+3. **The lessons.** The hub drafts lessons from the records (findings, rework, waivers). This feature went
+   through cleanly, so it drafted none:
+
+   ```text
+   Nothing to learn from the records; the user may add one: …
+   ```
+
+   Amina adds two and keeps both. One is about the code, "Bound every export by its month, never a scan of
+   the adjustments table", for the component `stock-exports`:
+
+   ```text
+   L-1: yes; it goes to the knowledge (`learn handed`, then knowledge.py learned).
+   ```
+
+   The other is about the process, "Ask finance for the export's limits before the design":
+
+   ```text
+   L-2: yes; it goes to the feature record and canopy, as a delivery-rule proposal.
+   ```
+
+4. **The feature record**, as a document, and the records to canopy. The outcome's number and its check
+   date go as the session's (the verdict does not, act 6.6):
+
+   ```text
+   [outcome:242d585d] update_outcome {"check_at": "2027-03-01", "current_value": 3, "outcome_id": 22}
+   ```
+
+   The process lesson goes as a proposal, which changes nothing until a planner applies it:
+
+   ```text
+   [rules:147e9687] propose_changes: canopy holds the proposal 4 (1 delivery rule) for a planner to accept or decline; the suite applies nothing.
+   ```
+
+   The session also reads canopy's own trace and measures of the feature. The trace's last number is a gap:
+
+   ```text
+   canopy's trace of INVENTORY-F1: 2 stories (2 verified), 3 criteria (3 met, 0 unmet, 0 open, 0 waived), 2 decisions (0 honored).
+   ```
+
+   ADR-0004 was accepted at design and both reviews checked the code against it. canopy still counts it as
+   not honored, because nothing links a feature's decisions to its stories' tasks.
+
+**Gaps met here:** [G-10](./GAPS.md#g-10) (a feature's accepted decisions never reach its stories: not the
+implementer's brief in act 5.1, and not the trace here).
+
+#### 6.4 The index, the retrospective, the rule
+
+*Amina's first session; Hana and Amina in canopy.
+[Run log](./RUN-LOG.md#act-64-the-index-the-retrospective-the-rule).*
+
+1. **The knowledge index.** The suite sends canopy the titles of what it knows about the repository (never
+   a rule's text). Here that is the one code lesson:
+
+   ```text
+   [example-shop/inventory] push_knowledge_index {"complete": true, "entries": [{"components": ["stock-exports"], "home_url": null, "kind": "lesson", "level": null, "ref": "lesson:F-1f1429", "state": "active", "title": "Bound every export by its month, never a scan of the adjustments table"}], "project_id": 5, "scope_label": "example-shop/inventory", "scope_level": "project", "source_version": "00e9117605c9"}
+   ```
+
+   canopy takes it, and says who will see it:
+
+   ```text
+   … canopy keeps it personal: only the person who pushed it sees it there, and a planner who did not push it sees none of it (the suite pushes it with no home document; sharing it through one is a person's choice, not built yet).
+   ```
+
+   **Project → Governance → Knowledge**, as Amina, lists the lesson, marked personal:
+
+   ![The project's knowledge as Amina sees it: four house rules of the workspace and one lesson, marked personal](../images/demo/06-knowledge-lead.png)
+
+   The same page as Yara, the project's owner, has no lesson:
+
+   ![The project's knowledge as Yara sees it: the four house rules and no lesson](../images/demo/06-knowledge-owner.png)
+
+2. **The retrospective.** **Project → Governance → Retros → New retrospective (seeded from the records)**, as
+   Hana. canopy fills it from what it holds: the outcomes, what shipped, the agents' work, the feature's
+   stages and waits. Two of its seeded lines:
+
+   ```text
+   - Finance reconciles a month's stock adjustments within an hour — 3/1 hours (pending, check by 2027-03-01)
+   ```
+
+   ```text
+   - 8 agent session(s) finished; 2 agent-worked task(s) reached done (0% needed no person but the sign-off).
+   ```
+
+   ![The retrospective Hana opened, seeded from canopy's records](../images/demo/06-retro.png)
+
+   A retrospective is the last of canopy's learn checks ("A retrospective was held").
+
+3. **The rule.** **Reviews → Changes → INVENTORY-F1: delivery rules from its lessons → Apply**, as Amina:
+
+   ![The suite's proposal: one delivery rule for the project, with where it came from](../images/demo/06-rule-proposal.png)
+
+   From now on the rule "Ask finance for the export's limits before the design" is guidance in the brief of
+   every claim on the project.
+
+**Gaps met here:** [G-04](./GAPS.md#g-04) (what the suite learned shows in canopy only to the person who
+pushed it); [G-34](./GAPS.md#g-34) (the project's page tells every reader, Hana here, that proposals await
+their review).
+
+#### 6.5 The close
+
+*Amina's first session. [Run log](./RUN-LOG.md#act-65-the-close).*
+
+```text
+canopy's checks of learn (effort medium):
+  met     The feature record is kept
+  met     A retrospective was held
+  met     The date to read the outcome is set
+```
+
+```text
+canopy's checks of learn pass, and the suite's own: close it in canopy:
+set_feature_state {"action": "close", "feature": "INVENTORY-F1", "reason": "learn done. canopy's checks of learn: 3 of 3 met. Closed as canopy's checks and the suite's own are met."}
+```
+
+```text
+canopy closed INVENTORY-F1 from learn.
+```
+
+![The closed feature: its stages, its stories, its documents and its traceability, with "0/2 decisions honored"](../images/demo/06-feature-closed.png)
+
+**Gaps met here:** [G-10](./GAPS.md#g-10) again, on the closed feature's page;
+[G-35](./GAPS.md#g-35) (under the checks the page tells Oliver, the feature's owner, "Its owner and the
+project's planners move it; you can read it and its history.": a closed feature takes no move from anyone,
+and the page gives the wrong reason).
+
+#### 6.6 The outcome's verdict
+
+*Amina's first session; Oliver in canopy. [Run log](./RUN-LOG.md#act-66-the-outcomes-verdict).*
+
+The feature began as a bet: finance reconciles a month's stock adjustments within an hour. The session may
+record the number. The verdict is a person's, and canopy holds that line when the session tries:
+
+```text
+{"ok": false, "status_code": 403, "error": {"code": "human_only", "message": "An outcome's verdict (its status) is a person's.", "field": "status", "what_to_do": "Record what you measured (current_value) and tell the user what it shows: whether the bet is on track, at risk, validated or invalidated is theirs to set, in canopy."}, …
+```
+
+**Project → Overview → Outcomes → the outcome → verdict: On track**, as Oliver:
+
+```text
+ "status": "on_track",
+ "current_value": 3.0,
+ "target_value": 1.0,
+ "check_at": "2027-03-01",
+```
+
+On 1 March canopy raises an alert that the outcome is due to be read again, in the project's alerts and the
+initiative's digest.
+
+**Gaps met here:** none.
 
