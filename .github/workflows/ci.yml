@@ -218,19 +218,19 @@ jobs:
       - name: PostgreSQL 16
         env:
           CANOPY_TEST_DATABASE_URL: postgresql+asyncpg://canopy:canopy@127.0.0.1:5432/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
       - name: MySQL 8.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3306/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
       - name: MariaDB 11.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3307/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
       - name: MariaDB 11.8
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3308/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_db_engine.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
+        run: pytest -q tests/test_claim_race.py tests/test_db_engine.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns
       - name: Live-refresh events over Redis
         env:
           CANOPY_TEST_REDIS_URL: redis://127.0.0.1:6379/0
