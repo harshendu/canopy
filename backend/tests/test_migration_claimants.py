@@ -61,7 +61,7 @@ def test_ci_runs_this_migration_on_each_server() -> None:
     workflow = (BACKEND.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     dialect_runs = [line for line in workflow.splitlines()
                     if "run: pytest" in line and "tests/test_claim_race.py" in line]
-    assert len(dialect_runs) == 3  # PostgreSQL, MySQL, MariaDB
+    assert len(dialect_runs) == 4  # PostgreSQL, MySQL, MariaDB 11.4 and 11.8
     assert all(f"tests/{Path(__file__).name}" in line.split() for line in dialect_runs)
 
 
