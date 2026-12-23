@@ -14,7 +14,7 @@ from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, HumanOnly, PlannerWriter, SessionDep
 from app.models.base import TaskType
-from app.models.project import Dependency, Initiative, Milestone, Task
+from app.models.project import Dependency, Initiative, Milestone, Project, Task
 from app.models.scenario import (
     Scenario,
     ScenarioAllocation,
@@ -24,7 +24,7 @@ from app.models.scenario import (
     ScenarioProject,
     ScenarioTask,
 )
-from app.models.team import Allocation, EngineerAvailability
+from app.models.team import Allocation, Engineer, EngineerAvailability
 from app.schemas.entities import (
     AlertsResponse,
     BoardResponse,
@@ -61,6 +61,7 @@ from app.schemas.scenarios import (
     ScenarioTaskUpdate,
     ScenarioUpdate,
 )
+from app.services import wbs
 from app.services.access import ensure_initiative_editable
 from app.services.cascade import delete_scenarios, leave_scenario_plan
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
@@ -103,6 +104,53 @@ async def _editable(session: AsyncSession, scenario_id: int) -> Scenario:
             detail=f"Scenario is {scenario.status} and can no longer be edited",
         )
     return scenario
+
+
+# --- What a scenario row may name ---
+def _refused(code: str, message: str, field: str) -> HTTPException:
+    return HTTPException(status_code=422,
+                         detail={"code": code, "message": message, "field": field})
+
+
+async def _check_task(
+    session: AsyncSession, scenario_id: int, task_id: int, field: str
+) -> None:
+    """422 `not_in_scenario` unless `task_id` is a task of the scenario's plan."""
+    task = await session.get(ScenarioTask, task_id)
+    if task is None or task.scenario_id != scenario_id or task.removed:
+        raise _refused("not_in_scenario", f"Task {task_id} is not a task of this scenario.",
+                       field)
+
+
+async def _check_parent(
+    session: AsyncSession, scenario_id: int, parent_id: int, task_id: int | None = None
+) -> None:
+    """422 `invalid_parent` unless `parent_id` is a task of the scenario's plan and not the
+    task itself or one under it."""
+    rows = (
+        await session.execute(
+            select(ScenarioTask).where(ScenarioTask.scenario_id == scenario_id)
+        )
+    ).scalars().all()
+    parents = {t.id: t.parent_id for t in rows if t.id is not None and not t.removed}
+    if parent_id not in parents:
+        raise _refused(wbs.INVALID_PARENT,
+                       f"Parent task {parent_id} is not a task of this scenario.", "parent_id")
+    if task_id is not None and wbs.makes_loop(parents, task_id, parent_id):
+        raise _refused(wbs.INVALID_PARENT, wbs.loop_message(task_id, parent_id), "parent_id")
+
+
+async def _check_project(session: AsyncSession, scenario: Scenario, project_id: int) -> None:
+    project = await session.get(Project, project_id)
+    if project is None or project.initiative_id != scenario.initiative_id:
+        raise _refused("not_in_scenario",
+                       f"Project {project_id} is not a project of this scenario's initiative.",
+                       "project_id")
+
+
+async def _check_engineer(session: AsyncSession, engineer_id: int, field: str) -> None:
+    if await session.get(Engineer, engineer_id) is None:
+        raise _refused("unknown_engineer", f"Engineer {engineer_id} does not exist.", field)
 
 
 # --- Lifecycle ---
@@ -232,7 +280,12 @@ async def update_scenario_project(
 async def add_scenario_task(
     session: SessionDep, _: PlannerWriter, scenario_id: int, payload: ScenarioTaskCreate
 ) -> ScenarioTask:
-    await _editable(session, scenario_id)
+    scenario = await _editable(session, scenario_id)
+    await _check_project(session, scenario, payload.project_id)
+    if payload.parent_id is not None:
+        await _check_parent(session, scenario_id, payload.parent_id)
+    if payload.assignee_engineer_id is not None:
+        await _check_engineer(session, payload.assignee_engineer_id, "assignee_engineer_id")
     task = ScenarioTask(scenario_id=scenario_id, **payload.model_dump())
     session.add(task)
     await session.commit()
@@ -248,7 +301,14 @@ async def update_scenario_task(
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario task not found")
     await _editable(session, task.scenario_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    parent_id = data.get("parent_id")
+    if parent_id is not None and parent_id != task.parent_id:
+        await _check_parent(session, task.scenario_id, parent_id, task_id)
+    assignee = data.get("assignee_engineer_id")
+    if assignee is not None and assignee != task.assignee_engineer_id:
+        await _check_engineer(session, assignee, "assignee_engineer_id")
+    for field, value in data.items():
         setattr(task, field, value)
     await session.commit()
     await session.refresh(task)
@@ -277,6 +337,8 @@ async def add_scenario_dependency(
     session: SessionDep, _: PlannerWriter, scenario_id: int, payload: ScenarioDependencyCreate
 ) -> ScenarioDependency:
     await _editable(session, scenario_id)
+    await _check_task(session, scenario_id, payload.predecessor_id, "predecessor_id")
+    await _check_task(session, scenario_id, payload.successor_id, "successor_id")
     dep = ScenarioDependency(scenario_id=scenario_id, **payload.model_dump())
     session.add(dep)
     await session.commit()
@@ -303,7 +365,8 @@ async def delete_scenario_dependency(session: SessionDep, _: PlannerWriter, dep_
 async def add_scenario_milestone(
     session: SessionDep, _: PlannerWriter, scenario_id: int, payload: ScenarioMilestoneCreate
 ) -> ScenarioMilestone:
-    await _editable(session, scenario_id)
+    scenario = await _editable(session, scenario_id)
+    await _check_project(session, scenario, payload.project_id)
     milestone = ScenarioMilestone(scenario_id=scenario_id, **payload.model_dump())
     session.add(milestone)
     await session.commit()
@@ -347,7 +410,12 @@ async def delete_scenario_milestone(
 async def add_scenario_allocation(
     session: SessionDep, _: PlannerWriter, scenario_id: int, payload: ScenarioAllocationCreate
 ) -> ScenarioAllocation:
-    await _editable(session, scenario_id)
+    scenario = await _editable(session, scenario_id)
+    await _check_engineer(session, payload.engineer_id, "engineer_id")
+    if payload.project_id is not None:
+        await _check_project(session, scenario, payload.project_id)
+    if payload.task_id is not None:
+        await _check_task(session, scenario_id, payload.task_id, "task_id")
     alloc = ScenarioAllocation(scenario_id=scenario_id, **payload.model_dump())
     session.add(alloc)
     await session.commit()
@@ -362,8 +430,18 @@ async def update_scenario_allocation(
     alloc = await session.get(ScenarioAllocation, allocation_id)
     if alloc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Allocation not found")
-    await _editable(session, alloc.scenario_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    scenario = await _editable(session, alloc.scenario_id)
+    data = payload.model_dump(exclude_unset=True)
+    engineer_id = data.get("engineer_id")
+    if engineer_id is not None and engineer_id != alloc.engineer_id:
+        await _check_engineer(session, engineer_id, "engineer_id")
+    project_id = data.get("project_id")
+    if project_id is not None and project_id != alloc.project_id:
+        await _check_project(session, scenario, project_id)
+    task_id = data.get("task_id")
+    if task_id is not None and task_id != alloc.task_id:
+        await _check_task(session, alloc.scenario_id, task_id, "task_id")
+    for field, value in data.items():
         setattr(alloc, field, value)
     await session.commit()
     await session.refresh(alloc)
@@ -392,6 +470,7 @@ async def add_scenario_availability(
     session: SessionDep, _: PlannerWriter, scenario_id: int, payload: ScenarioAvailabilityCreate
 ) -> ScenarioAvailability:
     await _editable(session, scenario_id)
+    await _check_engineer(session, payload.engineer_id, "engineer_id")
     av = ScenarioAvailability(scenario_id=scenario_id, **payload.model_dump())
     session.add(av)
     await session.commit()
@@ -604,9 +683,15 @@ async def compare_scenario(
         if av.id is not None
     }
 
+    # Apply makes a new dependency only between two tasks of the scenario's plan.
+    in_plan = {t.id for t in all_s_tasks if not t.removed}
     diff = compute_scenario_diff(
         scenario_tasks=all_s_tasks,
-        scenario_deps=all_s_deps,
+        scenario_deps=[
+            d for d in all_s_deps
+            if d.live_dep_id is not None
+            or (d.predecessor_id in in_plan and d.successor_id in in_plan)
+        ],
         scenario_milestones=all_s_miles,
         scenario_allocations=all_s_allocs,
         scenario_availability=all_s_avail,

@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import cached_property
 from typing import Protocol, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +50,7 @@ from app.schemas.entities import (
     GanttTask,
     InitiativeCriticalPath,
 )
+from app.services import wbs
 from app.services.alerts import (
     AlertMilestone,
     AlertTask,
@@ -98,6 +100,19 @@ class MaterializedScenario:
     live_tasks: dict[int, Task]  # by live task id
     live_history: dict[int, list[TaskStatusHistory]] = field(default_factory=dict)
     engineer_names: dict[int, str] = field(default_factory=dict)
+
+    @cached_property
+    def parents(self) -> dict[int, int | None]:
+        """Each task's parent as the views draw it and apply writes it (`wbs_parents`)."""
+        return wbs_parents(self.tasks)
+
+
+def wbs_parents(tasks: Sequence[ScenarioTask]) -> dict[int, int | None]:
+    """The parent each of a scenario's tasks (the removed ones left out) has, as the views
+    draw it and apply writes it: none where it names no task of the scenario, and a loop cut
+    at its lowest id (rows from before the routes refused either)."""
+    return wbs.without_loops(
+        {t.id: t.parent_id for t in tasks if t.id is not None and not t.removed})
 
 
 async def snapshot_live_into_scenario(session: AsyncSession, scenario: Scenario) -> None:
@@ -403,7 +418,7 @@ def _schedule_project(
             task_id=t.id,  # type: ignore[arg-type]
             duration=effective_duration(t.type, t.duration),
             type=t.type,
-            parent_id=t.parent_id,
+            parent_id=m.parents.get(t.id),  # type: ignore[arg-type]
             pinned_start=_pinned_start(m, t),
             deadline=t.deadline,
         )
@@ -428,7 +443,7 @@ def scenario_gantt(m: MaterializedScenario, project_id: int) -> GanttResponse:
             deadline=t.deadline,
             duration=t.duration,
             progress=round(t.percent_complete / 100.0, 4),
-            parent=t.parent_id or 0,
+            parent=m.parents.get(t.id) or 0,  # type: ignore[arg-type]
             type=t.type,
             is_critical=results[t.id].is_critical if t.id in results else False,
             total_float=results[t.id].total_float if t.id in results else 0,

@@ -38,6 +38,7 @@ from app.models.team import Allocation, EngineerAvailability
 from app.schemas.scenarios import ScenarioApplyResult, ScenarioConflict
 from app.services.cascade import delete_planning_row, delete_task_cascade
 from app.services.planner import reschedule_project
+from app.services.scenario_engine import wbs_parents
 
 
 class ScenarioApplyError(Exception):
@@ -84,16 +85,24 @@ async def detect_conflicts(
     return conflicts
 
 
-def _ordered_by_depth(tasks: list[ScenarioTask]) -> list[ScenarioTask]:
-    """Parents before children, so a parent's live id exists before its child links to it."""
+def _ordered_by_depth(
+    tasks: list[ScenarioTask], parents: dict[int, int | None]
+) -> list[ScenarioTask]:
+    """Parents before children, so a parent's live id exists before its child links to it.
+    `parents` is the forest the views draw (`scenario_engine.wbs_parents`); a removed task,
+    which is not in it, keeps its stored parent."""
     by_id = {t.id: t for t in tasks}
 
+    def parent_of(task: ScenarioTask) -> int | None:
+        assert task.id is not None
+        return parents.get(task.id, task.parent_id)
+
     def depth(task: ScenarioTask) -> int:
-        d, seen, cur = 0, set(), task.parent_id
+        d, seen, cur = 0, set(), parent_of(task)
         while cur is not None and cur in by_id and cur not in seen:
             seen.add(cur)
             d += 1
-            cur = by_id[cur].parent_id
+            cur = parent_of(by_id[cur])
         return d
 
     return sorted(tasks, key=lambda t: (depth(t), t.id or 0))
@@ -172,9 +181,11 @@ async def apply_scenario(
     remap: dict[int, int] = {}  # scenario task id -> live task id
 
     # --- Tasks (parents first) ---
-    for st in _ordered_by_depth([t for t in s_tasks if t.id is not None]):
+    parents = wbs_parents(s_tasks)  # as the views draw them
+    for st in _ordered_by_depth([t for t in s_tasks if t.id is not None], parents):
         assert st.id is not None
-        parent_live = remap.get(st.parent_id) if st.parent_id is not None else None
+        parent_id = parents.get(st.id)
+        parent_live = remap.get(parent_id) if parent_id is not None else None
         if st.removed:
             if st.live_task_id is not None:
                 await _delete_live_task(session, st.live_task_id)

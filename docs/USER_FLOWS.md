@@ -2180,6 +2180,14 @@ what-if (the Gantt's §C5 covers task durations only).
   tombstones it (apply then deletes the live row); deleting an added row hard-deletes it, with the
   scenario dependencies that name it. Removing a task moves its subtasks up to its parent, as
   deleting a live task does.
+- **A scenario row names only what is the scenario's.** A task's parent is a task of this
+  scenario that is not the task itself or under it (`422 invalid_parent`); a dependency's two
+  ends and an allocation's task are tasks of this scenario, not removed ones, and the project of
+  an added task, milestone or allocation is one of the initiative's (`422 not_in_scenario`); an
+  engineer (assignee, allocation, time off) exists (`422 unknown_engineer`). Nothing is written.
+  Rows stored before these checks read the same in every view as apply writes them: a parent
+  that is not the scenario's is none, a parent loop is cut at one task, and a dependency or an
+  allocation's task that is not the scenario's is left out.
 - **A live row deleted outside the scenario** (a task, dependency, milestone, allocation or time
   off: its own delete, a project's or an engineer's delete, or another scenario's apply) marks
   every scenario copy of it removed: no view shows it, compare does not count it and **apply never

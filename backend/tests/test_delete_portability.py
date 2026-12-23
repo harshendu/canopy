@@ -1186,15 +1186,18 @@ async def test_every_delete_route_answers_and_leaves_no_reference(
             await run.delete(route, row_id)
     await run.delete("/scenarios/{scenario_id}", sid, table="scenario")
 
-    # -- Scenario rows naming another scenario's tasks, which nothing stops.
+    # -- Scenario rows naming another scenario's tasks, as a database may hold them from before
+    # the routes refused them.
     _, one = await _scenario(client, session, admin)
     _, two = await _scenario(client, session, admin)
     mine = await first(ScenarioTask.id, ScenarioTask.scenario_id == one)
     theirs = await first(ScenarioTask.id, ScenarioTask.scenario_id == two)
-    await post(f"/scenarios/{two}/dependencies", {"predecessor_id": mine, "successor_id": theirs})
-    await post(f"/scenarios/{two}/allocations", {"engineer_id": engineer_id, "task_id": mine})
-    await post(f"/scenarios/{two}/tasks",
-               {"project_id": project_of, "name": "Stray", "parent_id": mine})
+    await _add(session, ScenarioDependency(scenario_id=two, predecessor_id=mine,
+                                           successor_id=theirs))
+    await _add(session, ScenarioAllocation(scenario_id=two, engineer_id=engineer_id,
+                                           task_id=mine))
+    await _add(session, ScenarioTask(scenario_id=two, project_id=project_of, name="Stray",
+                                     parent_id=mine))
     await run.delete("/scenarios/{scenario_id}", one, table="scenario")
 
     # -- An engineer, an initiative and a project, which the most rows name.
