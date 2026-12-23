@@ -90,8 +90,8 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 
 **Read this first.** The walkthrough ran canopy and the suite as they stood before five high gaps
 ([G-01 to G-05](./GAPS.md)) were closed, two of them only in part. The fixes are on canopy's branch
-`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (to be
-released as 0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
+`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (suite
+0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
 step was **not run** in this walkthrough. Everything else is what the run did, with the versions it used.
 
 One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so
@@ -128,8 +128,9 @@ So, for several teams and many features at once, with the versions the run used:
 - **A second person can take a story's stage.** On their machine, `/deep-context:feature <KEY>`, then
   `canopy_feature.py next --feature KEY` (again while it ends "Then run … again"): the suite takes the plan from
   canopy and marks a story built from canopy's hand-off. Then `canopy_feature.py work start --feature KEY --story S-n
-  --stage build|review|verify`. A build is still only for the assignee or a planner, and a half-done build is not
-  taken over ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
+  --stage build|review|verify`. A build of an assigned task is still only the assignee's or a planner's, and a
+  half-done build is not taken over
+  ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
 - **A peer can review inside canopy's queue**, once a planner widens the Review column (**Execution → Agents →
   Pipeline**, the column's **Who may claim**), and the suite counts the review for the story when it meets the
   conditions in [USER_FLOWS §LS5d](../USER_FLOWS.md). A verify or QA done elsewhere still leaves the suite's Verify

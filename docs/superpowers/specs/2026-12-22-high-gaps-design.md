@@ -1,6 +1,7 @@
 # High gaps (G-01 to G-05): design
 
-Date: 2026-12-22. Status: settled after four reviews (technical, product, UX, security); not yet built.
+Date: 2026-12-22. Status: settled after four reviews (technical, product, UX, security). Built since; what changed
+while building is in section 12.
 
 Repositories: canopy (`/home/user/canopy`) and the learning suite (`/home/user/learning`; `S` below is
 `plugins/deep-context/skills/deep-context`). Both on branch `claude/eager-fermi-2xe4tu`. The gaps are the five
@@ -583,3 +584,134 @@ IDs follow each review's order: T technical, P product, U UX, S security.
 | S9 S10 S12 S13 S15 | accepted; restricting link providers rejected (the host is shown) |
 | S14 | rejected: D36 (removing knowledge on a role change breaks the hand-over) |
 | S17 | accepted as warning and preview; naming the registrar rejected (needs a canopy field for one line) |
+
+## 12. Amendments made while building
+
+Where this section and the sections above differ, this one is what was built.
+
+### 12.1 Rulings
+
+- **R10** (3.2). A counted canopy review stops counting when a sign-off asked for changes after the latest hand-off.
+  It does not count again once the story is rebuilt: the way on is then a review.
+- **R15** (3.2). A canopy review made before the story's latest hand-off reads `it was made before the story's latest
+  hand-off` / `review it again`, even if its verdict is fail, and nobody is told to build again a story rebuilt since
+  that fail. A later fail, or a sign-off that asked for changes, made since that hand-off is still said.
+- **R17** (4.2). When the records that take "reviewed" back from a story taken from canopy also hold a newer rework
+  hand-off, the suite takes that hand-off in the same step and names no build start.
+- **R18** (D30, 5.2). A hand-over keep setting is tied to the machine that made it. On another machine nothing is
+  written, which is said once, and `next` may offer `handover keep` there.
+- **R19** (5.2). A hand-over link canopy holds as a document of another kind is said once. (A document of kind
+  `other` is still registered, since canopy gives it the hand-over's kind; it is said only if it was made `other`
+  after it went as a hand-over.)
+
+### 12.2 Strings added or changed
+
+The user-facing strings of `feature.py`, `canopy_feature.py`, `elsewhere.py` and `handover.py` (suite 0.39.0) that
+sections 3 to 5 do not have, or have in another form. Strings those sections already give as built are left out.
+`<…>` stands for a value; `feature.py` and `canopy_feature.py` stand for the script's printed command; backticks
+inside a string are left out, as in 4.2 and 5.2.
+
+**A hand-off the branch here has not got, and a story built over elsewhere** (`feature.py`)
+
+- `canopy's latest hand-off of S-n is at <12> on <branch>, which <branch> here does not hold, so the code here is not
+  reviewed: <commands>, then feature.py review start S-n again. To keep the build here instead, with the user's yes:
+  feature.py build start S-n --adopt --by "<who>", then feature.py build done S-n.` (`review done` ends
+  `review done S-n again`; a branch that is not here reads `and <branch> is not here`; both after
+  `feature.py review start: ` or `feature.py review done: `)
+- `canopy's hand-off of S-n's earlier build is at <12> on <branch>, which <branch> here does not hold: <commands>,
+  then feature.py build start S-n again. To build it without that commit, with the user's yes: feature.py build start
+  S-n --adopt --by "<who>".` (after `feature.py build start: `; or `and <branch> is not here`)
+- `<commands>`: `git -C <root> switch <b> && git -C <root> merge --ff-only origin/<b>`; where another worktree holds
+  the branch, `git -C <worktree> merge --ff-only origin/<b>`; where that worktree is gone, `git -C <root> worktree
+  prune && ` first; where origin's commit is not fetched, `git -C <root> fetch origin <b>, then ` first (alone for a
+  branch that is not here).
+- `update <branch> here: <commands>` (the remedy of a canopy review that read the latest hand-off's commit).
+- `It was built again since: <commands>, then feature.py review start S-n.` (in place of `feature.py build start S-n`;
+  without `<commands>, then ` where the branch holds the commit). The line said when the records are first applied,
+  which takes "reviewed" back from code built over, just drops `feature.py build start S-n`.
+
+**Counting a canopy review** (`feature.py`, `elsewhere.py`)
+
+- `S-n: canopy's record: <who> (<verdict>), not counted: the suite's own review of it holds it. Run the suite's
+  review again: feature.py review start S-n.`
+- Reason `canopy records it sent back (sign-off by <name>)`, remedy `build it again: feature.py build start S-n`.
+- `it read <12>, and S-n is at no commit git can name here`.
+- `it gives no verdict on the story's criteria` (a story with no criteria ranked).
+- The remedy of a missing verdict is `feature.py review start S-n` alone where canopy takes no verdict per criterion
+  (contract 2.4 and before).
+- Who: `an unnamed canopy user` where canopy gives neither a name nor an id.
+- `S-n: canopy records it sent back (<review | QA report | sign-off> by <who>): it is to be built again.`, with
+  `Next: feature.py build start S-n.` in the review step.
+- A move's note ends its list of stories with `and <n> more reviewed in canopy, not by the suite.` or
+  `<n> stories reviewed in canopy, not by the suite.` where it would not fit.
+- `a review made elsewhere counts a deferral only in the user's own words` (in `feature.py review defer: <AC> is not
+  deferred: …`, where heavy effort reads `at heavy the reason is the user's, in their words`); `feature.py review
+  defer: the review found <AC> met (canopy's record): there is
+  nothing to defer`; `S-n <AC> deferred (<verdict> in canopy's review): <reason>.`
+
+**Taking over and reading records** (`feature.py`, `canopy_feature.py`, `elsewhere.py`)
+
+- `S-n not taken: canopy's hand-off is on <branch>, and the plan's branch <planned> exists here.`
+- `S-n not taken: canopy does not have it built yet (its hand-off links no pull request).`
+- `S-n not taken: the hand-off's commit is already in <default or base branch>, so there is no build of it to take.`
+- `S-n not taken: canopy's hand-off names no <branch | commit> of this repository.` (an empty value)
+- `S-n built: canopy has it done, merged (canopy's review verdict: <verdict|none>).` (no pull request to name)
+- `The feature is the change's intent: <records>. Hold the change to S-n's criteria (<ids>) and say in the answer how
+  each is met.`, where `<records>` is `its PRD, design.json and plan.json are in <folder>`, or the files that are here
+  with `its PRD is <link>` / `its design is <link>` for one that is not, or `its records are in <folder>`.
+- `canopy here speaks contract <c>, which gives no record of a story's build, so no story is taken over.` Below 2.2
+  the sentences pointing at `canopy_feature.py next` in the `build start` and `review start` refusals are left out.
+  (`read N min ago` there reads `read just now` where the time of the read is not known.)
+- `Kept canopy's records of <KEY>'s S-n.`
+- Why a read is asked: `canopy had no plan to take at the last read`; `canopy's records of S-n are not read yet`;
+  `canopy's records of S-n were read <age>`.
+- A refused or unread record: `S-n's records in canopy are not read (its local work goes on)` (or `its story's`);
+  `canopy_feature.py record` adds `and --task <its task_id> (S-n: <id>, …)` to `Which one: …`, and says
+  `canopy_feature.py record: that task is none of <name>'s stories' in canopy's last reads: nothing is kept.`; its
+  list of the reads it keeps now names `get_task_execution`.
+
+**Hand-over** (`handover.py`, `canopy_feature.py`)
+
+- Export and keep refusals: `<name> is a symlink: a hand-over holds the folder's own files only.`; `the documents are
+  larger than 5 MB: an import refuses that.` (and `… together: …`); `<name> cannot be read as text.`; `<name> has no
+  document to hand over yet (<names>).`; `<target> is there and is no hand-over file: name another place.`; `<target>
+  holds another hand-over ("<title>", from <by>): name another place.`; `<target> holds <names>, which this feature's
+  folder lacks here: import it first (feature.py handover import <target>), or name another place.`; `<target>
+  changed since this folder last wrote it, and holds other text than yours in <names>: keep to another folder, or
+  move that file away.`; `<target> is a symlink, and a hand-over is never written through one.`; `<target> is inside a
+  git repository, and the plugin never writes into one: choose a file outside it.`; `<target> is a folder: name a
+  file.`
+- `design/ (the design kit's record) is not in it: share it yourself if the design is there.`
+- `feature.py handover keep: <folder> is no folder: name one that is there.`; `a copy is kept at the user's own word
+  (--by "<their words>").`; `"<words>" is not among the user's prompts in this session.`
+- `<name>: no copy is kept, and none was.`; `<name>: no copy is kept from now on; <file> stays as it is.`
+- `Hand-over not refreshed: <why>`, where `<why>` may be `<folder> is not there.` or `<folder> is reached through a
+  symlink now, and a hand-over is never written through one.`
+- `<name>: a copy was kept on another machine and is not written here. To keep one here: feature.py handover keep
+  --to <a folder you share> --by "<your words>".`
+- Import: `cannot read <path>`; `it is of <KEY>, not <name>`; `<name> is connected to canopy, and this hand-over is of
+  a standalone feature: import it without --feature`; `feature.py handover import: <why the suite is here>. Nothing is
+  added.`; `<file> in <name>'s folder is a symlink: nothing is added through one`; `Nothing to add to <name>: yours
+  stay.`; `an unnamed user` and `an unknown date` where the file gives neither.
+- The preview's command repeats the `--feature`, `--root-dir` and `--repo` given.
+- Help: `the file to write, outside any checkout (default: the plugin's cache)`; `a hand-over file`; `the user's own
+  words that its files are added (without: what it would add)`; `a folder that is there, outside any checkout, to
+  keep a copy in`; `keep no copy from now on`; `with --to: the user's own words`; for `handover-link`: `the hand-over
+  file's http(s) link`, `the user's words for it, as they wrote them`.
+- `canopy_feature.py handover-link: --url takes an http(s) link of at most 2048 characters: nothing is recorded.`
+  (and `canopy_feature.py handover-link: <why the words were refused>.`)
+- `Recorded <KEY>'s hand-over link: <url>. canopy_feature.py next --feature <KEY> prints its registration.`
+- For a person who is no planner of the project, after `Recorded …` and in `next`: `<KEY>'s hand-over link is not
+  registered in canopy (you are not a planner of <project> there): share <url> with the person taking over directly.`
+  (The planners' waiting count leaves this write out.)
+- `canopy holds <url> as another kind of document (<kind>), so a colleague's machine will not be told of it: share
+  the link with them directly.`
+- `No copy of <KEY>'s PRD and design is kept from this machine.` in place of `…are only on this machine.` where the
+  documents came by a hand-over or another machine keeps a copy.
+- `design.json here came by a hand-over, and canopy has ADR-<n> "<title>" of this feature, which no D-<n> here is
+  (give <record> its title if it is that decision; if it is a new one, next --retry proposes it)`
+
+**History notes** (`show`): `the checkout was <old>, now <new>`; `taken from canopy: <order>`; `S-n: taken from
+canopy's hand-off by <who>`; `built elsewhere`, `S-n: its branch holds canopy's hand-off by <who>`; `…, though canopy
+has it built, at the word of <who>`; `from a hand-over`; `<files> from <by>'s hand-over of <date>, at the user's word:
+<words>`; `a copy kept, at the user's word: <words>`; `no copy kept from now on`.
