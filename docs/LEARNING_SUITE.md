@@ -3944,7 +3944,8 @@ needs no copy of the first's folder.
   takes that hand-off in the same step and names no build start (R17).
 
 **A review or QA made elsewhere** (G-02 with G-03; USER_FLOWS §LS5d). `elsewhere.standing` decides, from the records,
-whether a canopy review counts for a story's review checks: every must criterion has a verdict, held criteria are met
+whether a canopy review counts for a story's review checks: its verdict is `pass` or `concerns` with no open blocker
+finding, every must criterion has a verdict, held criteria are met
 or deferred by the person in their own words (canopy's `deferred_reason` never counts), the head names the story's
 commit, another session made it after the latest hand-off, and a heavy story needs `provenance.suite`. A review made
 before the latest hand-off reads "it was made before the story's latest hand-off" even when it failed (R15); a counted
