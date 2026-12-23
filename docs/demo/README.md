@@ -88,7 +88,13 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 
 ## The recommended way, in one page
 
-One fact decides the shape. **The suite is one person's tool, and canopy is the team's.** The suite says so
+**Read this first.** The walkthrough ran canopy and the suite as they stood before five high gaps
+([G-01 to G-05](./GAPS.md)) were closed, two of them only in part. The fixes are on canopy's branch
+`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (to be
+released as 0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
+step was **not run** in this walkthrough. Everything else is what the run did, with the versions it used.
+
+One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so
 itself: "The plugin is for one person's own use" (its `README.md`, line 507); "One user is assumed"
 (`docs/plans/suite-and-canopy.md`, line 1758); a feature's state "stays in this machine's plugin cache" (line
 2215); and separate role tokens for a team were left out as "single user for now; role tokens are for a team"
@@ -96,7 +102,7 @@ itself: "The plugin is for one person's own use" (its `README.md`, line 507); "O
 story's review through the suite, and once the suite there had opened the feature its hook also held canopy's
 own `claim_work` ([G-01](./GAPS.md#g-01)).
 
-So, for several teams and many features at once:
+So, for several teams and many features at once, with the versions the run used:
 
 1. **Each feature has one driver.** The driver is the person whose Claude Code session runs the suite for
    that feature, connected to canopy. They build, review and verify each story as three separate sessions,
@@ -116,6 +122,27 @@ So, for several teams and many features at once:
    7 shows the clearance and no move.
 5. **Managers and leadership read canopy**, never a session: My work, Reviews, the team's Feature flow, the
    initiative's digest, the Business review.
+
+**What changes with these versions** (*needs these versions; not run here*):
+
+- **A second person can take a story's stage.** On their machine, `/deep-context:feature <KEY>`, then
+  `canopy_feature.py next --feature KEY` (again while it ends "Then run … again"): the suite takes the plan from
+  canopy and marks a story built from canopy's hand-off. Then `canopy_feature.py work start --feature KEY --story S-n
+  --stage build|review|verify`. A build is still only for the assignee or a planner, and a half-done build is not
+  taken over ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
+- **A peer can review inside canopy's queue**, once a planner widens the Review column (**Execution → Agents →
+  Pipeline**, the column's **Who may claim**), and the suite counts the review for the story when it meets the
+  conditions in [USER_FLOWS §LS5d](../USER_FLOWS.md). A verify or QA done elsewhere still leaves the suite's Verify
+  unmet, and a story reviewed at heavy still needs a suite-run review ([G-02](./GAPS.md#g-02),
+  [G-03](./GAPS.md#g-03)). The pull request's review in GitHub stays the second pair of eyes on the code itself.
+- **A feature can be handed over.** canopy holds the state; `feature.py handover export` and `import` carry the PRD
+  and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach
+  ([G-05](./GAPS.md#g-05), [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
+- **Shared knowledge.** The owner of a pushed index shares it in the project's **Governance → Knowledge**, **Share
+  with everyone**; `Global` entries stay personal ([G-04](./GAPS.md#g-04)).
+
+One feature still has **one driver at a time**: the suite's files are one machine's, and canopy's records are what a
+second machine works from.
 
 ### Who does what, and where
 
@@ -167,9 +194,13 @@ be: the driver needs to be a planner of the project only to send the feature's r
   ([G-08](./GAPS.md#g-08)).
 - **Run the driver's sessions in Claude Code on the driver's own machine.** The suite's own README says
   cloud sessions do not load its plugins ([G-31](./GAPS.md#g-31)). No session of either kind was run here.
-- **Know what stays one person's.** The feature's working files and the suite's knowledge live on the
-  driver's machine and Drive ([G-05](./GAPS.md#g-05)), and what the suite pushes to canopy's knowledge index
-  is seen there only by the driver ([G-04](./GAPS.md#g-04)). What the team keeps is canopy's record.
+- **Know what stays one person's.** The suite's knowledge store and unsent rows stay on one machine
+  ([G-05](./GAPS.md#g-05)); what the team keeps is canopy's record. *With these versions* (not run here): the
+  feature's documents can be handed over (`feature.py handover keep --to <a folder you share> --by "<your words>"`
+  keeps a copy that a colleague imports with `feature.py handover import <file>`; `canopy_feature.py handover-link`
+  records where it is), and the owner of a project's pushed knowledge entries can share them
+  ([G-04](./GAPS.md#g-04)). In the versions the run used, the documents stayed on the driver's machine and only the
+  driver saw the pushed entries.
 - **Link each story's task to the decision it implements, by hand** (**Project → Architecture → Decisions →
   the decision → Link a task that implements it… → Link**, a planner). A feature's accepted decisions do not
   reach its stories' briefs otherwise ([G-10](./GAPS.md#g-10)). The run did not make the link. Made after the
@@ -180,11 +211,13 @@ be: the driver needs to be a planner of the project only to send the feature's r
   reads a rule's tags as the tasks it applies to, so canopy's briefs do not carry the rule until then
   ([G-36](./GAPS.md#g-36)). A session with the suite reads the rule either way; a session with canopy's
   plugin alone works from the brief.
-- **If a second person must review inside canopy's queue**, they must be a planner of the project
-  ([G-02](./GAPS.md#g-02)), they claim with canopy's own `claim_work` on a machine where the suite has not
-  opened the feature, and the driver's suite then closes the feature only on the driver's override
-  ([G-03](./GAPS.md#g-03)). The variation ran that, with the suite installed and connected on the second
-  machine; a machine without the suite was tried only in act 7.
+- **If a second person must review inside canopy's queue**, *with these versions* (not run here) a planner
+  widens the Review column under **Who may claim** (**Execution → Agents → Pipeline**), and the reviewer takes the
+  story over in the suite and reviews there, or with canopy's plugin alone; the driver's suite counts that review
+  where it meets the conditions ([G-02](./GAPS.md#g-02), [G-03](./GAPS.md#g-03)). In the versions the run used,
+  only a planner could claim it, with canopy's own `claim_work` on a machine whose suite had not opened the
+  feature, and the driver's suite then closed the feature only on the driver's override. The variation ran that, with
+  the suite installed and connected on the second machine; a machine without the suite was tried only in act 7.
 
 ## Setup
 
@@ -1293,6 +1326,9 @@ variation](#the-variation-a-second-person-reviews-and-a-pull-request-merges-with
 other way there is: a planner of the project, with canopy's own calls, on a machine whose suite has not
 opened the feature.
 
+*What these versions change (not run here):* a second machine takes the stories over from canopy, and a planner can
+widen who may claim a review ([the recommended way](#the-recommended-way-in-one-page)).
+
 **Gaps met here:** [G-01](./GAPS.md#g-01) (a story's stage cannot go to a second person in the suite);
 [G-02](./GAPS.md#g-02) (after the first claim, only the claimer or a planner can claim, and the refusal does
 not say who may); [G-05](./GAPS.md#g-05) (the feature's working files are on one machine);
@@ -1603,6 +1639,10 @@ in act 5.1, and not the trace here).
    not depend on the brief for it. The suite reads the project's rules itself, when a feature opens and
    again after a day, and its recorder, given canopy's rules as they stood after the run, kept all five as
    the feature's guidance, this one among them. A session with canopy's plugin alone has only the brief.
+
+*What these versions change for the index (not run here):* the person who pushed it can share the project's entries
+from the page above (**Share with everyone**), and the suite says after a push who sees them
+([G-04](./GAPS.md#g-04)).
 
 **Gaps met here:** [G-04](./GAPS.md#g-04) (what the suite learned shows in canopy only to the person who
 pushed it); [G-36](./GAPS.md#g-36) (canopy puts the rule proposed from a lesson in no brief until a planner
@@ -1980,6 +2020,10 @@ closed past unmet checks, when it had more review than the main run's, not less.
 **Gaps met here:** [G-02](./GAPS.md#g-02) (only a planner could do this at all);
 [G-03](./GAPS.md#g-03) (a stage done outside the suite leaves the suite's own checks unmet for good).
 
+*What these versions change (not run here):* the lead's suite counts a canopy review that meets its conditions for
+the story, and its learn matrix names who did it, so this close would not need an override for the review. It would
+still not count a QA done elsewhere as Verify.
+
 ### A pull request merges with no approval
 
 *Amina, Oliver; the merge stood in.
@@ -2076,21 +2120,22 @@ changed, and that is what a second run is for.
 
 ## The gaps that matter most
 
-[GAPS.md](./GAPS.md) has all 36, each with the step that showed it. Five are marked high: each decides the
-shape of the way of working. Nothing inside the two products gets around it, or the only way around is to
-give the work to a different person or to override a product's own check.
+[GAPS.md](./GAPS.md) has all 36, each with the step that showed it. Five are marked high: each decided the
+shape of the way of working, with nothing inside the two products to get around it, or only by giving the work to a
+different person or overriding a product's own check. All five have since been closed (G-03 and G-05 only in part)
+on branches that are **neither merged nor released**; the table's second column says what a rollout needs to know
+*with these versions*, which this walkthrough did not run.
 
-| Gap | What it means for a rollout |
-|---|---|
-| [G-01](./GAPS.md#g-01) A story's stage cannot go to a second person in the suite | A feature has one driver. Plan for it: name the driver when the idea is taken on |
-| [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A peer cannot review inside canopy's queue. The second pair of eyes is the pull request's review |
-| [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | Mixing the suite with canopy's plugin on one feature ends in an override. Keep a feature's stories in one driver's suite |
-| [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The team's shared record of a lesson is the delivery rule (with its tag cleared, so that canopy's briefs carry it: [G-36](./GAPS.md#g-36)) and the retrospective in canopy, not the knowledge index |
-| [G-05](./GAPS.md#g-05) A feature's working files and the suite's knowledge are one person's, on one machine | Nobody else can continue a feature from where it stands. What the team keeps is canopy's record, so see that every stage's records reach canopy |
+| Gap | With these versions (needs both branches; not run here) | Still open |
+|---|---|---|
+| [G-01](./GAPS.md#g-01) A story's stage cannot go to a second person in the suite | A second machine takes the stories over from canopy and claims a stage | A half-done build; a story built by hand needs the person's `--adopt` |
+| [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A planner widens who may claim the column, and the refusal says who may | Nobody is told they may; the default still refuses |
+| [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | A canopy review that meets the conditions counts for the story's review | Verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review |
+| [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The owner shares a project's entries in **Governance → Knowledge** | `Global` stays personal; only the owner can share |
+| [G-05](./GAPS.md#g-05) A feature's working files and the suite's knowledge are one person's, on one machine | The documents are handed over in a file; canopy holds the state | The knowledge store is one person's; a copy must have been made before an unplanned absence |
 
-The first four are the ones [the recommended way](#the-recommended-way-in-one-page) is built around: a
-feature has one driver, and the second pair of eyes comes from the pull request's review and from people's
-decisions in canopy.
+With the versions the run used, the first four are what made a feature have one driver, with the second pair of eyes
+coming from the pull request's review and from people's decisions in canopy.
 
 The other 31 are smaller. Two of them cost a step by hand that nobody is told to make, and without it
 something a team relies on is missing from the brief canopy gives the next session:
