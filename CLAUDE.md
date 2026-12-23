@@ -237,11 +237,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `to_status_not_allowed`) and, on those columns, can neither write the plan nor rewrite its steps
   (`work_service.may_write_plan`); replacing a task's components is a planner's or the
   assignee's. **Separation:** column gates and `handoff_approval` exclude everyone who handed off
-  work on the task (`gates.excluded_users`, a ladder that keeps someone able to decide, set when
-  the gate opens; a reassign that leaves no one is 422 `no_eligible_decider`). A review may keep a
-  verdict per criterion (`submit_review` `criteria`, `services/review_criteria.py`): it writes no
-  criterion status, and unmet or missing must criteria are advisories only. Claim, artifact and
-  gate reads carry display names, never emails.
+  work on the task (`gates.excluded_users`, a ladder that keeps someone able to decide, set when the
+  gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded; on a
+  gate that excludes someone, a reassign that leaves nobody outside the set able to decide is 422
+  `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
+  `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
+  are advisories only. Claim, artifact and gate reads carry display names, never emails.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the

@@ -3894,18 +3894,20 @@ of writing, and a suite at 2.0 to 2.4 still connects.
 `evaluation.advisories`; `get_task_execution`'s `artifacts[].author_name`, `artifacts[].data.criteria` and
 `claims[].holder_name`; `push_knowledge_index`'s `shared_through` (`home_document` | `share` | null).
 `plugin/mcp_server/tests/data/contract-2.5-calls.json` is the pin, `test_contract_pin.py` holds 2.5 against the tools,
-and `test_review_criteria.py` pins the response keys the suite reads from `get_artifact` and `get_feature`, and that a
-review call without `criteria` answers as before. The plugin is 0.10.0.
+and `test_review_criteria.py` pins the response keys the suite reads from `get_task_execution` and
+`get_feature`, and that a review call without `criteria` answers as before. The plugin is 0.10.0.
 
 **What canopy changed.**
 
 1. **Who may claim** (G-02; USER_FLOWS §AE2, §AE6). A column that hands off a review or a QA report can admit
-   contributors, or named engineers, to a task assigned to someone else (`claimants`, human-only). A refusal says who
-   may claim and who can widen it. A claim only the setting admits moves the card to the next column or back for rework,
-   and cannot replace the builder's plan or rewrite its steps; replacing a task's components is a planner's or the
+   contributors, or named engineers, to a task assigned to someone else (`claimants`, human-only). A
+   refusal says who may claim (and, for a column nobody widened, who can widen it). A claim only the
+   setting admits moves the card to the next column or back for rework, and cannot replace the
+   builder's plan or rewrite its steps; replacing a task's components is a planner's or the
    assignee's for every claim holder.
-2. **Sign-off separation** (§AE4). A gate that judges work excludes everyone who handed off work on the task, with a
-   ladder that leaves someone able to decide; names replace user ids, never emails.
+2. **Sign-off separation** (§AE4). A gate that judges work excludes everyone who handed off work on
+   the task (unless the column's `exclude_requester` is off), with a ladder that leaves someone able
+   to decide; names replace user ids, never emails.
 3. **Review criteria** (G-03, canopy's side; §AE3). A review may keep a verdict per acceptance criterion. It writes no
    criterion status, and canopy does not count it as a suite review or as QA.
 4. **Sharing the knowledge index** (G-04; USER_FLOWS §LS5b). The owner of a personal index of a project shares it by

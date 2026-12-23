@@ -498,9 +498,10 @@ member with an engineer record; never a viewer) or `{"also": "engineers", "engin
 (1 to 50). The token's scope still narrows and `distinct_actor` / `distinct_issuer` still apply.
 A claim admitted **only** by the setting moves the card only to the next column or back for
 rework (`422 to_status_not_allowed`), and on a review or QA column it cannot write the task's plan
-(`403 not_permitted`) or rewrite its steps through a heartbeat (the lease and note are kept). Such a
-claim is `not_ready` with `reasons: ["not_permitted"]` to anyone else, whose message says who may
-claim and who can widen it.
+(`403 not_permitted`) or rewrite its steps through a heartbeat (the lease and note are kept). A
+person rule 8 does not admit is refused a claim by id, `409 not_ready` with `reasons:
+["not_permitted"]` and a message saying who may claim (and, for a review or QA column nobody
+widened, who can widen it); a next-ready claim skips the task.
 
 **Order.** Tasks already in R's column come first — finish before starting. Then feeder tasks in
 **board rank** order. The board's order is the team's priority; there is no hidden score. Rule 5
@@ -860,13 +861,15 @@ resolved when it opened, so a later policy edit does not re-route work already w
   decision). The set is chosen when the gate opens, never recomputed, by the first rung that
   leaves someone able to decide: (1) the hand-off authors and the requester; (2) the hand-off
   authors; (3) the latest hand-off's author; (4) nobody (`evidence.separation` records which, and
-  `self_approval_allowed`). Plan approvals and questions keep the requester-only rule: answering
-  your own agent is the normal case. Gates already open keep the rule they opened with. Excluded
-  people are left out of *waiting on me*, My work and the gate emails; their GitHub review does not
-  satisfy the gate, and a merge by one notes it on the gate (`evidence.merge_note`). Nothing here
-  stops a merge or a person's move of the card. `GateRead.blocked_reason` (`requester` |
-  `handed_off` | null) tells the caller why. A reassignment never changes the excluded set, and
-  one after which nobody outside it may decide is `422 no_eligible_decider`.
+  `self_approval_allowed`). Plan approvals keep the requester-only rule; questions and escalations
+  exclude nobody (answering your own agent is the normal case). Gates already open keep the rule
+  they opened with. Excluded people are left out of *waiting on me*, My work and the gate emails;
+  their GitHub review does not satisfy the gate, and a merge by one notes it on the gate
+  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card.
+  `GateRead.blocked_reason` (`requester` | `handed_off` | null) tells the caller why. A reassignment
+  never changes the excluded set, and on a gate that excludes someone, one after which nobody
+  outside that set may decide (admins, and whoever escalation has added, count) is `422
+  no_eligible_decider`.
 - **Human-only** — `POST /gates/{id}/decide` rejects agent tokens (`HumanOnly`, §A6). There is
   deliberately no MCP tool for it (P5), as there is none for applying a proposal.
 - **Never auto-approved.** An open gate is reminded on after 4 hours and escalated after 24 — to
@@ -904,10 +907,10 @@ brief carries the decision in `history`. A session that would rather wait calls 
   spec), with an optional note and deferred reason (the reviewer's words, not a waiver). canopy
   writes no criterion status from them and does not couple them to the verdict; an unknown
   reference is dropped and named (`criteria_dropped`), a repeated one is `422 invalid_criterion`,
-  and a list on a QA report is refused (QA judges criteria through its cases). The hand-off's
-  answer carries advisories, never blocking: `review_criteria_unmet`, `review_criteria_missing`,
-  and, connected at heavy effort, `review_heavy_suite_only`. A failed review's next brief carries
-  `history.findings[].criteria_not_met`.
+  and a list on a QA report is refused (QA judges criteria through its cases). The review's answer
+  carries advisories in `evaluation.advisories`, never blocking: `review_criteria_unmet`,
+  `review_criteria_missing`, and, connected at heavy effort, `review_heavy_suite_only`. A failed
+  review's next brief carries `history.findings[].criteria_not_met`.
 - **The loop is bounded.** Every fail or request-changes adds one to the task's rework count for
   the stage it returns to (derived from work events, not stored). At `max_rework` (default 3)
   canopy opens an escalation gate — "this review loop is not converging" — with the findings of
@@ -1173,7 +1176,7 @@ arrive with `ai.stage_policy`).
 |---|---|---|
 | `GET /gates?status=&mine=&project_id=&kind=` · `GET /gates/{id}` | the inbox; one gate with its evidence bundle, the subject artifact, the diff from the previous revision and the trail | any |
 | `POST /gates/{id}/decide` `{decision, note?, option?, plan?, subject_revision}` | respond; `plan` carries the approver's revision for *edit and approve* | an eligible approver · **human-only** |
-| `POST /gates/{id}/reassign` `{approver_engineer_ids}` | hand the decision to someone else; `422 no_eligible_decider` when nobody named could decide | planner · **human-only** |
+| `POST /gates/{id}/reassign` `{approver_engineer_ids}` | hand the decision to someone else; `422 no_eligible_decider` when the gate excludes someone and nobody outside that set could decide afterwards (admins count) | planner · **human-only** |
 | `POST /gates/{id}/cancel` | withdraw (the asking session, or a planner) | claim holder · planner · agent |
 | `GET /gates/{id}/wait?timeout_s=` | long poll until decided (≤ 25 s per call) | any · agent |
 

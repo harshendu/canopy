@@ -63,14 +63,16 @@ run at most hourly — for faster pickup, use a push start (recipe 7).
 
 ## 5. A reviewer on pull-request events
 
-**Who the token's owner must be.** A claim of a task assigned to someone else is refused unless
+**Who the token's owner must be.** A claim of an assigned task is refused unless
 the owner of the reviewer's token is its **assignee** or a **planner** who may edit the project —
 or is a contributor with an engineer record whom the review column's **Who may claim** setting
 admits (project → Execution → Agents → Pipeline → Edit; never a viewer). An unassigned task any
 contributor with an engineer record may claim. So give the reviewer runner a token of someone the
-column admits, and set the column up first; a runner left on a plain engineer's token gets
-`not_ready` with a message naming who can claim and who can widen it. A person lets the runner
-in; it cannot do that itself. The same holds for a QA runner.
+column admits, and set the column up first. A next-ready claim does not tell a runner on any other
+token that it is shut out: it finds nothing ready (`claim` null, `reasons: {"not_permitted": n}`).
+`claim_work` with that `task_id` answers `409 not_ready` with a message naming who can claim and,
+for a column nobody widened, who can widen it. A person lets the runner in; it cannot do that
+itself. The same holds for a QA runner.
 
 A GitHub workflow that starts a reviewer session when a PR opens or changes. The reviewer claims
 the task in *In Review* (canopy refuses if the same session implemented it), reviews against the
@@ -115,8 +117,9 @@ Nothing from the pull request (its title, branch or body) goes into the script o
 those are attacker-controlled text, and interpolating `${{ github.event.* }}` into a `run:`
 block is a script-injection hole. canopy's queue already knows which tasks wait in review for
 this repository. The token is a reviewer-scoped agent token: it can't approve, merge, or decide
-anything — sign-off stays with a person who did not hand off work on the task (or such a
-person's PR approval, decision D3).
+anything: that stays with people. Separation of duties (`USER_FLOWS.md` §AE4) keeps those who handed
+off work on the task from signing it off, in canopy or by a PR approval, while someone else can; a
+merge still counts where the column accepts it (decision D3).
 
 ## 6. The reference SDK daemon
 

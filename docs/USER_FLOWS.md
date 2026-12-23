@@ -1990,8 +1990,8 @@ items, GitHub→PRs); invalid rows are reported and skipped (a bad row never abo
   neutral or skipped check is neither). Fed by the `pull_request`, `pull_request_review`,
   `check_suite`, `check_run` and `status` webhooks (pure roll-ups in `app/services/pr_signals.py`)
   and by MCP / file ingest; a new head resets the checks. Nothing here moves a task's status —
-  except for **delegated** work (§AE): a GitHub approval from someone other than the person whose
-  agent did the work, or the merge, may satisfy a gate that accepts that evidence, and a PR
+  except for **delegated** work (§AE): a GitHub approval from someone the gate does not exclude
+  (§AE4), or the merge (by anyone), may satisfy a gate that accepts that evidence, and a PR
   merged while its delegated, canopy-owned task is still upstream moves the task to done (a
   `merged_ahead_of_stage` event records the stages it skipped).
 - **PR↔task link:** a cached `PullRequest` carries an optional `task_id` (the task it
@@ -3100,10 +3100,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   and `find_work` admit the same way; the `work.ready` notices and alerts are unchanged. An
   **unassigned** task is as before: any contributor with an engineer record claims it and becomes
   its assignee, so the setting never changes an assignee.
-- **The refusal says who may.** A claim of another person's task is `409 not_ready`, `reasons:
-  ["not_permitted"]`, with the message `Task isn't ready for {role}: {detail}`; `detail_text`, and
-  `readiness.by_role.<role>.detail` in `get_task_execution`, carry `{detail}` (at most 200
-  characters; names and the column cut to 20; one planner named, `+N` for the rest, admins last):
+- **The refusal says who may.** A next-ready claim and `find_work` leave out a task the caller is
+  not admitted to and count it (`reasons: {"not_permitted": n}`). A claim of it by id is `409
+  not_ready`, `reasons: ["not_permitted"]`, with the message `Task isn't ready for {role}:
+  {detail}`; `detail_text`, and `readiness.by_role.<role>.detail` in `get_task_execution`, carry
+  `{detail}` (at most 200 characters; names and the column cut to 20; one planner named, `+N` for
+  the rest, admins last):
 
   | Case | `{detail}` |
   |---|---|
@@ -3414,17 +3416,21 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `wait_for_gate` — there is **no tool to decide** (deliberate).
 - **Separation of duties.** The gates that judge the work — a decision column's **sign-off** and a
   **hand-off approval** — exclude everyone who handed off work on the task under a claim, not only
-  the last, and the person whose token's session asked. A ladder keeps someone able to decide:
-  (1) all the hand-off authors and the requester; (2) the hand-off authors; (3) the latest
-  hand-off's author only; (4) nobody, recorded as `self_approval_allowed`. Plan approvals and
-  questions keep the requester rule. The set is chosen when the gate opens and never recomputed
-  (a gate opened before this keeps the old rule). An excluded person gets `403
-  self_approval_blocked` for every decision (`You handed off work on this task, so someone else
-  decides it`, or the requester's `The person whose token produced this work can't approve it`),
-  is left out of *waiting on me*, My work and the gate emails, and their GitHub approval or change
-  request does not satisfy the gate. A merge by one of them notes on the gate `The pull request
-  was merged by someone who worked on this task`. It stops no merge and no card move: the board
-  follows reality (`merged_ahead`).
+  the last, and the person whose token's session asked. This is `exclude_requester`, on by default
+  (on a decision column, the box **Not the person whose agent did the work**): off, nobody is
+  excluded, hand-off authors included. A ladder keeps someone able to decide: (1) all the hand-off
+  authors and the requester; (2) the hand-off authors; (3) the latest hand-off's author only; (4)
+  nobody, recorded as `self_approval_allowed`. Plan approvals keep the requester-only rule;
+  questions and escalations exclude nobody (answering your own agent is the normal case). The set is
+  chosen when the gate opens and never recomputed (a gate opened before this keeps the old rule). An
+  excluded person gets `403 self_approval_blocked` for every decision (`You handed off work on this
+  task, so someone else decides it`, or the requester's `The person whose token produced this work
+  can't approve it`), is left out of *waiting on me*, My work and the gate emails, and their GitHub
+  approval or change request does not satisfy the gate. A merge by one of them notes on the gate
+  `The pull request was merged by someone who worked on this task`, and still satisfies a gate that
+  accepts the merge (`pr_merge`). Separation stops no merge and no card move: the board follows
+  reality (a merge that runs ahead of the stages is alerted as `merged_ahead_of_stage`; a person's
+  move closes the gates it leaves behind).
 - **Why you can't decide** (the gate page; `GateRead.blocked_reason` `handed_off` | `requester` |
   null, on open gates): `You built part of this task, so someone else decides. It's for {who}.`;
   `This request came from your own agent session, so someone else decides. It's for {who}.`; or,
@@ -3435,12 +3441,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (`none`), `No one else can decide this, so you may, although you worked on it.` to someone who
   worked on it and may decide, else `No one else can decide this, so someone who worked on it
   may.` (decided: `No one else could decide this, so someone who worked on it was allowed to.`).
-- **Reassigning** never changes the excluded set. A reassignment after which nobody outside it
-  may decide is refused, `422 no_eligible_decider`, by who was named: `No one named here has an
-  account that could decide this: name someone else.`; `Everyone named here built part of this
-  task: name someone who did not.`; `Everyone named here made this request themselves: name
-  someone else.`; `Everyone named here built part of this task or made this request: name someone
-  else.`
+- **Reassigning** never changes the excluded set. On a gate that excludes someone, a reassignment
+  after which nobody outside that set may decide (admins, and whoever escalation has added, count)
+  is refused, `422 no_eligible_decider`; a gate that excludes nobody is not checked, so it may be
+  handed to people who cannot decide it. The message goes by who was named: `No one named here has
+  an account that could decide this: name someone else.`; `Everyone named here built part of this
+  task: name someone who did not.`; `Everyone named here made this request themselves: name someone
+  else.`; `Everyone named here built part of this task or made this request: name someone else.`
 - **Rules:** who may decide follows the gate's approver rule (a question: the assignee or the
   project's planners), widened over time by **escalation** (the project owner, then the
   initiative's owners, then the team's directors), less whoever separation of duties excludes
@@ -3468,12 +3475,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   managers for the team's, admins for the workspace template) opens a drawer: who works it, the
   entry checks as a checklist with an enforcement each (`off` · `warn` · `block`, applying to
   agents or everyone), the **plan** / **hand-off** checkpoints and when they need a person, the
-  **decision** settings (who approves, not the requester, whether a PR approval or merge counts),
-  `max_rework` and the instructions sessions read in their brief. **Start from a template…**
-  (**Reset to a template…** once the project has policies) offers two: **Agentic delivery**,
-  the Appendix A columns — Backlog → Ready → In Progress (implementer) → In Review (reviewer)
-  → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories** (§LS5a) —
-  Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
+  **decision** settings (who approves, **Not the person whose agent did the work** (§AE4), whether a
+  PR approval or merge counts), `max_rework` and the instructions sessions read in their brief.
+  **Start from a template…** (**Reset to a template…** once the project has policies) offers two:
+  **Agentic delivery**, the Appendix A columns — Backlog → Ready → In Progress (implementer) → In
+  Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories**
+  (§LS5a) — Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
   Sign-off (people) → Done, + Cancelled — where the reviewer and QA may be the same person's
   separate sessions. Its Sign-off takes a QA report of `pass` or `concerns` (the findings go to
   the person who signs off), with every criterion of the story met or waived; Verify's
@@ -3528,8 +3535,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   approved spec, the plan's confidence is low, it is larger than the small-batch limits, or the
   project is on **probation** — fewer than N agent tasks done; or a task tag), a **hand-off
   checkpoint** on the same conditions, and **decision columns**: entering one opens a sign-off
-  gate for its approvers. Sign-off always comes before done; a PR approval or merge by someone
-  other than the requester counts (decision D3). Nothing is approved by a timeout.
+  gate for its approvers. Sign-off always comes before done; where the column accepts them, a PR
+  approval by someone the gate does not exclude (§AE4) or the merge (by anyone) counts (decision
+  D3). Nothing is approved by a timeout.
 - **Graduated autonomy — pre-approved change classes:** a plan or hand-off checkpoint can list
   change classes (`tag:<tag>`, by task tag) whose work no longer waits for a person there. The
   **safety floor** is never pre-approved: work touching a one-way-door decision, a
@@ -3772,9 +3780,10 @@ with a note when a session stops without handing off.
   can pick up" list: their session finds the work with `find_work`, or someone tells them. The
   default still refuses; a team's or the template's columns are widened only by their owners, for
   every project that uses them; there is no per-task review request and no widening of who builds.
-- Separation of duties covers gate decisions and GitHub approvals. It does not stop a person
-  merging their own pull request or moving a card: canopy notes it on the gate and alerts
-  (`merged_ahead`), and never blocks them.
+- Separation of duties covers gate decisions and GitHub approvals. It does not stop a person merging
+  their own pull request or moving a card. A merge by an excluded person is noted on the gate (and,
+  when it runs ahead of the stages, alerted as `merged_ahead_of_stage`); a person's move is
+  followed, closing the gates it leaves behind, with no warning about who made it.
 
 ---
 
@@ -4071,35 +4080,35 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   (label `Global`: the organisation's library packs) or the project (label: the repository the scope
   covers, `acme/pay`: the repository's own packs), each the scope's whole list at the suite's
   version token (`source_version`, a 12-hex digest of the list; `complete` while it fits in one
-  push). The suite sends no `home_doc_id`, so its entries are personal to the pusher; a team that
-  registers the suite's knowledge sheet as a design document (kind `knowledge`) can push from it as
-  a shared home. An entry is `{ref, kind, title (one line, ≤ 300), level?, state? (active | proposed
-  — to verify, or disputed, in the suite's review store | retired — superseded or retired there;
-  stale is canopy's own, never pushed: `422 invalid_state`), home_url? (https: the entry's row in
-  the suite's knowledge sheet), adr? ("ADR-0012") | adr_id?, components? (names) | component_ids?,
-  counts? (a profile's `facts` and `lessons`; a rule's `citations` and `waivers`), targets? (a run
-  recipe's: `{name, kind, on, service?}`, tokens)}`. From suite 0.34.2 a rule's title is its
-  subject or its item id, never its text; every house rule and decision check carries both
-  `citations` and `waivers`, or neither (only from a team-wide read of the suite's review log);
-  a repository's own decision check carries `adr` (`ADR-<nnnn>`; Global's never: decisions are
-  numbered per project); a confirmed component pack sends `component_ids` (canopy's ids, as
-  `list_components` answered them), any other its name; Global holds the library's rules and
-  lessons of the repository's organisation; and every pack's lessons go. The suite sends no run
-  recipes yet, though canopy takes them ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19,
-  §18). Any other key is refused (422), so no text can
-  ride along, and every bound answers with its own code (`too_many_entries`, `invalid_title`,
-  `invalid_state`, `invalid_targets`, …). A project push's names and keys the project lacks come
-  back in `unmatched`; unknown ids are refused. A workspace entry names its components and decision
-  by name only (ids: `422 workspace_by_name`), and each project matches them when it reads them. The
-  push upserts by reference within its scope and home (a resend that changes nothing keeps its
-  time), retires the references in `retired` (one the scope and home lack is in `not_found`), and
-  with `complete` — which needs a `source_version` (`422 version_required`) — retires the entries no
-  push at that version listed, so a scope over 500 entries goes in parts at one version, and an
-  empty complete push at a new version retires the scope's whole index. The answer: `added`,
-  `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`, `scope`, and
-  `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the pusher
-  shares this index, below, so what they push later is seen too) or null (only the pusher). An
-  agent token limited to other projects may not push into an index shared on this one (`403
+  push). The suite sends no `home_doc_id`, so its entries start personal to the pusher, until they
+  share the index (below); a team that registers the suite's knowledge sheet as a design document
+  (kind `knowledge`) can push from it as a shared home. An entry is `{ref, kind, title (one line, ≤
+  300), level?, state? (active | proposed — to verify, or disputed, in the suite's review store |
+  retired — superseded or retired there; stale is canopy's own, never pushed: `422 invalid_state`),
+  home_url? (https: the entry's row in the suite's knowledge sheet), adr? ("ADR-0012") | adr_id?,
+  components? (names) | component_ids?, counts? (a profile's `facts` and `lessons`; a rule's
+  `citations` and `waivers`), targets? (a run recipe's: `{name, kind, on, service?}`, tokens)}`.
+  From suite 0.34.2 a rule's title is its subject or its item id, never its text; every house rule
+  and decision check carries both `citations` and `waivers`, or neither (only from a team-wide read
+  of the suite's review log); a repository's own decision check carries `adr` (`ADR-<nnnn>`;
+  Global's never: decisions are numbered per project); a confirmed component pack sends
+  `component_ids` (canopy's ids, as `list_components` answered them), any other its name; Global
+  holds the library's rules and lessons of the repository's organisation; and every pack's lessons
+  go. The suite sends no run recipes yet, though canopy takes them
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19, §18). Any other key is refused (422), so no
+  text can ride along, and every bound answers with its own code (`too_many_entries`,
+  `invalid_title`, `invalid_state`, `invalid_targets`, …). A project push's names and keys the
+  project lacks come back in `unmatched`; unknown ids are refused. A workspace entry names its
+  components and decision by name only (ids: `422 workspace_by_name`), and each project matches them
+  when it reads them. The push upserts by reference within its scope and home (a resend that changes
+  nothing keeps its time), retires the references in `retired` (one the scope and home lack is in
+  `not_found`), and with `complete` — which needs a `source_version` (`422 version_required`) —
+  retires the entries no push at that version listed, so a scope over 500 entries goes in parts at
+  one version, and an empty complete push at a new version retires the scope's whole index. The
+  answer: `added`, `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`,
+  `scope`, and `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the
+  pusher shares this index, below, so what they push later is seen too) or null (only the pusher).
+  An agent token limited to other projects may not push into an index shared on this one (`403
   token_project_scope`, `This agent token is limited to other projects, and these entries are
   shared on one it does not cover.`).
 - **Visibility follows the home document and the owner's share, on every read**: while the home
@@ -4133,7 +4142,7 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   | yours, shared | `{label}: shared by you on {date} · {n} entries.` | `Stop sharing` |
   | another's, shared | `{label}: shared by {name} on {date} · {n} entries.` and `Links open {name}'s knowledge sheet. If you cannot open one, ask {name} for access.` | `Stop sharing` if you may |
   | yours, stopped | `{label}: {name} stopped sharing it on {date}. Only you see it.` (your own stop: `you stopped sharing it on {date}`) | `Share again…` if you may |
-  | nothing live | `{label}: nothing live to share.` | none |
+  | not shared, nothing live | `{label}: nothing live to share.` | none |
 
   A viewer with personal Global entries reads `Your library (Global) entries stay yours: canopy
   keeps one per person, across repositories, so a project cannot share it.` The **share dialog**:
@@ -4163,15 +4172,15 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   (`digest` names what the dialog listed; already shared: unchanged; stopped: the same row again)
   · `DELETE /api/v1/knowledge/shares/{id}` (already stopped: 200). Each index answers
   `{index_key, scope_label, owner, yours, shared, share_id, shared_at, stopped_at, stopped_by,
-  entries (live), titles [{ref, kind, title, state, home_url, targets}] and digest (yours only),
-  can_share, can_stop}`. Nobody is shown a count of another person's unshared entries. Refusals:
-  `403 human_only` (share: `what_to_do` names Governance → Knowledge → Share with everyone; stop:
-  who may stop), `impersonating`, `not_allowed_to_share` (`Sharing on this project needs a part in
-  it: …`), `not_allowed_to_stop`; `404 not_found` (`Project not found` / `You have no entries under
-  that repository in this project.` / `Share not found`); `409 nothing_to_share` (`There is nothing
-  to share: every entry from that repository is retired.`) and `index_changed`. **MCP:** none for
-  sharing, deliberately; `push_knowledge_index` answers `shared_through` and `list_knowledge`
-  `shared_by` and `yours` per entry.
+  stopped_by_owner, entries (live), titles [{ref, kind, title, state, home_url, targets}] and digest
+  (yours only), can_share, can_stop}`. Nobody is shown a count of another person's unshared entries.
+  Refusals: `403 human_only` (share: `what_to_do` names Governance → Knowledge → Share with
+  everyone; stop: who may stop), `impersonating`, `not_allowed_to_share` (`Sharing on this project
+  needs a part in it: …`), `not_allowed_to_stop`; `404 not_found` (`Project not found` / `You have
+  no entries under that repository in this project.` / `Share not found`); `409 nothing_to_share`
+  (`There is nothing to share: every entry from that repository is retired.`) and `index_changed`.
+  **MCP:** none for sharing, deliberately; `push_knowledge_index` answers `shared_through` and
+  `list_knowledge` `shared_by` and `yours` per entry.
 - **Stale** is computed on every read: a live entry whose scope and home's latest push carried
   another `source_version` shows as stale.
 - **UI** *(connected, with `governance.docs` on)*: Project → Governance → **Knowledge** — the
@@ -4310,6 +4319,11 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   personal, there is no team knowledge home (`home_doc_id`) by sharing and no per-entry share; an
   absent owner's unshared index stays unseen, and a share keeps publishing the owner's later
   pushes even after their role changes, until a person stops it.
+- A review made in canopy, with its verdict per criterion (§AE3), does not yet count in the learning
+  suite: the suite release that would count it is not built (`LEARNING_SUITE.md` §16.22). When it
+  is, a verify or QA done elsewhere will still leave the suite's Verify unmet, a story reviewed at
+  heavy will still need a suite-run review (`provenance.suite` is the session's word), and "a
+  separate session" stays attested, not observed.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
@@ -4322,10 +4336,10 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   handshake brings it back, reported as added. The link to the suite's knowledge home cannot be
   cleared: a handshake without one keeps the stored link.
 - What the suite does not send yet ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18, ask 13):
-  run recipes and a `home_doc_id` (so every pushed entry is personal to its pusher). Since
-  0.34.2 it sends the rest canopy asked for (§16.19): rule counts, `adr`, `component_ids`,
-  `code_binding` items, `DR:<key>` citations, notes naming their rules, and its
-  `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
+  run recipes and a `home_doc_id` (so every pushed entry starts personal to its pusher, until they
+  share the index, §LS5b). Since 0.34.2 it sends the rest canopy asked for (§16.19): rule counts,
+  `adr`, `component_ids`, `code_binding` items, `DR:<key>` citations, notes naming their rules, and
+  its `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
   binding a person rejects in canopy stays staged on the suite's side (it reads no proposal's
   fate), and one canopy already holds costs the suite a refused proposal (`binding_exists`),
   since `list_components` does not list a component's bindings.
@@ -5084,9 +5098,9 @@ backlog:
 - **Telling people a review is theirs to take** (§AE13): a widened column notifies nobody and
   there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
   merge or a person's move.
-- **What a canopy review does not do for the learning suite** (§LS7): a verify or QA done
-  elsewhere still leaves the suite's Verify unmet, a heavy story needs a suite-run review (and
-  `provenance.suite` is the session's word), and "a separate session" is attested, not observed.
+- **Counting a canopy review in the learning suite** (§LS7): the suite release that would do it is
+  not built; and by design a verify or QA done elsewhere will not meet its Verify, nor a canopy
+  review a heavy story.
 - **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner
   can share.
 - **OIDC/SSO + `HttpOnly`-cookie tokens** (§A1): a substantial auth overhaul; the `Bearer` JWT path
