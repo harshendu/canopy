@@ -992,3 +992,51 @@ async def test_the_response_keys_the_suite_reads(client: Any, db_session: Any) -
     assert task["has_handoff"] and task["has_qa_report"] and task["review_verdict"] == "pass"
     [pull] = task["pull_requests"]
     assert {"repo", "number", "merged", "url"} <= set(pull)
+
+
+async def _waive(client: Any, w: World, ref: str) -> None:
+    resp = await client.patch(f"{API}/criteria/{w.criteria[ref]}", headers=w.hdr["arch"],
+                              json={"status": "waived"})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("when", ["before the review", "after the review"])
+async def test_the_rework_brief_leaves_out_a_waived_criterion(
+    client: Any, db_session: Any, when: str
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    if when == "before the review":
+        await _waive(client, w, "AC-1.1")
+    done = await _review(client, w, [_verdict("AC-1.1", "not_met"),
+                                     _verdict("AC-0.1", "not_met")], verdict="fail")
+    assert done.status_code == 200, done.text
+    if when == "after the review":
+        await _waive(client, w, "AC-1.1")
+    brief = (await _claim(client, w, "eli", "implementer"))["brief"]
+    [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
+    assert [x["criterion_ref"] for x in finding["criteria_not_met"]] == ["AC-0.1"]
+    # The review keeps the reviewer's words.
+    [review] = [a for a in (await _execution(client, w))["artifacts"] if a["kind"] == "review"]
+    assert [x["criterion_ref"] for x in review["data"]["criteria"]] == ["AC-1.1", "AC-0.1"]
+
+
+async def test_the_rework_brief_has_no_criteria_key_when_every_unmet_one_is_waived(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-1.1", "not_met")], verdict="fail")
+    assert done.status_code == 200, done.text
+    await _waive(client, w, "AC-1.1")
+    brief = (await _claim(client, w, "eli", "implementer"))["brief"]
+    [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
+    assert "criteria_not_met" not in finding
+
+
+def test_waived_lines_are_dropped_before_the_twenty_line_cap() -> None:
+    data = {"criteria": [
+        {"criterion_ref": f"AC-{n}", "criterion_id": n, "verdict": "not_met"}
+        for n in range(1, 31)]}
+    lines = review_criteria.rework_lines(data, waived={1, 2, 3})
+    assert [x["criterion_ref"] for x in lines] == [f"AC-{n}" for n in range(4, 24)]

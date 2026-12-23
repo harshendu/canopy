@@ -58,6 +58,7 @@ criteria=[{criterion_ref, verdict, note, deferred_reason}], checked=[…], head_
   reference (`AC-1.2`): `met` · `partly` · `not_met` · `cannot_tell` (no evidence either way;
   never `met` on the hand-off's word). `note` says what you saw; `deferred_reason` is your view
   of why one can wait, not a waiver (a person waives). canopy changes no criterion's status.
+  A waived criterion still gets its verdict but is no reason to fail the review.
 - `head_sha`: the commit you reviewed — canopy copies none for you, and a verdict on an older
   commit goes stale when the PR moves.
 - `checked`: what you verified (criteria, decisions, files) — your evidence trail.

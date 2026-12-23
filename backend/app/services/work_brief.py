@@ -30,7 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
-from app.models.base import ArtifactKind, DocScope, GateStatus, WorkEventKind
+from app.models.base import (
+    ArtifactKind,
+    CriterionStatus,
+    DocScope,
+    GateStatus,
+    WorkEventKind,
+)
 from app.models.doc import DocReference
 from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
@@ -222,11 +228,18 @@ def _named_head(handoff: TaskArtifact) -> dict[str, str]:
     return {"head_sha": head} if _HEAD_FORM.fullmatch(head) else {}
 
 
-def _criteria_not_met(artifact: TaskArtifact) -> dict[str, Any]:
-    """What a rework round must fix: a failed review's criteria that are not met."""
+async def _waived_ids(session: AsyncSession, task: Task) -> set[int]:
+    """The task's criteria a person has waived, which no rework round has to fix."""
+    return {cid for cid, c in (await work_service.qa_criteria(session, task)).items()
+            if c.status == CriterionStatus.waived}
+
+
+def _criteria_not_met(artifact: TaskArtifact, waived: set[int]) -> dict[str, Any]:
+    """What a rework round must fix: a failed review's criteria that are not met, the waived
+    ones left out."""
     if artifact.kind != ArtifactKind.review.value or artifact.verdict != "fail":
         return {}
-    lines = review_criteria.rework_lines(artifact.data or {})
+    lines = review_criteria.rework_lines(artifact.data or {}, waived)
     return {"criteria_not_met": lines} if lines else {}
 
 
@@ -537,6 +550,7 @@ async def build_brief(
     ).scalars().all()
     reviews = [a for a in artifacts if a.kind in (ArtifactKind.review.value,
                                                    ArtifactKind.qa_report.value)]
+    waived = await _waived_ids(session, task) if reviews else set()
     notes = [a for a in artifacts if a.kind == ArtifactKind.note.value]
     handoff = next((a for a in reversed(artifacts) if a.kind == ArtifactKind.handoff.value), None)
     column_attempts = work_queue.column_attempts(
@@ -599,7 +613,7 @@ async def build_brief(
         "findings": [
             {"kind": a.kind, "revision": a.revision, "verdict": a.verdict,
              "findings": (a.data or {}).get("findings") or [],
-             "body": cut(a.body, 1500)[0], **_criteria_not_met(a)}
+             "body": cut(a.body, 1500)[0], **_criteria_not_met(a, waived)}
             for a in reviews[-3:]
         ],
         "notes": [{"author_kind": n.author_kind, "body": cut(n.body, 600)[0],

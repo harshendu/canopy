@@ -8,7 +8,7 @@ them to no verdict. The advisories never block.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -188,14 +188,19 @@ async def advisories_for(
         effort=review_effort(profile))
 
 
-def rework_lines(data: dict[str, Any]) -> list[dict[str, Any]]:
+def rework_lines(
+    data: dict[str, Any], waived: Collection[int] = frozenset()
+) -> list[dict[str, Any]]:
     """A review's criteria that are not `met`, for the rework brief: at most twenty, each its
-    reference, verdict and note (sanitised, cut to 300)."""
+    reference, verdict and note (sanitised, cut to 300). A criterion in `waived` (its id) is
+    left out, as a person has dropped it; the review itself keeps the reviewer's words."""
     from app.services.work_brief import cut
 
     out: list[dict[str, Any]] = []
     for item in data.get("criteria") or []:
         if not isinstance(item, dict) or item.get("verdict") == MET:
+            continue
+        if item.get("criterion_id") in waived:
             continue
         line = {"criterion_ref": item.get("criterion_ref"), "verdict": item.get("verdict")}
         if item.get("note"):
