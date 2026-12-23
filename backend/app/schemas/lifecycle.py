@@ -285,6 +285,7 @@ class FeatureTaskRead(BaseModel):
     review_verdict: str | None = None
     has_qa_report: bool
     merged_at: datetime | None = None
+    assignee_name: str | None = None
     pull_requests: list[FeaturePullRequestRead] = []
 
 
