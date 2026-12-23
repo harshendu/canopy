@@ -157,6 +157,20 @@ def advisories(
     return out
 
 
+def review_effort(profile: dict[str, Any] | None) -> str | None:
+    """The review stage's effort under a claim's `profile`. A team's own role on a review column
+    works no lifecycle stage of its own (the record's `effort` is then the general one), and `qa`
+    works verify's, so their records are read at the review stage. Pure."""
+    if not profile:
+        return None
+    level = profile.get("effort")
+    if profile.get("stage") != "review":
+        effective = profile.get("effective") or {}
+        level = ((effective.get("stages") or {}).get("review")
+                 or effective.get("effort") or level)
+    return str(level) if level else None
+
+
 async def advisories_for(
     session: AsyncSession,
     task: Task,
@@ -165,13 +179,13 @@ async def advisories_for(
     profile: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     """`advisories` for a review just submitted: the task's must criteria, whether the learning
-    suite is connected, and the effort of the profile its claim was made under."""
+    suite is connected, and the review effort of the profile its claim was made under."""
     must = await must_refs_of(session, task)
     if not must:
         return []
     return advisories(
         verdict, judged, must, connected=await learning_suite.is_connected(session),
-        effort=(profile or {}).get("effort"))
+        effort=review_effort(profile))
 
 
 def rework_lines(data: dict[str, Any]) -> list[dict[str, Any]]:

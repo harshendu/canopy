@@ -3,6 +3,7 @@ read gives its author, holder and decider (the high-gaps design, 3.1 D10 to D16,
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from app.models.project import Project
 from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
-from app.services import review_criteria
+from app.services import review_criteria, work_brief
 from tests.test_outbound import _mirrored_plan_gate, _rows
 
 API = "/api/v1"
@@ -598,6 +599,89 @@ def test_rework_lines_are_at_most_twenty_and_only_those_not_met() -> None:
     assert review_criteria.rework_lines({}) == []
 
 
+async def _many_criteria(client: Any, w: World, count: int = 18) -> list[str]:
+    """`count` more long must criteria on the task's story, so the intent alone nearly fills
+    the brief's budget."""
+    base = f"{API}/specs/{w.spec_id}"
+    stories = (await client.get(base, headers=w.hdr["arch"])).json()["stories"]
+    mine = next(s["id"] for s in stories if s["task_id"] == w.task_id)
+    refs = []
+    for n in range(count):
+        added = await client.post(f"{base}/criteria", headers=w.hdr["arch"], json={
+            "text": f"Criterion {n} " + "t" * 400, "story_id": mine,
+            "verification": "v" * 200})
+        assert added.status_code == 201, added.text
+        refs.append(added.json()["ref"])
+    return refs
+
+
+async def test_a_large_rework_brief_keeps_the_failed_review(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    refs = await _many_criteria(client, w)
+    await _build(client, w)
+    done = await _review(
+        client, w, [_verdict(r, "not_met", note="n" * 300) for r in refs], verdict="fail",
+        body="b" * 1500, findings=[{"severity": "major", "note": "f" * 2000}])
+    assert done.status_code == 200, done.text
+    brief = (await _claim(client, w, "eli", "implementer"))["brief"]
+    [finding] = brief["history"]["findings"]
+    assert (finding["kind"], finding["verdict"]) == ("review", "fail")
+    assert [x["criterion_ref"] for x in finding["criteria_not_met"]] == refs
+    assert finding["findings"] and finding["findings"][0]["severity"] == "major"
+    assert "history.findings" in brief["truncated"]
+    assert len(json.dumps(brief).encode()) <= work_brief.BUDGET_BYTES
+
+
+def _row(revision: int, verdict: str = "fail", *, kind: str = "review",
+         size: int = 100) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "kind": kind, "revision": revision, "verdict": verdict, "body": "b" * size,
+        "findings": [{"severity": "minor", "note": "m" * size},
+                     {"severity": "blocker", "note": "B" * size}]}
+    if kind == "review" and verdict == "fail":
+        row["criteria_not_met"] = [
+            {"criterion_ref": f"AC-{revision}.{n}", "verdict": "not_met", "note": "n" * 300}
+            for n in range(20)]
+    return row
+
+
+def test_only_the_newest_failed_review_keeps_its_criteria_when_trimming() -> None:
+    rows = [_row(1), _row(2, "pass"), _row(3)]
+    brief = {"history": {"findings": rows}}
+    whole = len(json.dumps(brief))
+    fitted = work_brief.fit_to_budget(brief, budget=whole - 1000)
+    kept = fitted["history"]["findings"]
+    assert [r["revision"] for r in kept] == [1, 2, 3]  # the older lines were enough
+    assert "criteria_not_met" not in kept[0]
+    assert [x["note"] for x in kept[2]["criteria_not_met"]] == ["n" * 300] * 20
+    assert fitted["truncated"] == ["history.findings"]
+
+
+@pytest.mark.parametrize("budget", [12 * 1024, 6 * 1024, 3 * 1024, 100])
+def test_the_newest_verdict_is_never_trimmed_away(budget: int) -> None:
+    brief = {"history": {"findings": [_row(1), _row(2, size=12000)]},
+             "docs": {"links": [{"url": "d" * 300} for _ in range(20)]}}
+    brief["history"]["findings"][1]["findings"] *= 40
+    fitted = work_brief.fit_to_budget(brief, budget=budget)
+    [row] = fitted["history"]["findings"]
+    assert row["revision"] == 2 and row["verdict"] == "fail"
+    assert [x["criterion_ref"] for x in row["criteria_not_met"]] == [
+        f"AC-2.{n}" for n in range(20)]
+    if budget > 100:
+        assert len(json.dumps(fitted)) <= budget
+        assert row["findings"][0]["severity"] == "blocker"
+
+
+def test_a_failed_qa_report_is_kept_without_criteria() -> None:
+    brief = {"history": {"findings": [_row(1), _row(2, kind="qa_report", size=9000)]}}
+    fitted = work_brief.fit_to_budget(brief, budget=4 * 1024)
+    [row] = fitted["history"]["findings"]
+    assert row["kind"] == "qa_report" and "criteria_not_met" not in row
+    assert len(json.dumps(fitted)) <= 4 * 1024
+
+
 async def test_a_passed_review_adds_no_criteria_to_the_brief(
     client: Any, db_session: Any
 ) -> None:
@@ -607,6 +691,45 @@ async def test_a_passed_review_adds_no_criteria_to_the_brief(
     brief = (await _claim(client, w, "arch", "qa"))["brief"]
     [finding] = [f for f in brief["history"]["findings"] if f["kind"] == "review"]
     assert "criteria_not_met" not in finding
+
+
+async def test_a_custom_review_role_is_judged_at_the_review_stage_effort(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    custom = {**POLICIES, "In Review": {**POLICIES["In Review"], "worked_by": "security"}}
+    saved = await client.put(f"{API}/projects/{w.project_id}/workflow/policy",
+                             headers=w.hdr["arch"], json={"policies": custom})
+    assert saved.status_code == 200, saved.text
+    await _connect(client, db_session)
+    put = await client.put(f"{API}/projects/{w.project_id}/dev-profile", headers=w.hdr["arch"],
+                           json={"effort": "medium", "stages": {"review": "heavy"}})
+    assert put.status_code == 200, put.text
+    await _build(client, w)
+    review = await _claim(client, w, "arch", "security")
+    assert review["claim"]["profile"]["effort"] == "medium"  # no stage of its own
+    assert review["brief"]["stage"]["exit_contract"]["review_heavy"] == HEAVY_SENTENCE
+    again = (await _brief(client, w, "security"))["stage"]["exit_contract"]
+    assert again["review_heavy"] == HEAVY_SENTENCE
+    done = await _review(client, w, [_verdict("AC-1.1"), _verdict("AC-0.1")],
+                         claim_id=review["claim"]["id"])
+    assert done.status_code == 200, done.text
+    assert _codes(done.json()["evaluation"]["advisories"]) == ["review_heavy_suite_only"]
+
+
+@pytest.mark.parametrize(("profile", "effort"), [
+    (None, None),
+    ({"stage": "review", "effort": "heavy", "effective": {"effort": "medium"}}, "heavy"),
+    ({"stage": None, "effort": "medium",
+      "effective": {"effort": "medium", "stages": {"review": "heavy"}}}, "heavy"),
+    ({"stage": "verify", "effort": "heavy",
+      "effective": {"effort": "light", "stages": {"verify": "heavy"}}}, "light"),
+    ({"stage": None, "effort": "heavy", "effective": {}}, "heavy"),
+])
+def test_the_review_effort_is_the_review_stages(
+    profile: dict[str, Any] | None, effort: str | None
+) -> None:
+    assert review_criteria.review_effort(profile) == effort
 
 
 # --------------------------------------------------------------------------- #
@@ -653,6 +776,34 @@ async def test_reads_name_the_author_and_holder(client: Any, db_session: Any) ->
         w.user["bea"]: "Bea Ng"}
     assert (await review_criteria.names_of(db_session, {987654})) == {987654: "user 987654"}
     assert await review_criteria.names_of(db_session, set()) == {}
+
+
+async def test_the_brief_never_names_a_person_by_email(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session, people={
+        "arch": ("Ari Arch", UserRole.architect, "Ari Arch"),
+        "eli": (None, UserRole.engineer, "eli@e.com"),
+    })
+    from app.models.architecture import ArchitectureComponent
+
+    tracker_only = Engineer(name="dana@e.com")  # no account: a tracker's address-only record
+    long_name = Engineer(name="Lee\nLong " + "y" * 200)
+    db_session.add_all([tracker_only, long_name])
+    await db_session.flush()
+    parts = [ArchitectureComponent(project_id=w.project_id, name="Ledger",
+                                   owner_engineer_id=tracker_only.id),
+             ArchitectureComponent(project_id=w.project_id, name="Payments",
+                                   owner_engineer_id=long_name.id),
+             ArchitectureComponent(project_id=w.project_id, name="Unowned")]
+    db_session.add_all(parts)
+    await db_session.commit()
+    put = await client.put(f"{API}/tasks/{w.task_id}/components", headers=w.hdr["arch"],
+                           json={"component_ids": [p.id for p in parts]})
+    assert put.status_code == 200, put.text
+    brief = (await _claim(client, w, "eli", "implementer"))["brief"]
+    assert brief["task"]["accountable"] == f"user {w.user['eli']}"
+    owners = {c["name"]: c["owner"] for c in brief["components"]}
+    assert owners == {"Ledger": f"engineer {tracker_only.id}",
+                      "Payments": "Lee Long " + "y" * 70 + "\u2026", "Unowned": None}
 
 
 async def test_gate_labels_never_show_an_email(client: Any, db_session: Any) -> None:

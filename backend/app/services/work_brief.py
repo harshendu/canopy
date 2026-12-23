@@ -38,6 +38,7 @@ from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARG
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
+from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.services import (
     design_docs,
@@ -101,10 +102,18 @@ def slug(text: str, limit: int = 40) -> str:
 
 
 async def _engineer_name(session: AsyncSession, engineer_id: int | None) -> str | None:
+    """An engineer as the brief names them: never by an email address (a record a tracker made
+    from an address alone is named by it), on one line."""
     if engineer_id is None:
         return None
     engineer = await session.get(Engineer, engineer_id)
-    return engineer.name if engineer is not None else None
+    if engineer is None:
+        return None
+    account = await session.get(User, engineer.user_id) if engineer.user_id else None
+    found = work_queue.person_name(engineer.name, account.full_name if account else None)
+    if found:
+        return work_queue.one_line(found, review_criteria.NAME_LIMIT)
+    return f"user {engineer.user_id}" if engineer.user_id else f"engineer {engineer.id}"
 
 
 def exit_contract(pipeline: Pipeline, stage: StageDef) -> dict[str, Any]:
@@ -226,7 +235,7 @@ async def _reviewed_at_heavy(
         return False
     profile = claim.profile if claim is not None else (
         await claim_profile(session, task, role or "reviewer"))
-    return (profile or {}).get("effort") == "heavy"
+    return review_criteria.review_effort(profile) == "heavy"
 
 
 async def build_brief(
@@ -789,12 +798,51 @@ async def learning_sections(
     return block, text
 
 
+# How far the newest review or QA report is cut when the brief is still over its budget, in
+# order: the characters of a criterion's note, of the body and of a finding's note, and how many
+# findings are kept (the most severe first).
+_KEPT_ROW_CUTS = ((100, 600, 300, 10), (0, 300, 200, 3), (0, 0, 0, 0))
+_SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2, "nit": 3}
+
+
+def _newest_criteria_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`rows` with the criteria not met left on the newest failed review alone."""
+    failed = [n for n, row in enumerate(rows)
+              if row.get("kind") == ArtifactKind.review.value and row.get("verdict") == "fail"]
+    return [row if failed and n == failed[-1]
+            else {k: v for k, v in row.items() if k != "criteria_not_met"}
+            for n, row in enumerate(rows)]
+
+
+def _cut_row(row: dict[str, Any], note: int, body: int, finding: int, kept: int
+             ) -> dict[str, Any]:
+    """A findings row cut down. Its verdict and each criterion not met (reference and verdict)
+    always stay."""
+    def short(text: Any, limit: int) -> str:
+        return cut(str(text or ""), limit)[0] if limit else ""
+
+    findings = sorted(
+        (f for f in row.get("findings") or [] if isinstance(f, dict)),
+        key=lambda f: _SEVERITY_ORDER.get(str(f.get("severity")), len(_SEVERITY_ORDER)))
+    out = {**row, "body": short(row.get("body"), body),
+           "findings": [{**f, "note": short(f.get("note"), finding)} for f in findings[:kept]]}
+    if "criteria_not_met" in out:
+        out["criteria_not_met"] = [
+            {**{k: v for k, v in line.items() if k != "note"},
+             **({"note": short(line["note"], note)} if note and line.get("note") else {})}
+            for line in out["criteria_not_met"]
+        ]
+    return out
+
+
 def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str, Any]:
     """Trim the least important parts until the brief fits the budget: the oldest notes,
-    attempts and findings, then documents, successors and unsettled decisions (halving each
-    list, down to empty), then the plan's body and the task's description. The stage, the exit
-    contract, the binding decisions and the learning sections (bounded on their own) are never
-    trimmed."""
+    attempts and findings (an older review's criteria not met first), then documents, successors
+    and unsettled decisions (halving each list, down to empty — the findings down to the newest
+    one), then the plan's body and the task's description, and last the newest finding's own
+    text. The newest review or QA report is never dropped: a rework round works from it. The
+    stage, the exit contract, the binding decisions and the learning sections (bounded on their
+    own) are never trimmed."""
 
     def size() -> int:
         return len(json.dumps(brief, default=str))
@@ -814,7 +862,15 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         block = brief.get(section)
         if not isinstance(block, dict) or not isinstance(block.get(key), list):
             continue
-        while size() > budget and block[key]:
+        least = 0
+        if key == "findings":
+            least = 1
+            if size() > budget:
+                older = _newest_criteria_only(block[key])
+                if older != block[key]:
+                    block[key] = older
+                    mark(f"{section}.{key}")
+        while size() > budget and len(block[key]) > least:
             rows = block[key]
             half = len(rows) // 2
             block[key] = rows[len(rows) - half:] if keep == "tail" and half else rows[:half]
@@ -830,6 +886,14 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         description["text"] = cut(description["text"], 1500)[0]
         description["truncated"] = True
         mark("task.description")
+    findings = history.get("findings") if isinstance(history, dict) else None
+    if isinstance(history, dict) and isinstance(findings, list) and findings:
+        for cuts in _KEPT_ROW_CUTS:
+            if size() <= budget:
+                break
+            history["findings"] = [*history["findings"][:-1],
+                                   _cut_row(history["findings"][-1], *cuts)]
+            mark("history.findings")
     return brief
 
 
