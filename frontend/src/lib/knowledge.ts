@@ -217,7 +217,8 @@ export function shareBody(projectId: number, index: Pick<KnowledgeIndex, "index_
 
 /**
  * After a share is refused as out of date (409) and the list is read again: the dialog stays, on
- * the new list, or closes with the reason when the index is not listed any more.
+ * the new list, or closes with the reason when the index is not listed any more or has no live
+ * entry left (a stopped one stays listed, with nothing to share).
  */
 export function afterRefusal(
   sentKey: string,
@@ -225,7 +226,9 @@ export function afterRefusal(
   message: string,
 ): { dialog: { index: KnowledgeIndex; error: string }; problem: null } | { dialog: null; problem: string } {
   const next = fresh.find((i) => i.index_key === sentKey);
-  return next ? { dialog: { index: next, error: message }, problem: null } : { dialog: null, problem: message };
+  return next && next.entries > 0
+    ? { dialog: { index: next, error: message }, problem: null }
+    : { dialog: null, problem: message };
 }
 
 /** What the confirm asks before a share is stopped. */

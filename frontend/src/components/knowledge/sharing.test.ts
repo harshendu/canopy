@@ -271,6 +271,15 @@ describe("sharing an index", () => {
     });
   });
 
+  // a stopped index whose entries are all retired is still listed, with nothing to share
+  it("closes the dialog and keeps the reason when the index has no live entry left", () => {
+    const retired = index({ entries: 0, titles: [], share_id: 4, stopped_at: AT, stopped_by: "Rahul Iyer" });
+    expect(afterRefusal("k1", [LEO, retired], "There is nothing to share.")).toEqual({
+      dialog: null,
+      problem: "There is nothing to share.",
+    });
+  });
+
   it("closes the dialog and keeps the reason when the index is not listed any more", () => {
     expect(afterRefusal("k1", [LEO], "There is nothing to share.")).toEqual({
       dialog: null,
