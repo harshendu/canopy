@@ -5084,6 +5084,9 @@ backlog:
 - **Telling people a review is theirs to take** (§AE13): a widened column notifies nobody and
   there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
   merge or a person's move.
+- **What a canopy review does not do for the learning suite** (§LS7): a verify or QA done
+  elsewhere still leaves the suite's Verify unmet, a heavy story needs a suite-run review (and
+  `provenance.suite` is the session's word), and "a separate session" is attested, not observed.
 - **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner
   can share.
 - **OIDC/SSO + `HttpOnly`-cookie tokens** (§A1): a substantial auth overhaul; the `Bearer` JWT path

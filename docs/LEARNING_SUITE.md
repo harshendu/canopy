@@ -868,7 +868,7 @@ request), `work_service.py` (QA's criteria, distinctness on artifacts and gates,
 | `ProductFeature.stage` and `.state` | `lifecycle_service.record_stage` | `tests/test_lifecycle_single_writer.py` |
 | `SpecCriterion.status` (a QA report's cases too, C4) | `specs.set_criterion_status` | `tests/test_criterion_single_writer.py` |
 | `KnowledgeEntry` rows | `knowledge_index.apply_push` | `tests/test_knowledge_index.py` |
-| `KnowledgeShare` rows | `knowledge_index.share_index` and `_end_share` | `tests/test_knowledge_share.py` |
+| `KnowledgeShare` rows | `knowledge_index.share_index` and `_end_share` | `tests/test_knowledge_index.py` |
 
 The existing single writers keep their fields: `workflow.record_transition` a task's status, `work_service` the
 claims (a claim's profile too, set once when it is made, C4), `gates.py` the gates, `design_docs.approve` a
