@@ -22,6 +22,7 @@ from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import WorkClaim
 from app.services import knowledge_index
+from tests.conftest import IS_SQLITE
 from tests.test_knowledge_index import API, _list, _push, _refs, _rule, _world
 from tests.test_lifecycle_trace import _world as _trace_world
 
@@ -480,6 +481,54 @@ async def test_two_shares_at_once_make_one_row(client, db_session, monkeypatch) 
     resp = await _share(client, w, "arch", mine)
     assert resp.status_code == 200, resp.text
     assert resp.json()["share_id"] == first["share_id"] and missed
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(IS_SQLITE, reason="a race needs a server database: its own connections")
+async def test_first_shares_at_once_are_all_answered(client, db_session, monkeypatch) -> None:
+    """Six first shares of one index, each of which found no row: one makes it, and the five
+    that lose to the unique key answer with it. A loser holds a shared lock on that key from its
+    refused insert, so asking to lock the row for update deadlocks them (MySQL, MariaDB)."""
+    w = await _world(client, db_session)
+    await _push(client, w, "arch", [_rule("[ORG:a1]")])
+    mine = await _mine(client, w, "arch")
+    real = knowledge_index._share_of
+    everyone = asyncio.Barrier(6)
+
+    async def together(session: Any, index_key: str, *, latest: bool = False) -> Any:
+        found = await real(session, index_key, latest=latest)
+        if not latest:
+            await asyncio.wait_for(everyone.wait(), timeout=20)
+        return found
+
+    monkeypatch.setattr(knowledge_index, "_share_of", together)
+    answers = await asyncio.gather(*[_share(client, w, "arch", mine) for _ in range(6)])
+
+    assert [r.status_code for r in answers] == [200] * 6, [r.text for r in answers]
+    assert {(r.json()["shared"], r.json()["share_id"]) for r in answers} == {
+        (True, answers[0].json()["share_id"])}
+    rows = (await db_session.execute(select(KnowledgeShare))).scalars().all()
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(IS_SQLITE, reason="a race needs a server database: its own connections")
+async def test_share_and_stop_at_once_take_turns(client, db_session) -> None:
+    """Sharing again and stopping, several at once: each answers, and the one row is as the
+    last of them left it."""
+    w = await _world(client, db_session)
+    await _push(client, w, "arch", [_rule("[ORG:a1]")])
+    mine = await _mine(client, w, "arch")
+    share_id = (await _share(client, w, "arch", mine)).json()["share_id"]
+    for _ in range(3):
+        assert (await _stop(client, w, "arch", share_id)).status_code == 200
+        answers = await asyncio.gather(*[
+            call for _ in range(3)
+            for call in (_share(client, w, "arch", mine), _stop(client, w, "arch", share_id))])
+        assert [r.status_code for r in answers] == [200] * 6, [r.text for r in answers]
+    db_session.expire_all()
+    [row] = (await db_session.execute(select(KnowledgeShare))).scalars().all()
+    assert row.id == share_id
 
 
 @pytest.mark.asyncio

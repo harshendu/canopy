@@ -419,10 +419,12 @@ async def _share_of(
     session: AsyncSession, index_key: str, *, latest: bool = False
 ) -> KnowledgeShare | None:
     """The share row of an index, stopped or not. `latest` reads the newest committed row (a
-    MySQL transaction's snapshot would not see one a concurrent request just made)."""
+    MySQL transaction's snapshot would not see one a concurrent request just made), under a
+    shared lock: a request whose insert the unique key refused holds one already, and several
+    of them asking to lock the row for update deadlock (MySQL, MariaDB)."""
     query = select(KnowledgeShare).where(KnowledgeShare.index_key == index_key)
     if latest:
-        query = query.with_for_update()
+        query = query.with_for_update(read=True)
     return (await session.execute(query)).scalars().first()
 
 
