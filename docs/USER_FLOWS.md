@@ -4193,20 +4193,24 @@ claims.
   fail canopy's records hold was made before that hand-off, whether or not it still takes the review
   back, and, for one taken from canopy, only once built again here), `build start` waits for that
   commit (unless the story is already being built here, or the person says `--adopt --by`), and
-  `review start` and `review done` refuse. Where the two branches have gone apart, or the default
-  branch already has the commit, nothing waits (a story that would be taken from that hand-off says
-  why it is not; a later-fail line says the two have gone apart, §LS5d). Once the branch holds it, a
-  story built here with no review kept is taken from that hand-off, a review under way of older code
-  included; one with a review kept, or a review under way of that same code, is not taken again, and
-  who built the code is noted, so `verify start` names them. They are named too where the branch was
-  brought up over an earlier build here and recorded with `build done` before canopy's record of
-  that build was read, and where a later hand-off made elsewhere is merged into a build recorded
-  here (both for a hand-off made under a claim that this folder did not make). One exception to the
-  build kept: a story built here that `next` had told to update, then committed on and recorded with
-  `build done` with no new `build start`, without that commit, is still taken from the hand-off once
-  the branch holds both (its record names the hand-off's commit; the work stays on the branch; after
-  `build start --adopt --by` the build is kept). A fetched branch that holds canopy's hand-off is
-  the feature's: `build start` does not ask to adopt it.
+  `review start` and `review done` refuse. Where the default branch already has the commit, or the
+  two branches have gone apart, nothing waits (a story that would be taken from that hand-off says
+  why it is not; a later-fail line says the two have gone apart, §LS5d). Gone apart still waits in
+  one case: a story built here and never taken that has another's hand-off noted on it. A further
+  one made elsewhere (more work there, or a rewritten hand-off) is then waited for in the same way,
+  and `next` names a merge of it, not a fast-forward. Once the branch holds the hand-off, a story
+  built here with no review kept is taken from it, a review under way of older code included. A
+  `build done` here of work the hand-off does not hold is not replaced, though: the build stays as
+  recorded, and who made the hand-off is noted beside it, so `verify start` names them. For a story
+  never taken from canopy this holds only while the branch has that build: once a reset or a rebase
+  has taken it off, the story is taken from a hand-off `next` had said the branch lacked, or, after
+  a merge with the build was noted, from the latest one the branch is at. A story with a review
+  kept, or a review under way of that same code, is not taken again either, and who built the code
+  is noted, so `verify start` names them. They are named too where the branch was brought up over an
+  earlier build here and recorded with `build done` before canopy's record of that build was read,
+  and where a later hand-off made elsewhere is merged into a build recorded here (both for a
+  hand-off made under a claim that this folder did not make). A fetched branch that holds canopy's
+  hand-off is the feature's: `build start` does not ask to adopt it.
 - **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
   canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
   or a sign-off that asked for changes, after the latest hand-off) or the person says so
@@ -4230,12 +4234,12 @@ claims.
   `deferred_reason` is shown and never counts); a `head_sha` naming the story's commit, with no
   commit of origin's branch missing here and the latest hand-off's commit in the code here (the
   branch, or once it is gone the last commit seen there; not asked where the two branches have gone
-  apart; where a hand-off made elsewhere is merged, into the default branch or with canopy's task
-  merged and the branch gone, and the code known here lacks it, that hand-off's commit is the
-  story's); a claim canopy can compare with the build's, by another session; made after the latest
-  hand-off and after the story was last set back; and at heavy effort a run of the suite
-  (`provenance.suite`, the session's word). The suite's own finished review of a build holds the
-  story: a review made elsewhere does not pass it.
+  apart and nothing waits for that hand-off, §LS5c; where a hand-off made elsewhere is merged, into
+  the default branch or with canopy's task merged and the branch gone, and the code known here lacks
+  it, that hand-off's commit is the story's); a claim canopy can compare with the build's, by another
+  session; made after the latest hand-off and after the story was last set back; and at heavy effort
+  a run of the suite (`provenance.suite`, the session's word). The suite's own finished review of a
+  build holds the story: a review made elsewhere does not pass it.
 - **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check, one
   line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
@@ -4719,7 +4723,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   follows the reopen from canopy's history too, and records made before it never count there
   (§LS5c, §LS5d). A reopen it reads only after canopy has moved on from it does not set back a
   build (for a reopen of review, a review) begun on that machine after the reopen, by that
-  machine's clock against canopy's.
+  machine's clock against canopy's. For a review so kept, canopy's review from before that reopen,
+  and a deferral given before it, count no longer; a canopy review made after the reopen still can.
 - **State:** **Pause**, **Resume**, **Close**, **Abandon** · `POST …/state` `{action, reason?,
   waive?}` · **MCP** `set_feature_state`. Pausing and resuming: the owner, a planner, sessions;
   time paused is not time in the stage. Closing: from learn, once each failing check of learn

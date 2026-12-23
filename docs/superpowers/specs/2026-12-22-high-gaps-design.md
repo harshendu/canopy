@@ -614,15 +614,21 @@ Where this section and the sections above differ, this one is what was built.
   read. As in 4.2, not within 10 minutes of a read in this session unless outdated, at most 10 a run; a read canopy
   refused is not asked again for a day. A branch with nothing new since the last read is no reason by itself.
 - As built beside 3.2 and 4.2. The latest hand-off's commit must be in the code here (the branch, or once it is gone
-  the last commit seen there) for a canopy review to count, except where the two have gone apart. A hand-off made
-  elsewhere and merged (the default branch has it, or canopy has the task merged and the branch is gone), which the
-  code known here lacks, is the story's commit, and no build start is named for a fail before it. In a story taken from
-  canopy, a `build done` of work a later hand-off does not hold is not replaced by it (a story built here that `next`
-  had told to update, then committed on and recorded with `build done` with no new `build start`, without that commit,
-  is still taken from it once the branch holds both). `verify start` also names who built code that was pulled and
-  recorded with `build done` before its record was read, or merged into a build made here (a hand-off made under a claim
-  the folder did not make). A reopen canopy made and moved on from between two reads keeps a build (for a reopen of
-  review, a review) begun on the machine after it.
+  the last commit seen there) for a canopy review to count, except where the two have gone apart and nothing waits for
+  it (below). A hand-off made elsewhere and merged (the default branch has it, or canopy has the task merged and the
+  branch is gone), which the code known here lacks, is the story's commit, and no build start is named for a fail before
+  it. `verify start` also names who built code that was pulled and recorded with `build done` before its record was
+  read, or merged into a build made here (a hand-off made under a claim the folder did not make). A reopen canopy made
+  and moved on from between two reads keeps a build (for a reopen of review, a review) begun on the machine after it;
+  for a review so kept, canopy's review from before that reopen, and a deferral given before it, count no longer.
+- A build made here, and a later hand-off made elsewhere. A `build done` of work that hand-off does not hold is not
+  replaced by it, not even once the branch holds both, in a story built here as in one taken from canopy, and who made
+  the hand-off is noted beside it. A story never taken keeps that build while its branch holds it: once a reset or a
+  rebase has taken it off, the story is taken from a hand-off `next` had said the branch lacked, or, after a merge with
+  that build was noted, from the latest one the branch is at.
+- A further hand-off after a noted merge. Where the two branches have gone apart nothing waits, save on a story built
+  here and never taken that has another's hand-off noted on it: a further one made elsewhere (more work there, or a
+  rewritten hand-off) waits as one the branch only lacks does, and `next` names a merge of it, not a fast-forward.
 
 ### 12.2 Strings added or changed
 
@@ -644,7 +650,11 @@ inside a string are left out, as in 4.2 and 5.2.
 - `<commands>`: `git -C <root> switch <b> && git -C <root> merge --ff-only origin/<b>`; where another worktree holds
   the branch, `git -C <worktree> merge --ff-only origin/<b>`; where that worktree is gone, `git -C <root> worktree
   prune && ` first; where origin's commit is not fetched, `git -C <root> fetch origin <b>, then ` first (alone for a
-  branch that is not here).
+  branch that is not here). For a further hand-off after a noted merge (12.1), `merge --no-edit` stands for
+  `merge --ff-only`.
+- `S-n not taken: <b> here does not hold the hand-off's commit <12>, and the two have gone apart: merge it
+  (<commands>).` (`next`, for that further hand-off where it and the branch have gone apart; otherwise, and where its
+  commit is not fetched, it reads `update it (…)`, with the same merge commands)
 - `update <branch> here: <commands>` (the remedy of a canopy review that read the latest hand-off's commit).
 - `It was built again since: <commands>, then feature.py review start S-n.` (in place of `feature.py build start S-n`;
   without `<commands>, then ` where the branch holds the commit). The line said when the records are first applied,
