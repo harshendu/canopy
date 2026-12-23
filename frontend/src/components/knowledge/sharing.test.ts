@@ -15,6 +15,7 @@ import type {
 import {
   actionFor,
   afterRefusal,
+  noticeText,
   shareBody,
   shareRefusalText,
   sharedNotice,
@@ -647,5 +648,23 @@ describe("chips where else an entry shows", () => {
     qc.setQueryData(["feature-trace", "PAY-F1"], trace);
     const html = render(qc, createElement(FeatureTraceability, { featureKey: "PAY-F1" }));
     expect(html.replace(/<[^>]*>/g, "")).toContain("Suite checks: First, Second");
+  });
+});
+
+describe("what a share or a stop said", () => {
+  const said = { key: "k1", shared: true, text: "Shared." };
+
+  it("goes once the row no longer says it", () => {
+    expect(noticeText(said, [index({ shared: true })])).toBe("Shared.");
+    // someone else stopped the share: the row now says so
+    expect(noticeText(said, [index({ shared: false, stopped_at: AT, stopped_by: "Petra Q" })])).toBe("");
+    const stopped = { key: "k2", shared: false, text: "Stopped sharing." };
+    // another's stopped share leaves the list; shared again, the row says that instead
+    expect(noticeText(stopped, [])).toBe("Stopped sharing.");
+    expect(noticeText(stopped, [LEO])).toBe("");
+  });
+
+  it("is nothing before anything was done", () => {
+    expect(noticeText(null, [LEO])).toBe("");
   });
 });

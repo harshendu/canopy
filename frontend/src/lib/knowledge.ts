@@ -248,6 +248,16 @@ export function stoppedNotice(index: KnowledgeIndex): string | null {
   return `Stopped sharing ${index.owner}'s entries from ${indexLabel(index)}. Only ${index.owner} sees them.`;
 }
 
+/** What a share or a stop said about the index it was done on (`shared`: what it left it as). */
+export type ShareNotice = { key: string; shared: boolean; text: string };
+
+/** That notice while its row still says so: someone else's stop or share since makes it untrue. */
+export function noticeText(notice: ShareNotice | null, indexes: KnowledgeIndex[]): string {
+  if (!notice) return "";
+  const shared = Boolean(indexes.find((i) => i.index_key === notice.key)?.shared);
+  return shared === notice.shared ? notice.text : "";
+}
+
 /** What to say once an index is shared: nothing unless its entries link somewhere. */
 export function sharedNotice(index: Pick<KnowledgeIndex, "titles">): string | null {
   return index.titles.some((t) => linkHost(t.home_url))

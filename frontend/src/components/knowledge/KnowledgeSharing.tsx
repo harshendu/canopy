@@ -12,6 +12,8 @@ import {
   sharedNotice,
   sharingRow,
   stoppedNotice,
+  noticeText,
+  type ShareNotice,
 } from "../../lib/knowledge";
 import ShareIndexDialog from "./ShareIndexDialog";
 
@@ -36,7 +38,7 @@ export default function KnowledgeSharing({
   // The index as it was listed when the dialog opened: what is shared is what was read. A
   // background refresh leaves it, and a changed set is refused (`index_changed`), then re-read.
   const [dialog, setDialog] = useState<{ index: KnowledgeIndex; error: string | null } | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<ShareNotice | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   /** Every screen that shows who shares an entry. */
@@ -53,7 +55,8 @@ export default function KnowledgeSharing({
         old ? { indexes: old.indexes.map((i) => (i.index_key === row.index_key ? row : i)) } : old,
       );
       setDialog(null);
-      setNotice(sharedNotice(sent) ?? "");
+      const text = sharedNotice(sent);
+      setNotice(text ? { key: sent.index_key, shared: true, text } : null);
       return refresh();
     },
     onError: async (error, sent) => {
@@ -79,14 +82,19 @@ export default function KnowledgeSharing({
   });
 
   const act = (index: KnowledgeIndex) => {
-    setNotice("");
+    setNotice(null);
     setProblem(null);
     const action = actionFor(index, (question) => !stop.isPending && window.confirm(question));
     if (action === "dialog") {
       share.reset();
       setDialog({ index, error: null });
     } else if (action) {
-      stop.mutate(action.stop, { onSuccess: () => setNotice(stoppedNotice(index) ?? "") });
+      stop.mutate(action.stop, {
+        onSuccess: () => {
+          const text = stoppedNotice(index);
+          setNotice(text ? { key: index.index_key, shared: false, text } : null);
+        },
+      });
     }
   };
 
@@ -99,7 +107,7 @@ export default function KnowledgeSharing({
     <SharingSection
       rows={rows}
       hasPersonalGlobal={hasPersonalGlobal}
-      notice={notice}
+      notice={noticeText(notice, list.data?.indexes ?? [])}
       problem={problem}
       onAct={act}
     >
