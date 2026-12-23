@@ -1,12 +1,9 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import delete, update
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, FeatureGate, PlannerWriter, SessionDep
-from app.models.integration import EngineerIdentity
-from app.models.lifecycle import ProductFeature
 from app.models.project import Project
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.schemas.entities import (
@@ -23,7 +20,6 @@ from app.schemas.entities import (
     RoleCreate,
     RoleRead,
 )
-from app.services import policy_store
 from app.services.capacity import (
     AllocationSpan,
     AvailabilitySpan,
@@ -31,6 +27,7 @@ from app.services.capacity import (
     weekly_availability,
     weekly_capacity,
 )
+from app.services.cascade import delete_engineer_cascade
 
 router = APIRouter()
 
@@ -85,19 +82,7 @@ async def update_engineer(
 async def delete_engineer(session: SessionDep, _: PlannerWriter, engineer_id: int) -> None:
     engineer = await session.get(Engineer, engineer_id)
     if engineer is not None:
-        # Their tracker accounts go with them (a bare delete trips the FK on Postgres/MySQL).
-        await session.execute(
-            delete(EngineerIdentity).where(col(EngineerIdentity.engineer_id) == engineer_id)
-        )
-        # The features they owned lose their owner (the idea's check asks for one again).
-        await session.execute(
-            update(ProductFeature)
-            .where(col(ProductFeature.owner_engineer_id) == engineer_id)
-            .values(owner_engineer_id=None)
-        )
-        # And they are named by no board column any more.
-        await policy_store.forget_engineer(session, engineer_id)
-        await session.delete(engineer)
+        await delete_engineer_cascade(session, engineer)
         await session.commit()
 
 

@@ -1,4 +1,4 @@
-"""FK-safe cascading deletes for a Task or a Project.
+"""FK-safe cascading deletes: a task, a project, a feature, scenarios, an engineer.
 
 Postgres and MySQL **enforce** foreign keys; SQLite (dev/CI) does not by default. A bare
 ``session.delete(obj)`` therefore raises an ``IntegrityError`` (→ HTTP 500) in production for any
@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
+from sqlmodel import SQLModel, col, select
 
 from app.models.activity import ActivityEvent
 from app.models.architecture import (
@@ -68,7 +68,9 @@ from app.models.proposal import Proposal, ProposalItem
 from app.models.retro import Retrospective, RetrospectiveComment
 from app.models.risk_register import RiskItem
 from app.models.scenario import (
+    Scenario,
     ScenarioAllocation,
+    ScenarioAvailability,
     ScenarioDependency,
     ScenarioMilestone,
     ScenarioProject,
@@ -76,10 +78,10 @@ from app.models.scenario import (
 )
 from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
 from app.models.sprint import TaskSprintHistory
-from app.models.team import Allocation
+from app.models.team import Allocation, Engineer, EngineerAvailability
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.models.workflow import Workflow, WorkflowStatus
-from app.services import client_refs, design_docs, knowledge_index
+from app.services import client_refs, design_docs, knowledge_index, policy_store
 
 
 async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
@@ -539,3 +541,67 @@ async def delete_feature_cascade(session: AsyncSession, feature_id: int) -> None
     await design_docs.drop_links_to(session, DocLinkEntity.feature, [feature_id])
     await client_refs.forget(session, ClientRefEntity.feature, [feature_id])
     await session.execute(delete(ProductFeature).where(col(ProductFeature.id) == feature_id))
+
+
+async def delete_scenarios(session: AsyncSession, scenario_ids: list[int]) -> None:
+    """Delete scenarios and their rows; the caller commits. A scenario's dependencies and
+    allocations name its tasks, and its tasks name their parents, so those go first."""
+    if not scenario_ids:
+        return
+    for model in (
+        ScenarioAllocation,
+        ScenarioDependency,
+        ScenarioMilestone,
+        ScenarioAvailability,
+        ScenarioProject,
+    ):
+        await session.execute(delete(model).where(col(model.scenario_id).in_(scenario_ids)))
+    owned = col(ScenarioTask.scenario_id).in_(scenario_ids)
+    await session.execute(update(ScenarioTask).where(owned).values(parent_id=None))
+    await session.execute(delete(ScenarioTask).where(owned))
+    await session.execute(delete(Scenario).where(col(Scenario.id).in_(scenario_ids)))
+
+
+async def delete_engineer_cascade(session: AsyncSession, engineer: Engineer) -> None:
+    """Delete an engineer; the caller commits. A row that may be without them stays and forgets
+    them (their task is unassigned, their project has no owner); one that cannot goes with them
+    (an allocation, time off, a seat, a tracker account)."""
+    assert engineer.id is not None
+    # What they wrote still says who wrote it.
+    for comment in (ADRComment, RetrospectiveComment):
+        await session.execute(
+            update(comment)
+            .where(col(comment.engineer_id) == engineer.id, col(comment.author_name).is_(None))
+            .values(author_name=engineer.name)
+        )
+    # A scenario may have given a copy of their allocation or time off to somebody else: it
+    # forgets the live row, which goes.
+    allocations = select(col(Allocation.id)).where(col(Allocation.engineer_id) == engineer.id)
+    await session.execute(
+        update(ScenarioAllocation)
+        .where(col(ScenarioAllocation.live_allocation_id).in_(allocations))
+        .values(live_allocation_id=None)
+    )
+    time_off = select(col(EngineerAvailability.id)).where(
+        col(EngineerAvailability.engineer_id) == engineer.id
+    )
+    await session.execute(
+        update(ScenarioAvailability)
+        .where(col(ScenarioAvailability.live_availability_id).in_(time_off))
+        .values(live_availability_id=None)
+    )
+    # Every foreign key to an engineer, children first.
+    for table in reversed(SQLModel.metadata.sorted_tables):
+        for fk in table.foreign_keys:
+            if fk.column.table.name != Engineer.__tablename__:
+                continue
+            named = fk.parent == engineer.id
+            if fk.parent.nullable:
+                await session.execute(
+                    update(table).where(named).values({fk.parent.name: None})
+                )
+            else:
+                await session.execute(delete(table).where(named))
+    # And they are named by no board column any more (ids held as JSON, no foreign key).
+    await policy_store.forget_engineer(session, engineer.id)
+    await session.delete(engineer)

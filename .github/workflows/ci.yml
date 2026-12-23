@@ -143,8 +143,9 @@ jobs:
     # and live-refresh events must cross processes over a real Redis. The dialect runs add the
     # M4 trials' fixes (an event's `occurred_at` read and ordered on each server) and the
     # migrations that brought that column and a stage policy's `claimants`, run from nothing
-    # on each. MySQL and MariaDB also delete projects: MySQL refuses a delete or update that
-    # reads the table it changes. All three run first shares of one knowledge index at once.
+    # on each. MySQL and MariaDB also run the deletes (projects, initiatives, engineers, the demo
+    # clear): MySQL refuses a delete or update that reads the table it changes, and both check a
+    # table's own foreign keys row by row. All three run first shares of one index at once.
     name: Concurrency (claim race on PostgreSQL, MySQL, MariaDB; events over Redis)
     runs-on: ubuntu-latest
     services:

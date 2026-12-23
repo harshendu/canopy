@@ -243,13 +243,11 @@ def _lifecycle(status: str, entered_days_ago: int) -> tuple[int, list[tuple[str 
 async def clear_all_data(session: AsyncSession, keep_user_ids: set[int]) -> None:
     """Wipe every domain table. Users are removed too (full reset) except `keep_user_ids`
     (the acting admin + the configured superuser) so the operator stays logged in."""
-    for stmt in (
-        update(Task).values(parent_id=None),
-        update(DraftTask).values(parent_id=None),
-        update(ArchitectureDecision).values(supersedes_id=None),
-        update(ScenarioTask).values(parent_id=None),
-    ):
-        await session.execute(stmt)
+    # Self-references first: MySQL and MariaDB check a table's own foreign keys row by row.
+    for table in SQLModel.metadata.sorted_tables:
+        for fk in table.foreign_keys:
+            if fk.column.table is table:
+                await session.execute(update(table).values({fk.parent.name: None}))
     await session.flush()
 
     for table in reversed(SQLModel.metadata.sorted_tables):

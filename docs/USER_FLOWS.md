@@ -416,7 +416,8 @@ projects and rolls up their health.
   optional outcome statement + target date). Each row opens its cockpit.
 - **API:** `GET /api/v1/initiatives`, `POST /api/v1/initiatives` (architect, also accepts `tags`),
   `GET/PATCH/DELETE /api/v1/initiatives/{id}` (PATCH also accepts `tags`, `health`, `status_note` —
-  stamping `status_updated_at`; delete **unlinks** sub-projects, never deletes them) · **MCP:**
+  stamping `status_updated_at`; delete **unlinks** sub-projects, never deletes them, and takes
+  the initiative's scenarios (§T) with it) · **MCP:**
   `list_initiatives`, `create_initiative`, `set_initiative_health`, `set_tags`/`add_tags`/`remove_tags`.
 
 ### R2. Link a project to an initiative
@@ -1307,6 +1308,10 @@ surfaces where decisions get made — the engineer workspace and the project ale
   engineers (name, title, **GitHub login**, **timezone**, **committed
   hours/week**, **skill tags**), link an engineer to a **login** (per-row select, admins only),
   add functional roles, and remove engineers. Engineer rows show skills / GitHub / committed hours.
+  Removing one leaves their work in place without them (their tasks are unassigned; projects,
+  features, risks and the like lose their owner; their comments keep their name) and removes what
+  is only about them: allocations, time off, team and initiative seats, reviewer seats on
+  decisions, tracker accounts, and the same in scenarios.
 - **API:** `GET/POST /api/v1/team/engineers`, `PATCH/DELETE /api/v1/team/engineers/{id}`
   (engineer payload now includes `user_id`, `skill_tags`, `github_login`, `timezone`,
   `committed_hours_per_week`; an engineer's tracker accounts are `EngineerIdentity` rows the
@@ -2140,7 +2145,8 @@ what-if (the Gantt's §C5 covers task durations only).
   Creating one **snapshots** the initiative's tasks, dependencies, milestones, allocations,
   availability, and per-project scheduling knobs into editable scenario tables (live data is
   untouched). `base_captured_at` records the snapshot moment. Status: draft | ready | applied |
-  archived. · **MCP:** `list_scenarios`, `create_scenario`, `get_scenario`.
+  archived. Deleting a scenario removes it and its copies; live data is untouched. · **MCP:**
+  `list_scenarios`, `create_scenario`, `get_scenario`.
 
 ### T2. Edit the scenario (team / availability / milestones / deadlines / scope)
 - **UI:** the workspace **Edit** tab — sub-panels for team & availability, milestones & deadlines,

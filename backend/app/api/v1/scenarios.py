@@ -62,6 +62,7 @@ from app.schemas.scenarios import (
     ScenarioUpdate,
 )
 from app.services.access import ensure_initiative_editable
+from app.services.cascade import delete_scenarios
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
 from app.services.scenario_apply import (
     ScenarioApplyError,
@@ -192,20 +193,7 @@ async def delete_scenario(session: SessionDep, user: PlannerWriter, scenario_id:
     if scenario is None:
         return
     await ensure_initiative_editable(session, user, scenario.initiative_id)
-    for model in (
-        ScenarioTask,
-        ScenarioDependency,
-        ScenarioMilestone,
-        ScenarioAllocation,
-        ScenarioAvailability,
-        ScenarioProject,
-    ):
-        rows = await session.execute(
-            select(model).where(col(model.scenario_id) == scenario_id)
-        )
-        for row in rows.scalars().all():
-            await session.delete(row)
-    await session.delete(scenario)
+    await delete_scenarios(session, [scenario_id])
     await session.commit()
 
 
