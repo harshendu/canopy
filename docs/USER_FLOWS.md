@@ -654,6 +654,10 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **The parent is a task that exists:** a `parent_id` on create or edit that names no task is
   `422 invalid_parent` and nothing is written. A parent in another project is allowed (a tracker
   sync and an initiative proposal make them).
+- **No task is its own ancestor:** making a task its own parent, or putting it under one that is
+  already under it, is `422 invalid_parent` on every write that takes a parent: these routes,
+  proposals (§AA), draft plans (§C10) and scenarios (§T2). A loop stored before this check still
+  shows everywhere, and is undone by clearing one of its parents.
 - **Key + first status:** every new task gets a human **key** (`<project key>-<n>`, e.g. `CHK-12`;
   a project's `task_key_prefix` overrides the prefix, keys already in use are skipped) and — unless
   it is a summary task — a **first status**: the `status` asked for (must be a column of the
@@ -1117,8 +1121,8 @@ boundaries).
   the design-doc/PRD url). Select a plan to expand it: add proposed tasks (name, **type** —
   story/task · epic/phase · milestone, **estimate (days)**, **story points**, and a **parent**
   epic to nest under), and remove tasks. Drafts carry a status: **draft → synced → archived**.
-  A parent (`parent_id`) is another draft task of the same plan, never itself
-  (`422 invalid_parent`).
+  A parent (`parent_id`) is another draft task of the same plan, never itself or one nested
+  under it (`422 invalid_parent`).
 - **API:** `GET/POST /api/v1/projects/{id}/draft-plans`, `GET/PATCH/DELETE
   /api/v1/draft-plans/{plan_id}`, `POST /api/v1/draft-plans/{plan_id}/tasks`,
   `PATCH/DELETE /api/v1/draft-tasks/{task_id}` (writes are planner-gated) · **MCP:**
@@ -1176,6 +1180,10 @@ boundaries).
   first; each stamped with `external_provider/_id/_key`), then the next sync pulls them back. The
   result says `mode` (native | tracker) with per-task created/updated/failed · **MCP:**
   `finalize_draft_plan` (skill `drafting-tickets`).
+- **Nesting that loops is not finalised** (`422 invalid_parent`, nothing written or pushed): a
+  plan whose draft tasks are nested in a loop, or a second native finalise that would make a
+  task its own ancestor because someone has since re-nested the tasks in canopy (move them
+  there first).
 - **What finalising links** (`app/services/plan_links.py`, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md)
   §5.3): once a draft task has its task — at once natively, at the sync that brings its item back
   when mirrored — the **story** it delivers gets the task (unless another live task already
@@ -1770,6 +1778,10 @@ Execution works **with or without** a tracker, and Jira is one tracker among sev
   `project_id` goes beside the config (§J1). **Identities (`EngineerIdentity`)** map an
   account in any tracker onto one engineer (matched by account id, then email, then exact name;
   else auto-created).
+- **Parents never loop:** a sync (poll, webhook, ingest, file or tracker link) stores no parent
+  loop and never fails for one. Where the items' parents would close one, it is cut: a stored
+  parent the tracker no longer says goes first (the tracker turned a branch upside down), else
+  one item of the tracker's own loop is left without a parent (logged as a warning).
 - **Trackers shipped:**
   - **Jira** (`app/connectors/jira.py`) — everything: JQL reads, project statuses with their
     categories, changelog history, board sprints, webhooks (`/webhooks/jira`), OAuth, content
@@ -2871,6 +2883,10 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   mass-assignment; a create item may declare a `ref` handle that later items point at
   (`parent_ref`, `predecessor_ref`, `task_ref`, …), so one proposal can stage "create
   phase → tasks under it → wire dependencies" before any ids exist.
+- **Parents:** a task's `parent_id` must be a task of the proposal's projects, `parent_ref` must
+  name a task created in the proposal, and the plan the included changes leave must nest no
+  task under itself (`422 invalid_parent` at staging, revising, an inline edit and apply). The
+  changes are judged together, so one proposal can turn a branch upside down.
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
   project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).

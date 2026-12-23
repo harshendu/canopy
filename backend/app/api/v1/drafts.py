@@ -420,6 +420,9 @@ async def finalize_draft_plan(
             delegate=payload.delegate,
             open_intake=payload.open_intake,
         )
+    except drafts.DraftError as exc:  # nesting that loops
+        await session.rollback()
+        raise _http(exc) from exc
     except draft_sync.DraftWriteBlockedError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except draft_sync.DraftPushError as exc:

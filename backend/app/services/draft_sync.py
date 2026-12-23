@@ -59,6 +59,7 @@ from app.services import (
     lifecycle_service,
     plan_links,
     tracker_sync,
+    wbs,
     work_service,
 )
 from app.services import drafts as draft_service
@@ -240,6 +241,7 @@ async def materialize_native(
     tasks = await _plan_tasks(session, plan.id or 0)
     native = await feature_enabled(session, "tracking.native")
     task_for: dict[int, int] = {}
+    moved: list[Task] = []  # tasks already made that this finalise puts under another
     results: list[DraftPushTaskResult] = []
     created = updated = 0
     for draft in tasks:
@@ -251,8 +253,9 @@ async def materialize_native(
             existing.description = draft.description
             existing.duration = max(draft.estimate_days, 0)
             existing.story_points = draft.story_points
-            if parent_task is not None:
+            if parent_task is not None and existing.parent_id != parent_task:
                 existing.parent_id = parent_task
+                moved.append(existing)
             task = existing
             updated += 1
             action = "updated"
@@ -289,6 +292,7 @@ async def materialize_native(
             )
         )
     await session.flush()
+    await _check_nesting(session, moved)
     await _link_feature_epic(session, plan, tasks, task_for)
     report = await plan_links.link_plan(session, plan, task_for, person=person,
                                         delegate=delegate)
@@ -299,6 +303,34 @@ async def materialize_native(
             await design_docs.upsert_link(session, source_doc, DocLinkEntity.task, task_id)
     await tracker_sync.replan(session, {plan.project_id})
     return created, updated, results, report
+
+
+async def _check_nesting(session: AsyncSession, moved: list[Task]) -> None:
+    """A second finalise nests tasks already made as the plan has them, beside whatever a
+    person has since moved in canopy: refused (422 `invalid_parent`, the caller rolls back)
+    where that makes a task its own ancestor."""
+    for task in moved:
+        if task.id is None or task.parent_id is None:
+            continue
+        if await wbs.would_loop(session, task.id, task.parent_id):
+            raise draft_service.DraftError(
+                wbs.INVALID_PARENT,
+                f"Nesting the plan's tasks would loop: in canopy, task {task.parent_id} is "
+                f"already under task {task.id} ({task.name}). Move it in canopy first, then "
+                "finalise.", 422, field="parent_id")
+
+
+def _check_plan_nesting(drafts: list[DraftTask]) -> None:
+    """A plan whose draft tasks are nested in a loop is not finalised, natively or to a
+    tracker (422 `invalid_parent`; a database may hold one from before the check)."""
+    names = {d.id: d.name for d in drafts if d.id is not None}
+    found = wbs.loops({d.id: d.parent_id for d in drafts if d.id is not None})
+    if found:
+        raise draft_service.DraftError(
+            wbs.INVALID_PARENT,
+            "These draft tasks are nested in a loop: "
+            f"{', '.join(names[i] for i in found[0])}. Take one out from under the others, "
+            "then finalise.", 422, field="parent_id")
 
 
 async def _link_feature_epic(
@@ -374,6 +406,7 @@ async def finalize_plan(
     project = await session.get(Project, plan.project_id)
     if project is None:
         raise DraftPushError("Project not found")
+    _check_plan_nesting(await _plan_tasks(session, plan_id))
 
     connection: Connection | None = None
     if connection_id is not None:

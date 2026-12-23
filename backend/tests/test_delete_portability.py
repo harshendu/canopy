@@ -695,6 +695,16 @@ async def test_a_draft_task_is_parented_in_its_own_plan(
     assert self_reading == []
 
 
+async def _as_stored(
+    session: AsyncSession, model: Any, pairs: tuple[tuple[int, int], ...]
+) -> None:
+    """Parents as a database may hold them from before the routes checked them."""
+    for task, parent in pairs:
+        await session.execute(update(model).where(col(model.id) == task)
+                              .values(parent_id=parent))
+    await session.commit()
+
+
 async def _own_parents(session: AsyncSession, model: Any) -> int:
     return await _count(session, model, model.parent_id == model.id)
 
@@ -703,17 +713,14 @@ async def _own_parents(session: AsyncSession, model: Any) -> int:
 async def test_a_row_that_is_its_own_ancestor_still_deletes(
     client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
 ) -> None:
-    """Nothing stops a parent loop. MySQL and MariaDB refuse to delete a row that names itself,
-    so moving children up must never make one."""
+    """A database may hold a parent loop from before the routes refused one. MySQL and MariaDB
+    refuse to delete a row that names itself, so moving children up must never make one."""
     session = db_session
     admin = await _admin(client, session)
     project, _ = await _two_projects(client, session, admin)
     alone, a, b = [await _made(client, "/tasks", {"project_id": project, "name": n}, admin)
                    for n in ("alone", "a", "b")]
-    for task, parent in ((alone, alone), (a, b), (b, a)):
-        resp = await client.patch(f"{API}/tasks/{task}", json={"parent_id": parent},
-                                  headers=admin)
-        assert resp.status_code == 200, resp.text
+    await _as_stored(session, Task, ((alone, alone), (a, b), (b, a)))
     for task in (alone, a):
         resp = await client.delete(f"{API}/tasks/{task}", headers=admin)
         assert resp.status_code == 204, resp.text
@@ -725,11 +732,7 @@ async def test_a_row_that_is_its_own_ancestor_still_deletes(
     plan = await _made(client, f"/projects/{project}/draft-plans", {"title": "P"}, admin)
     alone, a, b = [await _made(client, f"/draft-plans/{plan}/tasks", {"name": n}, admin)
                    for n in ("alone", "a", "b")]
-    for task, parent in ((alone, alone), (a, b), (b, a)):
-        # Refused by the route for itself: as a database may hold it from before.
-        await session.execute(update(DraftTask).where(col(DraftTask.id) == task)
-                              .values(parent_id=parent))
-    await session.commit()
+    await _as_stored(session, DraftTask, ((alone, alone), (a, b), (b, a)))
     for task in (alone, a):
         resp = await client.delete(f"{API}/draft-tasks/{task}", headers=admin)
         assert resp.status_code == 204, resp.text
@@ -745,10 +748,7 @@ async def test_a_row_that_is_its_own_ancestor_still_deletes(
     alone, a, b = [await _made(client, f"/scenarios/{sid}/tasks",
                                {"project_id": project, "name": n}, admin)
                    for n in ("alone", "a", "b")]
-    for task, parent in ((alone, alone), (a, b), (b, a)):
-        resp = await client.patch(f"{API}/scenario-tasks/{task}", json={"parent_id": parent},
-                                  headers=admin)
-        assert resp.status_code == 200, resp.text
+    await _as_stored(session, ScenarioTask, ((alone, alone), (a, b), (b, a)))
     for task in (alone, a):
         resp = await client.delete(f"{API}/scenario-tasks/{task}", headers=admin)
         assert resp.status_code == 204, resp.text

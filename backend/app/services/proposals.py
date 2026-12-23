@@ -93,7 +93,7 @@ from app.schemas.entities import (
 )
 from app.schemas.learning_suite import ProfileFields
 from app.schemas.proposal import ProposalReviseRequest
-from app.services import design_docs, sprint_service, workflow
+from app.services import design_docs, sprint_service, wbs, workflow
 from app.services.features import feature_enabled
 from app.services.metadata import normalize_tags
 from app.services.org import project_team_id
@@ -151,6 +151,7 @@ class RevisionIssue:
     error: str
     item_id: int | None = None
     add_index: int | None = None
+    code: str | None = None  # an `ItemRefusedError`'s code
 
 
 class RevisionRejectedError(Exception):
@@ -714,6 +715,7 @@ async def check_items(
     declared_refs: set[str] = set()
     overlay: dict[tuple[str, int], dict[str, Any]] = {}
     bindings: set[tuple[object, ...]] = set()  # each code binding once in a proposal
+    moves = _planned_parents(items)  # where the tasks end up, for the parent loop check
     # what each ref handle names, for links that must point at the right kind of entity
     ref_types = {
         item.ref: item.entity_type
@@ -743,12 +745,30 @@ async def check_items(
                 if item.entity_id is None:
                     raise ValueError(f"{item.action.value} requires entity_id")
                 await _check_target(
-                    session, item, fields, projects, scope_level, scope_id, overlay
+                    session, item, fields, projects, scope_level, scope_id, overlay, moves
                 )
         except ValueError as exc:
             issues.append(ItemIssue(index=index, error=str(exc), item_id=item.id,
                                     code=exc.code if isinstance(exc, ItemRefusedError) else None))
     return issues
+
+
+def _planned_parents(items: list[ProposalItem]) -> dict[int, int | None]:
+    """The parent each included task update leaves its task with (the last one wins, as apply
+    writes them in order), so a loop is judged on the plan apply would leave: a branch may be
+    turned upside down in two changes. Pure."""
+    moves: dict[int, int | None] = {}
+    for item in items:
+        if (item.excluded or item.entity_id is None or item.entity_type != ProposalEntity.task
+                or item.action != ProposalAction.update):
+            continue
+        try:
+            fields = _validate_payload(item.entity_type, item.action, effective_payload(item))
+        except ValueError:
+            continue  # its own check reports it
+        if "parent_id" in fields:
+            moves[item.entity_id] = fields["parent_id"]
+    return moves
 
 
 async def _check_people(session: AsyncSession, fields: dict[str, Any]) -> None:
@@ -787,7 +807,12 @@ async def _check_create(
             raise ValueError("task project is outside this proposal's scope")
         parent_id = fields.get("parent_id")
         if parent_id is not None and await _task_in_scope(session, parent_id, projects) is None:
-            raise ValueError(f"parent task {parent_id} not found in scope")
+            raise ItemRefusedError(wbs.INVALID_PARENT,
+                                   f"parent task {parent_id} not found in scope")
+        parent_ref = payload.get("parent_ref")
+        if parent_ref is not None and (ref_types or {}).get(parent_ref) != ProposalEntity.task:
+            raise ItemRefusedError(wbs.INVALID_PARENT,
+                                   f"parent_ref '{parent_ref}' does not name a task")
         if fields.get("status") is not None:
             await _check_status(session, int(fields["project_id"]), str(fields["status"]))
     elif entity == ProposalEntity.dependency:
@@ -1042,15 +1067,20 @@ async def _check_target(
     scope_level: ProposalScope,
     scope_id: int,
     overlay: dict[tuple[str, int], dict[str, Any]] | None = None,
+    moves: dict[int, int | None] | None = None,
 ) -> None:
     """Update/resolve items must point at a live entity inside the proposal's scope.
-    `overlay` holds the development profiles the items before this one leave (`check_items`)."""
+    `overlay` holds the development profiles the items before this one leave, `moves` the
+    parents the included items leave their tasks with (`check_items`)."""
     entity, entity_id = item.entity_type, item.entity_id
     assert entity_id is not None
     if entity == ProposalEntity.task:
         task = await _task_in_scope(session, entity_id, projects)
         if task is None:
             raise ValueError(f"task {entity_id} not found in scope")
+        parent_id = fields.get("parent_id")
+        if parent_id is not None and parent_id != task.parent_id:
+            await _check_new_parent(session, item, parent_id, projects, moves or {})
         if fields.get("status") is not None:
             if task.status_owner != CANOPY_OWNER:
                 raise ValueError(
@@ -1105,6 +1135,23 @@ async def _check_target(
         await _check_feature(session, fields, projects, entity_id)
     else:
         raise ValueError(f"{entity.value} does not support {item.action.value}")
+
+
+async def _check_new_parent(
+    session: AsyncSession, item: ProposalItem, parent_id: int, projects: set[int],
+    moves: dict[int, int | None],
+) -> None:
+    """A task update that moves its task: under a task of the proposal's projects, and never
+    making the task its own ancestor. A value the reviewer excluded, or one a later item
+    replaces, never lasts, so it is not judged for a loop."""
+    assert item.entity_id is not None
+    if await _task_in_scope(session, parent_id, projects) is None:
+        raise ItemRefusedError(wbs.INVALID_PARENT, f"parent task {parent_id} not found in scope")
+    if item.excluded or moves.get(item.entity_id) != parent_id:
+        return
+    if await wbs.would_loop(session, item.entity_id, parent_id, moves):
+        raise ItemRefusedError(wbs.INVALID_PARENT,
+                               wbs.loop_message(item.entity_id, parent_id))
 
 
 def _profile_changes(fields: dict[str, Any]) -> dict[str, Any]:
@@ -1824,9 +1871,11 @@ async def revise_proposal(
     for issue in after:
         item = sequence[issue.index]
         if id(item) in add_index:
-            introduced.append(RevisionIssue(error=issue.error, add_index=add_index[id(item)]))
+            introduced.append(RevisionIssue(error=issue.error, add_index=add_index[id(item)],
+                                            code=issue.code))
         elif known_errors.get(item.id) != issue.error:
-            introduced.append(RevisionIssue(error=issue.error, item_id=item.id))
+            introduced.append(RevisionIssue(error=issue.error, item_id=item.id,
+                                            code=issue.code))
     if introduced:
         await session.rollback()
         raise RevisionRejectedError(introduced)

@@ -46,7 +46,7 @@ from app.schemas.proposal import (
     ProposalReviseRequest,
     ProposalSourceDoc,
 )
-from app.services import access
+from app.services import access, wbs
 from app.services import proposals as svc
 from app.services.proposal_preview import build_proposal_preview
 from app.services.scheduling import CycleError
@@ -322,15 +322,17 @@ async def revise_proposal(
     try:
         await svc.revise_proposal(session, proposal, payload)
     except svc.RevisionRejectedError as exc:
+        errors = [
+            {"item_id": i.item_id, "add_index": i.add_index, "error": i.error}
+            for i in exc.issues
+        ]
+        parent = next((i for i in exc.issues if i.code == wbs.INVALID_PARENT), None)
+        if parent is not None:  # as staging and applying answer it
+            raise HTTPException(status_code=422, detail={
+                "code": wbs.INVALID_PARENT, "message": parent.error, "errors": errors}) from exc
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "invalid_items",
-                "errors": [
-                    {"item_id": i.item_id, "add_index": i.add_index, "error": i.error}
-                    for i in exc.issues
-                ],
-            },
+            detail={"code": "invalid_items", "errors": errors},
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -362,6 +364,19 @@ async def review_items_bulk(
         item.excluded = payload.excluded
     await session.commit()
     return await _detail(session, proposal)
+
+
+async def _refuse_bad_parent(session: SessionDep, proposal: Proposal, item_id: int) -> None:
+    """422 `invalid_parent` (nothing kept) when an inline edit would give a task a parent it
+    cannot have, as staging it would be refused."""
+    items = await svc.load_items(session, proposal)
+    with session.no_autoflush:
+        issues = await svc.check_items(session, proposal.scope_level, proposal.scope_id, items)
+    for issue in issues:
+        if issue.item_id == item_id and issue.code == wbs.INVALID_PARENT:
+            await session.rollback()
+            raise HTTPException(status_code=422,
+                                detail={"code": issue.code, "message": issue.error})
 
 
 @router.patch("/{proposal_id}/items/{item_id}", response_model=ProposalItemRead)
@@ -415,6 +430,8 @@ async def review_item(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail={"code": "invalid_override", "error": str(exc)},
                 ) from exc
+            if "parent_id" in new_overrides:
+                await _refuse_bad_parent(session, proposal, item_id)
             # A field the reviewer *added* has no stage-time baseline yet — capture the live
             # value now so the diff still reads "was → will be" (existing baselines are kept).
             if item.action != ProposalAction.create:

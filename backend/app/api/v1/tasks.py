@@ -71,9 +71,9 @@ def _tracking_http_error(exc: TrackingError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.detail())
 
 
-async def _check_parent(session: SessionDep, parent_id: int) -> None:
-    """422 `invalid_parent` unless `parent_id` can be a task's parent (`services/wbs.py`)."""
-    problem = await parent_problem(session, parent_id)
+async def _check_parent(session: SessionDep, parent_id: int, task_id: int | None = None) -> None:
+    """422 `invalid_parent` unless `parent_id` can be the task's parent (`services/wbs.py`)."""
+    problem = await parent_problem(session, parent_id, task_id)
     if problem is not None:
         raise HTTPException(
             status_code=422,
@@ -173,7 +173,7 @@ async def update_task(
             )
     parent_id = data.get("parent_id")
     if parent_id is not None and parent_id != task.parent_id:
-        await _check_parent(session, parent_id)
+        await _check_parent(session, parent_id, task_id)
     for field, value in data.items():
         setattr(task, field, value)
     await session.commit()

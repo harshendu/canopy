@@ -36,7 +36,7 @@ from sqlmodel import col, select
 from app.models.base import ClientRefEntity, DependencyType
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
 from app.models.spec import Spec, SpecStory
-from app.services import client_refs, learning_suite
+from app.services import client_refs, learning_suite, wbs
 from app.services.cascade import detach_children, promote_children
 
 MAX_LAG = 365
@@ -95,14 +95,25 @@ async def check_parent(
     session: AsyncSession, plan_id: int, parent_id: int | None, *,
     draft_task_id: int | None = None,
 ) -> None:
-    """A draft task is nested under another draft task of its own plan, never itself (422
-    `invalid_parent`): finalising looks for a parent in the plan alone."""
+    """A draft task is nested under another draft task of its own plan, never itself or one
+    nested under it (422 `invalid_parent`): finalising looks for a parent in the plan alone,
+    and no task is its own ancestor."""
     if parent_id is None:
         return
     parent = await session.get(DraftTask, parent_id)
     if parent is None or parent.plan_id != plan_id or parent_id == draft_task_id:
-        raise DraftError("invalid_parent",
+        raise DraftError(wbs.INVALID_PARENT,
                          "A draft task's parent is another draft task of its plan.", 422,
+                         field="parent_id")
+    if draft_task_id is None:
+        return  # a new draft task has nothing under it
+    rows = await session.execute(
+        select(DraftTask.id, DraftTask.parent_id).where(DraftTask.plan_id == plan_id))
+    parents = {int(row[0]): row[1] for row in rows.all()}
+    if parents.get(draft_task_id) != parent_id and wbs.makes_loop(parents, draft_task_id,
+                                                                  parent_id):
+        raise DraftError(wbs.INVALID_PARENT,
+                         "That draft task is nested under this one, so this would loop.", 422,
                          field="parent_id")
 
 
