@@ -38,6 +38,7 @@ from app.services.cascade import delete_task_cascade
 from app.services.features import feature_enabled
 from app.services.links import collect_task_links, external_urls
 from app.services.metadata import normalize_tags
+from app.services.wbs import INVALID_PARENT, parent_problem
 from app.services.workflow import TrackingError, initialise_native_task
 from app.services.workflow import move_task as workflow_move
 
@@ -70,9 +71,21 @@ def _tracking_http_error(exc: TrackingError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.detail())
 
 
+async def _check_parent(session: SessionDep, parent_id: int) -> None:
+    """422 `invalid_parent` unless `parent_id` can be a task's parent (`services/wbs.py`)."""
+    problem = await parent_problem(session, parent_id)
+    if problem is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": INVALID_PARENT, "message": problem, "field": "parent_id"},
+        )
+
+
 @router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
 async def create_task(session: SessionDep, user: PlannerWriter, payload: TaskCreate) -> Task:
     await ensure_project_editable(session, user, payload.project_id)
+    if payload.parent_id is not None:
+        await _check_parent(session, payload.parent_id)
     data = payload.model_dump(exclude={"status"})
     data["tags"] = normalize_tags(data.get("tags") or [])
     task = Task(**data)
@@ -158,6 +171,9 @@ async def update_task(
                 detail={"code": "adr_not_in_project",
                         "message": "A task implements a decision of its own project"},
             )
+    parent_id = data.get("parent_id")
+    if parent_id is not None and parent_id != task.parent_id:
+        await _check_parent(session, parent_id)
     for field, value in data.items():
         setattr(task, field, value)
     await session.commit()

@@ -651,6 +651,9 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **API:** `POST /api/v1/tasks` (optional `status`) · **MCP:** `create_task` (optional `status`).
 - **Notes:** a **summary** task is a phase/workstream; the WBS is built by setting `parent_id`,
   now exposed in the UI form (previously API/MCP-only) alongside the API/MCP.
+- **The parent is a task that exists:** a `parent_id` on create or edit that names no task is
+  `422 invalid_parent` and nothing is written. A parent in another project is allowed (a tracker
+  sync and an initiative proposal make them).
 - **Key + first status:** every new task gets a human **key** (`<project key>-<n>`, e.g. `CHK-12`;
   a project's `task_key_prefix` overrides the prefix, keys already in use are skipped) and — unless
   it is a summary task — a **first status**: the `status` asked for (must be a column of the
