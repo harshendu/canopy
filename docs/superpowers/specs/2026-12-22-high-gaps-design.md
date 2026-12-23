@@ -537,7 +537,8 @@ multi-writer knowledge store; automatic fetch or download.
 ## 10. What stays open (to state in GAPS.md and USER_FLOWS.md)
 
 - G-01: a half-done build; features with intake off; a hand-built story needs the user's adopt; a second person
-  builds only a task assigned to them; a squash- or rebase-merged story whose branch is gone is not taken over (its
+  can build only a task assigned to them or to no one (it then becomes theirs; another person's task only a
+  project planner can claim); a squash- or rebase-merged story whose branch is gone is not taken over (its
   hand-off head is in no branch).
 - G-02: named or admitted people are not told; the default still refuses; a team's or template's columns are
   widened only by their owners, for every project on them; separation covers gate decisions and GitHub approvals,

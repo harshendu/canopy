@@ -135,7 +135,8 @@ unnamed `claim_work` points at `next`. `build start` refuses a story canopy has 
 it back or the person says so. [`USER_FLOWS.md` §LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
 
 *Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
-person builds only a task assigned to them; a squash- or rebase-merged story whose branch is gone is not taken over
+person can build only a task assigned to them or to no one (it then becomes theirs; another person's task only a
+project planner can claim); a squash- or rebase-merged story whose branch is gone is not taken over
 (its hand-off head is in no branch).
 
 <a id="g-02"></a>

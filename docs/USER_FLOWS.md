@@ -4510,8 +4510,9 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   pushes even after their role changes, until a person stops it.
 - Across machines (§LS5c to §LS5e; suite 0.39.0 and canopy's contract 2.5, on branches, not yet
   merged or released): a half-done build is not taken over, nor anything with agent intake off; a
-  hand-built story needs the person's `build start --adopt`; a second person builds only a task
-  assigned to them (or as a planner of the project); a squash- or rebase-merged story whose branch
+  hand-built story needs the person's `build start --adopt`; a second person can build only a task
+  assigned to them or to no one (it then becomes theirs); another person's task only a project
+  planner can claim; a squash- or rebase-merged story whose branch
   is gone is not taken over (its hand-off's commit is in no branch). Verify and QA done elsewhere
   still leave the suite's Verify unmet; a story reviewed at heavy needs a suite-run review, and
   `provenance.suite` is the session's word; "a separate session" is attested, not observed. An
