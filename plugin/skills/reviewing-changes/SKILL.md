@@ -25,10 +25,15 @@ From the brief:
   dependencies between components). `adr_impact` shows what else a decision touches.
 - **Rules** — `rules.guidance` (team process) and `rules.attestations` (the Definition of Done the
   hand-off attested — check the evidence, don't take it on faith).
+- **The exit contract** — `stage.exit_contract.review_criteria` asks for one verdict per
+  acceptance criterion the brief lists. `stage.exit_contract.review_heavy` (connected, at
+  heavy effort) says the learning suite counts only a review it ran itself: tell the user that
+  before you start.
 
 ## 2. Read the change
 
 - The PR from `history.pull_requests` (`list_open_prs`, `read_repo_file` for files you need).
+  `history.handoff.head_sha` is the commit the hand-off named; name the one you actually read.
 - Is it the change the plan described, no more? Unplanned scope is a finding.
 - Does it honour every binding decision? Check each fitness rule against the imports and calls
   the diff adds. Run the **`pr-to-adr-linker`** skill: an architecturally significant change
@@ -40,14 +45,26 @@ From the brief:
 ## 3. Record the verdict — `submit_review`
 
 `submit_review(claim_id, kind="review", verdict=…, findings=[{severity, path, line, note}],
-checked=[…], head_sha=…, body=…)`
+criteria=[{criterion_ref, verdict, note, deferred_reason}], checked=[…], head_sha=…, body=…)`
 
 - `verdict`: **pass** (moves on) · **concerns** (moves on with findings attached — use for
   minor issues a person may accept at sign-off) · **fail** (back to the implementer).
 - `severity`: `blocker` (must change) · `major` · `minor` · `nit`. A fail needs at least one
   blocker or major; say exactly what to change and where.
-- `head_sha`: the commit you reviewed — a verdict on an older commit goes stale when the PR moves.
+- `criteria`: judge each acceptance criterion on its own evidence, named by the brief's
+  reference (`AC-1.2`): `met` · `partly` · `not_met` · `cannot_tell` (no evidence either way;
+  never `met` on the hand-off's word). `note` says what you saw; `deferred_reason` is your view
+  of why one can wait, not a waiver (a person waives). canopy changes no criterion's status.
+- `head_sha`: the commit you reviewed — canopy copies none for you, and a verdict on an older
+  commit goes stale when the PR moves.
 - `checked`: what you verified (criteria, decisions, files) — your evidence trail.
+
+**Then read the answer and tell the user** what it says, in canopy's words:
+`evaluation.advisories` (`review_criteria_unmet`: a pass or concerns with a must criterion not
+met; `review_criteria_missing`: a must criterion with no verdict;
+`review_heavy_suite_only`: recorded and the card moves, but the suite will not count it) and
+`criteria_dropped` (references that are not this task's, whose verdicts were not kept). None of
+them blocks.
 
 ## Don'ts
 

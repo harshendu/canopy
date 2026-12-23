@@ -102,6 +102,10 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
 - A QA report's cases name criteria (`criterion_id` or `criterion_ref`, with the case's
   `ref`) and set them (`criteria` in the answer, `kept: false` when the report was refused
   and nothing stands).
+- `submit_review` takes a verdict per acceptance criterion (`criteria`), and `head_sha`: the
+  suite counts a review made in canopy only with a verdict for every must criterion, on the
+  story's head. Tell the user the answer's `evaluation.advisories`, and at heavy effort the
+  brief's `stage.exit_contract.review_heavy`: the suite counts only a review it ran itself.
 - A column whose `distinct_actor` reads sessions (`by: session`, the story template's) lets
   one person's second session review the first's work; `find_work` sends this session's ref.
 
@@ -161,10 +165,15 @@ it as printed:
   A scope over 500 entries goes in parts at the same `source_version`, `complete=true` on the
   last part only.
 - **Shared or personal follows the home document, on every read**: with no home, or a personal
-  doc of yours, the push is yours alone, anyone's to make. A home that is not personal (shared,
+  doc of yours, the push is yours alone (until you share it, below), anyone's to make. A home that is not personal (shared,
   or a Claude doc not yet shared in Claude) needs a writer of it and a planner (the project's,
   or for the workspace a planner or an admin): its entries are shared while the document is,
   and stop showing to others if it is unshared.
+- **A session never shares knowledge.** The person who pushed may share their own project
+  entries with everyone, in canopy: the project's Governance -> Knowledge tab, Share with
+  everyone (never Global). The push's `shared_through` is `share` or `home_document` when
+  others see what it sent, null when only you do: then tell the user where to share. What
+  `list_knowledge` answers says `shared_by` and `yours` per entry.
 - **An entry** is `{ref, kind, title, level?, state?, home_url?, adr?, components?, counts?,
   targets?}`. `ref` is the suite's id, unique in a push: an item's id (`<pack>.<item>`) for a
   house rule (a must or should item) or a decision check (an item of kind decision: its own
@@ -231,4 +240,4 @@ it as printed:
 
 Turning the link on or off; approving a document; changing a project's profile or a floor;
 applying a proposal; deciding a gate; finalising a plan; accepting a one-way decision;
-delegating work or opening the intake. Ask the user, and point them at canopy's UI.
+delegating work or opening the intake; widening who may claim a column; sharing knowledge. Ask the user, and point them at canopy's UI.

@@ -16,10 +16,13 @@ code — evaluator and author stay separate sessions.
    A `same_actor` refusal means this session implemented it: leave it for another session.
 2. Follow `reviewing-changes`: intent, plan, binding decisions and fitness rules, rules; read the
    PR; run `pr-to-adr-linker`.
-3. `submit_review(kind="review", verdict, findings, checked, head_sha)`.
+3. `submit_review(kind="review", verdict, findings, criteria, checked, head_sha)`: one `criteria`
+   verdict per acceptance criterion the brief lists, and `head_sha`, the commit you reviewed.
 4. Keep the claim alive with `report_progress`; stop on `claim_lost` or a `stop` directive.
 
 ## Report back
 
-The task key, your verdict, the blocking findings in one line each, and where canopy routed it
-(`moved_to`) or the gate a person must decide (`review_url`).
+The task key, your verdict, the blocking findings in one line each, the criteria not met, and
+where canopy routed it (`moved_to`) or the gate a person must decide (`review_url`). Give the
+answer's `evaluation.advisories` messages and any `criteria_dropped` as canopy wrote them, and
+the brief's `stage.exit_contract.review_heavy` sentence when it has one.
