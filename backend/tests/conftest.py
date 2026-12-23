@@ -17,7 +17,7 @@ from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import SQLModel
 
 import app.models
-from app.core.db import get_session
+from app.core.db import configure, get_session
 from app.main import app
 
 # The suite runs on in-memory SQLite. `CANOPY_TEST_DATABASE_URL` points the tests' engine at a
@@ -34,7 +34,7 @@ test_engine = (
         poolclass=StaticPool,
     )
     if IS_SQLITE
-    else create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    else configure(create_async_engine(TEST_DATABASE_URL, poolclass=NullPool))
 )
 TestSession = async_sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
 
