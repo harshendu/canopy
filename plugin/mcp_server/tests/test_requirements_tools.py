@@ -31,9 +31,10 @@ NS = lifecycle.CLIENT_NAMESPACE
 # component_ids and an optional proposed_by_id, get_dev_profile.feature) and the calls from
 # update_spec_story to reopen_feature below. No my_workspace: propose_adr takes the caller's
 # engineer itself. A minor version: a suite at 2.0 still connects (the handshake compares
-# majors). canopy speaks 2.2 since the suite's L-8 (docs/LEARNING_SUITE.md §16.13): what it adds
-# is pinned with every other call in tests/test_contract_pin.py; this file's calls are 2.2's too.
-CONTRACT_VERSION = "2.4"
+# majors). canopy speaks 2.2 since the suite's L-8 (docs/LEARNING_SUITE.md §16.13): what it adds,
+# and each later minor, is pinned with every other call in tests/test_contract_pin.py; this
+# file's calls are all in those.
+CONTRACT_VERSION = "2.5"
 CONTRACT_ARGS = {
     "create_feature": {"project_id", "title", "idea", "for_whom", "why_now", "size",
                        "no_outcome", "client_ref"},

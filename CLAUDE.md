@@ -339,10 +339,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   the suite reads `list_rules` as its pack `canopy.<project>`); a `code_binding` proposal item
   brings learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal is a
-  planning write on its scope. canopy speaks contract 2.4 (`suite_vocabulary.CONTRACT_VERSION`;
-  a suite at 2.0, 2.1, 2.2 or 2.3 still connects): `plugin/mcp_server/tests/test_contract_pin.py`
-  pins all 61 calls of 2.4 (the same as 2.3's: it adds no call) against the tools beside 2.3's 61,
-  2.2's 58 and 2.1's 48
+  planning write on its scope. canopy speaks contract 2.5 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0, 2.1, 2.2, 2.3 or 2.4 still connects): `plugin/mcp_server/tests/test_contract_pin.py`
+  pins all 61 calls of 2.5 (2.4's and 2.3's calls; 2.5 adds one argument, a review's `criteria`)
+  against the tools beside 2.4's 61, 2.3's 61, 2.2's 58 and 2.1's 48
   (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
   `backend/tests/test_learning_suite_contract.py` holds the version equal to the newest pin, the
   profile cases' major, the handshake tool and this line — raising it means a new pin and each

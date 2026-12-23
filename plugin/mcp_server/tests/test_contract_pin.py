@@ -1,10 +1,9 @@
 """Every call of the learning suite's contract, pinned against canopy's tools
 (docs/LEARNING_SUITE.md §16.7, §16.9, §16.13, §16.17; B11): each call is a tool, each argument
 the contract names is still accepted, and every argument a tool adds is optional. canopy speaks
-2.4, and the pins of 2.1, 2.2 and 2.3 stay beside it: a suite at 2.1, 2.2 or 2.3 makes every call
-it knows against canopy at 2.4. `tests/data/contract-2.1-calls.json`, `contract-2.2-calls.json`,
-`contract-2.3-calls.json` and `contract-2.4-calls.json` are the calls of the learning
-repository's tools/canopy/contract.json
+2.5, and the pins of 2.1, 2.2, 2.3 and 2.4 stay beside it: a suite at 2.1, 2.2, 2.3 or 2.4 makes
+every call it knows against canopy at 2.5. `tests/data/contract-2.1-calls.json` to
+`contract-2.5-calls.json` are the calls of the learning repository's tools/canopy/contract.json
 at each version; every one of them is built."""
 
 from __future__ import annotations
@@ -64,6 +63,11 @@ PIN_2_4 = json.loads((DATA / "contract-2.4-calls.json").read_text())
 CALLS_2_4: dict[str, dict] = PIN_2_4["calls"]
 # 2.4 adds no call and no argument (the suite's run ledger; docs/LEARNING_SUITE.md §16.20): it
 # widens the `provenance` object that submit_plan, submit_work and submit_review carry.
+PIN_2_5 = json.loads((DATA / "contract-2.5-calls.json").read_text())
+CALLS_2_5: dict[str, dict] = PIN_2_5["calls"]
+# 2.5 adds no call and one optional argument: a review's verdict per acceptance criterion
+# (the high-gaps design §7).
+ARGS_NEW_IN_2_5 = {"submit_review": {"criteria"}}
 MODULES = (projects, proposals, planning, connectors, team, architecture, drafts, scenarios,
            metadata, docs, specs, delivery, outcomes, sprints, tracking, work, learning_suite,
            lifecycle)
@@ -169,6 +173,37 @@ def test_2_4_adds_no_call() -> None:
 def test_every_call_of_2_4_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
     assert name in TOOLS, name
     call = CALLS_2_4[name]
+    parameters = inspect.signature(TOOLS[name]).parameters
+    accepted = set(parameters)
+    assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))
+    required = {p for p, spec in parameters.items() if spec.default is inspect.Parameter.empty}
+    assert required <= set(call["required"]), (name, sorted(required - set(call["required"])))
+
+
+def test_2_5_adds_only_criteria_on_submit_review() -> None:
+    """2.5 is a minor version: 2.4's 61 calls with the same required arguments, and one
+    optional argument, `criteria`, on submit_review."""
+    assert PIN_2_5["contract"] == "2.5"
+    assert len(CALLS_2_5) == 61
+    assert set(CALLS_2_5) == set(CALLS_2_4)
+    for name, call in CALLS_2_4.items():
+        assert set(call["required"]) == set(CALLS_2_5[name]["required"]), name
+        if name not in ARGS_NEW_IN_2_5:
+            assert CALLS_2_5[name] == call, name
+    added = {name: set(CALLS_2_5[name]["args"]) - set(call["args"])
+             for name, call in CALLS_2_4.items()}
+    assert {name: args for name, args in added.items() if args} == ARGS_NEW_IN_2_5
+    review = CALLS_2_5["submit_review"]
+    assert set(review["args_added"]) == {"criteria"}
+    assert "criteria" not in review["required"]
+    assert set(CALLS_2_4["submit_review"]["args"]) <= set(review["args"])
+    assert inspect.signature(TOOLS["submit_review"]).parameters["criteria"].default is None
+
+
+@pytest.mark.parametrize("name", sorted(CALLS_2_5))
+def test_every_call_of_2_5_takes_its_arguments_and_adds_only_optional_ones(name: str) -> None:
+    assert name in TOOLS, name
+    call = CALLS_2_5[name]
     parameters = inspect.signature(TOOLS[name]).parameters
     accepted = set(parameters)
     assert set(call["args"]) <= accepted, (name, sorted(set(call["args"]) - accepted))

@@ -3,14 +3,15 @@
 Pure (no database, no I/O):
 
 * `CONTRACT_VERSION` — the contract canopy speaks. The handshake connects only when the suite's
-  major is the same (a suite at 2.0, 2.1, 2.2 or 2.3 connects to canopy at 2.4); the shared profile
+  major is the same (a suite at 2.0 to 2.4 connects to canopy at 2.5); the shared profile
   cases (`tests/data/profile_cases.json`) carry the major too. 2.1 (docs/LEARNING_SUITE.md §12)
   adds calls and optional arguments, and `propose_adr` takes the caller's engineer; 2.2
   (§16.13) adds the queue's calls and optional arguments for the suite's L-8; 2.3 (§16.17)
   adds the feature's close, its traceability and the lifecycle measures (C6) and
   `update_outcome`'s `check_at` for the suite's L-9; 2.4 (§16.20) adds no call and widens an
-  artifact's provenance by `run`, `packs` and `items`. The plugin's `tests/test_contract_pin.py`
-  pins every call of 2.1, 2.2, 2.3 and 2.4 against the tools.
+  artifact's provenance by `run`, `packs` and `items`; 2.5 adds no call and one argument, a
+  review's `criteria` (a verdict per acceptance criterion). The plugin's
+  `tests/test_contract_pin.py` pins every call of 2.1 to 2.5 against the tools.
 * `canopy_vocabulary(kinds)` — canopy's own names, which the handshake answers with: the
   lifecycle's stages, the document kinds with their stages, the severity scale and the work
   roles. The lifecycle's exit-check keys come with the feature lifecycle (C2).
@@ -41,7 +42,7 @@ from typing import Any
 
 from app.services.dev_profile import STAGES, vocabulary_names
 
-CONTRACT_VERSION = "2.4"
+CONTRACT_VERSION = "2.5"
 VOCABULARY_LIMIT = 16 * 1024
 SEVERITIES: tuple[str, ...] = ("blocker", "major", "minor", "nit")
 ROLES: tuple[str, ...] = ("implementer", "reviewer", "qa")

@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from typing import Any
 
 import httpx
 
@@ -527,6 +528,7 @@ def register(mcp, client) -> None:
         usage: dict | None = None,
         provenance: dict | None = None,
         citations: list[str] | None = None,
+        criteria: list[dict[str, Any]] | None = None,
     ) -> dict:
         """Record a review (`kind="review"`) or a QA report (`kind="qa_report"`) for the task you
         claimed in a review / QA stage. `verdict`: pass (canopy moves it on) | concerns (moves
@@ -553,11 +555,25 @@ def register(mcp, client) -> None:
         (paths, decisions as ADR-12, criteria), at most 100 items of 1 to 300 characters; the
         traceability ledger counts a decision it names. `provenance` / `citations`: the
         learning suite's, as for submit_work, kept in their own fields; the ledger reads the
-        citations only while canopy is connected."""
+        citations only while canopy is connected.
+
+        `criteria` (a review only; a QA report judges criteria through its cases): your verdict
+        on each acceptance criterion, [{criterion_ref (AC-1.2, as the brief lists it), verdict:
+        met | partly | not_met | cannot_tell, note, deferred_reason}], at most 100, each
+        reference once. canopy keeps them on the review with the criterion's text and writes no
+        criterion's status from them. `deferred_reason` is your words for why one can wait, not
+        a waiver. Send `head_sha`, the commit you reviewed: canopy copies none for you. A
+        reference the task doesn't have is left out and named in the answer's
+        `criteria_dropped`. The answer's `evaluation.advisories` never block; tell the user
+        them: `review_criteria_unmet` (pass or concerns, a must criterion not met),
+        `review_criteria_missing` (a must criterion with no verdict) and
+        `review_heavy_suite_only` (at heavy, the learning suite counts only a review it ran
+        itself)."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],
             "cases": cases or [], "checked": checked or [], "head_sha": head_sha,
             "provenance": provenance or None, "citations": citations or None,
+            "criteria": criteria or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
