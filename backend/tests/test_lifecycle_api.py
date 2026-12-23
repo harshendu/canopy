@@ -13,6 +13,7 @@ from app.core.security import hash_password
 from app.models.base import UserRole
 from app.models.team import Engineer
 from app.models.user import User
+from app.services import client_refs
 
 pytestmark = pytest.mark.asyncio
 
@@ -495,3 +496,31 @@ async def test_the_local_runs_session(client: Any, db_session: Any) -> None:
     board = (await client.get(f"{API}/projects/{s['pay']}/features", headers=s["arch"])).json()
     card = next(f for f in board["features"] if f["key"] == ref)
     assert card["next_step"] == cockpit["next_step"]
+
+
+@pytest.mark.parametrize("who", ["arch", "arch_agent"])
+async def test_a_create_that_loses_its_reference_race_answers_the_first(
+    client: Any, db_session: Any, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    """Two creates with one `client_ref` at once: the loser is rolled back, which expires the
+    caller's rows, and then answers the winner's feature, not a 500."""
+    s = await _setup(client, db_session)
+    body = {"title": "Faster refunds", "idea": "Refunds take five days.",
+            "for_whom": "Shoppers who return items", "client_ref": "refunds-1"}
+    url = f"{API}/projects/{s['pay']}/features"
+    first = await client.post(url, json=body, headers=s[who])
+    assert first.status_code == 201, first.text
+
+    real = client_refs.find
+    looks: list[int] = []
+
+    async def missed_once(*args: Any, **kwargs: Any) -> Any:
+        looks.append(1)
+        return None if len(looks) == 1 else await real(*args, **kwargs)
+
+    monkeypatch.setattr(client_refs, "find", missed_once)
+    lost = await client.post(url, json=body, headers=s[who])
+
+    assert lost.status_code == 200, lost.text
+    assert lost.json()["existing"] is True and lost.json()["id"] == first.json()["id"]
+    assert len(looks) == 2
