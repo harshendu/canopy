@@ -33,6 +33,7 @@ from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from app.core.db import get_named
 from app.models.base import ClientRefEntity, DependencyType
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
 from app.models.spec import Spec, SpecStory
@@ -100,7 +101,7 @@ async def check_parent(
     and no task is its own ancestor."""
     if parent_id is None:
         return
-    parent = await session.get(DraftTask, parent_id)
+    parent = await get_named(session, DraftTask, parent_id)
     if parent is None or parent.plan_id != plan_id or parent_id == draft_task_id:
         raise DraftError(wbs.INVALID_PARENT,
                          "A draft task's parent is another draft task of its plan.", 422,

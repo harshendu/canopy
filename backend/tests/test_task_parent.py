@@ -18,6 +18,8 @@ from app.models.project import Initiative, Project, Task
 from app.models.user import User
 
 API = "/api/v1"
+# Past what an id column holds: PostgreSQL's driver raises on the first, SQLite's on the second.
+TOO_BIG = (3_000_000_000, 2**70)
 
 
 async def _admin(client: Any, session: Any) -> dict[str, str]:
@@ -102,6 +104,36 @@ async def test_a_task_cannot_be_moved_under_a_task_that_does_not_exist(
                                  json={"parent_id": None})
     assert cleared.status_code == 200, cleared.text
     assert (await _parents(db_session))["Sub"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_id_no_column_can_hold_names_no_parent(client: Any, db_session: Any) -> None:
+    headers = await _admin(client, db_session)
+    _, one, _two = await _projects(db_session)
+    a, b, _c = await _chain(client, headers, one)
+    _plan_id, (draft,) = await _plan(client, headers, one, "D")
+    kept = await _stage(client, headers, one, [_move(a, None)])
+    item = f"{API}/proposals/{kept.json()['id']}/items/{kept.json()['items'][0]['id']}"
+
+    for huge in TOO_BIG:
+        made = await client.post(f"{API}/tasks", headers=headers,
+                                 json={"project_id": one, "name": "N", "parent_id": huge})
+        assert _refusal(made) == (422, "invalid_parent")
+        moved = await client.patch(f"{API}/tasks/{a}", headers=headers,
+                                   json={"parent_id": huge})
+        assert _refusal(moved) == (422, "invalid_parent")
+        for items in (
+            [{"entity_type": "task", "action": "create",
+              "payload": {"name": "N", "parent_id": huge}}],
+            [_move(a, huge)],
+            [_move(a, b), _move(b, huge)],  # the first one's loop walk passes through it
+        ):
+            staged = await _stage(client, headers, one, items)
+            assert _refusal(staged) == (422, "invalid_parent"), (items, staged.text)
+        assert _refusal(await _nest(client, headers, draft, huge)) == (422, "invalid_parent")
+        edit = await client.patch(item, json={"overrides": {"parent_id": huge}},
+                                  headers=headers)
+        assert _refusal(edit) == (422, "invalid_parent"), edit.text
 
 
 # --- No task is its own ancestor ------------------------------------------------------------
@@ -257,6 +289,128 @@ async def test_a_revision_or_override_cannot_introduce_a_loop(
     fine = await client.patch(f"{API}/proposals/{pid}/items/{item}",
                               json={"overrides": {"parent_id": b}}, headers=headers)
     assert fine.status_code == 200, fine.text
+
+
+@pytest.mark.asyncio
+async def test_an_override_that_closes_a_loop_on_another_change_is_refused(
+    client: Any, db_session: Any
+) -> None:
+    """B is under A. The plan takes B out and puts A under it: an override that puts B back
+    restates B's parent, so the loop is the other change's."""
+    headers = await _admin(client, db_session)
+    _, one, _two = await _projects(db_session)
+    a, b, c = await _chain(client, headers, one)
+    staged = await _stage(client, headers, one, [_move(b, None), _move(a, b)])
+    assert staged.status_code == 201, staged.text
+    pid = staged.json()["id"]
+    item = f"{API}/proposals/{pid}/items/{staged.json()['items'][0]['id']}"
+
+    back = await client.patch(item, json={"overrides": {"parent_id": a}}, headers=headers)
+
+    assert _refusal(back) == (422, "invalid_parent"), back.text
+    detail = (await client.get(f"{API}/proposals/{pid}", headers=headers)).json()
+    assert [i["overrides"] for i in detail["items"]] == [None, None]
+    # One that leaves no loop is kept, and may be cleared again.
+    fine = await client.patch(item, json={"overrides": {"parent_id": c}}, headers=headers)
+    assert fine.status_code == 200, fine.text
+    cleared = await client.patch(item, json={"overrides": {}}, headers=headers)
+    assert cleared.status_code == 200, cleared.text
+
+
+@pytest.mark.asyncio
+async def test_clearing_an_override_cannot_bring_a_loop_back(
+    client: Any, db_session: Any
+) -> None:
+    """A goes under C in the plan. The reviewer keeps A where it is and puts C under A:
+    clearing the first override would now loop."""
+    headers = await _admin(client, db_session)
+    _, one, _two = await _projects(db_session)
+    a, _b, c = await _chain(client, headers, one)
+    staged = await _stage(client, headers, one, [_move(a, c), _move(c, None)])
+    assert staged.status_code == 201, staged.text
+    pid = staged.json()["id"]
+    first, second = (f"{API}/proposals/{pid}/items/{i['id']}" for i in staged.json()["items"])
+    for url, parent in ((first, None), (second, a)):
+        kept = await client.patch(url, json={"overrides": {"parent_id": parent}},
+                                  headers=headers)
+        assert kept.status_code == 200, kept.text
+
+    cleared = await client.patch(first, json={"overrides": {}}, headers=headers)
+
+    assert _refusal(cleared) == (422, "invalid_parent"), cleared.text
+    detail = (await client.get(f"{API}/proposals/{pid}", headers=headers)).json()
+    assert [i["overrides"] for i in detail["items"]] == [{"parent_id": None}, {"parent_id": a}]
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_change_takes_no_part_in_the_loop_check(
+    client: Any, db_session: Any
+) -> None:
+    """Leaving out one half of a turned branch leaves a loop; leaving out the change that
+    loops lets the rest apply. A change left out untangles nothing for an edit."""
+    headers = await _admin(client, db_session)
+    _, one, _two = await _projects(db_session)
+    a, b, c = await _chain(client, headers, one)
+    turned = await _stage(client, headers, one, [_move(a, b), _move(b, None)])
+    assert turned.status_code == 201, turned.text
+    pid = turned.json()["id"]
+    second = turned.json()["items"][1]["id"]
+    left = await client.patch(f"{API}/proposals/{pid}/items/{second}",
+                              json={"excluded": True}, headers=headers)
+    assert left.status_code == 200, left.text
+
+    resp = await client.post(f"{API}/proposals/{pid}/apply", headers=headers)
+
+    assert _refusal(resp) == (422, "invalid_parent"), resp.text
+    assert await _parents(db_session) == {"A": None, "B": a, "C": None}
+
+    staged = await _stage(client, headers, one, [_move(c, a)])
+    assert staged.status_code == 201, staged.text
+    pid, first = staged.json()["id"], staged.json()["items"][0]["id"]
+    added = await client.post(f"{API}/proposals/{pid}/revise", headers=headers,
+                              json={"add_items": [_move(b, None)]})
+    assert added.status_code == 200, added.text
+    grown = await client.patch(f"{API}/tasks/{a}", json={"parent_id": c}, headers=headers)
+    assert grown.status_code == 200, grown.text  # C → A now loops
+    out = await client.patch(f"{API}/proposals/{pid}/items/{first}",
+                             json={"excluded": True}, headers=headers)
+    assert out.status_code == 200, out.text
+
+    resp = await client.post(f"{API}/proposals/{pid}/apply", headers=headers)
+
+    assert resp.status_code == 200, resp.text
+    assert await _parents(db_session) == {"A": c, "B": None, "C": None}
+
+    # B → nothing would let C go under B's subtree, but it is left out.
+    moved = await client.patch(f"{API}/tasks/{b}", json={"parent_id": a}, headers=headers)
+    assert moved.status_code == 200, moved.text  # C, then A, then B
+    staged = await _stage(client, headers, one, [_move(a, None), _move(c, None)])
+    assert staged.status_code == 201, staged.text
+    pid = staged.json()["id"]
+    first, second = (i["id"] for i in staged.json()["items"])
+    left = await client.patch(f"{API}/proposals/{pid}/items/{first}",
+                              json={"excluded": True}, headers=headers)
+    assert left.status_code == 200, left.text
+    edit = await client.patch(f"{API}/proposals/{pid}/items/{second}",
+                              json={"overrides": {"parent_id": b}}, headers=headers)
+    assert _refusal(edit) == (422, "invalid_parent"), edit.text
+
+
+@pytest.mark.asyncio
+async def test_only_the_last_value_a_task_is_given_is_judged(
+    client: Any, db_session: Any
+) -> None:
+    headers = await _admin(client, db_session)
+    _, one, _two = await _projects(db_session)
+    a, b, c = await _chain(client, headers, one)
+
+    staged = await _stage(client, headers, one, [_move(a, b), _move(a, c)])
+
+    assert staged.status_code == 201, staged.text
+    applied = await client.post(f"{API}/proposals/{staged.json()['id']}/apply",
+                                headers=headers)
+    assert applied.status_code == 200, applied.text
+    assert await _parents(db_session) == {"A": c, "B": a, "C": None}
 
 
 @pytest.mark.asyncio

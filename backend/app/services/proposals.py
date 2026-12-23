@@ -40,6 +40,7 @@ from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from app.core.db import get_named
 from app.core.events import publish
 from app.models.architecture import (
     ArchitectureComponent,
@@ -504,7 +505,7 @@ async def _scope_project_ids(
 
 
 async def _task_in_scope(session: AsyncSession, task_id: int, projects: set[int]) -> Task | None:
-    task = await session.get(Task, task_id)
+    task = await get_named(session, Task, task_id)
     if task is None or task.project_id not in projects:
         return None
     return task

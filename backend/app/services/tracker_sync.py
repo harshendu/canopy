@@ -254,6 +254,7 @@ async def map_items_into_project(
     result = LinkMapResult()
     imported = {i.external_id for i in items}
     parent_links: list[tuple[str, str]] = []
+    carried: set[int] = set()
     for item in items:
         action, task_id = await upsert_item(
             session,
@@ -264,10 +265,12 @@ async def map_items_into_project(
             columns=columns,
         )
         _count(result, action, task_id)
+        carried.add(task_id)
         parent = item.parent_external_id
         if parent and (not parents_within or parent in imported):
             parent_links.append((item.external_id, parent))
-    await ingest.wire_parents(session, provider, parent_links, connection_id=connection_id)
+    await ingest.wire_parents(session, provider, parent_links, connection_id=connection_id,
+                              carried=carried)
     return result
 
 
@@ -370,6 +373,7 @@ async def map_items_into_initiative(
             else:
                 result.projects_linked += 1
     parent_links: list[tuple[str, str]] = []
+    carried: set[int] = set()
     for item in items:
         if item.kind == KIND_EPIC:
             continue
@@ -387,12 +391,14 @@ async def map_items_into_initiative(
             force_leaf=True,
         )
         _count(result, action, task_id)
+        carried.add(task_id)
         parent = item.parent_external_id
         # Wire only a non-epic parent in the same project (a task under the epic is top-level:
         # the epic *is* the project).
         if parent and parent in by_id and by_id[parent].kind != KIND_EPIC:
             parent_links.append((item.external_id, parent))
-    await ingest.wire_parents(session, provider, parent_links, connection_id=connection_id)
+    await ingest.wire_parents(session, provider, parent_links, connection_id=connection_id,
+                              carried=carried)
     return result
 
 

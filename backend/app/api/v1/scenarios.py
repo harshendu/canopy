@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, HumanOnly, PlannerWriter, SessionDep
+from app.core.db import get_named
 from app.models.base import TaskType
 from app.models.project import Dependency, Initiative, Milestone, Project, Task
 from app.models.scenario import (
@@ -74,7 +75,10 @@ from app.services.scenario_apply import (
 from app.services.scenario_diff import compute_scenario_diff
 from app.services.scenario_engine import (
     MaterializedScenario,
+    initiative_projects,
+    left_out,
     materialize,
+    plan_allocations,
     scenario_alerts,
     scenario_board,
     scenario_burndown,
@@ -112,12 +116,19 @@ def _refused(code: str, message: str, field: str) -> HTTPException:
                          detail={"code": code, "message": message, "field": field})
 
 
+async def _initiative_projects(session: AsyncSession, scenario_id: int) -> set[int]:
+    scenario = await _get_scenario(session, scenario_id)
+    return await initiative_projects(session, scenario.initiative_id)
+
+
 async def _check_task(
     session: AsyncSession, scenario_id: int, task_id: int, field: str
 ) -> None:
     """422 `not_in_scenario` unless `task_id` is a task of the scenario's plan."""
-    task = await session.get(ScenarioTask, task_id)
-    if task is None or task.scenario_id != scenario_id or task.removed:
+    task = await get_named(session, ScenarioTask, task_id)
+    if (task is None or task.scenario_id != scenario_id or task.removed
+            or left_out(task.live_task_id, task.project_id,
+                        await _initiative_projects(session, scenario_id))):
         raise _refused("not_in_scenario", f"Task {task_id} is not a task of this scenario.",
                        field)
 
@@ -132,7 +143,10 @@ async def _check_parent(
             select(ScenarioTask).where(ScenarioTask.scenario_id == scenario_id)
         )
     ).scalars().all()
-    parents = {t.id: t.parent_id for t in rows if t.id is not None and not t.removed}
+    projects = await _initiative_projects(session, scenario_id)
+    parents = {t.id: t.parent_id for t in rows
+               if t.id is not None and not t.removed
+               and not left_out(t.live_task_id, t.project_id, projects)}
     if parent_id not in parents:
         raise _refused(wbs.INVALID_PARENT,
                        f"Parent task {parent_id} is not a task of this scenario.", "parent_id")
@@ -141,7 +155,7 @@ async def _check_parent(
 
 
 async def _check_project(session: AsyncSession, scenario: Scenario, project_id: int) -> None:
-    project = await session.get(Project, project_id)
+    project = await get_named(session, Project, project_id)
     if project is None or project.initiative_id != scenario.initiative_id:
         raise _refused("not_in_scenario",
                        f"Project {project_id} is not a project of this scenario's initiative.",
@@ -149,7 +163,7 @@ async def _check_project(session: AsyncSession, scenario: Scenario, project_id: 
 
 
 async def _check_engineer(session: AsyncSession, engineer_id: int, field: str) -> None:
-    if await session.get(Engineer, engineer_id) is None:
+    if await get_named(session, Engineer, engineer_id) is None:
         raise _refused("unknown_engineer", f"Engineer {engineer_id} does not exist.", field)
 
 
@@ -683,6 +697,13 @@ async def compare_scenario(
         if av.id is not None
     }
 
+    # Count what apply writes: rows stored for a project that is not the initiative's are not.
+    projects = set(m.live_projects)
+    all_s_tasks = [t for t in all_s_tasks
+                   if not left_out(t.live_task_id, t.project_id, projects)]
+    all_s_miles = [s for s in all_s_miles
+                   if not left_out(s.live_milestone_id, s.project_id, projects)]
+    all_s_allocs = plan_allocations(all_s_allocs, live_allocs, projects)
     # Apply makes a new dependency only between two tasks of the scenario's plan.
     in_plan = {t.id for t in all_s_tasks if not t.removed}
     diff = compute_scenario_diff(

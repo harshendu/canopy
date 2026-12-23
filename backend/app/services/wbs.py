@@ -13,6 +13,7 @@ from collections.abc import Collection, Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import get_named
 from app.models.project import Task
 
 INVALID_PARENT = "invalid_parent"
@@ -50,14 +51,17 @@ def loops(parents: Mapping[int, int | None]) -> list[list[int]]:
 
 
 def without_loops(
-    parents: Mapping[int, int | None], asserted: Collection[int] = ()
+    parents: Mapping[int, int | None], asserted: Collection[int] = (),
+    unsaid: Collection[int] = (),
 ) -> dict[int, int | None]:
     """`parents` as a forest: a parent that is not among its nodes is dropped, and each loop is
-    cut at one member, which becomes a root — the lowest id of those whose link is not in
-    `asserted` (the links a sync has just been told), else the lowest id. Pure."""
+    cut at one member, which becomes a root. For a sync, `asserted` are the links it has just
+    been told and `unsaid` the tasks it carried without one: an `unsaid` member goes first,
+    then one whose link is not asserted, then any; the lowest id of those. Pure."""
     forest = {node: (parent if parent in parents else None) for node, parent in parents.items()}
     for loop in loops(forest):
-        forest[min([node for node in loop if node not in asserted] or loop)] = None
+        forest[min([node for node in loop if node in unsaid]
+                   or [node for node in loop if node not in asserted] or loop)] = None
     return forest
 
 
@@ -76,7 +80,7 @@ async def would_loop(
         if moves is not None and current in moves:
             current = moves[current]
         else:
-            row = await session.get(Task, current)
+            row = await get_named(session, Task, current)
             current = row.parent_id if row is not None else None
     return False
 
@@ -92,7 +96,7 @@ async def parent_problem(
 ) -> str | None:
     """Why `parent_id` cannot be the parent of `task_id` (None: a task not made yet), in words;
     None when it can."""
-    if await session.get(Task, parent_id) is None:
+    if await get_named(session, Task, parent_id) is None:
         return f"Parent task {parent_id} does not exist."
     if task_id is not None and await would_loop(session, task_id, parent_id):
         return loop_message(task_id, parent_id)

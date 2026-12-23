@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -237,14 +238,17 @@ async def wire_parents(
     provider: Provider,
     parent_links: list[tuple[str, str]],
     connection_id: int | None = None,
+    carried: Collection[int] = (),
 ) -> None:
     """Second pass: set `Task.parent_id` once every parent has an `ExternalRef` (shared by the
     tracker sync engine and ingest).
 
     No loop is stored, and a sync never fails for one. Where these links would close one —
     with each other (the tracker's own parents loop), or with a parent stored before (the
-    tracker has since turned the branch upside down) — it is cut: at the stored link the
-    tracker no longer says, else at one of the tracker's (that task has no parent)."""
+    tracker has since turned the branch upside down) — it is cut: first at the stored link of
+    a task this sync carried (`carried`, task ids) without that parent, then at any stored
+    link it did not repeat (an item the sync left out keeps its link while another can go),
+    else at one of the tracker's. The task cut has no parent."""
     links: dict[int, int] = {}
     for child_ext_id, parent_ext_id in parent_links:
         child_ref = await mapping.get_ref(session, provider, child_ext_id, "task", connection_id)
@@ -254,7 +258,7 @@ async def wire_parents(
                 and await session.get(Task, parent_ref.entity_id) is not None):
             links[child_ref.entity_id] = parent_ref.entity_id
     stored = await wbs.parents_above(session, links)
-    forest = wbs.without_loops(stored, asserted=links)
+    forest = wbs.without_loops(stored, asserted=links, unsaid=set(carried) - set(links))
     for child_id, told in links.items():
         if forest[child_id] != told:
             logger.warning("Task %s under %s would loop; it is left without a parent",

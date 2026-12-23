@@ -116,6 +116,25 @@ async def test_a_branch_the_tracker_turned_upside_down_follows_the_tracker(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("new_parent", [None, 99])  # nothing, or an item canopy never saw
+async def test_a_sync_of_the_changed_items_keeps_the_link_it_did_not_carry(
+    db_session: Any, new_parent: int | None
+) -> None:
+    """T1 under T2 under T3. The tracker now has T3 under T1 and T2 elsewhere, so it sends
+    those two: T1 → T2, which still holds, stays, and T2's old link goes."""
+    conn = await _bound(db_session)
+    conn_id = conn.id
+    await ingest.ingest_issues(db_session, conn,
+                               [_issue(1, parent=2), _issue(2, parent=3), _issue(3)])
+
+    conn = await db_session.get(Connection, conn_id)
+    await ingest.ingest_issues(db_session, conn, [
+        _issue(3, parent=1, hour=2), _issue(2, parent=new_parent, hour=2)])
+
+    assert await _chain_ends(db_session) == {"T1": "T2", "T2": None, "T3": "T1"}
+
+
+@pytest.mark.asyncio
 async def test_one_item_at_a_time_never_builds_a_loop(db_session: Any) -> None:
     """A webhook carries one item: each link is checked against what is stored."""
     conn = await _bound(db_session)

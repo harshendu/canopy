@@ -1779,9 +1779,13 @@ Execution works **with or without** a tracker, and Jira is one tracker among sev
   account in any tracker onto one engineer (matched by account id, then email, then exact name;
   else auto-created).
 - **Parents never loop:** a sync (poll, webhook, ingest, file or tracker link) stores no parent
-  loop and never fails for one. Where the items' parents would close one, it is cut: a stored
-  parent the tracker no longer says goes first (the tracker turned a branch upside down), else
-  one item of the tracker's own loop is left without a parent (logged as a warning).
+  loop and never fails for one. Where the items' parents would close one (the tracker turned a
+  branch upside down, or its own parents loop), one task in it is left without a parent: first
+  one this sync carried without that stored parent, else one whose stored parent it did not
+  repeat, else one of the tracker's own loop (logged as a warning). The choice is exact only
+  when the sync carried the items that changed: a webhook carries one, so after a branch of
+  three or more levels is turned over item by item, a link the tracker still holds may be the
+  one cut, until that item next changes there.
 - **Trackers shipped:**
   - **Jira** (`app/connectors/jira.py`) — everything: JQL reads, project statuses with their
     categories, changelog history, board sprints, webhooks (`/webhooks/jira`), OAuth, content
@@ -2187,7 +2191,10 @@ what-if (the Gantt's §C5 covers task durations only).
   engineer (assignee, allocation, time off) exists (`422 unknown_engineer`). Nothing is written.
   Rows stored before these checks read the same in every view as apply writes them: a parent
   that is not the scenario's is none, a parent loop is cut at one task, and a dependency or an
-  allocation's task that is not the scenario's is left out.
+  allocation's task that is not the scenario's is left out. So is an added task, milestone or
+  allocation whose project is not one of the initiative's (stored so, or its project has moved
+  out since), which no view or compare counts and apply never creates; a copied allocation
+  stored as moved to such a project keeps the live allocation's project.
 - **A live row deleted outside the scenario** (a task, dependency, milestone, allocation or time
   off: its own delete, a project's or an engineer's delete, or another scenario's apply) marks
   every scenario copy of it removed: no view shows it, compare does not count it and **apply never
@@ -2894,7 +2901,9 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
 - **Parents:** a task's `parent_id` must be a task of the proposal's projects, `parent_ref` must
   name a task created in the proposal, and the plan the included changes leave must nest no
   task under itself (`422 invalid_parent` at staging, revising, an inline edit and apply). The
-  changes are judged together, so one proposal can turn a branch upside down.
+  changes are judged together, so one proposal can turn a branch upside down; setting or
+  clearing an inline parent that would close a loop is refused even where the loop shows on
+  another change.
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
   project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).

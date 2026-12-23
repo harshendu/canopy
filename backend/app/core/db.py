@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
@@ -46,6 +46,18 @@ def is_configured(engine: AsyncEngine) -> bool:
 engine = configure(create_async_engine(settings.DATABASE_URL, echo=False, pool_pre_ping=True))
 
 async_session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+ID_MAX = 2**31 - 1  # the largest id an integer column holds on every database
+_Row = TypeVar("_Row")
+
+
+async def get_named(session: AsyncSession, model: type[_Row], row_id: int) -> _Row | None:
+    """`session.get` for an id a caller sent: one no id column can hold names nothing
+    (PostgreSQL's driver, and SQLite's past 64 bits, raise instead of finding none)."""
+    if not 0 < row_id <= ID_MAX:
+        return None
+    return await session.get(model, row_id)
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:

@@ -38,7 +38,12 @@ from app.models.team import Allocation, EngineerAvailability
 from app.schemas.scenarios import ScenarioApplyResult, ScenarioConflict
 from app.services.cascade import delete_planning_row, delete_task_cascade
 from app.services.planner import reschedule_project
-from app.services.scenario_engine import wbs_parents
+from app.services.scenario_engine import (
+    left_out,
+    live_allocations_of,
+    plan_allocations,
+    wbs_parents,
+)
 
 
 class ScenarioApplyError(Exception):
@@ -172,6 +177,13 @@ async def apply_scenario(
             )
         ).scalars().all()
     )
+
+    # What the views leave out is not written: rows for a project that is not the initiative's.
+    s_tasks = [t for t in s_tasks if not left_out(t.live_task_id, t.project_id, project_ids)]
+    s_miles = [s for s in s_miles
+               if not left_out(s.live_milestone_id, s.project_id, project_ids)]
+    s_allocs = plan_allocations(
+        s_allocs, await live_allocations_of(session, s_allocs), project_ids)
 
     conflicts = await detect_conflicts(session, scenario, s_tasks)
     if conflicts and not force:

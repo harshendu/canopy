@@ -11,7 +11,7 @@ remaining / not-done), which is honest: a what-if cannot fabricate throughput.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cached_property
@@ -105,6 +105,48 @@ class MaterializedScenario:
     def parents(self) -> dict[int, int | None]:
         """Each task's parent as the views draw it and apply writes it (`wbs_parents`)."""
         return wbs_parents(self.tasks)
+
+
+def left_out(live_id: int | None, project_id: int | None, projects: set[int]) -> bool:
+    """A row added in the scenario (no live row) for a project that is not the initiative's —
+    stored before the routes refused it, or the project has moved out since: no view shows it
+    and apply never writes it. Pure."""
+    return live_id is None and project_id is not None and project_id not in projects
+
+
+def plan_allocations(
+    rows: Sequence[ScenarioAllocation], live: Mapping[int, Allocation], projects: set[int]
+) -> list[ScenarioAllocation]:
+    """The allocations of the scenario's plan: an added one for a project that is not the
+    initiative's is left out, and a copy stored as moved to one keeps its live row's project
+    (as a detached copy: the stored row is not rewritten). Pure."""
+    kept = []
+    for row in rows:
+        if left_out(row.live_allocation_id, row.project_id, projects):
+            continue
+        source = live.get(row.live_allocation_id) if row.live_allocation_id else None
+        if (source is not None and row.project_id is not None
+                and row.project_id not in projects and row.project_id != source.project_id):
+            row = ScenarioAllocation(**{**row.model_dump(), "project_id": source.project_id})
+        kept.append(row)
+    return kept
+
+
+async def initiative_projects(session: AsyncSession, initiative_id: int) -> set[int]:
+    rows = await session.execute(
+        select(Project.id).where(Project.initiative_id == initiative_id))
+    return {int(row) for row in rows.scalars().all() if row is not None}
+
+
+async def live_allocations_of(
+    session: AsyncSession, rows: Sequence[ScenarioAllocation]
+) -> dict[int, Allocation]:
+    """The live rows a scenario's allocations are copies of."""
+    ids = {row.live_allocation_id for row in rows if row.live_allocation_id is not None}
+    if not ids:
+        return {}
+    found = await session.execute(select(Allocation).where(col(Allocation.id).in_(ids)))
+    return {a.id: a for a in found.scalars().all() if a.id is not None}
 
 
 def wbs_parents(tasks: Sequence[ScenarioTask]) -> dict[int, int | None]:
@@ -313,6 +355,12 @@ async def materialize(session: AsyncSession, scenario_id: int) -> MaterializedSc
             ).scalars().all()
         )
     )
+    # Only the initiative's projects: what apply would leave out, no view shows.
+    tasks = [t for t in tasks if not left_out(t.live_task_id, t.project_id, project_ids)]
+    milestones = [s for s in milestones
+                  if not left_out(s.live_milestone_id, s.project_id, project_ids)]
+    allocations = plan_allocations(
+        allocations, await live_allocations_of(session, allocations), project_ids)
     availability = _active(
         list(
             (
@@ -418,7 +466,7 @@ def _schedule_project(
             task_id=t.id,  # type: ignore[arg-type]
             duration=effective_duration(t.type, t.duration),
             type=t.type,
-            parent_id=m.parents.get(t.id),  # type: ignore[arg-type]
+            parent_id=t.parent_id,
             pinned_start=_pinned_start(m, t),
             deadline=t.deadline,
         )

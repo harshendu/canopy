@@ -10,13 +10,19 @@ import pytest
 from sqlmodel import col, select, update
 
 from app.models.base import DependencyType
-from app.models.project import Dependency, Project, Task
-from app.models.scenario import ScenarioAllocation, ScenarioDependency, ScenarioTask
+from app.models.project import Dependency, Milestone, Project, Task
+from app.models.scenario import (
+    ScenarioAllocation,
+    ScenarioDependency,
+    ScenarioMilestone,
+    ScenarioTask,
+)
 from app.models.team import Allocation, Engineer
 from tests.test_task_parent import _admin, _parents, _projects, _task
 
 API = "/api/v1"
 NOBODY = 999999
+TOO_BIG = 3_000_000_000  # past what an id column holds: PostgreSQL's driver raises on it
 
 
 async def _world(client: Any, session: Any) -> dict[str, Any]:
@@ -76,7 +82,7 @@ async def test_a_scenario_tasks_parent_is_a_task_of_that_scenario(
     sid, mine, theirs = world["mine"], world["mine_tasks"], world["theirs_tasks"]
     removed = await _removed_task(client, world)
 
-    for parent in (theirs["A"], NOBODY, removed, 0):
+    for parent in (theirs["A"], NOBODY, TOO_BIG, removed, 0):
         await _refused(client, world, "post", f"/scenarios/{sid}/tasks",
                        {"project_id": world["one"], "name": "New", "parent_id": parent},
                        "invalid_parent")
@@ -101,7 +107,7 @@ async def test_a_scenario_dependency_joins_two_tasks_of_that_scenario(
     sid, mine, theirs = world["mine"], world["mine_tasks"], world["theirs_tasks"]
     removed = await _removed_task(client, world)
 
-    for other in (theirs["B"], NOBODY, removed):
+    for other in (theirs["B"], NOBODY, TOO_BIG, removed):
         for ends in ((mine["A"], other), (other, mine["A"])):
             await _refused(client, world, "post", f"/scenarios/{sid}/dependencies",
                            {"predecessor_id": ends[0], "successor_id": ends[1]},
@@ -125,12 +131,12 @@ async def test_scenario_rows_name_only_what_is_the_scenarios(
     assert made.status_code == 201, made.text
     allocation = f"/scenario-allocations/{made.json()['id']}"
 
-    for task in (theirs["A"], NOBODY, removed):
+    for task in (theirs["A"], NOBODY, TOO_BIG, removed):
         await _refused(client, world, "post", f"/scenarios/{sid}/allocations",
                        {"engineer_id": engineer, "task_id": task}, "not_in_scenario")
         await _refused(client, world, "patch", allocation, {"task_id": task},
                        "not_in_scenario")
-    for project in (world["outside"], NOBODY):
+    for project in (world["outside"], NOBODY, TOO_BIG):
         await _refused(client, world, "post", f"/scenarios/{sid}/tasks",
                        {"project_id": project, "name": "N"}, "not_in_scenario")
         await _refused(client, world, "post", f"/scenarios/{sid}/milestones",
@@ -141,6 +147,8 @@ async def test_scenario_rows_name_only_what_is_the_scenarios(
                        "not_in_scenario")
     await _refused(client, world, "post", f"/scenarios/{sid}/allocations",
                    {"engineer_id": NOBODY}, "unknown_engineer")
+    await _refused(client, world, "post", f"/scenarios/{sid}/allocations",
+                   {"engineer_id": TOO_BIG}, "unknown_engineer")
     await _refused(client, world, "patch", allocation, {"engineer_id": NOBODY},
                    "unknown_engineer")
     await _refused(client, world, "post", f"/scenarios/{sid}/availability",
@@ -209,6 +217,61 @@ async def test_apply_writes_what_the_views_show_of_rows_stored_before(
     assert (await db_session.execute(select(Dependency))).scalars().all() == []
     live = (await db_session.execute(select(Allocation))).scalars().all()
     assert [a.task_id for a in live] == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_row_stored_for_another_initiatives_project_is_never_written_there(
+    client: Any, db_session: Any
+) -> None:
+    """Added rows naming a project that is not the initiative's, and a cloned allocation moved
+    there, as a database may hold them: neither the views nor apply count them there."""
+    world = await _world(client, db_session)
+    sid, mine, outside = world["mine"], world["mine_tasks"], world["outside"]
+    one, engineer = world["one"], world["engineer"]
+    live_allocation = Allocation(engineer_id=engineer, project_id=one, percent_allocation=50)
+    db_session.add(live_allocation)
+    stray = ScenarioTask(scenario_id=sid, project_id=outside, name="Stray", duration=30)
+    db_session.add(stray)
+    await db_session.commit()
+    stray_id, live_id = stray.id, live_allocation.id
+    db_session.add_all([
+        ScenarioMilestone(scenario_id=sid, project_id=outside, name="Stray GA"),
+        ScenarioDependency(scenario_id=sid, predecessor_id=mine["A"], successor_id=stray_id),
+        ScenarioAllocation(scenario_id=sid, engineer_id=engineer, project_id=outside),
+        ScenarioAllocation(scenario_id=sid, engineer_id=engineer, project_id=None,
+                           task_id=stray_id),
+        ScenarioAllocation(scenario_id=sid, engineer_id=engineer, project_id=outside,
+                           live_allocation_id=live_id, percent_allocation=50),
+    ])
+    await db_session.execute(update(ScenarioTask).where(col(ScenarioTask.id) == mine["C"])
+                             .values(parent_id=stray_id))
+    await db_session.commit()
+
+    # A new row cannot be hung on one that is left out.
+    for path, body, code in (
+        ("tasks", {"project_id": one, "name": "N", "parent_id": stray_id}, "invalid_parent"),
+        ("dependencies", {"predecessor_id": mine["A"], "successor_id": stray_id},
+         "not_in_scenario"),
+        ("allocations", {"engineer_id": engineer, "task_id": stray_id}, "not_in_scenario"),
+    ):
+        await _refused(client, world, "post", f"/scenarios/{sid}/{path}", body, code)
+    path = await _send(client, world, "get", f"/scenarios/{sid}/critical-path")
+    assert "Stray" not in [t["name"] for t in path.json()["tasks"]]
+    compare = (await _send(client, world, "get", f"/scenarios/{sid}/compare")).json()["diff"]
+    assert (compare["tasks_added"], compare["deps_added"], compare["milestones_changed"],
+            compare["allocations_changed"]) == (0, 0, 0, 1)  # the one for no project
+
+    applied = await _send(client, world, "post", f"/scenarios/{sid}/apply", {})
+
+    assert applied.status_code == 200, applied.text
+    await db_session.commit()
+    db_session.expire_all()
+    tasks = (await db_session.execute(select(Task))).scalars().all()
+    assert sorted(t.name for t in tasks) == ["A", "B", "C"]
+    assert next(t.parent_id for t in tasks if t.name == "C") is None
+    assert (await db_session.execute(select(Milestone))).scalars().all() == []
+    live = (await db_session.execute(select(Allocation))).scalars().all()
+    assert sorted((a.project_id or 0, a.task_id or 0) for a in live) == [(0, 0), (one, 0)]
 
 
 @pytest.mark.asyncio
