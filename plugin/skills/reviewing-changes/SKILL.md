@@ -65,7 +65,7 @@ criteria=[{criterion_ref, verdict, note, deferred_reason}], checked=[…], head_
 
 **Then read the answer and tell the user** what it says, in canopy's words:
 `evaluation.advisories` (`review_criteria_unmet`: a pass or concerns with a must criterion not
-met; `review_criteria_missing`: a must criterion with no verdict;
+met, a waived one aside; `review_criteria_missing`: a must criterion with no verdict;
 `review_heavy_suite_only`: recorded and the card moves, but the suite will not count it) and
 `criteria_dropped` (references that are not this task's, whose verdicts were not kept). None of
 them blocks.

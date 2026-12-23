@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.models.base import ArtifactKind
+from app.models.base import ArtifactKind, CriterionStatus
 from app.models.project import Task
 from app.models.spec import SpecCriterion
 from app.models.team import Engineer
@@ -100,9 +100,9 @@ async def prepare(
 # --------------------------------------------------------------------------- #
 
 
-async def must_refs_of(session: AsyncSession, task: Task) -> list[str]:
-    """The must criteria a review on `task` may judge (`work_service.qa_criteria`), each as its
-    reference (or `#<id>`). A criterion with no priority of its own or its story's is must."""
+async def must_criteria_of(session: AsyncSession, task: Task) -> list[SpecCriterion]:
+    """The must criteria a review on `task` may judge (`work_service.qa_criteria`), in id order.
+    A criterion with no priority of its own or its story's is must."""
     from app.services import work_service
 
     criteria: list[SpecCriterion] = sorted(
@@ -110,9 +110,13 @@ async def must_refs_of(session: AsyncSession, task: Task) -> list[str]:
     if not criteria or task.spec_id is None:
         return []
     stories = {s.id: s for s in await specs.stories_of(session, [task.spec_id])}
-    return [c.ref or f"#{c.id}" for c in criteria
+    return [c for c in criteria
             if (specs.effective_priority(c, stories.get(c.story_id))
                 or stage_policy.MUST) == stage_policy.MUST]
+
+
+def _ref(criterion: SpecCriterion) -> str:
+    return criterion.ref or f"#{criterion.id}"
 
 
 def _named(refs: Sequence[str]) -> str:
@@ -133,14 +137,17 @@ def advisories(
     *,
     connected: bool,
     effort: str | None,
+    waived: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """What canopy says of a review on a task with must criteria: a pass or concerns that leaves
     a judged must not met, must criteria with no verdict, and (connected, the claim's review
-    effort heavy) that the learning suite will not count it. Pure."""
+    effort heavy) that the learning suite will not count it. A criterion in `waived` (its
+    reference) is not named as unmet, as a person has dropped it, but still needs its verdict.
+    Pure."""
     if not must_refs:
         return []
     given = {str(j["criterion_ref"]): j["verdict"] for j in judged}
-    unmet = [r for r in must_refs if given.get(r, MET) != MET]
+    unmet = [r for r in must_refs if r not in waived and given.get(r, MET) != MET]
     missing = [r for r in must_refs if r not in given]
     out: list[dict[str, Any]] = []
     if unmet and verdict in ("pass", "concerns"):
@@ -180,12 +187,13 @@ async def advisories_for(
 ) -> list[dict[str, Any]]:
     """`advisories` for a review just submitted: the task's must criteria, whether the learning
     suite is connected, and the review effort of the profile its claim was made under."""
-    must = await must_refs_of(session, task)
+    must = await must_criteria_of(session, task)
     if not must:
         return []
     return advisories(
-        verdict, judged, must, connected=await learning_suite.is_connected(session),
-        effort=review_effort(profile))
+        verdict, judged, [_ref(c) for c in must],
+        waived={_ref(c) for c in must if c.status == CriterionStatus.waived},
+        connected=await learning_suite.is_connected(session), effort=review_effort(profile))
 
 
 def rework_lines(

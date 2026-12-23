@@ -3314,7 +3314,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   hand-off's commit to name (only when it is 7 to 64 hex digits). Standalone too.
 - **Advisories, never blocking.** Where the task has must criteria, a review's answer may carry in
   `evaluation.advisories`:
-  - `review_criteria_unmet` (pass or concerns, and a must criterion judged other than `met`):
+  - `review_criteria_unmet` (pass or concerns, and a must criterion judged other than `met`; one
+    a person waived is not counted, though it still needs its verdict):
     `The review says {verdict}, but {n} must criteria are not met: {refs}.`
   - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and,
     while connected, `A feature in the learning suite will not count this review until every must

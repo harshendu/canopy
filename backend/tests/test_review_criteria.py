@@ -427,6 +427,13 @@ def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
     [missing] = review_criteria.advisories("fail", [], many, connected=False, effort=None)
     assert missing["criteria"] == many[:10] and missing["omitted"] == 2
     assert missing["message"] == f"No verdict for {', '.join(many[:10])} and 2 more."
+    # A criterion a person waived is not one that is not met, though it still needs its verdict.
+    unwaived = review_criteria.advisories(
+        "pass", judged, must, connected=False, effort=None, waived={"AC-1.2"})
+    assert _codes(unwaived) == ["review_criteria_missing"]
+    assert review_criteria.advisories(
+        "pass", _judged(AC_1_1="met", AC_1_2="met"), must, connected=False, effort=None,
+        waived={"AC-0.1"})[0]["criteria"] == ["AC-0.1"]
 
 
 async def test_a_pass_with_an_unmet_must_is_accepted_and_warned(
@@ -1019,6 +1026,17 @@ async def test_the_rework_brief_leaves_out_a_waived_criterion(
     # The review keeps the reviewer's words.
     [review] = [a for a in (await _execution(client, w))["artifacts"] if a["kind"] == "review"]
     assert [x["criterion_ref"] for x in review["data"]["criteria"]] == ["AC-1.1", "AC-0.1"]
+
+
+async def test_a_pass_on_a_waived_criterion_gets_no_unmet_advisory(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    await _waive(client, w, "AC-1.1")
+    done = await _review(client, w, [_verdict("AC-1.1", "not_met"), _verdict("AC-0.1")])
+    assert done.status_code == 200, done.text
+    assert "review_criteria_unmet" not in _codes(done.json()["evaluation"]["advisories"])
 
 
 async def test_the_rework_brief_has_no_criteria_key_when_every_unmet_one_is_waived(
