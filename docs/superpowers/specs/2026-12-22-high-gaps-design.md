@@ -618,10 +618,11 @@ Where this section and the sections above differ, this one is what was built.
   elsewhere and merged (the default branch has it, or canopy has the task merged and the branch is gone), which the
   code known here lacks, is the story's commit, and no build start is named for a fail before it. In a story taken from
   canopy, a `build done` of work a later hand-off does not hold is not replaced by it (a story built here that `next`
-  had told to update, then built on without that commit, is still taken from it once the branch holds both). `verify
-  start` also names who built code that was pulled and recorded with `build done` before its record was read, or merged
-  into a build made here (a hand-off made under a claim the folder did not make). A reopen canopy made and moved on
-  from between two reads keeps a build (for a reopen of review, a review) begun on the machine after it.
+  had told to update, then committed on and recorded with `build done` with no new `build start`, without that commit,
+  is still taken from it once the branch holds both). `verify start` also names who built code that was pulled and
+  recorded with `build done` before its record was read, or merged into a build made here (a hand-off made under a claim
+  the folder did not make). A reopen canopy made and moved on from between two reads keeps a build (for a reopen of
+  review, a review) begun on the machine after it.
 
 ### 12.2 Strings added or changed
 

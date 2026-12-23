@@ -4189,22 +4189,24 @@ claims.
   canopy, a `build done` of other work that a later hand-off does not hold is not replaced by that
   hand-off either, not even once the branch holds both.
 - **A story built here that another machine then built on.** While the branch here lacks the later
-  hand-off's commit, `next` says how to update it (for a story reviewed here, only when a fail made
-  before that hand-off is about to take the review back), `build start` waits for that commit (unless
-  the story is already being built here, or the person says `--adopt --by`), and `review start` and
-  `review done` refuse. Where the two branches have gone apart, or the default branch already has the
-  commit, nothing waits (a story that would be taken from that hand-off says why it is not; a
-  later-fail line says the two have gone apart, §LS5d). Once the branch holds it, a story built here
-  with no review kept is taken from that hand-off, a review under way of older code included; one
-  with a review kept, or a review under way of that same code, is not taken again, and who built the
-  code is noted, so `verify start` names them. They are named too where the branch was brought up
-  over an earlier build here and recorded with `build done` before canopy's record of that build was
-  read, and where a later hand-off made elsewhere is merged into a build recorded here (both for a hand-off made under a
-  claim that this folder did not make). One exception to the build kept: a story built here that
-  `next` had told to update, then committed on and recorded with `build done` without that commit,
-  is still taken from the hand-off once the branch holds both (its record names the hand-off's
-  commit; the work stays on the branch). A fetched branch that holds canopy's hand-off is the
-  feature's: `build start` does not ask to adopt it.
+  hand-off's commit, `next` says how to update it (for a story reviewed here, only where the latest
+  fail canopy's records hold was made before that hand-off, whether or not it still takes the review
+  back, and, for one taken from canopy, only once built again here), `build start` waits for that
+  commit (unless the story is already being built here, or the person says `--adopt --by`), and
+  `review start` and `review done` refuse. Where the two branches have gone apart, or the default
+  branch already has the commit, nothing waits (a story that would be taken from that hand-off says
+  why it is not; a later-fail line says the two have gone apart, §LS5d). Once the branch holds it, a
+  story built here with no review kept is taken from that hand-off, a review under way of older code
+  included; one with a review kept, or a review under way of that same code, is not taken again, and
+  who built the code is noted, so `verify start` names them. They are named too where the branch was
+  brought up over an earlier build here and recorded with `build done` before canopy's record of
+  that build was read, and where a later hand-off made elsewhere is merged into a build recorded
+  here (both for a hand-off made under a claim that this folder did not make). One exception to the
+  build kept: a story built here that `next` had told to update, then committed on and recorded with
+  `build done` with no new `build start`, without that commit, is still taken from the hand-off once
+  the branch holds both (its record names the hand-off's commit; the work stays on the branch; after
+  `build start --adopt --by` the build is kept). A fetched branch that holds canopy's hand-off is
+  the feature's: `build start` does not ask to adopt it.
 - **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
   canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
   or a sign-off that asked for changes, after the latest hand-off) or the person says so
@@ -4239,15 +4241,15 @@ claims.
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
   story's latest hand-off`: `review it again`, whatever its verdict (a later fail or a sign-off's
   request for changes made since that hand-off still says to build again). Nobody is told to build
-  again a story rebuilt since a fail, here or elsewhere; where a later-fail line would have asked
-  for that build of a story built again elsewhere, it says instead that the story was built again,
-  how to get that commit if the branch lacks it, and `feature.py review start S-n`; where the branch
-  here has gone apart from that hand-off, it says the story was built again since and that the two
-  have gone apart, and names no command. A counted review
-  stops counting when a sign-off asked for changes after the latest hand-off. A later fail (a review
-  or a QA report) takes "reviewed" back once, a local review included; when the records that do so
-  to a story taken from canopy also hold a newer rework hand-off, the suite takes that hand-off in
-  the same step and names no build start.
+  again a story rebuilt since a fail, here or elsewhere. Where it was built again elsewhere, the
+  line said as "reviewed" is taken back then names no build start; the check's later-fail line says
+  instead that the story was built again, how to get that commit if the branch lacks it, and
+  `feature.py review start S-n`. Where the branch here has gone apart from that hand-off, both lines
+  say the story was built again since and that the two have gone apart, and name no command. A
+  counted review stops counting when a sign-off asked for changes after the latest hand-off. A later
+  fail (a review or a QA report) takes "reviewed" back once, a local review included; when the
+  records that do so to a story taken from canopy also hold a newer rework hand-off, the suite takes
+  that hand-off in the same step and names no build start.
 - **Where it shows.** The learn matrix and the export read `canopy: <verdicts> (<who>)` in the
   review column; a QA report canopy holds reads `canopy QA: pass|fail (<who>)` under verify when
   there is no local verdict, and a fail reads `verify: failed in canopy (<who>)`. A move's note

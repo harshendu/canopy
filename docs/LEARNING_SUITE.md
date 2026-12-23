@@ -3941,16 +3941,17 @@ needs no copy of the first's folder.
   (`--adopt --by`). A story built by hand takes the same path.
 - A story built here that another machine built on: while the branch lacks the later hand-off's commit, `next` says
   how to update it (in the worktree that holds it, where it is checked out elsewhere; for a story reviewed here, only
-  when a fail before that hand-off is about to take the review back), and `build start` (without `--adopt --by`),
-  `review start` and `review done` wait (`build start` not for a story already being built here). Where the two
-  branches have gone apart, or the default branch already has the commit, nothing waits. Once the branch holds it, a
-  story with no review kept is taken from it; one with a review kept, or under way of that same code, is not taken
-  again, and `verify start` names who built the code, as it does for a later hand-off pulled and recorded with `build
-  done`, or merged into a build made here (a hand-off made under a claim the folder did not make). In a story taken
-  from canopy, a `build done` of work a later hand-off does not hold is not replaced by it. One exception: a story
-  built here that `next` had told to update, then built on with `build done` without that
-  commit, is still taken from the hand-off once the branch holds both. A fetched branch holding canopy's hand-off is
-  the feature's. A take that was refused is tried again at the next `next`.
+  where the latest fail canopy's records hold was made before that hand-off, whether or not it still takes the review
+  back, and, for one taken from canopy, only once built again here), and `build start` (without `--adopt --by`), `review
+  start` and `review done` wait (`build start` not for a story already being built here). Where the two branches have
+  gone apart, or the default branch already has the commit, nothing waits. Once the branch holds it, a story with no
+  review kept is taken from it; one with a review kept, or under way of that same code, is not taken again, and `verify
+  start` names who built the code, as it does for a later hand-off pulled and recorded with `build done`, or merged into
+  a build made here (a hand-off made under a claim the folder did not make). In a story taken from canopy, a `build
+  done` of work a later hand-off does not hold is not replaced by it. One exception: a story built here that `next` had
+  told to update, then committed on and recorded with `build done` with no new `build start`, without that commit, is
+  still taken from the hand-off once the branch holds both. A fetched branch holding canopy's hand-off is the feature's.
+  A take that was refused is tried again at the next `next`.
 - The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
 - A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
 - A fail review or QA report, or a sign-off that asked for changes, after the latest hand-off sends the story back.
