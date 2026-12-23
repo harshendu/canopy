@@ -654,6 +654,10 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **The parent is a task that exists:** a `parent_id` on create or edit that names no task is
   `422 invalid_parent` and nothing is written. A parent in another project is allowed (a tracker
   sync and an initiative proposal make them).
+- **Every other id a task names exists too:** a `project_id` on create, and a `spec_id` or
+  `assignee_engineer_id` on create or edit, that names nothing (or is too large for any id) is
+  `422 invalid_project` / `invalid_spec` / `invalid_engineer` and nothing is written (an
+  `implements_adr_id` that names nothing is `422 adr_not_in_project`, §G8).
 - **No task is its own ancestor:** making a task its own parent, or putting it under one that is
   already under it, is `422 invalid_parent` on every write that takes a parent: these routes,
   proposals (§AA), draft plans (§C10) and scenarios (§T2). A loop stored before this check still
