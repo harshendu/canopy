@@ -2193,6 +2193,9 @@ what-if (the Gantt's §C5 covers task durations only).
   ends and an allocation's task are tasks of this scenario, not removed ones, and the project of
   an added task, milestone or allocation is one of the initiative's (`422 not_in_scenario`); an
   engineer (assignee, allocation, time off) exists (`422 unknown_engineer`). Nothing is written.
+  An edit may clear a value that can be empty by sending null; a null for one a row must have
+  (a title, a name, a status, an engineer, a duration, a percentage, a time off's dates, …) is
+  `422 null_not_allowed`, on the scenario's own edit too.
   Rows stored before these checks read the same in every view as apply writes them: a parent
   that is not the scenario's is none, a parent loop is cut at one task, and a dependency or an
   allocation's task that is not the scenario's is left out. So is an added task, milestone or

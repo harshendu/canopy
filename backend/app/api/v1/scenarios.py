@@ -8,9 +8,13 @@ planning layer (never Jira) and replans. All writes are planner-gated; reads are
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
+from sqlmodel import SQLModel, col, select
 
 from app.api.deps import CurrentUser, HumanOnly, PlannerWriter, SessionDep
 from app.core.db import get_named
@@ -114,6 +118,19 @@ async def _editable(session: AsyncSession, scenario_id: int) -> Scenario:
 def _refused(code: str, message: str, field: str) -> HTTPException:
     return HTTPException(status_code=422,
                          detail={"code": code, "message": message, "field": field})
+
+
+def _changes(payload: BaseModel, row: type[SQLModel]) -> dict[str, Any]:
+    """The values a PATCH body sets on a `row`: 422 `null_not_allowed` for an explicit null on
+    a column that takes none."""
+    data = payload.model_dump(exclude_unset=True)
+    mapper = inspect(row)
+    assert mapper is not None  # a table model is mapped
+    columns = mapper.columns
+    for field, value in data.items():
+        if value is None and not columns[field].nullable:
+            raise _refused("null_not_allowed", f"{field} cannot be null.", field)
+    return data
 
 
 async def _initiative_projects(session: AsyncSession, scenario_id: int) -> set[int]:
@@ -239,7 +256,7 @@ async def update_scenario(
 ) -> Scenario:
     scenario = await _get_scenario(session, scenario_id)
     await ensure_initiative_editable(session, user, scenario.initiative_id)
-    data = payload.model_dump(exclude_unset=True)
+    data = _changes(payload, Scenario)
     if "status" in data and data["status"] not in ("draft", "ready", "archived"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid status")
     for field, value in data.items():
@@ -281,7 +298,7 @@ async def update_scenario_project(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Scenario project not found"
         )
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in _changes(payload, ScenarioProject).items():
         setattr(row, field, value)
     await session.commit()
     await session.refresh(row)
@@ -315,7 +332,7 @@ async def update_scenario_task(
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario task not found")
     await _editable(session, task.scenario_id)
-    data = payload.model_dump(exclude_unset=True)
+    data = _changes(payload, ScenarioTask)
     parent_id = data.get("parent_id")
     if parent_id is not None and parent_id != task.parent_id:
         await _check_parent(session, task.scenario_id, parent_id, task_id)
@@ -396,7 +413,7 @@ async def update_scenario_milestone(
     if milestone is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Milestone not found")
     await _editable(session, milestone.scenario_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in _changes(payload, ScenarioMilestone).items():
         setattr(milestone, field, value)
     await session.commit()
     await session.refresh(milestone)
@@ -445,7 +462,7 @@ async def update_scenario_allocation(
     if alloc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Allocation not found")
     scenario = await _editable(session, alloc.scenario_id)
-    data = payload.model_dump(exclude_unset=True)
+    data = _changes(payload, ScenarioAllocation)
     engineer_id = data.get("engineer_id")
     if engineer_id is not None and engineer_id != alloc.engineer_id:
         await _check_engineer(session, engineer_id, "engineer_id")
@@ -500,7 +517,7 @@ async def update_scenario_availability(
     if av is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Availability not found")
     await _editable(session, av.scenario_id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in _changes(payload, ScenarioAvailability).items():
         setattr(av, field, value)
     await session.commit()
     await session.refresh(av)
