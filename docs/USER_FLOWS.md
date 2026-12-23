@@ -3418,7 +3418,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   **hand-off approval** — exclude everyone who handed off work on the task under a claim, not only
   the last, and the person whose token's session asked. This is `exclude_requester`, on by default
   (on a decision column, the box **Not the person whose agent did the work**): off, nobody is
-  excluded, hand-off authors included. A ladder keeps someone able to decide: (1) all the hand-off
+  excluded from deciding in canopy, hand-off authors included (a GitHub approval or change request by
+  the person whose session asked still does not count). A ladder keeps someone able to decide: (1) all the hand-off
   authors and the requester; (2) the hand-off authors; (3) the latest hand-off's author only; (4)
   nobody, recorded as `self_approval_allowed`. Plan approvals keep the requester-only rule;
   questions and escalations exclude nobody (answering your own agent is the normal case). The set is
@@ -4080,8 +4081,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   (label `Global`: the organisation's library packs) or the project (label: the repository the scope
   covers, `acme/pay`: the repository's own packs), each the scope's whole list at the suite's
   version token (`source_version`, a 12-hex digest of the list; `complete` while it fits in one
-  push). The suite sends no `home_doc_id`, so its entries start personal to the pusher, until they
-  share the index (below); a team that registers the suite's knowledge sheet as a design document
+  push). The suite sends no `home_doc_id`, so its entries start personal to the pusher; a project's stay
+  so until they share the index (below), and Global ones stay personal; a team that registers the suite's knowledge sheet as a design document
   (kind `knowledge`) can push from it as a shared home. An entry is `{ref, kind, title (one line, ≤
   300), level?, state? (active | proposed — to verify, or disputed, in the suite's review store |
   retired — superseded or retired there; stale is canopy's own, never pushed: `422 invalid_state`),
@@ -4336,8 +4337,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   handshake brings it back, reported as added. The link to the suite's knowledge home cannot be
   cleared: a handshake without one keeps the stored link.
 - What the suite does not send yet ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18, ask 13):
-  run recipes and a `home_doc_id` (so every pushed entry starts personal to its pusher, until they
-  share the index, §LS5b). Since 0.34.2 it sends the rest canopy asked for (§16.19): rule counts,
+  run recipes and a `home_doc_id` (so every pushed entry starts personal to its pusher; a project's stay
+  so until they share the index, §LS5b, and Global ones stay personal). Since 0.34.2 it sends the rest canopy asked for (§16.19): rule counts,
   `adr`, `component_ids`, `code_binding` items, `DR:<key>` citations, notes naming their rules, and
   its `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
   binding a person rejects in canopy stays staged on the suite's side (it reads no proposal's
@@ -5099,8 +5100,8 @@ backlog:
   there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
   merge or a person's move.
 - **Counting a canopy review in the learning suite** (§LS7): the suite release that would do it is
-  not built; and by design a verify or QA done elsewhere will not meet its Verify, nor a canopy
-  review a heavy story.
+  not built; and by design a verify or QA done elsewhere will not meet the suite's Verify, and a
+  canopy review will not stand in for the suite-run review a heavy story needs.
 - **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner
   can share.
 - **OIDC/SSO + `HttpOnly`-cookie tokens** (§A1): a substantial auth overhaul; the `Bearer` JWT path

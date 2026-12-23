@@ -238,7 +238,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`work_service.may_write_plan`); replacing a task's components is a planner's or the
   assignee's. **Separation:** column gates and `handoff_approval` exclude everyone who handed off
   work on the task (`gates.excluded_users`, a ladder that keeps someone able to decide, set when the
-  gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded; on a
+  gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded from
+  deciding in canopy, though a GitHub approval by whoever's session asked still does not count; on a
   gate that excludes someone, a reassign that leaves nobody outside the set able to decide is 422
   `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
   `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria

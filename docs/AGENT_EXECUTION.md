@@ -1767,7 +1767,7 @@ concurrency and protects its review capacity — and the template sets WIP enfor
 | In Progress | in_progress | `implementer` | `dependencies_done` · `no_open_blockers` (both block) | **plan** checkpoint: required; approval when `one_way_door`, `unsettled_decision`, `no_spec`, `low_confidence`, `probation:5` |
 | In Review | in_progress | `reviewer` | `artifact: handoff` · `pr_linked: open` · `pr_checks: passing` · `plan_approved` · `distinct_actor: implementer` (block); `attestations_complete` · `pr_size: 400` (warn) | — |
 | QA | in_progress | `qa` | `verdict: review ∈ {pass, concerns}` · `distinct_actor: implementer` (block) | — |
-| Sign-off | in_progress | people | `verdict: qa_report ∈ {pass, concerns}` (block); `criteria_met` (warn) | **decision** `signoff`: always; approvers: project planners, requester excluded; satisfied by a decision in canopy, a PR approval, or a merge; approve → Done · changes → In Progress · reject → Cancelled |
+| Sign-off | in_progress | people | `verdict: qa_report ∈ {pass, concerns}` (block); `criteria_met` (warn) | **decision** `signoff`: always; approvers: project planners; the requester and everyone who handed off work excluded (§9.4); satisfied by a decision in canopy, a PR approval, or a merge; approve → Done · changes → In Progress · reject → Cancelled |
 | Done | done | — | `pr_linked: merged` (block) | — |
 | Cancelled | cancelled | — | — | — |
 

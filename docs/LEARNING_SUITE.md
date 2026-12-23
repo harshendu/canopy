@@ -1938,8 +1938,8 @@ does the work; a person's acts stay a person's. Each part below says whether it 
     until it is met or a person waives it (§16.9).
 - Sign-off is a decision column: a `signoff` gate, always, for the project's planners, decided in canopy (a pull
   request's approval does not count). It takes a QA report of `pass` or `concerns`, the findings for the person who
-  signs off, while `criteria_met` still blocks an unmet criterion (§16.9). The requester may not decide unless no one else may, so one person decides
-  their own story. Approve → Done, changes → Build, reject → Cancelled. Done waits for the pull request merged, as the
+  signs off, while `criteria_met` still blocks an unmet criterion (§16.9). Neither the requester nor anyone who handed off work may decide unless no one else may, so a person
+  working alone decides their own story. Approve → Done, changes → Build, reject → Cancelled. Done waits for the pull request merged, as the
   GitHub sync sees it.
 - Standalone too: the template needs nothing of the suite.
 
