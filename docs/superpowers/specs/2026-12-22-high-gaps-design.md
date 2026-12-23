@@ -603,6 +603,25 @@ Where this section and the sections above differ, this one is what was built.
 - **R19** (5.2). A hand-over link canopy holds as a document of another kind is said once. (A document of kind
   `other` is still registered, since canopy gives it the hand-over's kind; it is said only if it was made `other`
   after it went as a hand-over.)
+- **R20** (3.2, 4.2). Where the branch here has gone apart from a later hand-off that answered a fail, no build start is
+  named either: the later-fail line says the story was built again since and that the two branches have gone apart.
+  (Gone apart: neither the branch nor the hand-off's commit holds the other, the default branch does not have that
+  commit, and no sign-off has asked for changes since it.)
+- Records reads (4.2). Besides (a) to (c), a story built, being reviewed or reviewed here that canopy shows a
+  hand-off of is read when (d) its branch holds other code than when its records were last read (never read: other code
+  than is recorded as built, or a story built here more than once), or (e) it holds other code than is recorded as
+  built (or was built here more than once) and canopy's read of the feature shows its task otherwise than at that
+  read. As in 4.2, not within 10 minutes of a read in this session unless outdated, at most 10 a run; a read canopy
+  refused is not asked again for a day. A branch with nothing new since the last read is no reason by itself.
+- As built beside 3.2 and 4.2. The latest hand-off's commit must be in the code here (the branch, or once it is gone
+  the last commit seen there) for a canopy review to count, except where the two have gone apart. A hand-off made
+  elsewhere and merged (the default branch has it, or canopy has the task merged and the branch is gone), which the
+  code known here lacks, is the story's commit, and no build start is named for a fail before it. In a story taken from
+  canopy, a `build done` of work a later hand-off does not hold is not replaced by it (a story built here that `next`
+  had told to update, then built on without that commit, is still taken from it once the branch holds both). `verify
+  start` also names who built code that was pulled and recorded with `build done` before its record was read, or merged
+  into a build made here (a hand-off made under a claim the folder did not make). A reopen canopy made and moved on
+  from between two reads keeps a build (for a reopen of review, a review) begun on the machine after it.
 
 ### 12.2 Strings added or changed
 
@@ -629,6 +648,9 @@ inside a string are left out, as in 4.2 and 5.2.
 - `It was built again since: <commands>, then feature.py review start S-n.` (in place of `feature.py build start S-n`;
   without `<commands>, then ` where the branch holds the commit). The line said when the records are first applied,
   which takes "reviewed" back from code built over, just drops `feature.py build start S-n`.
+- `It was built again since, and <branch> here has gone apart from the hand-off's commit <12>.` (R20: follows the
+  later-fail line, which then names no `feature.py build start S-n`; in `check review`, `next` and the line said when
+  "reviewed" is taken back)
 
 **Counting a canopy review** (`feature.py`, `elsewhere.py`)
 

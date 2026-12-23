@@ -4162,10 +4162,16 @@ claims.
   `get_task_execution` (`GET /api/v1/tasks/{id}/execution`, at most 10 per `next`; one read in
   this session in the last 10 minutes is not read again unless canopy's read of the feature shows
   the task changed, or the story was set back here). A story is read when canopy shows work of it
-  this folder does not have, one whose branch here has moved past the build recorded included. A
-  canopy below contract 2.2 gives no such record: none is read, no story is taken over (`next`
-  says so where the plan came from canopy and a story is still to do), and `build start` does not
-  send anyone to `next`.
+  this folder does not have: a hand-off of one to do or being built here; a review, a verdict or a
+  QA report of one built or being reviewed here; a fail verdict or a QA report of one reviewed
+  here. A story built, being reviewed or reviewed here that canopy shows a hand-off of is also read
+  when its branch holds other code than when its records were last read (never read: other code
+  than is recorded as built, or the story was built here more than once, as after a pull and `build
+  done`), and when it holds other code than is recorded as built (or was built here more than once)
+  and canopy shows its task otherwise than at that read; a branch with nothing new since the last
+  read is no reason by itself. A canopy below contract 2.2 gives no such record: none is read, no
+  story is taken over (`next` says so where the plan came from canopy and a story is still to do),
+  and `build start` does not send anyone to `next`.
 - **The plan.** With no `plan.json` here, it is written from canopy's finalised draft plan and
   spec (order, branches, bases); `design.json` is not rebuilt, the design's and PRD's links are
   printed, and with it absent the suite never sends or clears design references, components or
@@ -4179,16 +4185,25 @@ claims.
   sees them, and the suite never fetches by itself. Each story not taken says why (no hand-off,
   sent back, branch not here, or rewritten, …), and one refused is tried again at the next `next`.
   With the project's agent intake off canopy holds no build record, so none is marked built. A
-  build under way here, or a story with a review kept, is not replaced, nor is work committed here
-  on top of a commit taken earlier.
+  build under way here, or a story with a review kept, is not replaced. In a story taken from
+  canopy, a `build done` of other work that a later hand-off does not hold is not replaced by that
+  hand-off either, not even once the branch holds both.
 - **A story built here that another machine then built on.** While the branch here lacks the later
   hand-off's commit, `next` says how to update it (for a story reviewed here, only when a fail made
-  before that hand-off is about to take the review back), `build start` waits for that commit (or
-  the person's `--adopt --by`), and `review start` and `review done` refuse. Where the two branches
-  have gone apart, or the default branch already has the commit, nothing is said and nothing waits.
-  Once the branch holds it, a story built here with no review kept is taken from that hand-off; one
+  before that hand-off is about to take the review back), `build start` waits for that commit (unless
+  the story is already being built here, or the person says `--adopt --by`), and `review start` and
+  `review done` refuse. Where the two branches have gone apart, or the default branch already has the
+  commit, nothing waits (a story that would be taken from that hand-off says why it is not; a
+  later-fail line says the two have gone apart, §LS5d). Once the branch holds it, a story built here
+  with no review kept is taken from that hand-off, a review under way of older code included; one
   with a review kept, or a review under way of that same code, is not taken again, and who built the
-  code is noted, so `verify start` names them. A fetched branch that holds canopy's hand-off is the
+  code is noted, so `verify start` names them. They are named too where the branch was brought up
+  over an earlier build here and recorded with `build done` before canopy's record of that build was
+  read, and where a later hand-off made elsewhere is merged into a build recorded here (both for a hand-off made under a
+  claim that this folder did not make). One exception to the build kept: a story built here that
+  `next` had told to update, then committed on and recorded with `build done` without that commit,
+  is still taken from the hand-off once the branch holds both (its record names the hand-off's
+  commit; the work stays on the branch). A fetched branch that holds canopy's hand-off is the
   feature's: `build start` does not ask to adopt it.
 - **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
   canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
@@ -4201,8 +4216,8 @@ claims.
   `canopy_feature.py work start --story S-n --stage build|review|verify`; canopy decides who may
   claim it (§AE3, §AE6): a build of an assigned task is the assignee's or a planner's (an
   unassigned one goes to whoever claims it), and a review or a verify may be widened per column.
-- **Verify on a machine holding taken-over code** asks before it runs that code, naming who built
-  it, and asks again when the taken-over commit changes.
+- **Verify on a machine holding taken-over code**, merged into a build made here included, asks
+  before it runs that code, naming who built it, and asks again when the taken-over commit changes.
 
 ### LS5d. A review or QA made elsewhere *(suite 0.39.0; canopy's side §AE3)*
 - **What counts.** A canopy review counts for a story's review checks when all hold: verdict `pass`
@@ -4211,11 +4226,14 @@ claims.
   judged criterion `met`, or `cannot_tell` on one not verified by review, or deferred here by the
   person in their own words (`feature.py review defer S-n AC --reason "<their words>"`; canopy's
   `deferred_reason` is shown and never counts); a `head_sha` naming the story's commit, with no
-  commit of origin's branch missing here and the latest hand-off's commit in the branch here; a
-  claim canopy can compare with the build's, by another session; made after the latest hand-off and
-  after the story was last set back; and at heavy effort a run of the suite (`provenance.suite`, the
-  session's word). The suite's own finished review of a build holds the story: a review made
-  elsewhere does not pass it.
+  commit of origin's branch missing here and the latest hand-off's commit in the code here (the
+  branch, or once it is gone the last commit seen there; not asked where the two branches have gone
+  apart; where a hand-off made elsewhere is merged, into the default branch or with canopy's task
+  merged and the branch gone, and the code known here lacks it, that hand-off's commit is the
+  story's); a claim canopy can compare with the build's, by another session; made after the latest
+  hand-off and after the story was last set back; and at heavy effort a run of the suite
+  (`provenance.suite`, the session's word). The suite's own finished review of a build holds the
+  story: a review made elsewhere does not pass it.
 - **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check, one
   line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
@@ -4223,7 +4241,9 @@ claims.
   request for changes made since that hand-off still says to build again). Nobody is told to build
   again a story rebuilt since a fail, here or elsewhere; where a later-fail line would have asked
   for that build of a story built again elsewhere, it says instead that the story was built again,
-  how to get that commit if the branch lacks it, and `feature.py review start S-n`. A counted review
+  how to get that commit if the branch lacks it, and `feature.py review start S-n`; where the branch
+  here has gone apart from that hand-off, it says the story was built again since and that the two
+  have gone apart, and names no command. A counted review
   stops counting when a sign-off asked for changes after the latest hand-off. A later fail (a review
   or a QA report) takes "reviewed" back once, a local review included; when the records that do so
   to a story taken from canopy also hold a newer rework hand-off, the suite takes that hand-off in
@@ -4695,7 +4715,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   review — so the stories' old state never undoes it. With nothing newer the feature stays where
   the person put it, and the next step says "since it was reopened". A connected suite (0.39.0)
   follows the reopen from canopy's history too, and records made before it never count there
-  (§LS5c, §LS5d).
+  (§LS5c, §LS5d). A reopen it reads only after canopy has moved on from it does not set back a
+  build (for a reopen of review, a review) begun on that machine after the reopen, by that
+  machine's clock against canopy's.
 - **State:** **Pause**, **Resume**, **Close**, **Abandon** · `POST …/state` `{action, reason?,
   waive?}` · **MCP** `set_feature_state`. Pausing and resuming: the owner, a planner, sessions;
   time paused is not time in the stage. Closing: from learn, once each failing check of learn
