@@ -755,6 +755,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `delete_project_cascade`), which clears FK-referencing rows in child→parent order — a bare
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
+    A live dependency, milestone, allocation or time off is deleted through
+    `cascade.delete_planning_row` (it marks the scenario copies removed, so a scenario apply never
+    brings it back), and a new DELETE route or foreign key must be covered by
+    `test_every_delete_route_answers_and_leaves_no_reference` (`tests/test_delete_portability.py`).
   - **No `UPDATE` or `DELETE` whose subquery reads the table it changes:** MySQL refuses it (error
     1093) though SQLite, PostgreSQL and MariaDB accept it. Read the ids first or filter directly
     (`tests/test_delete_portability.py`).
