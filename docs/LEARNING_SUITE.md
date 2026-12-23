@@ -3886,8 +3886,7 @@ unchanged, as a suite before 0.37.0 still does.
 
 A walkthrough of one feature with two people and one reviewer found five high gaps. Their design is
 `docs/superpowers/specs/2026-12-22-high-gaps-design.md`, its plan `docs/superpowers/plans/2026-12-22-high-gaps.md`.
-This section records **canopy's half, as built**; the suite's half (its release that uses these) is not built at the time
-of writing, and a suite at 2.0 to 2.4 still connects.
+This section records **canopy's half, as built**; the suite's half is §16.23. A suite at 2.0 to 2.4 still connects.
 
 **Contract 2.5** (`suite_vocabulary.CONTRACT_VERSION`; 61 calls, as at 2.4). One new optional argument,
 `submit_review`'s `criteria` (review only). The answers that change are additive: `submit_review`'s `criteria_dropped` and
@@ -3918,6 +3917,76 @@ and `test_review_criteria.py` pins the response keys the suite reads from `get_t
 G-01 and G-05 are the suite's. **Left open** in canopy: a widened column notifies nobody; a verify or QA done elsewhere
 still leaves the suite's Verify unmet; a heavy story needs a suite-run review, and `provenance.suite` is the session's
 word; "a separate session" is attested, not observed; `Global` stays personal and only the owner shares.
+
+### 16.23 The suite's half of five high gaps: suite 0.39.0 (2026-12-22)
+
+The design is `docs/superpowers/specs/2026-12-22-high-gaps-design.md` (sections 2 to 6; its section 10 is what stays
+open). The suite's half is in the learning repository on branch `claude/eager-fermi-2xe4tu`, to be released as 0.39.0;
+neither repository's branch is merged or released, and at the time of writing (suite commit `1550c617`) its plugin
+manifests still read 0.38.0 and the last fixes below (R17 to R19) were being added. Paths below are under
+`plugins/deep-context/skills/deep-context/scripts/`.
+
+**A second machine takes a story over** (G-01; USER_FLOWS §LS5c). canopy's records are the source; a second machine
+needs no copy of the first's folder.
+
+- `canopy_feature.py next` reads `get_task_execution` for each story canopy shows worked that this folder does not have
+  (at most 10 a run; not again within 10 minutes in one session unless canopy's read shows a change), takes the plan
+  from canopy's finalised draft plan and spec when there is no `plan.json`, and marks a story built only from a
+  hand-off: the branch holds the hand-off's commit, or canopy has the task done with a merged pull request and the
+  commit is in the default branch. `elsewhere.py` (pure) checks what canopy's strings may name before git sees them;
+  the suite never fetches.
+- `build start` refuses a story canopy has past its build unless it was sent back or the person says so
+  (`--adopt --by`). A story built by hand takes the same path.
+- The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
+- A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
+- A fail review or QA report, or a sign-off that asked for changes, after the latest hand-off sends the story back.
+  When the records that take "reviewed" back from a story taken from canopy also hold a newer rework hand-off, the suite
+  takes that hand-off in the same step and names no build start (R17).
+
+**A review or QA made elsewhere** (G-02 with G-03; USER_FLOWS §LS5d). `elsewhere.standing` decides, from the records,
+whether a canopy review counts for a story's review checks: every must criterion has a verdict, held criteria are met
+or deferred by the person in their own words (canopy's `deferred_reason` never counts), the head names the story's
+commit, another session made it after the latest hand-off, and a heavy story needs `provenance.suite`. A review made
+before the latest hand-off reads "it was made before the story's latest hand-off" even when it failed (R15); a counted
+review stops counting when a sign-off asked for changes after the latest hand-off (R10); the suite's own finished
+review holds the story. A later fail takes "reviewed" back once per record. The learn matrix and export show canopy's
+review verdicts and its QA reports; neither ever meets the Verify stage's checks. The suite's own review call sends
+`criteria` to a canopy at contract 2.5 or later (`canopy_queue.review_args`).
+
+**Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
+`canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;
+the push record keeps `shared_through` and the contract, and `index show` repeats it. Sharing itself stays canopy's
+dialog, a person's act.
+
+**Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep` (`handover.py`,
+schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories; never approvals,
+builds, reviews, waivers, the plan, the recipe or run evidence; refused when a secret pattern matches; a keep copy
+is refreshed after `advance`, `build done` and `review done` and never overwrites text the folder did not write or take
+from there. The keep setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` registers
+the link in canopy as a `handover` document linked to the feature; canopy takes the kind as an open slug under stage
+`other`, and where it already holds that address as a document of another kind, `next` says once that a colleague's
+machine will not be told (R19). canopy changed no code for this.
+
+**canopy's side of the joins.** The response keys the suite reads are pinned by
+`tests/test_review_criteria.py::test_the_response_keys_the_suite_reads` (`get_task_execution`, `get_feature`). The
+suite's own tests (`test_elsewhere.py`, `test_handover.py`, and the take-over and counting classes of
+`test_feature.py` and `test_canopy_feature.py`) run in the learning repository's CI, not canopy's.
+
+**What stays open** (spec section 10; USER_FLOWS §LS7):
+
+- G-01: a half-done build; features with intake off; a hand-built story needs the person's adopt; a second person
+  builds only a task assigned to them; a squash- or rebase-merged story whose branch is gone is not taken over (its
+  hand-off head is in no branch).
+- G-02: named or admitted people are not told; the default still refuses; a team's or template's columns are widened
+  only by their owners, for every project on them; separation covers gate decisions and GitHub approvals, not a merge
+  or a person's move.
+- G-03: verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review, and
+  `provenance.suite` is the session's word; "a separate session" is attested, not observed.
+- G-04: `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays unseen; a
+  share keeps publishing an owner's later pushes even after their role changes, until a person stops it.
+- G-05: an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on one
+  machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with the
+  receiver's checkout, not the run's commit.
 
 ## 17. Test plan
 
