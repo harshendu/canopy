@@ -62,7 +62,7 @@ from app.schemas.scenarios import (
     ScenarioUpdate,
 )
 from app.services.access import ensure_initiative_editable
-from app.services.cascade import delete_scenarios
+from app.services.cascade import delete_scenarios, leave_scenario_plan
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
 from app.services.scenario_apply import (
     ScenarioApplyError,
@@ -261,7 +261,9 @@ async def delete_scenario_task(session: SessionDep, _: PlannerWriter, task_id: i
     if task is None:
         return
     await _editable(session, task.scenario_id)
-    if task.live_task_id is not None:
+    cloned = task.live_task_id is not None
+    await leave_scenario_plan(session, task, gone=not cloned)
+    if cloned:
         task.removed = True  # tombstone so apply deletes the live task
     else:
         await session.delete(task)  # added-in-scenario: hard delete

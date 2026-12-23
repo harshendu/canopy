@@ -2155,7 +2155,14 @@ what-if (the Gantt's §C5 covers task durations only).
   `POST /api/v1/scenarios/{id}/tasks` + `PATCH/DELETE /api/v1/scenario-tasks/{tid}`, and the same
   shape for `dependencies`, `milestones`, `allocations`, `availability`; plus
   `PATCH /api/v1/scenarios/{id}/projects/{project_id}` for project knobs. Deleting a cloned row
-  tombstones it (apply then deletes the live row); deleting an added row hard-deletes it.
+  tombstones it (apply then deletes the live row); deleting an added row hard-deletes it, with the
+  scenario dependencies that name it. Removing a task moves its subtasks up to its parent, as
+  deleting a live task does.
+- **A live row deleted outside the scenario** (a task, dependency, milestone, allocation or time
+  off: its own delete, a project's or an engineer's delete, or another scenario's apply) marks
+  every scenario copy of it removed: no view shows it, compare does not count it and **apply never
+  creates it again**, even a copy the scenario had edited (an engineer's time or work handed to
+  somebody else goes with the row it was copied from).
   · **MCP:** `add_scenario_task`, `update_scenario_task`, `remove_scenario_task`,
   `add_scenario_dependency`, `set_scenario_availability`, `set_scenario_allocation`.
 
@@ -2189,8 +2196,9 @@ what-if (the Gantt's §C5 covers task durations only).
 - **API:** `POST /api/v1/scenarios/{id}/apply` (`{force}`). In one transaction: create/update/
   delete the live tasks/dependencies/milestones/allocations/availability (remapping new scenario
   task ids), then replan each affected project, then flip status to `applied`. Returns
-  created/updated/deleted + replanned projects. **409** with the conflict list when live drifted
-  since the snapshot and `force` is false. · **MCP:** `apply_scenario`.
+  created/updated/deleted + replanned projects. **409** with the conflict list when a live task
+  was added since the snapshot and `force` is false (a row deleted since the snapshot is dropped
+  from the scenario instead, §T2). · **MCP:** `apply_scenario`.
 - **Source-of-truth boundary:** apply writes **canopy planning rows only — never Jira** (Jira
   stays the owner of tickets/status; use the draft-plan flow §C10 for plan→Jira). Replans publish
   live-refresh events (§K).

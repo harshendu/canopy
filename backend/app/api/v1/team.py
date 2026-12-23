@@ -27,7 +27,7 @@ from app.services.capacity import (
     weekly_availability,
     weekly_capacity,
 )
-from app.services.cascade import delete_engineer_cascade
+from app.services.cascade import delete_engineer_cascade, delete_planning_row
 
 router = APIRouter()
 
@@ -90,7 +90,7 @@ async def delete_engineer(session: SessionDep, _: PlannerWriter, engineer_id: in
 async def delete_allocation(session: SessionDep, _: PlannerWriter, allocation_id: int) -> None:
     allocation = await session.get(Allocation, allocation_id)
     if allocation is not None:
-        await session.delete(allocation)
+        await delete_planning_row(session, allocation)
         await session.commit()
 
 
@@ -243,5 +243,5 @@ async def delete_availability(
 ) -> None:
     availability = await session.get(EngineerAvailability, availability_id)
     if availability is not None:
-        await session.delete(availability)
+        await delete_planning_row(session, availability)
         await session.commit()

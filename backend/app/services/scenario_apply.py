@@ -6,8 +6,11 @@ scenario task ids to the live ids produced for newly-created tasks, then replans
 project. Newly-created rows are stamped with their live id so a re-apply updates (not
 duplicates). Writes **only** canopy planning rows — never Jira (Jira stays source of truth).
 
-Staleness: a scenario is frozen at `base_captured_at`; if a cloned live task was deleted, or a
-new live task appeared, after that watermark, apply raises a conflict unless `force=True`.
+A live row deleted outside the scenario leaves its copy marked removed with no live id
+(`cascade.drop_scenario_copies`), so apply never creates it again.
+
+Staleness: a scenario is frozen at `base_captured_at`; if a new live task appeared after that
+watermark, apply raises a conflict unless `force=True`.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from app.models.scenario import (
 )
 from app.models.team import Allocation, EngineerAvailability
 from app.schemas.scenarios import ScenarioApplyResult, ScenarioConflict
-from app.services.cascade import delete_task_cascade
+from app.services.cascade import delete_planning_row, delete_task_cascade
 from app.services.planner import reschedule_project
 
 
@@ -224,7 +227,7 @@ async def apply_scenario(
             if sd.live_dep_id is not None:
                 dep = await session.get(Dependency, sd.live_dep_id)
                 if dep is not None:
-                    await session.delete(dep)
+                    await delete_planning_row(session, dep)
                     deleted += 1
             continue
         pred = remap.get(sd.predecessor_id)
@@ -252,7 +255,7 @@ async def apply_scenario(
             if sm.live_milestone_id is not None:
                 mile = await session.get(Milestone, sm.live_milestone_id)
                 if mile is not None:
-                    await session.delete(mile)
+                    await delete_planning_row(session, mile)
                     deleted += 1
             continue
         if sm.live_milestone_id is not None:
@@ -280,7 +283,7 @@ async def apply_scenario(
             if sa.live_allocation_id is not None:
                 alloc = await session.get(Allocation, sa.live_allocation_id)
                 if alloc is not None:
-                    await session.delete(alloc)
+                    await delete_planning_row(session, alloc)
                     deleted += 1
             continue
         task_live = remap.get(sa.task_id) if sa.task_id is not None else None
@@ -316,7 +319,7 @@ async def apply_scenario(
             if sav.live_availability_id is not None:
                 av = await session.get(EngineerAvailability, sav.live_availability_id)
                 if av is not None:
-                    await session.delete(av)
+                    await delete_planning_row(session, av)
                     deleted += 1
             continue
         if sav.live_availability_id is not None:

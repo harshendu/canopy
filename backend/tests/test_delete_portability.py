@@ -22,7 +22,7 @@ from app.models.architecture import ADRComment, ArchitectureDecision
 from app.models.base import ProposalScope, Provider, UserRole
 from app.models.doc import DocReference
 from app.models.integration import EngineerIdentity
-from app.models.project import Dependency, Initiative, Project, Task
+from app.models.project import Dependency, Initiative, Milestone, Project, Task
 from app.models.proposal import Proposal, ProposalItem
 from app.models.scenario import (
     Scenario,
@@ -283,4 +283,191 @@ async def test_an_engineer_deletes_and_nothing_still_names_them(
     # What they wrote still says who wrote it.
     survivor = await db_session.get(ADRComment, comment_id)
     assert survivor is not None and survivor.author_name == name
+    assert self_reading == []
+
+
+# --- Live rows a scenario copied --------------------------------------------------------------
+
+_PLAN = (Task, Dependency, Milestone, Allocation, EngineerAvailability)
+_COPIES = (
+    (ScenarioTask, "live_task_id"),
+    (ScenarioDependency, "live_dep_id"),
+    (ScenarioMilestone, "live_milestone_id"),
+    (ScenarioAllocation, "live_allocation_id"),
+    (ScenarioAvailability, "live_availability_id"),
+)
+
+
+async def _scenario(client: Any, session: AsyncSession, admin: dict[str, str]) -> tuple[int, int]:
+    """A fresh scenario of the demo's first initiative with dependencies, and its id."""
+    initiative_id = (await session.execute(
+        select(Project.initiative_id)
+        .join(Task, col(Task.project_id) == col(Project.id))
+        .join(Dependency, col(Dependency.predecessor_id) == col(Task.id))
+        .where(col(Project.initiative_id).is_not(None))
+        .order_by(col(Project.initiative_id)).limit(1)
+    )).scalar_one()
+    await session.commit()
+    made = await client.post(f"{API}/initiatives/{initiative_id}/scenarios",
+                             json={"title": "What if"}, headers=admin)
+    assert made.status_code == 201, made.text
+    return initiative_id, int(made.json()["id"])
+
+
+async def _copied(session: AsyncSession, scenario_id: int) -> dict[str, int]:
+    """One live row of each kind that the scenario copied, by the column that names it."""
+    found: dict[str, int] = {}
+    for model, link in _COPIES:
+        column = getattr(model, link)
+        stmt = select(column).where(col(model.scenario_id) == scenario_id, column.is_not(None))
+        if model is ScenarioTask:  # a phase with children, so its subtasks move up
+            stmt = stmt.where(col(ScenarioTask.id).in_(
+                select(col(ScenarioTask.parent_id)).where(col(ScenarioTask.parent_id).is_not(None))
+            ))
+        live_id = (await session.execute(stmt.order_by(column).limit(1))).scalar_one_or_none()
+        assert live_id is not None, f"the scenario copied no {model.__name__}"
+        found[link] = live_id
+    return found
+
+
+_LIVE_PATHS = {
+    "live_dep_id": "dependencies/{}",
+    "live_milestone_id": "milestones/{}",
+    "live_allocation_id": "team/allocations/{}",
+    "live_availability_id": "team/availability/{}",
+    "live_task_id": "tasks/{}",
+}
+
+
+async def _plan_counts(session: AsyncSession) -> dict[str, int]:
+    counts = {model.__name__: await _count(session, model) for model in _PLAN}
+    await session.commit()
+    return counts
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_live_row_a_scenario_copied_neither_fails_nor_returns_with_apply(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    await seed.load_seed_data(db_session, set())
+    admin = await _admin(client, db_session)
+    _, sid = await _scenario(client, db_session, admin)
+    live = await _copied(db_session, sid)
+    await db_session.commit()
+
+    # The dependency first: the phase's own delete would take it with it.
+    for link, path in _LIVE_PATHS.items():
+        gone = await client.delete(f"{API}/{path.format(live[link])}", headers=admin)
+        assert gone.status_code == 204, f"{path}: {gone.text}"
+
+    for model, link in _COPIES:
+        column = getattr(model, link)
+        assert await _count(db_session, model, column == live[link]) == 0, link
+    await db_session.commit()
+
+    # Nothing of the deleted rows is left to apply, and the views show what apply would do.
+    diff = (await client.get(f"{API}/scenarios/{sid}/compare", headers=admin)).json()
+    counts_of = diff["diff"]
+    assert [counts_of[k] for k in ("tasks_added", "tasks_removed", "tasks_changed", "deps_added",
+                                   "deps_removed", "milestones_changed", "allocations_changed",
+                                   "availability_changed")] == [0] * 8, counts_of
+    assert diff["conflicts"] == []
+    before = await _plan_counts(db_session)
+    applied = await client.post(f"{API}/scenarios/{sid}/apply", headers=admin)
+    assert applied.status_code == 200, applied.text
+    assert (applied.json()["created"], applied.json()["deleted"]) == (0, 0), applied.json()
+    assert await _plan_counts(db_session) == before
+    assert self_reading == []
+
+
+async def _scenario_rows(session: AsyncSession, model: Any, scenario_id: int) -> list[Any]:
+    rows = (await session.execute(
+        select(model).where(col(model.scenario_id) == scenario_id).order_by(col(model.id))
+    )).scalars().all()
+    await session.commit()
+    return list(rows)
+
+
+@pytest.mark.asyncio
+async def test_applying_a_scenario_that_removes_rows_another_scenario_copied(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    await seed.load_seed_data(db_session, set())
+    admin = await _admin(client, db_session)
+    _, sid = await _scenario(client, db_session, admin)
+    _, other = await _scenario(client, db_session, admin)
+    live = await _copied(db_session, sid)
+    removed_paths = {
+        "live_dep_id": "scenario-dependencies/{}",
+        "live_milestone_id": "scenario-milestones/{}",
+        "live_allocation_id": "scenario-allocations/{}",
+        "live_availability_id": "scenario-availability/{}",
+        "live_task_id": "scenario-tasks/{}",
+    }
+    models = {link: model for model, link in _COPIES}
+    for link, path in removed_paths.items():
+        model = models[link]
+        column = getattr(model, link)
+        row_id = (await db_session.execute(
+            select(model.id).where(model.scenario_id == sid, column == live[link])
+        )).scalar_one()
+        await db_session.commit()
+        gone = await client.delete(f"{API}/{path.format(row_id)}", headers=admin)
+        assert gone.status_code == 204, gone.text
+
+    applied = await client.post(f"{API}/scenarios/{sid}/apply", headers=admin)
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["deleted"] >= 5, applied.json()
+
+    for link, live_model in (
+        ("live_dep_id", Dependency),
+        ("live_milestone_id", Milestone),
+        ("live_allocation_id", Allocation),
+        ("live_availability_id", EngineerAvailability),
+        ("live_task_id", Task),
+    ):
+        assert await _count(db_session, live_model, col(live_model.id) == live[link]) == 0, link
+    for model, link in _COPIES:
+        assert await _count(db_session, model, getattr(model, link) == live[link]) == 0, link
+    await db_session.commit()
+
+    # The other scenario does not bring any of them back.
+    before = await _plan_counts(db_session)
+    again = await client.post(f"{API}/scenarios/{other}/apply", json={"force": True},
+                              headers=admin)
+    assert again.status_code == 200, again.text
+    assert (again.json()["created"], again.json()["deleted"]) == (0, 0), again.json()
+    assert await _plan_counts(db_session) == before
+    assert self_reading == []
+
+
+@pytest.mark.asyncio
+async def test_removing_a_phase_moves_its_subtasks_up_in_the_scenario_as_apply_does(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    await seed.load_seed_data(db_session, set())
+    admin = await _admin(client, db_session)
+    _, sid = await _scenario(client, db_session, admin)
+    tasks = await _scenario_rows(db_session, ScenarioTask, sid)
+    by_id = {t.id: t for t in tasks}
+    phase = next(t for t in tasks if any(c.parent_id == t.id for c in tasks))
+    children = [t for t in tasks if t.parent_id == phase.id]
+    child_live = [c.live_task_id for c in children]
+
+    gone = await client.delete(f"{API}/scenario-tasks/{phase.id}", headers=admin)
+    assert gone.status_code == 204, gone.text
+
+    gantt = (await client.get(f"{API}/scenarios/{sid}/gantt",
+                              params={"project_id": phase.project_id}, headers=admin)).json()
+    shown = {t["id"]: t["parent"] for t in gantt["tasks"]}
+    assert phase.id not in shown
+    assert {shown[c.id] for c in children} == {phase.parent_id or 0}
+
+    expected = by_id[phase.parent_id].live_task_id if phase.parent_id else None
+    applied = await client.post(f"{API}/scenarios/{sid}/apply", headers=admin)
+    assert applied.status_code == 200, applied.text
+    db_session.expire_all()
+    for live_id in child_live:
+        task = await db_session.get(Task, live_id)
+        assert task is not None and task.parent_id == expected
     assert self_reading == []
