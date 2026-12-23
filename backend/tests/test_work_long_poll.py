@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from app.api.v1 import gates
 from app.services import work_service
 from tests.test_work_queue import API, World, _claim, _ready_world
 
@@ -43,20 +44,36 @@ async def test_a_wait_that_ends_on_an_open_gate_answers_it(
     assert resp.json()["may_decide"] is (who == "arch")
 
 
+class _HeldSleep:
+    """In place of the wait's `asyncio`: its sleep says the wait is under way, then holds it
+    until the decision is in. On SQLite every session shares one connection, so a wait that
+    rolled back while the decision was still being written would undo it."""
+
+    def __init__(self) -> None:
+        self.waiting = asyncio.Event()
+        self.decided = asyncio.Event()
+
+    async def sleep(self, _seconds: float) -> None:
+        self.waiting.set()
+        await self.decided.wait()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("who", ["arch", "agent"])
 async def test_a_wait_sees_a_decision_made_meanwhile(
-    client: Any, db_session: Any, who: str
+    client: Any, db_session: Any, monkeypatch: pytest.MonkeyPatch, who: str
 ) -> None:
     w, gate_id = await _open_gate(client, db_session)
+    held = _HeldSleep()
+    monkeypatch.setattr(gates, "asyncio", held)
     waiting = asyncio.create_task(client.get(
         f"{API}/gates/{gate_id}/wait", params={"timeout_s": 10}, headers=getattr(w, who)))
-    await asyncio.sleep(0.5)
-    assert not waiting.done()
+    await asyncio.wait_for(held.waiting.wait(), timeout=8)
 
     decided = await client.post(f"{API}/gates/{gate_id}/decide", headers=w.arch,
                                 json={"decision": "answer", "note": "five, with jitter"})
     assert decided.status_code == 200, decided.text
+    held.decided.set()
     resp = await asyncio.wait_for(waiting, timeout=8)  # well before the wait's own end
 
     assert resp.status_code == 200, resp.text
