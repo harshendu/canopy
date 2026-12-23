@@ -4397,9 +4397,11 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   present; the **development profile** while the learning suite is connected (§FL6); and the
   **history**.
 - **API:** `GET /api/v1/lifecycle/features/{ref}` (`ref` is an id or a key; any signed-in user)
-  — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks`, `waits`,
-  `efforts`, `profile`, `verify_on`, the `outcome` it serves (its numbers and, C6, its check
-  date `check_at`; learn's check "the date to read the outcome is set", `outcome_check_set`,
+  — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks` (each with its
+  assignee's name, `assignee_name`: the engineer record's name, else their login's, never an email
+  address, and null without one), `waits`, `efforts`, `profile`, `verify_on`, the `outcome` it
+  serves (its numbers and, C6, its check date `check_at`; learn's check "the date to read the
+  outcome is set", `outcome_check_set`,
   passes on the check date or the target date) and `can`, what the caller may do (`edit`,
   `advance`, `reopen`, `pause`, `resume`, `close`, `abandon`, `waive`, `delete`, `plan`) · `PATCH
   /api/v1/lifecycle/features/{ref}` (the idea's fields, the owner, the outcome, the epic — never

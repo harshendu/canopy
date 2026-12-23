@@ -3892,7 +3892,8 @@ of writing, and a suite at 2.0 to 2.4 still connects.
 **Contract 2.5** (`suite_vocabulary.CONTRACT_VERSION`; 61 calls, as at 2.4). One new optional argument,
 `submit_review`'s `criteria` (review only). The answers that change are additive: `submit_review`'s `criteria_dropped` and
 `evaluation.advisories`; `get_task_execution`'s `artifacts[].author_name`, `artifacts[].data.criteria` and
-`claims[].holder_name`; `push_knowledge_index`'s `shared_through` (`home_document` | `share` | null).
+`claims[].holder_name`; `push_knowledge_index`'s `shared_through` (`home_document` | `share` | null); and
+`get_feature`'s `tasks[].assignee_name` (never an email address).
 `plugin/mcp_server/tests/data/contract-2.5-calls.json` is the pin, `test_contract_pin.py` holds 2.5 against the tools,
 and `test_review_criteria.py` pins the response keys the suite reads from `get_task_execution` and
 `get_feature`, and that a review call without `criteria` answers as before. The plugin is 0.10.0.
