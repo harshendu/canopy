@@ -17,7 +17,9 @@ code — evaluator and author stay separate sessions.
 2. Follow `reviewing-changes`: intent, plan, binding decisions and fitness rules, rules; read the
    PR; run `pr-to-adr-linker`.
 3. `submit_review(kind="review", verdict, findings, criteria, checked, head_sha)`: one `criteria`
-   verdict per acceptance criterion the brief lists, and `head_sha`, the commit you reviewed.
+   verdict per criterion of this task, and `head_sha`, the commit you reviewed. When the spec
+   has stories, this task's criteria are those whose `story` is `intent.story.ref` and the
+   feature-wide ones; the other stories' get no verdict and do not fail the change.
 4. Keep the claim alive with `report_progress`; stop on `claim_lost` or a `stop` directive.
 
 ## Report back

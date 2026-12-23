@@ -155,7 +155,8 @@ it as printed:
   (`scope_label` = the repository, `owner/name`: the repository's own packs), with
   `source_version` (the suite's version token, a digest of the list). `home_doc_id` is the
   suite's knowledge sheet registered as a design doc of kind `knowledge`; the suite sends none,
-  so its entries are personal to the person who pushed them. An index belongs to its scope and
+  so its entries are personal to the person who pushed them until they share them (project
+  entries only, below). An index belongs to its scope and
   its home: a push touches only its own entries, so your `lesson:…` and someone else's, or two
   repositories' `component:api`, never collide. Because the entries are personal, the old
   index (from before the suite's packs) is retired at each person's own first push from the
@@ -165,15 +166,17 @@ it as printed:
   A scope over 500 entries goes in parts at the same `source_version`, `complete=true` on the
   last part only.
 - **Shared or personal follows the home document, on every read**: with no home, or a personal
-  doc of yours, the push is yours alone (until you share it, below), anyone's to make. A home that is not personal (shared,
+  doc of yours, the push is yours alone (a project's until you share it, below), anyone's to
+  make. A home that is not personal (shared,
   or a Claude doc not yet shared in Claude) needs a writer of it and a planner (the project's,
   or for the workspace a planner or an admin): its entries are shared while the document is,
   and stop showing to others if it is unshared.
 - **A session never shares knowledge.** The person who pushed may share their own project
   entries with everyone, in canopy: the project's Governance -> Knowledge tab, Share with
   everyone (never Global). The push's `shared_through` is `share` or `home_document` when
-  others see what it sent, null when only you do: then tell the user where to share. What
-  `list_knowledge` answers says `shared_by` and `yours` per entry.
+  others see what it sent, null when only you do: for a project push, tell the user where to
+  share; Global (library) entries stay theirs. What `list_knowledge` answers says `shared_by`
+  and `yours` per entry.
 - **An entry** is `{ref, kind, title, level?, state?, home_url?, adr?, components?, counts?,
   targets?}`. `ref` is the suite's id, unique in a push: an item's id (`<pack>.<item>`) for a
   house rule (a must or should item) or a decision check (an item of kind decision: its own

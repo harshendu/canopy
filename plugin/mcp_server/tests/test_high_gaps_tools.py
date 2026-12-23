@@ -170,6 +170,22 @@ def test_the_reviewers_skill_judges_each_criterion_and_relays_what_canopy_says()
         assert words in agent, words
 
 
+def test_the_reviewer_judges_only_this_tasks_criteria() -> None:
+    """The brief lists the other stories' criteria too, as context; canopy drops a verdict on
+    one, so a reviewer must neither judge them nor fail the change for them."""
+    skill = _text("skills", "reviewing-changes", "SKILL.md")
+    for words in ("judge this task's criteria only", "`intent.story.ref`",
+                  "the feature-wide ones (`story` null)",
+                  "give them no verdict, and do not fail the change for them"):
+        assert words in skill, words
+    assert "judge each acceptance criterion on its own evidence" not in skill
+    agent = _text("agents", "change-reviewer.md")
+    for words in ("one `criteria` verdict per criterion of this task", "`intent.story.ref`",
+                  "feature-wide", "no verdict"):
+        assert words in agent, words
+    assert "per acceptance criterion the brief lists" not in agent
+
+
 def test_the_queue_skill_covers_a_rework_round_and_who_may_claim() -> None:
     skill = _text("skills", "working-the-queue", "SKILL.md")
     for words in ("criteria_not_met", "not_permitted", "tell the user",
@@ -182,4 +198,15 @@ def test_the_connected_skill_says_a_session_never_shares() -> None:
     for words in ("A session never shares knowledge", "`shared_through`", "`shared_by`",
                   "`criteria`"):
         assert words in skill, words
+
+
+def test_the_connected_skill_never_sends_the_user_to_share_global_entries() -> None:
+    """A Global (library) push is never shareable from a project (D34)."""
+    skill = _text("skills", "working-with-the-learning-suite", "SKILL.md")
+    for words in ("for a project push, tell the user where to share",
+                  "Global (library) entries stay theirs",
+                  "personal to the person who pushed them until they share them"):
+        assert words in skill, words
+    assert "null when only you do: then tell the user where to share" not in skill
+    assert "(until you share it, below)" not in skill
 
