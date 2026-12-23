@@ -85,7 +85,7 @@ as `moved_without_clearance`, ends your claim and alerts the team.
 | `checks_failed` | the hand-off doesn't meet the exit contract | fix what's listed, resubmit |
 | `use_work_claim` | you tried `move_task` on a delegated card | use the worker verbs |
 | `to_status_not_allowed` (422) | you can claim this column's work, but only move the card to the next column or back | leave out `to_status`, resubmit |
-| `wrong_artifact` | your stage hands off something else | an implementer `submit_work`s, a reviewer / QA session `submit_review`s |
+| `wrong_artifact` | your stage hands off something else | an implementer `submit_work`s, a reviewer / QA session `submit_review`s; if the message says the column is no longer worked as your role, `release_work` instead of submitting again |
 | `plan_missing` | the stage requires a plan first | `submit_plan`, then hand off |
 | `invalid_criterion` | a QA case names a criterion the task doesn't have | name the brief's criteria, resubmit |
 | `invalid_branch` (422) | the hand-off's or heartbeat's `branch` isn't a git ref name | send the branch as git names it, or leave it out |

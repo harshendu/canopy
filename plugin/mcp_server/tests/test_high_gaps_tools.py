@@ -65,6 +65,31 @@ def test_not_ready_says_to_tell_the_user_who_may_claim() -> None:
     assert out["error"]["message"] == message
 
 
+@pytest.mark.parametrize(("tool", "kwargs", "method", "route"), [
+    ("submit_work", {"claim_id": 3, "summary": "Done"}, "POST", "/work/claims/3/submit"),
+    ("submit_review", {"claim_id": 3, "verdict": "pass"}, "POST", "/work/claims/3/submit"),
+    ("check_advance", {"task_id": 5}, "GET", "/tasks/5/advance-check"),
+])
+def test_a_column_no_longer_worked_as_the_role_says_to_release(
+    tool: str, kwargs: dict, method: str, route: str
+) -> None:
+    refusal = {"code": "wrong_artifact",
+               "message": "In Review is no longer worked as reviewer: release it"}
+    client = FakeClient({(method, route): _status(409, refusal)})
+    out = run(_tools(client, work)[tool](**kwargs))
+    hint = out["what_to_do"]
+    assert ("If the message says the column is no longer worked as your role, release the claim "
+            "(release_work) instead of submitting again.") in hint
+    assert "submit_review (see `expected`)" in hint  # the other half stays
+    assert out["error"] == refusal
+
+
+def test_the_queue_skill_says_to_release_a_claim_its_column_no_longer_takes() -> None:
+    skill = (PLUGIN / "skills" / "working-the-queue" / "SKILL.md").read_text()
+    row = next(line for line in skill.splitlines() if line.startswith("| `wrong_artifact`"))
+    assert "no longer worked as your role" in row and "`release_work`" in row
+
+
 def test_invalid_criterion_names_a_reviews_criteria_too() -> None:
     client = FakeClient({("POST", "/work/claims/3/submit"): _status(
         422, {"code": "invalid_criterion", "message": "AC-2.1 is judged twice."})})

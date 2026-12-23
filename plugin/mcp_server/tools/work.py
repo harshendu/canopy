@@ -79,7 +79,9 @@ HINTS: dict[str, str] = {
     "ask_human to ask a person what should happen.",
     "human_only": "Only a person can do this, in the canopy UI.",
     "wrong_artifact": "This claim's stage hands off something else: an implementer submits "
-    "submit_work, a reviewer or QA session submit_review (see `expected`).",
+    "submit_work, a reviewer or QA session submit_review (see `expected`). If the message says "
+    "the column is no longer worked as your role, release the claim (release_work) instead of "
+    "submitting again.",
     "plan_missing": "This stage requires a plan first: submit_plan, then hand off.",
     "invalid_criterion": "canopy refused the criteria. A QA case names a criterion this task "
     "doesn't have (`criterion_ids`, `criterion_refs`), or a criterion_id and a criterion_ref "
