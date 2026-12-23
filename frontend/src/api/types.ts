@@ -3383,6 +3383,8 @@ export interface FeatureTask {
   review_verdict: string | null;
   has_qa_report: boolean;
   merged_at: string | null;
+  /** the assignee engineer's name, never an email address; null with no assignee or no usable name */
+  assignee_name: string | null;
   pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
 }
 
