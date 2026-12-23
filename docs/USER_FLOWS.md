@@ -629,6 +629,10 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **API:** `PATCH /api/v1/projects/{id}` (`name`, `description`, dates, `archived`, `skip_weekends`,
   `tags`, `health`, `status_note` — setting health/status_note stamps `status_updated_at`),
   `DELETE /api/v1/projects/{id}` · **MCP:** `set_project_health`, `set_tags`/`add_tags`/`remove_tags`.
+- **Delete:** the project's tasks, plan, decisions, components and records go. What another
+  project holds of them stays and lets go: a task parented under one of its tasks moves to the
+  top level, an allocation on one of its tasks keeps its time without the task, and a decision
+  linking one of its components loses that link.
 - **Notes:** `health` is the architect's narrative status that sits **alongside** the computed risk
   score (it doesn't override the score); `health=null` means "use the computed on-track signal".
   The portfolio card (§B1) shows the health badge, status note, tags, and open-risk count.
@@ -1110,6 +1114,8 @@ boundaries).
   the design-doc/PRD url). Select a plan to expand it: add proposed tasks (name, **type** —
   story/task · epic/phase · milestone, **estimate (days)**, **story points**, and a **parent**
   epic to nest under), and remove tasks. Drafts carry a status: **draft → synced → archived**.
+  A parent (`parent_id`) is another draft task of the same plan, never itself
+  (`422 invalid_parent`).
 - **API:** `GET/POST /api/v1/projects/{id}/draft-plans`, `GET/PATCH/DELETE
   /api/v1/draft-plans/{plan_id}`, `POST /api/v1/draft-plans/{plan_id}/tasks`,
   `PATCH/DELETE /api/v1/draft-tasks/{task_id}` (writes are planner-gated) · **MCP:**
@@ -1683,7 +1689,7 @@ component map + ADRs and maintains the queue.
 
 ### N3. Reconciliation
 - **UI:** Drift tab → per open event (architect): **Accept → ADR** (auto-proposes an ADR for the
-  change, linking the affected components), **Reject → task** (opens a "Revert drift: …" task), or
+  change, linking those of the affected components that are this project's), **Reject → task** (opens a "Revert drift: …" task), or
   **False positive** (records a per-project suppression so the rule won't re-fire). The detector
   "learns" from false positives.
 - **API:** `POST /api/v1/projects/{id}/drift/{event_id}/reconcile` (`accepted|rejected|false_positive`)
@@ -1721,7 +1727,7 @@ component map + ADRs and maintains the queue.
   and the reason when the data are thin. The outcomes' lines end "check by <date>" when one is
   set (§Y1). Retros already written keep their body.
 - **Follow-ups:** from a retro, mint a **task** or **propose an ADR** (linked to the retro's
-  affected components) — turning lessons into tracked work.
+  affected components that are this project's) — turning lessons into tracked work.
 - **API:** `GET/POST /api/v1/projects/{id}/retrospectives`, `GET/PATCH
   /api/v1/projects/{id}/retrospectives/{rid}`, `POST .../comments`, `POST .../follow-up`
   (`task|adr`) · **MCP:** `list_retrospectives`, `create_retrospective`, `comment_retrospective`,
@@ -2164,6 +2170,10 @@ what-if (the Gantt's §C5 covers task durations only).
   every scenario copy of it removed: no view shows it, compare does not count it and **apply never
   creates it again**, even a copy the scenario had edited (an engineer's time or work handed to
   somebody else goes with the row it was copied from).
+  Scenarios captured before canopy did this are repaired once by the upgrade: a never-applied
+  scenario's copy of a row that had already been deleted is marked removed. Where nothing
+  copied after it is left to prove it was a copy, it still reads as added in the scenario:
+  re-create such a scenario before applying it.
   · **MCP:** `add_scenario_task`, `update_scenario_task`, `remove_scenario_task`,
   `add_scenario_dependency`, `set_scenario_availability`, `set_scenario_allocation`.
 

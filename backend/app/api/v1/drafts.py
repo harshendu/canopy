@@ -262,6 +262,7 @@ async def add_draft_task(
     try:
         drafts.check_floor(caller.is_agent, None, payload.profile)
         await drafts.check_story(session, plan, payload.story_id)
+        await drafts.check_parent(session, plan_id, payload.parent_id)
         await drafts.check_profile(session, payload.profile)
     except drafts.DraftError as exc:
         raise _http(exc) from exc
@@ -296,6 +297,10 @@ async def update_draft_task(
     try:
         if "profile" in changes:
             drafts.check_floor(caller.is_agent, task.profile, changes["profile"])
+        if changes.get("parent_id") is not None:
+            await drafts.check_parent(
+                session, task.plan_id, changes["parent_id"], draft_task_id=task.id
+            )
         if changes.get("story_id") is not None:
             await drafts.check_story(session, plan, changes["story_id"], draft_task_id=task.id)
         if changes.get("profile") is not None:

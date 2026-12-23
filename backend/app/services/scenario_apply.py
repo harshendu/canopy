@@ -55,8 +55,9 @@ class ScenarioConflictError(Exception):
 async def detect_conflicts(
     session: AsyncSession, scenario: Scenario, scenario_tasks: list[ScenarioTask]
 ) -> list[ScenarioConflict]:
-    """Live drift since the snapshot: cloned tasks deleted upstream, or new live tasks added
-    to the initiative after `base_captured_at`."""
+    """Live drift since the snapshot: new live tasks added to the initiative after
+    `base_captured_at`. (A row deleted since is no conflict: its copy is marked removed with
+    it, `cascade.drop_scenario_copies`.)"""
     project_ids = {
         p.id
         for p in (
@@ -68,15 +69,6 @@ async def detect_conflicts(
     }
     conflicts: list[ScenarioConflict] = []
     cloned_live_ids = {t.live_task_id for t in scenario_tasks if t.live_task_id is not None}
-    for t in scenario_tasks:
-        if t.live_task_id is not None and await session.get(Task, t.live_task_id) is None:
-            conflicts.append(
-                ScenarioConflict(
-                    entity_type="task",
-                    entity_id=t.live_task_id,
-                    reason=f"'{t.name}' was deleted upstream after the scenario was captured",
-                )
-            )
     if project_ids:
         for live in (
             await session.execute(select(Task).where(col(Task.project_id).in_(project_ids)))

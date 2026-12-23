@@ -25,10 +25,12 @@ from app.main import app
 from app.models.agent_token import AgentTokenRecord
 from app.models.architecture import (
     ADRComment,
+    ADRComponentLink,
     ADRFitnessFunction,
     ArchitectureDecision,
     ComponentCodeBinding,
     ComponentLink,
+    DriftEvent,
     DriftSuppression,
 )
 from app.models.base import ProposalScope, Provider, UserRole
@@ -285,6 +287,8 @@ async def test_an_engineer_deletes_and_nothing_still_names_them(
             .values({column.name: engineer_id})
         )
     # A scenario's copy of their allocation and time off, now somebody else's there.
+    _, sid = await _scenario(client, db_session, admin)
+    handed_over: list[tuple[Any, int]] = []
     for live, copy, link in (
         (Allocation, ScenarioAllocation, "live_allocation_id"),
         (EngineerAvailability, ScenarioAvailability, "live_availability_id"),
@@ -293,9 +297,10 @@ async def test_an_engineer_deletes_and_nothing_still_names_them(
             select(live.id).where(live.engineer_id == engineer_id).limit(1)
         )).scalar_one()
         moved = (await db_session.execute(
-            select(copy).where(copy.engineer_id != engineer_id).limit(1)
+            select(copy).where(copy.scenario_id == sid, copy.engineer_id != engineer_id).limit(1)
         )).scalar_one()
         setattr(moved, link, live_id)
+        handed_over.append((copy, moved.id))
     comment = (await db_session.execute(
         select(ADRComment).where(ADRComment.engineer_id == engineer_id).limit(1)
     )).scalar_one()
@@ -319,6 +324,11 @@ async def test_an_engineer_deletes_and_nothing_still_names_them(
     # What they wrote still says who wrote it.
     survivor = await db_session.get(ADRComment, comment_id)
     assert survivor is not None and survivor.author_name == name
+    # What was handed over in a scenario is removed there, so apply does not create it.
+    for copy, copy_id in handed_over:
+        row = await db_session.get(copy, copy_id)
+        assert row is not None and row.removed is True, copy.__name__
+    await _applies_nothing(client, db_session, admin, sid)
     assert self_reading == []
 
 
@@ -414,6 +424,18 @@ async def test_deleting_a_live_row_a_scenario_copied_neither_fails_nor_returns_w
     assert (applied.json()["created"], applied.json()["deleted"]) == (0, 0), applied.json()
     assert await _plan_counts(db_session) == before
     assert self_reading == []
+
+
+async def _applies_nothing(
+    client: Any, session: AsyncSession, admin: dict[str, str], scenario_id: int
+) -> None:
+    """Applying the scenario creates and deletes no row of the live plan."""
+    before = await _plan_counts(session)
+    applied = await client.post(f"{API}/scenarios/{scenario_id}/apply", json={"force": True},
+                                headers=admin)
+    assert applied.status_code == 200, applied.text
+    assert (applied.json()["created"], applied.json()["deleted"]) == (0, 0), applied.json()
+    assert await _plan_counts(session) == before
 
 
 async def _scenario_rows(session: AsyncSession, model: Any, scenario_id: int) -> list[Any]:
@@ -523,6 +545,311 @@ async def test_removing_a_phase_moves_its_subtasks_up_in_the_scenario_as_apply_d
     for live_id in child_live:
         task = await db_session.get(Task, live_id)
         assert task is not None and task.parent_id == expected
+    assert self_reading == []
+
+
+# --- What other projects and plans hold of what is deleted ------------------------------------
+
+
+async def _two_projects(
+    client: Any, session: AsyncSession, admin: dict[str, str]
+) -> tuple[int, int]:
+    """Two projects of one initiative, made through the API."""
+    initiative = await client.post(f"{API}/initiatives", json={"name": "Both", "key": "BOTH"},
+                                   headers=admin)
+    assert initiative.status_code == 201, initiative.text
+    ids = []
+    for key in ("DOOMED", "KEPT"):
+        made = await client.post(f"{API}/projects", headers=admin, json={
+            "name": key, "key": key, "initiative_id": initiative.json()["id"]})
+        assert made.status_code == 201, made.text
+        ids.append(int(made.json()["id"]))
+    return ids[0], ids[1]
+
+
+async def _made(client: Any, path: str, body: dict[str, Any], admin: dict[str, str],
+                status: int = 201) -> int:
+    resp = await client.post(f"{API}{path}", json=body, headers=admin)
+    assert resp.status_code == status, f"{path}: {resp.text}"
+    return int(resp.json()["id"])
+
+
+@pytest.mark.asyncio
+async def test_a_project_delete_lets_go_of_what_other_projects_hold_of_it(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    session = db_session
+    admin = await _admin(client, session)
+    doomed, kept = await _two_projects(client, session, admin)
+    engineer = await _add(session, Engineer(name="Ada"))
+    parent = await _made(client, "/tasks", {"project_id": doomed, "name": "Phase"}, admin)
+    child = await _made(client, "/tasks", {
+        "project_id": kept, "name": "Sub", "parent_id": parent}, admin)
+    theirs = await _made(client, "/team/allocations", {
+        "engineer_id": engineer.id, "project_id": kept, "task_id": parent}, admin)
+    own = await _made(client, "/team/allocations", {
+        "engineer_id": engineer.id, "project_id": doomed, "task_id": parent}, admin)
+    loose = await _made(client, "/team/allocations", {
+        "engineer_id": engineer.id, "task_id": parent}, admin)
+
+    resp = await client.delete(f"{API}/projects/{doomed}", headers=admin)
+
+    assert resp.status_code == 204, resp.text
+    session.expire_all()
+    survivor = await session.get(Task, child)
+    assert survivor is not None and survivor.parent_id is None
+    allocation = await session.get(Allocation, theirs)
+    assert allocation is not None and allocation.task_id is None
+    assert await session.get(Allocation, own) is None
+    assert await session.get(Allocation, loose) is None
+    assert self_reading == []
+
+
+@pytest.mark.asyncio
+async def test_a_decision_names_only_its_own_projects_components(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    """A retrospective's follow-up and an accepted drift event take component ids nobody
+    checked: another project's, or none at all."""
+    session = db_session
+    admin = await _admin(client, session)
+    doomed, kept = await _two_projects(client, session, admin)
+    foreign = await _made(client, "/architecture/components",
+                          {"project_id": doomed, "name": "Theirs", "kind": "service"}, admin)
+    own = await _made(client, "/architecture/components",
+                      {"project_id": kept, "name": "Ours", "kind": "service"}, admin)
+
+    retro = await _made(client, f"/projects/{kept}/retrospectives",
+                        {"affected_component_ids": [own, foreign, 9999]}, admin)
+    follow = await client.post(
+        f"{API}/projects/{kept}/retrospectives/{retro}/follow-up",
+        json={"action": "adr", "title": "Split it"}, headers=admin)
+    assert follow.status_code == 200, follow.text
+    event = await _add(session, DriftEvent(
+        project_id=kept, kind="undocumented_dependency", rule_key="x", summary="Edge",
+        affected_component_ids=[own, foreign, 9999]))
+    reconciled = await client.post(f"{API}/projects/{kept}/drift/{event.id}/reconcile",
+                                   json={"action": "accepted"}, headers=admin)
+    assert reconciled.status_code == 200, reconciled.text
+
+    decisions = [follow.json()["created_adr_id"], reconciled.json()["created_adr_id"]]
+    for adr_id in decisions:
+        linked = (await session.execute(select(ADRComponentLink.component_id).where(
+            ADRComponentLink.adr_id == adr_id))).scalars().all()
+        assert list(linked) == [own], adr_id
+    await session.commit()
+    # A link and a rule written before that, on a database that already holds them.
+    await _add(session, ADRComponentLink(adr_id=decisions[0], component_id=foreign))
+    await _add(session, ADRFitnessFunction(
+        adr_id=decisions[0], kind="forbid", source_component_id=own,
+        target_component_id=foreign))
+
+    resp = await client.delete(f"{API}/projects/{doomed}", headers=admin)
+
+    assert resp.status_code == 204, resp.text
+    session.expire_all()
+    for adr_id in decisions:
+        linked = (await session.execute(select(ADRComponentLink.component_id).where(
+            ADRComponentLink.adr_id == adr_id))).scalars().all()
+        assert list(linked) == [own], adr_id
+    assert await _count(session, ADRFitnessFunction) == 0
+    assert self_reading == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["plan", "project"])
+async def test_a_draft_task_is_parented_in_its_own_plan(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str],
+    what: str,
+) -> None:
+    session = db_session
+    admin = await _admin(client, session)
+    doomed, kept = await _two_projects(client, session, admin)
+    mine = await _made(client, f"/projects/{doomed}/draft-plans", {"title": "One"}, admin)
+    theirs = await _made(client, f"/projects/{kept}/draft-plans", {"title": "Two"}, admin)
+    phase = await _made(client, f"/draft-plans/{mine}/tasks", {"name": "Phase"}, admin)
+    other = await _made(client, f"/draft-plans/{theirs}/tasks", {"name": "Story"}, admin)
+
+    for parent in (phase, 9999):
+        resp = await client.post(f"{API}/draft-plans/{theirs}/tasks", headers=admin,
+                                 json={"name": "Sub", "parent_id": parent})
+        assert (resp.status_code, resp.json()["detail"]["code"]) == (422, "invalid_parent")
+    for parent in (phase, other, 9999):  # another plan's, itself, nobody's
+        resp = await client.patch(f"{API}/draft-tasks/{other}", json={"parent_id": parent},
+                                  headers=admin)
+        assert resp.status_code == 422, f"{parent}: {resp.text}"
+    sub = await _made(client, f"/draft-plans/{theirs}/tasks",
+                      {"name": "Sub", "parent_id": other}, admin)
+    # Written before the check, on a database that already holds it.
+    await session.execute(update(DraftTask).where(col(DraftTask.id) == sub)
+                          .values(parent_id=phase))
+    await session.commit()
+
+    path = f"/draft-plans/{mine}" if what == "plan" else f"/projects/{doomed}"
+    resp = await client.delete(f"{API}{path}", headers=admin)
+
+    assert resp.status_code == 204, resp.text
+    session.expire_all()
+    survivor = await session.get(DraftTask, sub)
+    assert survivor is not None and survivor.parent_id is None
+    assert self_reading == []
+
+
+async def _own_parents(session: AsyncSession, model: Any) -> int:
+    return await _count(session, model, model.parent_id == model.id)
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_is_its_own_ancestor_still_deletes(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    """Nothing stops a parent loop. MySQL and MariaDB refuse to delete a row that names itself,
+    so moving children up must never make one."""
+    session = db_session
+    admin = await _admin(client, session)
+    project, _ = await _two_projects(client, session, admin)
+    alone, a, b = [await _made(client, "/tasks", {"project_id": project, "name": n}, admin)
+                   for n in ("alone", "a", "b")]
+    for task, parent in ((alone, alone), (a, b), (b, a)):
+        resp = await client.patch(f"{API}/tasks/{task}", json={"parent_id": parent},
+                                  headers=admin)
+        assert resp.status_code == 200, resp.text
+    for task in (alone, a):
+        resp = await client.delete(f"{API}/tasks/{task}", headers=admin)
+        assert resp.status_code == 204, resp.text
+    assert await _own_parents(session, Task) == 0
+    await session.commit()
+    resp = await client.delete(f"{API}/tasks/{b}", headers=admin)
+    assert resp.status_code == 204, resp.text
+
+    plan = await _made(client, f"/projects/{project}/draft-plans", {"title": "P"}, admin)
+    alone, a, b = [await _made(client, f"/draft-plans/{plan}/tasks", {"name": n}, admin)
+                   for n in ("alone", "a", "b")]
+    for task, parent in ((alone, alone), (a, b), (b, a)):
+        # Refused by the route for itself: as a database may hold it from before.
+        await session.execute(update(DraftTask).where(col(DraftTask.id) == task)
+                              .values(parent_id=parent))
+    await session.commit()
+    for task in (alone, a):
+        resp = await client.delete(f"{API}/draft-tasks/{task}", headers=admin)
+        assert resp.status_code == 204, resp.text
+    assert await _own_parents(session, DraftTask) == 0
+    await session.commit()
+    resp = await client.delete(f"{API}/draft-tasks/{b}", headers=admin)
+    assert resp.status_code == 204, resp.text
+
+    initiative = (await session.execute(
+        select(Project.initiative_id).where(Project.id == project))).scalar_one()
+    await session.commit()
+    sid = await _made(client, f"/initiatives/{initiative}/scenarios", {"title": "S"}, admin)
+    alone, a, b = [await _made(client, f"/scenarios/{sid}/tasks",
+                               {"project_id": project, "name": n}, admin)
+                   for n in ("alone", "a", "b")]
+    for task, parent in ((alone, alone), (a, b), (b, a)):
+        resp = await client.patch(f"{API}/scenario-tasks/{task}", json={"parent_id": parent},
+                                  headers=admin)
+        assert resp.status_code == 200, resp.text
+    for task in (alone, a):
+        resp = await client.delete(f"{API}/scenario-tasks/{task}", headers=admin)
+        assert resp.status_code == 204, resp.text
+    assert await _own_parents(session, ScenarioTask) == 0
+    await session.commit()
+    resp = await client.delete(f"{API}/scenario-tasks/{b}", headers=admin)
+    assert resp.status_code == 204, resp.text
+    assert self_reading == []
+
+
+@pytest.mark.asyncio
+async def test_a_project_delete_keeps_a_scenario_from_recreating_what_it_moved(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str]
+) -> None:
+    """A scenario gave a copy of one project's allocation to another project: the live row goes
+    with its project, so the copy is removed, not left to be created in the other."""
+    session = db_session
+    admin = await _admin(client, session)
+    doomed, kept = await _two_projects(client, session, admin)
+    engineer = await _add(session, Engineer(name="Ada"))
+    live = await _made(client, "/team/allocations",
+                       {"engineer_id": engineer.id, "project_id": doomed}, admin)
+    initiative = (await session.execute(
+        select(Project.initiative_id).where(Project.id == kept))).scalar_one()
+    await session.commit()
+    sid = await _made(client, f"/initiatives/{initiative}/scenarios", {"title": "S"}, admin)
+    copy_id = (await session.execute(select(ScenarioAllocation.id).where(
+        ScenarioAllocation.scenario_id == sid,
+        ScenarioAllocation.live_allocation_id == live))).scalar_one()
+    await session.commit()
+    moved = await client.patch(f"{API}/scenario-allocations/{copy_id}",
+                               json={"project_id": kept}, headers=admin)
+    assert moved.status_code == 200, moved.text
+
+    resp = await client.delete(f"{API}/projects/{doomed}", headers=admin)
+
+    assert resp.status_code == 204, resp.text
+    session.expire_all()
+    row = await session.get(ScenarioAllocation, copy_id)
+    assert row is not None and row.removed is True and row.project_id == kept
+    await _applies_nothing(client, session, admin, sid)
+    assert self_reading == []
+
+
+@pytest.fixture
+def bound() -> Iterator[list[tuple[int, str]]]:
+    """How many parameters each statement sent meanwhile binds. PostgreSQL (asyncpg) refuses
+    more than 32767, so no statement may bind one for each of a delete's many rows."""
+    sent: list[tuple[int, str]] = []
+
+    def _check(
+        _conn: Any, _cursor: Any, statement: str, params: Any, _context: Any, many: bool
+    ) -> None:
+        if not many and not statement.lstrip().upper().startswith("INSERT"):
+            sent.append((len(params or ()), statement))
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", _check)
+    yield sent
+    event.remove(test_engine.sync_engine, "before_cursor_execute", _check)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["scenarios", "initiatives", "projects"])
+async def test_a_large_delete_binds_no_list_of_scenario_tasks(
+    client: Any, db_session: AsyncSession, foreign_keys: None, self_reading: list[str],
+    bound: list[tuple[int, str]], what: str,
+) -> None:
+    session = db_session
+    admin = await _admin(client, session)
+    doomed, kept = await _two_projects(client, session, admin)
+    initiative = (await session.execute(
+        select(Project.initiative_id).where(Project.id == doomed))).scalar_one()
+    scenario = await _add(session, Scenario(initiative_id=initiative, title="Big"))
+    other = await _add(session, Scenario(initiative_id=initiative, title="Other"))
+    rows = [ScenarioTask(scenario_id=scenario.id, project_id=doomed, name=str(i))
+            for i in range(300)]
+    session.add_all(rows)
+    await session.flush()
+    for row in rows[1:]:
+        row.parent_id = rows[0].id
+    # A row of another scenario and project that names one of them.
+    stray = ScenarioTask(scenario_id=other.id, project_id=kept, name="stray",
+                         parent_id=rows[0].id)
+    session.add(stray)
+    await session.commit()
+    stray_id = stray.id
+    target = {"scenarios": scenario.id, "initiatives": initiative, "projects": doomed}[what]
+    bound.clear()
+
+    resp = await client.delete(f"{API}/{what}/{target}", headers=admin)
+
+    assert resp.status_code == 204, resp.text
+    most, statement = max(bound)
+    assert most < len(rows), statement[:200]
+    session.expire_all()
+    if what == "initiatives":
+        assert await _count(session, ScenarioTask) == 0
+    else:
+        survivor = await session.get(ScenarioTask, stray_id)
+        assert survivor is not None and survivor.parent_id is None
+        assert await _count(session, ScenarioTask) == 1
     assert self_reading == []
 
 

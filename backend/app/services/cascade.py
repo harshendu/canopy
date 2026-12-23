@@ -95,6 +95,34 @@ _SCENARIO_COPIES: dict[type[SQLModel], tuple[type[SQLModel], str]] = {
 }
 
 
+async def promote_children(session: AsyncSession, model: Any, node: Any) -> None:
+    """`node` (a task, scenario task or draft task) is going: its children move up to its
+    parent. Nothing stops a parent loop, so no child is made its own parent (and `node`, if it
+    is its own, lets go): MySQL and MariaDB refuse to delete a row that names itself."""
+    up = node.parent_id if node.parent_id != node.id else None
+    children = col(model.parent_id) == node.id
+    if up is not None:
+        await session.execute(
+            update(model).where(children, col(model.id) == up).values(parent_id=None)
+        )
+    await session.execute(update(model).where(children).values(parent_id=up))
+
+
+async def detach_children(session: AsyncSession, model: Any, parent_ids: Any) -> None:
+    """Rows whose parent is one of `parent_ids` (a subquery) are about to lose it. Call once the
+    doomed rows' own parents are cleared: what is left is a stray from another project,
+    scenario or plan. Read first, then updated by id: MySQL refuses an update that reads the
+    table it changes (1093), and a list of every doomed id could pass PostgreSQL's limit on
+    parameters."""
+    strays = (await session.execute(
+        select(col(model.id)).where(col(model.parent_id).in_(parent_ids))
+    )).scalars().all()
+    if strays:
+        await session.execute(
+            update(model).where(col(model.id).in_(strays)).values(parent_id=None)
+        )
+
+
 async def drop_scenario_copies(
     session: AsyncSession, live_model: type[SQLModel], live_ids: Any
 ) -> None:
@@ -122,11 +150,7 @@ async def leave_scenario_plan(
     parent, as a live delete moves them. When the row is `gone` (hard-deleted, or its live task
     was deleted), the dependencies and allocations that name it let go of it too; a task only
     marked removed keeps them, as apply ignores them. The caller deletes or marks the row."""
-    await session.execute(
-        update(ScenarioTask)
-        .where(col(ScenarioTask.parent_id) == task.id)
-        .values(parent_id=task.parent_id)
-    )
+    await promote_children(session, ScenarioTask, task)
     if not gone:
         return
     await session.execute(
@@ -163,9 +187,7 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     if task is None:
         return
     # Promote children to the deleted node's parent (never leave a dangling parent_id).
-    await session.execute(
-        update(Task).where(col(Task.parent_id) == task_id).values(parent_id=task.parent_id)
-    )
+    await promote_children(session, Task, task)
     # Nullable references from rows that outlive the task → SET NULL (keep the referrer).
     await session.execute(
         update(PullRequest).where(col(PullRequest.task_id) == task_id).values(task_id=None)
@@ -307,12 +329,15 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     await session.execute(
         update(Task).where(col(Task.project_id) == pid).values(parent_id=None)
     )
+    await detach_children(session, Task, task_ids)
     await session.execute(
         update(ScenarioTask).where(col(ScenarioTask.project_id) == pid).values(parent_id=None)
     )
+    await detach_children(session, ScenarioTask, stask_ids)
     await session.execute(
         update(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)).values(parent_id=None)
     )
+    await detach_children(session, DraftTask, draft_ids)
     # The ids, read first: this update changes the table they come from.
     decisions = [i for i in (await session.execute(adr_ids)).scalars().all() if i is not None]
     await session.execute(
@@ -334,6 +359,13 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     # References from rows in *other* projects/scenarios → SET NULL (keep those referrers).
     await session.execute(
         update(PullRequest).where(col(PullRequest.task_id).in_(task_ids)).values(task_id=None)
+    )
+    # Another project's allocation on one of these tasks keeps its record and loses the task,
+    # as a task delete leaves it.
+    await session.execute(
+        update(Allocation)
+        .where(col(Allocation.task_id).in_(task_ids), col(Allocation.project_id) != pid)
+        .values(task_id=None)
     )
     await session.execute(
         update(Blocker)
@@ -364,19 +396,11 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         .where(col(ScenarioAllocation.task_id).in_(stask_ids))
         .values(task_id=None)
     )
-    # The ids, read first: this update changes the table they come from.
-    scenario_tasks = [i for i in (await session.execute(stask_ids)).scalars().all()
-                      if i is not None]
-    await session.execute(
-        update(ScenarioTask)
-        .where(col(ScenarioTask.parent_id).in_(scenario_tasks))
-        .values(parent_id=None)
-    )
     await session.execute(
         delete(ScenarioDependency).where(
             or_(
-                col(ScenarioDependency.predecessor_id).in_(scenario_tasks),
-                col(ScenarioDependency.successor_id).in_(scenario_tasks),
+                col(ScenarioDependency.predecessor_id).in_(stask_ids),
+                col(ScenarioDependency.successor_id).in_(stask_ids),
             )
         )
     )
@@ -434,8 +458,20 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         # architecture sub-tables
         delete(ADRComment).where(col(ADRComment.adr_id).in_(adr_ids)),
         delete(ADRStakeholder).where(col(ADRStakeholder.adr_id).in_(adr_ids)),
-        delete(ADRComponentLink).where(col(ADRComponentLink.adr_id).in_(adr_ids)),
-        delete(ADRFitnessFunction).where(col(ADRFitnessFunction.adr_id).in_(adr_ids)),
+        # (by component too: another project's decision may name one of these)
+        delete(ADRComponentLink).where(
+            or_(
+                col(ADRComponentLink.adr_id).in_(adr_ids),
+                col(ADRComponentLink.component_id).in_(comp_ids),
+            )
+        ),
+        delete(ADRFitnessFunction).where(
+            or_(
+                col(ADRFitnessFunction.adr_id).in_(adr_ids),
+                col(ADRFitnessFunction.source_component_id).in_(comp_ids),
+                col(ADRFitnessFunction.target_component_id).in_(comp_ids),
+            )
+        ),
         delete(ComponentLink).where(
             or_(
                 col(ComponentLink.source_id).in_(comp_ids),
@@ -612,9 +648,8 @@ async def delete_scenarios(session: AsyncSession, scenario_ids: list[int]) -> No
     if not scenario_ids:
         return
     owned = col(ScenarioTask.scenario_id).in_(scenario_ids)
-    # The ids, read first: the update of the tasks below changes the table they come from.
-    task_ids = [i for i in (await session.execute(select(ScenarioTask.id).where(owned)))
-                .scalars().all() if i is not None]
+    # A subquery, never a list: there may be more tasks than PostgreSQL takes parameters.
+    task_ids = select(col(ScenarioTask.id)).where(owned)
     await session.execute(
         delete(ScenarioDependency).where(
             or_(col(ScenarioDependency.predecessor_id).in_(task_ids),
@@ -634,11 +669,8 @@ async def delete_scenarios(session: AsyncSession, scenario_ids: list[int]) -> No
         ScenarioProject,
     ):
         await session.execute(delete(model).where(col(model.scenario_id).in_(scenario_ids)))
-    await session.execute(
-        update(ScenarioTask)
-        .where(or_(owned, col(ScenarioTask.parent_id).in_(task_ids)))
-        .values(parent_id=None)
-    )
+    await session.execute(update(ScenarioTask).where(owned).values(parent_id=None))
+    await detach_children(session, ScenarioTask, task_ids)
     await session.execute(delete(ScenarioTask).where(owned))
     await session.execute(delete(Scenario).where(col(Scenario.id).in_(scenario_ids)))
 
