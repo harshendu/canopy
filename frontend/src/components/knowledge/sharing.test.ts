@@ -20,6 +20,7 @@ import {
   sharedNotice,
   sharingRow,
   stopConfirm,
+  stoppedNotice,
   wrapFocus,
 } from "../../lib/knowledge";
 import FeatureTraceability from "../lifecycle/FeatureTraceability";
@@ -213,6 +214,21 @@ describe("the stop confirm", () => {
       "Stop sharing Leo Martins's entries from example-shop/checkout?\n" +
         "Only Leo Martins will see them. Nothing is deleted, and Leo Martins can share them again.",
     );
+  });
+});
+
+describe("after stopping a share", () => {
+  it("tells a planner or admin whose entries are theirs alone again, as their row is gone", () => {
+    expect(stoppedNotice(LEO)).toBe(
+      "Stopped sharing Leo Martins's entries from example-shop/checkout. Only Leo Martins sees them.",
+    );
+    expect(stoppedNotice({ ...LEO, scope_label: null })).toBe(
+      "Stopped sharing Leo Martins's entries from this project (no repository named). Only Leo Martins sees them.",
+    );
+  });
+
+  it("says nothing of your own: your row stays and says so", () => {
+    expect(stoppedNotice(index({ shared: true, share_id: 4, shared_at: AT, can_stop: true }))).toBeNull();
   });
 });
 
@@ -442,6 +458,21 @@ describe("the Sharing section", () => {
     const html = emptied(null, "Share 1 entry");
     expect(html).toContain('<div role="dialog">Share 1 entry</div>');
     expect(html).not.toContain("<ul");
+  });
+
+  // a planner or admin stopping another's share takes its row, and maybe the last one
+  it("still says what a stop did when the list has emptied, where focus can go", () => {
+    const notice = "Stopped sharing Leo Martins's entries from example-shop/checkout. Only Leo Martins sees them.";
+    const html = text(
+      renderToString(
+        createElement(SharingSection, { rows: [], hasPersonalGlobal: true, notice, problem: null, onAct: () => {} }),
+      ),
+    );
+    expect(html).toContain(">Sharing<");
+    expect(html).toMatch(/<p[^>]*tabindex="-1"[^>]*role="status"[^>]*>Stopped sharing Leo Martins's entries/);
+    expect(html).toContain(notice);
+    expect(html).not.toContain("<ul");
+    expect(html).not.toContain(FOOTNOTE);
   });
 
   it("is nothing with no row, no refusal and no dialog", () => {

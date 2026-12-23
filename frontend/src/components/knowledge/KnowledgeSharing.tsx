@@ -11,6 +11,7 @@ import {
   shareRefusalText,
   sharedNotice,
   sharingRow,
+  stoppedNotice,
 } from "../../lib/knowledge";
 import ShareIndexDialog from "./ShareIndexDialog";
 
@@ -85,7 +86,7 @@ export default function KnowledgeSharing({
       share.reset();
       setDialog({ index, error: null });
     } else if (action) {
-      stop.mutate(action.stop);
+      stop.mutate(action.stop, { onSuccess: () => setNotice(stoppedNotice(index) ?? "") });
     }
   };
 
@@ -121,7 +122,8 @@ export default function KnowledgeSharing({
 /**
  * The section as it shows: a row per index, then what a share or a stop said, then the open
  * dialog (`children`). The list can empty under an open dialog or a refusal (the last entry
- * retired), and both stay; with nothing to show there is no section.
+ * retired), or by stopping another's share, and what was said stays; with nothing to show there
+ * is no section.
  */
 export function SharingSection({
   rows,
@@ -140,6 +142,7 @@ export function SharingSection({
 }) {
   const headingId = useId();
   const problemRef = useRef<HTMLParagraphElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const open = Boolean(children);
 
   // a refusal that took its row, and so the button that opened the dialog, leaves the focus nowhere
@@ -147,7 +150,12 @@ export function SharingSection({
     if (problem && !open && document.activeElement === document.body) problemRef.current?.focus();
   }, [problem, open]);
 
-  if (rows.length === 0 && !problem && !open) return null;
+  // stopping another's share takes its row and button, and the focus with them
+  useEffect(() => {
+    if (notice && !open && document.activeElement === document.body) noticeRef.current?.focus();
+  }, [notice, rows.length, open]);
+
+  if (rows.length === 0 && !notice && !problem && !open) return null;
 
   return (
     <section aria-labelledby={headingId} className="rounded-lg border border-slate-200 bg-white p-3">
@@ -185,7 +193,7 @@ export function SharingSection({
           cannot share it.
         </p>
       )}
-      <p role="status" className="mt-1 text-sm text-emerald-700">
+      <p ref={noticeRef} tabIndex={-1} role="status" className="mt-1 text-sm text-emerald-700">
         {notice}
       </p>
       {problem && (

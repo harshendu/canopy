@@ -237,6 +237,14 @@ export function stopConfirm(index: KnowledgeIndex): string {
         `Nothing is deleted, and ${index.owner} can share them again.`;
 }
 
+/** What to say once a share is stopped: nothing for your own, whose row stays and says it; a
+ *  planner or admin loses the row of another's, so it is said below the list. Only a personal
+ *  home's entries are ever shared, so they are then their owner's alone. */
+export function stoppedNotice(index: KnowledgeIndex): string | null {
+  if (index.yours) return null;
+  return `Stopped sharing ${index.owner}'s entries from ${indexLabel(index)}. Only ${index.owner} sees them.`;
+}
+
 /** What to say once an index is shared: nothing unless its entries link somewhere. */
 export function sharedNotice(index: Pick<KnowledgeIndex, "titles">): string | null {
   return index.titles.some((t) => linkHost(t.home_url))
