@@ -865,3 +865,61 @@ async def test_a_dry_run_without_the_claim_is_not_refused(client: Any, db_sessio
     other = await _mint(client, w.hdr["rae"], label="rae-other")
     for headers in (other, w.hdr["rae"], w.hdr["vee"]):
         assert (await _dry(client, headers, held, to_status="Done")).status_code == 200
+
+
+WITHDRAW = {"code": "not_requester", "message": "Only a planner can withdraw a sign-off"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["signoff", "handoff_approval"])
+async def test_the_reviewer_who_opened_a_sign_off_cannot_withdraw_it(
+    client: Any, db_session: Any, kind: str
+) -> None:
+    """The reviewer's pass opens the gate that excludes them, so they are its requester: only a
+    planner withdraws it (the decision column's gate, and a hand-off approval)."""
+    w = await _world(client, db_session)
+    review = {**REVIEW, "claimants": {"also": "contributors"}}
+    if kind == "handoff_approval":
+        review["checkpoints"] = {"handoff": {"approval_when": "always"}}
+    await _policies(client, w, {**POLICIES, "In Review": review})
+    tid = await _built(client, w)
+    claim = await _claim(client, w.agent["rae"], task_id=tid)
+    assert claim.status_code == 200, claim.text
+    done = await _submit(client, w.agent["rae"], claim.json()["claim"]["id"], **PASS)
+    assert done.status_code == 200, done.text
+    gate = done.json()["gate"]
+    assert gate["kind"] == kind
+
+    url = f"{API}/gates/{gate['id']}/cancel"
+    for headers in (w.agent["rae"], w.hdr["rae"]):
+        refused = await client.post(url, headers=headers)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"] == WITHDRAW
+    # Anyone else who is not a planner still gets the requester's sentence.
+    other = await client.post(url, headers=w.hdr["eli"])
+    assert other.status_code == 403 and other.json()["detail"]["message"] == (
+        "Only who asked (or a planner) can withdraw it")
+    assert [g["status"] for g in (await _execution(client, w, tid))["gates"]] == ["open"]
+
+    withdrawn = await client.post(url, headers=w.hdr["arch"])
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_builder_still_withdraws_their_own_plan_checkpoint(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    build = {**POLICIES["In Progress"], "checkpoints": {"plan": {"approval_when": "always"}}}
+    await _policies(client, w, {**POLICIES, "In Progress": build})
+    tid = await _task(client, w, "Refunds")
+    claim = await _claim(client, w.agent["eli"], "implementer", tid)
+    assert claim.status_code == 200, claim.text
+    planned = await _plan(client, w.agent["eli"], claim.json()["claim"]["id"], "PLAN", "a.py")
+    assert planned.status_code == 200, planned.text
+    [gate] = (await _execution(client, w, tid))["gates"]
+    assert (gate["kind"], gate["status"]) == ("plan_approval", "open")
+    withdrawn = await client.post(f"{API}/gates/{gate['id']}/cancel", headers=w.agent["eli"])
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["status"] == "cancelled"

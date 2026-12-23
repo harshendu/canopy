@@ -180,7 +180,8 @@ async def reassign_gate(
 
 @router.post("/gates/{gate_id}/cancel", response_model=GateRead)
 async def cancel_gate(session: SessionDep, caller: CallerDep, gate_id: int) -> GateRead:
-    """Withdraw an open gate: whoever asked (their own agent session included), or a planner."""
+    """Withdraw an open gate: whoever asked (their own agent session included), or a planner —
+    a sign-off (a decision column's gate, a hand-off approval) a planner only."""
     gate = await _gate(session, gate_id)
     as_planner = not caller.is_agent and await _is_planner(session, caller.user, gate)
     try:

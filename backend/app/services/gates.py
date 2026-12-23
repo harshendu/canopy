@@ -756,11 +756,16 @@ async def decide(
 
 
 async def cancel(session: AsyncSession, gate: Gate, caller: Caller, *, as_planner: bool) -> Gate:
-    """Withdraw an open gate — the person (or session) who asked, or a planner."""
+    """Withdraw an open gate — the person (or session) who asked, or a planner. The gates that
+    judge the work (a decision column's, a hand-off approval) are a planner's alone: the person
+    who asked for one is often the one it excludes."""
     if gate.status != GateStatus.open.value:
         raise WorkError("gate_closed", "This gate was already decided", 409)
     if not as_planner and gate.requested_by_user_id != caller.user_id:
         raise WorkError("not_requester", "Only who asked (or a planner) can withdraw it", 403)
+    if not as_planner and (gate.origin == "column"
+                           or gate.kind == GateKind.handoff_approval.value):
+        raise WorkError("not_requester", "Only a planner can withdraw a sign-off", 403)
     await _finish(session, gate, GateDecision.cancelled.value, via=DecidedVia.canopy.value,
                   user=caller.user, label=None, note="withdrawn", data={})
     record_event(session, kind=WorkEventKind.gate_decided, project_id=gate.project_id,
