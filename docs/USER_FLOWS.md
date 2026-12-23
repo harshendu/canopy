@@ -4130,7 +4130,9 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   writer of it (403 `home_not_writable`) who is a planner who may edit the project, or for the
   workspace a planner or an admin (403 `not_planner`).
 - **Sharing your own index** *(a person, in the UI; no MCP tool)*. An **index** is one pusher's
-  `learning-suite` entries of one project scope and repository label. Its owner may share it, and
+  `learning-suite` entries of one project scope and repository label pushed with no home document
+  (those under a personal home document stay the pusher's: only the document makes them shared).
+  Its owner may share it, and
   later pushes to it are shared too until someone stops it. Only **project** scope: a pusher's
   `Global` (library) entries stay theirs. **Who may share:** the owner, when an admin, a planner
   who may edit the project, or a contributor with an engineer record who has a part in it (its

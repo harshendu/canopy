@@ -372,7 +372,8 @@ def register(mcp, client) -> None:
         whole index); `retired` retires references by name. `home_doc_id` is the knowledge
         sheet registered as a design document (kind `knowledge`): shared, the entries are
         shared (a planner of the project pushes; the workspace, a planner or an admin);
-        without it, or personal, they are yours alone until you share them. A resend changes
+        without it they are yours alone until you share them, and with a personal document they
+        stay yours (only a push with no home document can be shared). A resend changes
         nothing.
 
         The answer's `shared_through` says how everyone sees what was pushed: `home_document`,

@@ -166,8 +166,8 @@ it as printed:
   A scope over 500 entries goes in parts at the same `source_version`, `complete=true` on the
   last part only.
 - **Shared or personal follows the home document, on every read**: with no home, or a personal
-  doc of yours, the push is yours alone (a project's until you share it, below), anyone's to
-  make. A home that is not personal (shared,
+  doc of yours, the push is yours alone, anyone's to make. Only a project push with no home
+  can be shared (below): a personal document's entries stay yours. A home that is not personal (shared,
   or a Claude doc not yet shared in Claude) needs a writer of it and a planner (the project's,
   or for the workspace a planner or an admin): its entries are shared while the document is,
   and stop showing to others if it is unshared.
