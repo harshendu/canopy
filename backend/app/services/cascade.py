@@ -181,6 +181,7 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     risk/doc/outcome/proposal rows scoped to it). The caller commits."""
     pid = project_id
     # Scoping subqueries (evaluated by the DB inside each statement — no id materialization).
+    # One is never used to change the table it reads: MySQL refuses that (error 1093).
     task_ids = select(col(Task.id)).where(col(Task.project_id) == pid)
     comp_ids = select(col(ArchitectureComponent.id)).where(
         col(ArchitectureComponent.project_id) == pid
@@ -247,9 +248,11 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     await session.execute(
         update(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)).values(parent_id=None)
     )
+    # The ids, read first: this update changes the table they come from.
+    decisions = [i for i in (await session.execute(adr_ids)).scalars().all() if i is not None]
     await session.execute(
         update(ArchitectureDecision)
-        .where(col(ArchitectureDecision.supersedes_id).in_(adr_ids))
+        .where(col(ArchitectureDecision.supersedes_id).in_(decisions))
         .values(supersedes_id=None)
     )
     # Stories and draft tasks (C3) forget this project's tasks, and draft tasks its stories, so
@@ -469,7 +472,9 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
                 & col(DevProfile.scope_id).in_(task_ids),
             )
         ),
-        delete(Proposal).where(col(Proposal.id).in_(prop_ids)),
+        delete(Proposal).where(
+            col(Proposal.scope_level) == ProposalScope.project, col(Proposal.scope_id) == pid
+        ),
         # project-direct children
         delete(RiskMitigation).where(col(RiskMitigation.project_id) == pid),
         delete(RiskSnapshot).where(col(RiskSnapshot.project_id) == pid),

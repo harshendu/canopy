@@ -143,7 +143,8 @@ jobs:
     # and live-refresh events must cross processes over a real Redis. The dialect runs add the
     # M4 trials' fixes (an event's `occurred_at` read and ordered on each server) and the
     # migrations that brought that column and a stage policy's `claimants`, run from nothing
-    # on each.
+    # on each. MySQL and MariaDB also delete projects: MySQL refuses a delete or update that
+    # reads the table it changes.
     name: Concurrency (claim race on PostgreSQL, MySQL, MariaDB; events over Redis)
     runs-on: ubuntu-latest
     services:
@@ -206,11 +207,11 @@ jobs:
       - name: MySQL 8.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3306/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it
       - name: MariaDB 11.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3307/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it
       - name: Live-refresh events over Redis
         env:
           CANOPY_TEST_REDIS_URL: redis://127.0.0.1:6379/0
