@@ -800,8 +800,9 @@ async def learning_sections(
 
 # How far the newest review or QA report is cut when the brief is still over its budget, in
 # order: the characters of a criterion's note, of the body and of a finding's note, and how many
-# findings are kept (the most severe first).
-_KEPT_ROW_CUTS = ((100, 600, 300, 10), (0, 300, 200, 3), (0, 0, 0, 0))
+# findings are kept (the most severe first). Never to nothing: a rework round needs the reason,
+# so the last level stays (about 1 KB) even when the parts never trimmed are over on their own.
+_KEPT_ROW_CUTS = ((100, 600, 300, 10), (0, 300, 200, 3))
 _SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2, "nit": 3}
 
 

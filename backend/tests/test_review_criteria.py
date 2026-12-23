@@ -674,6 +674,19 @@ def test_the_newest_verdict_is_never_trimmed_away(budget: int) -> None:
         assert row["findings"][0]["severity"] == "blocker"
 
 
+def test_a_brief_still_over_budget_keeps_the_newest_reviews_reason() -> None:
+    """Parts that are never trimmed (the stage, rules, binding decisions) can be over the budget
+    on their own; the newest failed review still says why it failed."""
+    brief = {"rules": {"guidance": ["r" * 800 for _ in range(40)]},
+             "history": {"findings": [_row(1, size=9000)]}}
+    fitted = work_brief.fit_to_budget(brief, budget=work_brief.BUDGET_BYTES)
+    [row] = fitted["history"]["findings"]
+    assert row["verdict"] == "fail"
+    assert row["body"].startswith("b")
+    assert row["findings"][0] == {"severity": "blocker", "note": row["findings"][0]["note"]}
+    assert row["findings"][0]["note"].startswith("B")
+
+
 def test_a_failed_qa_report_is_kept_without_criteria() -> None:
     brief = {"history": {"findings": [_row(1), _row(2, kind="qa_report", size=9000)]}}
     fitted = work_brief.fit_to_budget(brief, budget=4 * 1024)
