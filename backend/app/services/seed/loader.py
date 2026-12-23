@@ -1340,22 +1340,26 @@ async def _build_proposals(session: AsyncSession, refs: _Refs) -> None:
         await _build_one_proposal(session, refs, spec)
 
 
+_Tokens = dict[tuple[int, str], AgentTokenRecord]  # (issuer's user id, label)
+
+
 async def _agent_caller(
-    session: AsyncSession, owner: User, label: str, tokens: dict[str, AgentTokenRecord]
+    session: AsyncSession, owner: User, label: str, tokens: _Tokens
 ) -> work_service.Caller:
-    """The agent session `label` runs as: a token the owner issued (one per label)."""
-    token = tokens.get(label)
+    """The agent session `label` runs as: a token the owner issued (one per owner and label)."""
+    key = (_req(owner.id), label)
+    token = tokens.get(key)
     if token is None:
         token = await _add(session, AgentTokenRecord(
-            user_id=_req(owner.id), jti=f"demo-agent-{label}", label=label,
+            user_id=key[0], jti=f"demo-agent-{key[0]}-{label}", label=label,
             expires_at=utcnow() + timedelta(days=30), max_active_claims=5))
-        tokens[label] = token
+        tokens[key] = token
     return await work_service.caller_for(session, owner, token, is_agent=True)
 
 
 async def _build_one_agent_work(
     session: AsyncSession, refs: _Refs, spec: ProjectSpec, work: catalog.AgentWorkSpec,
-    person: work_service.Caller, tokens: dict[str, AgentTokenRecord],
+    person: work_service.Caller, tokens: _Tokens,
 ) -> None:
     task = refs.tasks.get(spec.key, {}).get(work.task)
     project = refs.projects.get(spec.key)
@@ -1420,7 +1424,7 @@ async def _build_agent_work(session: AsyncSession, refs: _Refs) -> None:
     if owner is None:
         return
     person = await work_service.caller_for(session, owner, None, is_agent=False)
-    tokens: dict[str, AgentTokenRecord] = {}
+    tokens: _Tokens = {}
     for spec in refs.ds.projects:
         project = refs.projects.get(spec.key)
         if project is None or (not spec.agent_work and spec.agent_intake == "off"):
@@ -1660,7 +1664,7 @@ def _suite_provenance(
 
 async def _build_one_suite_run(
     session: AsyncSession, refs: _Refs, spec: ProjectSpec, run: catalog.SuiteRunSpec,
-    person: work_service.Caller, tokens: dict[str, AgentTokenRecord], link: SuiteLink,
+    person: work_service.Caller, tokens: _Tokens, link: SuiteLink,
 ) -> None:
     from app.services import gates, ingest
 
@@ -1846,10 +1850,9 @@ async def _build_suite_runs(session: AsyncSession, refs: _Refs) -> None:
     if owner is None or link is None or not await learning_suite.is_connected(session):
         return
     person = await work_service.caller_for(session, owner, None, is_agent=False)
-    tokens = {
-        t.label: t for t in (await session.execute(
-            select(AgentTokenRecord).where(AgentTokenRecord.user_id == owner.id)
-        )).scalars().all() if t.label
+    tokens = {  # the sessions the agent work already runs as
+        (t.user_id, t.label): t
+        for t in (await session.execute(select(AgentTokenRecord))).scalars().all()
     }
     for spec in refs.ds.projects:
         for run in spec.suite_runs:

@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -375,6 +376,34 @@ async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_se
         CriterionEvent.id.desc()))).scalars().first()
     assert event is not None and event.source == "qa_report"
     assert event.case_refs == ["QA-3DS-1"] and event.claim_id == claims[-1].id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label", [
+    "payments-ci",  # the owner holds it already (his agent work), then the reviewer takes it
+    "payments-shared",  # the reviewer takes it first, then the owner's QA session
+])
+async def test_seed_each_persons_session_runs_under_a_token_of_their_own(db_session, label):
+    """``reviewer_by`` gives a second person agent sessions: a label both use is still a token
+    each, so no claim carries another person's token (which the API cannot produce)."""
+    from app.models.agent_token import AgentTokenRecord
+    from app.models.work import WorkClaim
+
+    ds = seed.get_dataset()
+    ds = replace(ds, projects=tuple(
+        replace(p, suite_runs=tuple(
+            replace(r, reviewer=label, qa=label) for r in p.suite_runs))
+        for p in ds.projects))
+    await seed.load_seed_data(db_session, set(), ds)
+
+    tokens = {t.id: t for t in (await db_session.execute(
+        select(AgentTokenRecord))).scalars().all()}
+    claims = (await db_session.execute(select(WorkClaim).where(
+        WorkClaim.agent_label == label))).scalars().all()
+    held = {(c.role, tokens[c.agent_token_id].user_id == c.user_id) for c in claims
+            if c.role in ("reviewer", "qa")}
+    assert held == {("reviewer", True), ("qa", True)}
+    assert len({c.user_id for c in claims if c.role in ("reviewer", "qa")}) == 2
 
 
 @pytest.mark.asyncio
