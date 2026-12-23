@@ -755,6 +755,15 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `delete_project_cascade`), which clears FK-referencing rows in child→parent order — a bare
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
+  - **No `UPDATE` or `DELETE` whose subquery reads the table it changes:** MySQL refuses it (error
+    1093) though SQLite, PostgreSQL and MariaDB accept it. Read the ids first or filter directly
+    (`tests/test_delete_portability.py`).
+  - **A loop that rolls back its session** (a long poll, a retry) refreshes `caller.user` and
+    `caller.token` before reading them again: the rollback expires them.
+  - **MariaDB 11.6.2+** turns `innodb_snapshot_isolation` on, so a locking read or update of a row
+    committed since the transaction's snapshot fails (1020) where MySQL reads it: every engine goes
+    through `app/core/db.configure`, which turns it off on each connection (`tests/test_db_engine.py`;
+    CI runs the concurrent claims and shares on 11.8).
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
   REST routes (~200 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
   scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
