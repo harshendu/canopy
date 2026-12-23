@@ -781,7 +781,8 @@ async def _try_claim(
     record_event(session, kind=WorkEventKind.claimed, project_id=project.id or task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id,
                  data={"role": role, "stage": stage.status_name, "attempt": claim.attempt,
-                       "column_attempt": column_attempt, "pulled": pull})
+                       "column_attempt": column_attempt, "pulled": pull,
+                       "hands_off": stage.hands_off})  # read back by `still_worked`
     return claim
 
 
@@ -1808,14 +1809,30 @@ async def planner_or_assignee(session: AsyncSession, caller: Caller, task: Task)
     return project is not None and await project_can_edit(session, caller.user, project)
 
 
+async def still_worked(session: AsyncSession, claim: WorkClaim, stage: StageDef) -> bool:
+    """Whether `stage` is still worked as when the claim was made: by its role, and, for a claim
+    made to review or QA, still handing off a review or a QA report. A planner may change either
+    while the claim is held, and a role's name says nothing about what it hands off, so the
+    claim's `claimed` event keeps that."""
+    if stage.worked_by != claim.role:
+        return False
+    if stage.hands_off in stage_policy.CLAIMANT_ARTIFACTS:
+        return True
+    claimed = (await session.execute(
+        select(WorkEvent).where(col(WorkEvent.work_claim_id) == claim.id,
+                                col(WorkEvent.kind) == WorkEventKind.claimed.value)
+    )).scalars().first()
+    return claimed is None or claimed.data.get("hands_off") not in stage_policy.CLAIMANT_ARTIFACTS
+
+
 async def may_write_plan(
     session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task
 ) -> bool:
     """Whether the holder of `claim` may write the task's plan. The latest plan supplies the
     components that choose the governing decisions, the paths rules select on and what
     `plan_approved` judges, so on a review or QA column, where the column's claimants let more
-    people in, and once the column is no longer worked as the claim's role, only a planner or
-    the assignee writes it (spec 2.1, D6)."""
+    people in, and once the column is no longer worked as when the claim was made
+    (`still_worked`), only a planner or the assignee writes it (spec 2.1, D6)."""
     if await planner_or_assignee(session, caller, task):
         return True
     project = await session.get(Project, task.project_id)
@@ -1824,17 +1841,18 @@ async def may_write_plan(
     pipeline = await policy_service.resolve_pipeline(session, project)
     stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
     return (stage is not None and stage.hands_off not in stage_policy.CLAIMANT_ARTIFACTS
-            and stage.worked_by == claim.role)
+            and await still_worked(session, claim, stage))
 
 
 async def check_still_worked(
     session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task, stage: StageDef
 ) -> None:
-    """A claim keeps the role it was made under, and a planner may change who works its column
-    while it is held. Anyone but a planner or the assignee hands off only while the column is
-    still worked as that role: an admitted reviewer must not turn into the builder. The dry run
-    asks the same."""
-    if stage.worked_by != claim.role and not await planner_or_assignee(session, caller, task):
+    """A claim keeps the role it was made under, and a planner may change who works its column,
+    or what it hands off, while it is held. Anyone but a planner or the assignee hands off only
+    while the column is still worked as then (`still_worked`): an admitted reviewer must not
+    turn into the builder. The dry run asks the same."""
+    if (not await still_worked(session, claim, stage)
+            and not await planner_or_assignee(session, caller, task)):
         raise WorkError("wrong_artifact",
                         f"{stage.status_name} is no longer worked as {claim.role}: release it",
                         409)

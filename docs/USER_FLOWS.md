@@ -3256,7 +3256,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Each role hands off what its column says** (§AE6): an implementer a `handoff`
   (`submit_work`), a reviewer a `review` and QA a `qa_report` (`submit_review`, with a verdict
   `pass` · `concerns` · `fail` and findings) — anything else is `409 wrong_artifact` naming the
-  expected kind. A column whose plan checkpoint is required refuses a hand-off with no plan on
+  expected kind. A planner may change a column while a claim on it is held: once it is no longer
+  worked as the claim's role, or, for a review or QA claim, no longer hands off a review or a QA
+  report, a holder who is neither a planner nor the assignee hands off nothing (`409
+  wrong_artifact`: `{column} is no longer worked as {role}: release it`; `check_advance` says the
+  same), writes no plan, and releases the claim. A column whose plan checkpoint is required refuses a hand-off with no plan on
   the task (`409 plan_missing`); a column that needs another actor than the implementer
   (`distinct_actor`, §AE6) refuses the claim (`409 not_ready`, reason `same_actor`, with the
   check's message in `detail_text`) and leaves the task out of that session's queue. Each review

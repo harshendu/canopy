@@ -930,30 +930,75 @@ def _gone(role: str = "reviewer") -> dict[str, str]:
             "message": f"In Review is no longer worked as {role}: release it"}
 
 
-async def _reassign_column(client: Any, w: World, worked_by: str | None) -> None:
-    """A planner changes who works In Review (claimants are only for a review or QA column)."""
-    doc = {k: v for k, v in REVIEW.items() if k != "worked_by"}
-    await _policies(client, w, {**POLICIES, "In Review": {**doc, "worked_by": worked_by}})
+async def _change_column(client: Any, w: World, **change: Any) -> None:
+    """A planner changes who works In Review, or what it hands off (claimants are only for a
+    review or QA column, so a save that stops it being one drops them)."""
+    await _policies(client, w, {**POLICIES, "In Review": {**REVIEW, **change}})
+
+
+# Each way a column stops being the review column a claim was made on.
+NOT_A_REVIEW_ANY_MORE: list[dict[str, Any]] = [
+    {"worked_by": "implementer"},
+    {"worked_by": None},
+    {"worked_by": "reviewer", "artifact": "handoff"},  # only what it hands off changes
+]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("worked_by", ["implementer", None])
+@pytest.mark.parametrize("change", NOT_A_REVIEW_ANY_MORE)
 async def test_an_admitted_reviewer_never_becomes_the_builder(
-    client: Any, db_session: Any, worked_by: str | None
+    client: Any, db_session: Any, change: dict[str, Any]
 ) -> None:
     w = await _world(client, db_session)
     tid, claim = await _admitted_review(client, w)
-    await _reassign_column(client, w, worked_by)
+    await _change_column(client, w, **change)
+    await _cannot_build(client, w, tid, claim, "reviewer")
 
+
+@pytest.mark.asyncio
+async def test_an_admitted_reviewer_in_a_teams_own_role_never_becomes_the_builder(
+    client: Any, db_session: Any
+) -> None:
+    """The role's name says nothing about what it hands off: the claim remembers."""
+    w = await _world(client, db_session)
+    await _change_column(client, w, worked_by="security", artifact="review",
+                         claimants={"also": "contributors"})
+    tid = await _built(client, w)
+    held = await _claim(client, w.agent["rae"], "security", tid)
+    assert held.status_code == 200, held.text
+    await _change_column(client, w, worked_by="security", artifact="handoff")
+    await _cannot_build(client, w, tid, int(held.json()["claim"]["id"]), "security")
+
+
+@pytest.mark.asyncio
+async def test_a_builder_reassigned_mid_claim_still_hands_off(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    tid = await _task(client, w, "Refunds")
+    claim = await _claim(client, w.agent["eli"], "implementer", tid)
+    assert claim.status_code == 200, claim.text
+    cid = int(claim.json()["claim"]["id"])
+    moved = await client.patch(f"{API}/tasks/{tid}", headers=w.hdr["arch"],
+                               json={"assignee_engineer_id": w.engineer["rae"]})
+    assert moved.status_code == 200, moved.text
+    planned = await _plan(client, w.agent["eli"], cid, "PLAN", "pay/x.py")
+    assert planned.status_code == 200, planned.text
+    done = await _submit(client, w.agent["eli"], cid, handoff={"summary": "built it"})
+    assert done.status_code == 200, done.text
+
+
+async def _cannot_build(client: Any, w: World, tid: int, claim: int, role: str) -> None:
+    """Rae's claim can't hand off, dry-run or plan; it is still theirs to release."""
     # The claim is not ended by the policy save; it just cannot build.
     for body in ({"handoff": {"summary": "my code"}}, PASS):
         refused = await _submit(client, w.agent["rae"], claim, **body)
         assert refused.status_code == 409, (body, refused.text)
-        assert refused.json()["detail"] == _gone()
+        assert refused.json()["detail"] == _gone(role)
     for params in ({}, {"to_status": "Sign-off"}, {"with_handoff": "true"}):
         dry = await _dry(client, w.agent["rae"], tid, **params)
         assert dry.status_code == 409, (params, dry.text)
-        assert dry.json()["detail"] == _gone()
+        assert dry.json()["detail"] == _gone(role)
     planned = await _plan(client, w.agent["rae"], claim, "MY PLAN", "pay/x.py")
     assert planned.status_code == 403, planned.text
     assert planned.json()["detail"] == {"code": "not_permitted", "message": NOT_THEIR_PLAN}
@@ -967,15 +1012,16 @@ async def test_an_admitted_reviewer_never_becomes_the_builder(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("who", ["eli", "arch"])
+@pytest.mark.parametrize("change", [NOT_A_REVIEW_ANY_MORE[0], NOT_A_REVIEW_ANY_MORE[2]])
 async def test_a_planner_and_the_assignee_keep_a_review_claim_when_the_column_changes(
-    client: Any, db_session: Any, who: str
+    client: Any, db_session: Any, who: str, change: dict[str, Any]
 ) -> None:
     w = await _world(client, db_session)
     tid = await _built(client, w)
     claim = await _claim(client, w.agent[who], task_id=tid)
     assert claim.status_code == 200, claim.text
     cid = int(claim.json()["claim"]["id"])
-    await _reassign_column(client, w, "implementer")
+    await _change_column(client, w, **change)
     planned = await _plan(client, w.agent[who], cid, "PLAN", "pay/x.py")
     assert planned.status_code == 200, planned.text
     assert (await _dry(client, w.agent[who], tid)).status_code == 200
