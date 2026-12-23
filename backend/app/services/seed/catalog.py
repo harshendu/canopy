@@ -380,6 +380,16 @@ class QACaseSpec:
 
 
 @dataclass(frozen=True)
+class ReviewVerdictSpec:
+    """A seeded review's verdict on one criterion of the task's spec, by its reference."""
+
+    criterion: str
+    verdict: str  # met | partly | not_met | cannot_tell
+    note: str | None = None
+    deferred_reason: str | None = None  # the reviewer's words, never a waiver
+
+
+@dataclass(frozen=True)
 class SuiteRunSpec:
     """A delegated task taken through the agentic-delivery columns while the learning suite is
     connected (docs/LEARNING_SUITE.md §6), each role a session of its own under its own token
@@ -387,7 +397,10 @@ class SuiteRunSpec:
     a planner (``approver``, not the tokens' issuer) approves the plan; the implementer hands
     off naming the pull request it opened, which the GitHub sync had cached without the task's
     key, so the hand-off is what links it (§6.4); a reviewer reviews it, and QA runs ``cases``,
-    which set the spec's criteria (§6.5). Every artifact carries the suite's provenance and
+    which set the spec's criteria (§6.5). The reviewer's token is the dataset's agent owner's
+    unless ``reviewer_by`` (a demo user's email) issued it, who then needs the Review column to
+    let them claim the task; the review keeps ``verdicts``. Every artifact carries the suite's
+    provenance and
     citations (§6.3), every claim the profile it was made under (§6.6); the provenance names
     the suite and contract of the last handshake. It ends waiting on a person's sign-off."""
 
@@ -414,6 +427,8 @@ class SuiteRunSpec:
     cases: tuple[QACaseSpec, ...]
     cites: tuple[str, ...] = ()  # code a hand-off cites (``CTX:<path>``), beside its decision
     decision: str | None = None  # an ADR title in the project, cited as canopy prints it
+    reviewer_by: str | None = None
+    verdicts: tuple[ReviewVerdictSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -518,7 +533,8 @@ class KnowledgePushSpec:
     """A push of the knowledge index by ``by`` (a demo user's email), made in order through
     `knowledge_index.apply_push` as the API makes it. ``home_doc`` names a document of the
     push's project by title: a shared one makes the push shared, none keeps it personal to
-    ``by``. ``complete`` retires the scope's entries the push leaves out."""
+    ``by``. ``share`` makes ``by`` then share their personal project index on the project
+    (§6 of the high-gaps design). ``complete`` retires the scope's entries the push leaves out."""
 
     project_key: str
     by: str
@@ -528,6 +544,7 @@ class KnowledgePushSpec:
     source_version: str | None = None
     complete: bool = False
     home_doc: str | None = None
+    share: bool = False
 
 
 @dataclass(frozen=True)
@@ -633,6 +650,8 @@ class ProjectSpec:
     # "agentic-delivery": the project's own columns and stage policies become the Appendix A
     # template, applied after its agent work is built (the team adopting it mid-flight).
     stage_policy: str | None = None
+    # Review or QA columns of those policies anyone with an engineer record may claim.
+    open_columns: tuple[str, ...] = ()
     repositories: tuple[RepositorySpec, ...] = ()  # where its code lives (the repository map)
     # Work taken through the queue while the learning suite is connected (§6), built once the
     # link is (after the dataset's learning suite).

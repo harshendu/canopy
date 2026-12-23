@@ -1438,7 +1438,8 @@ async def _build_agent_work(session: AsyncSession, refs: _Refs) -> None:
 async def _build_stage_policies(session: AsyncSession, refs: _Refs) -> None:
     """Projects that adopted the agentic-delivery template (Appendix A): its columns and
     policies become the project's own, through the same service the policy API uses — applied
-    after the agent work, like a team adopting it mid-flight."""
+    after the agent work, like a team adopting it mid-flight. A project's ``open_columns``
+    then let anyone with an engineer record claim their reviews."""
     from app.services import policy_template
 
     owner = refs.users.get(refs.ds.agent_owner_email or "")
@@ -1450,9 +1451,15 @@ async def _build_stage_policies(session: AsyncSession, refs: _Refs) -> None:
             continue
         if not await project_can_edit(session, owner, project):
             continue
-        await policy_template.apply_template(
+        view, pipeline = await policy_template.apply_template(
             session, owner, actor=owner.full_name or owner.email, team_id=None,
             project_id=project.id)
+        if spec.open_columns:
+            policies = {s.status_name: s.policy_doc() for s in pipeline.stages if s.has_policy}
+            for column in spec.open_columns:
+                policies[column]["claimants"] = {"also": "contributors"}
+            await policy_template.save_policies(
+                session, owner, view, policies, team_id=None, project_id=project.id)
         await session.flush()
 
 
@@ -1600,6 +1607,28 @@ async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
             continue
 
 
+async def _share_knowledge(session: AsyncSession, refs: _Refs) -> None:
+    """The pushes marked ``share``: their pusher shares that index on the project, as a person
+    does in the UI (`knowledge_index.share_index`, over the list they were shown). After the
+    suite runs, whose review claim can be what gives the pusher a part in the project."""
+    from app.services import knowledge_index
+
+    for spec in refs.ds.knowledge:
+        project = refs.projects.get(spec.project_key)
+        user = refs.users.get(spec.by)
+        if not spec.share or project is None or project.id is None or user is None:
+            continue
+        for view in await knowledge_index.list_indexes(session, user, None, project.id):
+            if not (view.yours and view.digest and view.scope_label == spec.scope_label):
+                continue
+            try:
+                await knowledge_index.share_index(
+                    session, user=user, impersonator=None, project_id=project.id,
+                    index_key=view.index_key, digest=view.digest)
+            except knowledge_index.KnowledgeError:
+                continue  # tests/test_demo_seed.py pins that the share is made
+
+
 async def _user_of(session: AsyncSession, refs: _Refs, name: str) -> User | None:
     """The user an engineer's name signs in as."""
     engineer_id = refs.eng(name)
@@ -1709,7 +1738,8 @@ async def _build_one_suite_run(
     if handed.moved_to is None:
         return
 
-    review = await _agent_caller(session, person.user, run.reviewer, tokens)
+    reviewer = refs.users.get(run.reviewer_by or "", person.user)
+    review = await _agent_caller(session, reviewer, run.reviewer, tokens)
     claim = await work_service.claim_work(session, review, "reviewer", task_id=task.id,
                                           agent=info(run.reviewer))
     if claim is None:
@@ -1718,6 +1748,9 @@ async def _build_one_suite_run(
         session, claim, review, kind=ArtifactKind.review, body=run.review, verdict="pass",
         data={
             "kind": "review", "verdict": "pass", "body": run.review,
+            "criteria": [
+                {"criterion_ref": v.criterion, "verdict": v.verdict, "note": v.note,
+                 "deferred_reason": v.deferred_reason} for v in run.verdicts],
             "findings": [{"severity": severity, "path": path, "note": note}
                          for severity, path, note in run.findings],
             "checked": list(run.affected_paths), "head_sha": head,
@@ -2025,6 +2058,7 @@ async def load_seed_data(
     await _build_learning_suite(session, refs)
     await _build_knowledge(session, refs)
     await _build_suite_runs(session, refs)
+    await _share_knowledge(session, refs)
     await _build_review_notes(session, refs)
     await _build_features(session, refs)
     await session.commit()

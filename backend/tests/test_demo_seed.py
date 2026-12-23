@@ -10,7 +10,7 @@ from app.models.base import UserFunction, UserRole
 from app.models.leadership import LeadershipNote
 from app.models.project import Task
 from app.models.user import User
-from app.services import seed
+from app.services import policy_service, seed
 from app.services.links import collect_task_links
 from app.services.seed.catalog import Dataset
 
@@ -181,7 +181,7 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     library's Global (one rule stale after a partial push, one proposed: to verify in the
     suite's review store), the checkout repository's packs (a complete push retired a
     profile), the rules' citation and waiver counts (one rule never cited, one often waived),
-    and a personal lesson its pusher alone sees."""
+    a personal lesson its pusher alone sees, and one a teammate shares on the project."""
     from app.models.architecture import ArchitectureComponent
     from app.models.project import Project
     from app.models.user import User
@@ -194,12 +194,14 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     pid = projects["PAYMENTS"].id
     rahul = users[ds.agent_owner_email or ""]
     priya = next(u for u in users.values() if u.full_name == "Priya Shah")
+    leo = next(u for u in users.values() if u.full_name == "Leo Martins")
 
     shown = await knowledge_index.list_entries(db_session, rahul, project_id=pid,
                                                include_retired=True)
     states = {s.entry.ref: s.shown_state for s in shown}
-    pushed = {e.ref for push in ds.knowledge if push.by == rahul.email for e in push.entries}
-    assert set(states) == pushed  # every entry of every push was taken
+    pushed = {e.ref for push in ds.knowledge
+              if push.by == rahul.email or push.share for e in push.entries}
+    assert set(states) == pushed  # every entry of every push was taken, shared ones included
     assert states["house.money-minor-units"] == "active"
     assert states["house.refunds-through-ledger"] == "proposed"
     assert states["house.log-identifiers"] == "stale"  # the next list's first part left it out
@@ -210,6 +212,17 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
     mine = await knowledge_index.list_entries(db_session, priya, project_id=pid)
     assert priyas in {s.entry.ref for s in mine}
     assert all(not s.personal for s in shown)
+    # Leo Martins shares his own index of the checkout repository: the others see it as his.
+    leos = "lesson:checkout.payment-provider.threeds-blocked-frame"
+    (theirs,) = [s for s in shown if s.entry.ref == leos]
+    assert theirs.shared_by == "Leo Martins" and not theirs.yours and not theirs.personal
+    assert [s.shared_by for s in shown if s.entry.ref != leos] == [None] * (len(shown) - 1)
+    (own,) = [s for s in await knowledge_index.list_entries(db_session, leo, project_id=pid)
+              if s.entry.ref == leos]
+    assert own.yours and own.shared_by == "Leo Martins"
+    views = await knowledge_index.list_indexes(db_session, rahul, None, pid)
+    assert [(v.owner, v.shared, v.entries, v.scope_label) for v in views] == [
+        ("Leo Martins", True, 1, "example-shop/checkout")]  # Priya's is not listed
     # The suite's forms: no reference of the old rulebook's, every link a knowledge-sheet row.
     assert not [ref for ref in states if ref.startswith(("[ORG:", "profile:", "me:", "LES-"))]
     assert all(s.entry.home_url and s.entry.home_url.startswith(
@@ -248,6 +261,25 @@ async def test_seed_knowledge_index_fills_its_surfaces(db_session):
 
 
 @pytest.mark.asyncio
+async def test_seed_one_review_column_lets_any_engineer_claim(db_session):
+    """"Who may claim" (the high-gaps design 2.2) is shown on one review column, stored through
+    the policy service, and on no other."""
+    from app.models.policy import StagePolicy
+    from app.models.project import Project
+
+    await seed.load_seed_data(db_session, set())
+    rows = [r for r in (await db_session.execute(select(StagePolicy))).scalars().all()
+            if r.claimants]
+    assert [(r.status_name, r.claimants) for r in rows] == [
+        ("In Review", {"also": "contributors"})]
+    payments = (await db_session.execute(
+        select(Project).where(Project.key == "PAYMENTS"))).scalars().one()
+    pipeline = await policy_service.resolve_pipeline(db_session, payments)
+    stage = next(s for s in pipeline.stages if s.status_name == "In Review")
+    assert stage.claimants is not None and stage.claimants.also == "contributors"
+
+
+@pytest.mark.asyncio
 async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_session):
     """Work taken through the queue while the learning suite is connected (docs/
     LEARNING_SUITE.md §6): each claim keeps its profile, the pull request is the task's by the
@@ -260,6 +292,8 @@ async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_se
     from app.models.learning import SuiteLink
     from app.models.project import Project
     from app.models.spec import CriterionEvent, SpecCriterion
+    from app.models.team import Engineer
+    from app.models.user import User
     from app.models.work import TaskArtifact, WorkClaim
     from app.services import work_service
 
@@ -315,11 +349,27 @@ async def test_seed_connected_work_carries_provenance_and_qa_sets_criteria(db_se
     assert arts["review"].data["provenance"]["profile"]["effort"] == "heavy"
     distinct = await work_service.artifact_distinctness(
         db_session, [arts["review"], arts["qa_report"]])
-    assert {d["label"] for d in distinct.values()} == {"a different token"}
+    assert distinct[arts["review"].id]["label"] == "a different person"
+    assert distinct[arts["qa_report"].id]["label"] == "a different token"
 
     criteria = {c.ref: c for c in (await db_session.execute(select(SpecCriterion).where(
         SpecCriterion.spec_id == task.spec_id))).scalars().all()}
     assert criteria["AC-2"].status == "met" and criteria["AC-3"].status == "open"
+    # Leo Martins reviewed Gabriel Silva's task: the Review column lets anyone with an engineer
+    # record claim it, and his review keeps a verdict per criterion, which sets none of them.
+    leo = (await db_session.execute(select(User).where(
+        User.full_name == "Leo Martins"))).scalars().one()
+    gabriel = (await db_session.execute(select(Engineer).where(
+        Engineer.name == "Gabriel Silva"))).scalars().one()
+    assert task.assignee_engineer_id == gabriel.id and claims[2].user_id == leo.id
+    verdicts = arts["review"].data["criteria"]
+    assert [(v["criterion_ref"], v["verdict"]) for v in verdicts] == [
+        ("AC-1", "met"), ("AC-2", "met"), ("AC-3", "cannot_tell"), ("AC-4", "cannot_tell")]
+    assert [v["criterion_id"] for v in verdicts] == [
+        criteria[f"AC-{i}"].id for i in range(1, 5)]
+    assert all(v["text"] == criteria[v["criterion_ref"]].text for v in verdicts)
+    assert [bool(v.get("deferred_reason")) for v in verdicts] == [False, False, True, True]
+    assert criteria["AC-4"].status == "open"
     event = (await db_session.execute(select(CriterionEvent).where(
         CriterionEvent.criterion_id == criteria["AC-2"].id).order_by(
         CriterionEvent.id.desc()))).scalars().first()
@@ -1102,6 +1152,13 @@ def _check_references(ds: Dataset) -> None:
             refs = {f"AC-{i}" for i in range(1, len(homes[0].criteria) + 1)}
             for case in run.cases:
                 assert case.criterion in refs and case.result in ("pass", "fail", "skipped"), case
+            assert run.reviewer_by is None or run.reviewer_by in users, run.task
+            judged = [v.criterion for v in run.verdicts]
+            assert set(judged) <= refs and len(judged) == len(set(judged)), run.task
+            assert all(v.verdict in ("met", "partly", "not_met", "cannot_tell")
+                       for v in run.verdicts), run.task
+        # "Who may claim" widens only a column of the template that hands off a review or QA.
+        assert set(p.open_columns) <= ({"In Review", "QA"} if p.stage_policy else set()), p.key
 
     # Rules name real scopes (and decisions in their own project); keys are unique per scope.
     seen: set[tuple[str, str]] = set()
@@ -1151,6 +1208,9 @@ def _check_references(ds: Dataset) -> None:
         p = projects[push.project_key]
         assert push.scope_level in {s.value for s in KnowledgeScope}, push
         assert push.home_doc is None or push.home_doc in {d.title for d in p.docs}, push
+        # A share is of the pusher's own index of the project's scope (a home document's push
+        # is shared through the document, never by a share; Global is never shareable).
+        assert not push.share or (push.home_doc is None and push.scope_level == "project"), push
         assert push.home_doc is None or push.source_version is not None, push
         for e in push.entries:
             assert e.kind in {k.value for k in KnowledgeKind}, e.ref

@@ -37,6 +37,7 @@ from app.services.seed.catalog import (
     RepositorySpec,
     RetroCommentSpec,
     RetroSpec,
+    ReviewVerdictSpec,
     RiskSpec,
     SpecSpec,
     StorySpec,
@@ -54,7 +55,7 @@ _CLAUDE_IDS = (
     "Dm0CheckoutThreatModel",
     "Dm0LatencyNotesLeo0001",
 )
-_LEO = "leo@shop.example.com"  # a demo user (see ecommerce.py) — owns the personal doc
+_LEO = "leo@shop.example.com"  # a demo user (see ecommerce.py) — owns the personal doc, reviews
 _RAHUL = "rahul@shop.example.com"  # a demo user: drafted the fast-follows plan
 _WIKI = "https://wiki.example.com"
 _DRIVE = "https://drive.google.com/file/d"
@@ -668,6 +669,7 @@ _PAYMENTS = ProjectSpec(
     owner="Priya Shah",
     agent_intake="on",
     stage_policy="agentic-delivery",
+    open_columns=("In Review",),  # anyone with an engineer record may claim a review
     agent_work=(
         # A session is working on it right now.
         AgentWorkSpec(
@@ -702,7 +704,8 @@ _PAYMENTS = ProjectSpec(
     # Through the columns with the learning suite connected: a build session planned it (the
     # team's director approved the plan, which touches a one-way decision; the person whose
     # tokens did the work may not) and handed off the pull request it opened; a review session
-    # and a QA session, each under a token of its own, took it on. QA's challenge case set the
+    # of a teammate the task is not assigned to (the Review column lets them claim it) and a QA
+    # session, each under a token of its own, took it on. QA's challenge case set the
     # spec's 3-D Secure criterion; its refund case was skipped, so that criterion stays open.
     # It waits on a person's sign-off.
     suite_runs=(
@@ -749,6 +752,16 @@ _PAYMENTS = ProjectSpec(
             ),
             cites=("CTX:services/payments/threeds/challenge.py",),
             decision="Tokenize cards through the provider vault",
+            reviewer_by=_LEO,
+            verdicts=(
+                ReviewVerdictSpec("AC-1", "met", "Only tokens reach the services."),
+                ReviewVerdictSpec("AC-2", "met", "The frame and the redirect both resume the "
+                                                 "payment."),
+                ReviewVerdictSpec("AC-3", "cannot_tell", "No refund code in this change.",
+                                  "Refunds and partial captures are their own task."),
+                ReviewVerdictSpec("AC-4", "cannot_tell", "The dual run has not started.",
+                                  "Matching totals show only once the dual run has run."),
+            ),
         ),
     ),
 )

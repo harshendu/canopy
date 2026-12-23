@@ -840,7 +840,8 @@ LEARNING_SUITE = LearningSuiteSpec(
 # its review log): the reviews that cited it and the review store's waivers of it, so the
 # Knowledge tab lists a rule no review has cited yet and one often waived; a decision check names
 # its ADR by key (`adr`, ADR-<nnnn>). Priya's own session pushed from her own store, with no home
-# document: her lesson is seen by her alone.
+# document: her lesson is seen by her alone. Leo's session pushed from his own store too, and
+# he shared that index on the project, so everyone sees his lesson as shared by him.
 _PRIYA_SHEET = "https://docs.google.com/spreadsheets/d/1ExamplePriyaKnowledgeSheetDemo00000"
 _PACKS, _ITEMS, _SETTINGS = 0, 1, 4  # the knowledge sheet's tabs
 
@@ -894,6 +895,7 @@ _CHECKOUT_PACKS = (
                                  "on": "machine:workstation", "service": "services/checkout"},
                                 {"name": "processes", "kind": "processes", "on": "anywhere"})),
 )
+_LEO_SHEET = "https://docs.google.com/spreadsheets/d/1ExampleLeoKnowledgeSheetDemo000000000"
 _KNOWLEDGE_HOME = "Deep context — knowledge"
 KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
     KnowledgePushSpec("PAYMENTS", _email("rahul"), (
@@ -925,6 +927,14 @@ KNOWLEDGE: tuple[KnowledgePushSpec, ...] = (
                            home_url=_row(_ITEMS, 2, _PRIYA_SHEET),
                            components=("payment-provider",)),
     ), scope_label="example-shop/checkout", source_version="5f0e3b71c2d4", complete=True),
+    # Leo reviewed the 3-D Secure task and has a part in the project, so he could share.
+    KnowledgePushSpec("PAYMENTS", _email("leo"), (
+        KnowledgeEntrySpec("lesson:checkout.payment-provider.threeds-blocked-frame", "lesson",
+                           "A blocked 3-D Secure frame has to fall back to a redirect",
+                           home_url=_row(_ITEMS, 2, _LEO_SHEET),
+                           components=("payment-provider",)),
+    ), scope_label="example-shop/checkout", source_version="a1c7e90d44b2", complete=True,
+        share=True),
 )
 
 
