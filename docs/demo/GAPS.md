@@ -1,7 +1,13 @@
 # Gaps found on the way
 
 What the [walkthrough](./README.md) ran into: 36 gaps, each with the step that showed it, what was expected,
-what happened, and a fix to consider. Nothing here was fixed: the walkthrough records, and works around.
+what happened, and a fix to consider. The walkthrough itself fixed nothing: it records, and works around.
+
+**Since the walkthrough**, the five high gaps (G-01 to G-05) have been closed, two of them only in part, on branches:
+canopy's `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name
+(to be released as 0.39.0). **Neither is merged or released.** The walkthrough was not run again against them; what
+the entries below say happened is what the old versions did. Each of the five ends with what the branches change and
+what stays open. The other 31 gaps are as the walkthrough recorded them.
 
 ## How to read this
 
@@ -33,11 +39,11 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | # | Gap | Severity | Owner | Status | Found by |
 |---|---|---|---|---|---|
 | **A** | **More than one person on a feature** | | | | |
-| [G-01](#g-01) | A story's stage cannot go to a second person in the suite, and on a machine that opened the feature the suite's hook also holds canopy's own claim | high | suite | by design | run 5.8 |
-| [G-02](#g-02) | Once a story is claimed, only its first claimer or a planner of the project can claim its review or its QA; there is no reviewer per stage, and the refusal does not say who may | high | canopy | new | run 5.8, code |
-| [G-03](#g-03) | A stage done outside the suite leaves the suite's own checks unmet for good; the feature then closes only on the user's override | high | suite | new | variation 5.8 to 6.5 |
-| [G-04](#g-04) | What the suite learned is seen in canopy only by the person who pushed it | high | both | known | run 6.4 |
-| [G-05](#g-05) | A feature's working files and the suite's knowledge are one person's, on one machine | high | suite | by design | run 5.8, 6.3 |
+| [G-01](#g-01) | A story's stage cannot go to a second person in the suite, and on a machine that opened the feature the suite's hook also holds canopy's own claim | high; closed on branches | suite | by design | run 5.8 |
+| [G-02](#g-02) | Once a story is claimed, only its first claimer or a planner of the project can claim its review or its QA; there is no reviewer per stage, and the refusal does not say who may | high; closed on branches | canopy | new | run 5.8, code |
+| [G-03](#g-03) | A stage done outside the suite leaves the suite's own checks unmet for good; the feature then closes only on the user's override | high; closed in part on branches | suite | new | variation 5.8 to 6.5 |
+| [G-04](#g-04) | What the suite learned is seen in canopy only by the person who pushed it | high; closed on branches | both | known | run 6.4 |
+| [G-05](#g-05) | A feature's working files and the suite's knowledge are one person's, on one machine | high; closed in part on branches | suite | by design | run 5.8, 6.3 |
 | [G-06](#g-06) | A seat alone does not let a person plan, delegate or decide: it takes a planner's role and one of three seats, so a project's owner or a team's manager may be unable to approve anything | medium | canopy | new | run 5.6, 5.8; after |
 | [G-07](#g-07) | A blocking "the pull request is approved" check on Done never holds a card, and the alert it leaves names the wrong stage | medium | canopy | new | variation 5.9, code |
 | **B** | **From the plan to the first claim, and to Done** | | | | |
@@ -75,10 +81,11 @@ what happened, and a fix to consider. Nothing here was fixed: the walkthrough re
 | [G-31](#g-31) | Claude Code cloud sessions do not load the suite's plugins, so connected mode has no hook there | medium | suite, platform | known | docs |
 | [G-32](#g-32) | canopy's README counts the plugin at "140+" and "150+" tools and calls the agent work queue's design "not yet built" | low | canopy | new | docs |
 
-The four that decide how several teams can work today are G-01, G-02, G-03 and G-04: together they mean a
-feature has **one driver**, and that a second pair of eyes comes from the pull request's review in GitHub and
-from people's decisions in canopy, not from a second person running the suite. The walkthrough's
-[operating model](./README.md#the-recommended-way-in-one-page) is built around that.
+Against the versions the walkthrough ran, the four that decide how several teams can work are G-01, G-02, G-03
+and G-04: together they mean a feature has **one driver**, and that a second pair of eyes comes from the pull
+request's review in GitHub and from people's decisions in canopy, not from a second person running the suite. The
+walkthrough's [operating model](./README.md#the-recommended-way-in-one-page) was built around that; it says what
+the branches above change.
 
 ---
 
@@ -120,6 +127,17 @@ state "stays in this machine's plugin cache" (2215).
 `start` prints) so a second machine can name a story; and let the hook pass a `claim_work` the person makes
 for a stage the hub has no record of, with a note that the suite's own checks will not cover it (see G-03).
 
+**Since (closed).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The second machine runs `canopy_feature.py start --feature KEY`, then
+`canopy_feature.py next --feature KEY`: the plan comes from canopy's finalised draft plan and spec, and a story
+canopy shows built is taken over from its hand-off (not from the card's column). The second person then claims a
+stage with `canopy_feature.py work start --story S-n --stage build|review|verify`, and the hook's refusal of an
+unnamed `claim_work` points at `next`. `build start` refuses a story canopy has past its build unless canopy sent
+it back or the person says so. [`USER_FLOWS.md` §LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
+
+*Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
+person builds only a task assigned to them; a squash- or rebase-merged story whose branch is gone is not taken over
+(its hand-off head is in no branch).
+
 <a id="g-02"></a>
 ### G-02. After the first claim, only the claimer or a planner can claim a story's review or QA
 
@@ -150,6 +168,17 @@ rights on the project. And the refusal does not say what would permit it.
 
 *A fix to consider.* A per-stage list of who may claim (people, a pod, or "any contributor of the project") on
 the column's policy; and a `not_permitted` that names who may.
+
+**Since (closed).** Needs canopy's `claude/eager-fermi-2xe4tu` branch (the setting is canopy's; the suite shows
+canopy's refusal). A planner can widen who may claim a column that hands off a review or a QA report: in
+**Execution → Agents → Pipeline**, the column's **Who may claim** ("Also anyone with an engineer record (not
+viewers)" or "Also these engineers"; a person's only). A refused claim now says who may and, for a column nobody
+widened, who can widen it. Sign-off then excludes everyone who handed off work on the task.
+[`USER_FLOWS.md` §AE2 to §AE6](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.22](../LEARNING_SUITE.md).
+
+*Stays open:* named or admitted people are not told; the default still refuses; a team's or template's columns are
+widened only by their owners, for every project on them; separation covers gate decisions and GitHub approvals, not
+a merge or a person's move.
 
 <a id="g-03"></a>
 ### G-03. A stage done outside the suite leaves the suite's own checks unmet for good
@@ -182,6 +211,15 @@ what the mix should say: it had *more* review, not less.
 *A fix to consider.* When connected, take a story's review and QA verdicts from canopy's records
 (`get_task_execution` already returns the artifacts), and say in the check who did them.
 
+**Since (closed for review; verify and QA only in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. A canopy review carries a verdict per
+acceptance criterion, and the suite counts it for a story's review when it meets the conditions in
+[`USER_FLOWS.md` §LS5d](../USER_FLOWS.md) (every must criterion judged, the story's commit, another session, after
+the latest hand-off, and more); the learn matrix then reads `canopy: <verdicts> (<who>)`. A QA report canopy holds
+shows in the matrix as `canopy QA: pass` or `fail`, but never meets Verify's checks.
+
+*Stays open:* verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review, and
+`provenance.suite` is the session's word; "a separate session" is attested, not observed.
+
 <a id="g-04"></a>
 ### G-04. What the suite learned is seen in canopy only by the person who pushed it
 
@@ -199,6 +237,13 @@ missing for the owner, and for everyone else. The two screenshots in act 6.4 sho
 personal to its pusher)") and `docs/LEARNING_SUITE.md` §18, ask 13 (OPP-4's shared index).
 
 *What it means.* A team cannot see in canopy what one person's suite learned on the team's own project.
+
+**Since (closed for a project's scope).** Needs canopy's `claude/eager-fermi-2xe4tu` branch (the share is canopy's; the
+suite at 0.39.0 says who sees what after a push). The owner of a personal index shares it by hand in the project's
+**Governance → Knowledge**, **Share with everyone**, and can stop. [`USER_FLOWS.md` §LS5b](../USER_FLOWS.md).
+
+*Stays open:* `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays
+unseen; a share keeps publishing an owner's later pushes even after their role changes, until a person stops it.
 
 <a id="g-05"></a>
 ### G-05. A feature's working files and the suite's knowledge are one person's, on one machine
@@ -222,6 +267,15 @@ the Drive side is read from the suite's documents, not run.
 hand-over "says how to carry the folder" (`docs/plans/suite-and-canopy.md:2215`). canopy's records (the spec,
 the criteria and their evidence, the decisions, the documents' links, each claim's artifacts) are what the
 team keeps.
+
+**Since (closed in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The documents can be handed over in a file (`feature.py handover
+export|import|keep`, and `canopy_feature.py handover-link` to record where the file is), and a copied feature
+folder re-binds to the checkout it is used in. The knowledge store is still one person's. [`USER_FLOWS.md`
+§LS5e](../USER_FLOWS.md).
+
+*Stays open:* an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on
+one machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with
+the receiver's checkout, not the run's commit.
 
 <a id="g-06"></a>
 ### G-06. A seat alone does not let a person plan, delegate or decide
