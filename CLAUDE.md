@@ -229,6 +229,19 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   never overturns another task's failed verdict), with the first deciding case's
   `evidence_url` (checked by `specs.check_evidence_url`, as the evidence route checks it). Both happen before the checks, are undone by
   a refusal (`kept` false), and work standalone too.
+  **Who may claim** (`StagePolicy.claimants`, migration `a7c31e9b4d20`, only on a column handing
+  off `review`|`qa_report`, human-only; default: the assignee or a planner): contributors or named
+  engineers with an engineer record may claim a task assigned to someone else
+  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it). A
+  claim only the setting admits moves the card to the next column or back (422
+  `to_status_not_allowed`) and, on those columns, can neither write the plan nor rewrite its steps
+  (`work_service.may_write_plan`); replacing a task's components is a planner's or the
+  assignee's. **Separation:** column gates and `handoff_approval` exclude everyone who handed off
+  work on the task (`gates.excluded_users`, a ladder that keeps someone able to decide, set when
+  the gate opens; a reassign that leaves no one is 422 `no_eligible_decider`). A review may keep a
+  verdict per criterion (`submit_review` `criteria`, `services/review_criteria.py`): it writes no
+  criterion status, and unmet or missing must criteria are advisories only. Claim, artifact and
+  gate reads carry display names, never emails.
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the
@@ -311,12 +324,16 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `claim_read`). **The knowledge index** (C5, USER_FLOWS §LS5b, as built §16.10, reviewed
   §16.12): what the suite knows as titles and links, never content — `KnowledgeEntry` (house
   rules, decision checks, component profiles, lessons, run recipes with their targets) and
-  `KnowledgeComponentLink`; an index belongs to its scope and its home, so an entry is one per
+  `KnowledgeComponentLink`, and a person's `KnowledgeShare`; an index belongs to its scope and its home, so an entry is one per
   (source, scope, home, reference), the reference case-folded (`entry_key`, a SHA-256, unique);
-  `knowledge_index.apply_push` is the only writer and `knowledge_index.py` the only module in
-  `app/` naming the two tables (pinned in `tests/test_knowledge_index.py`); visibility is
-  worked out on each read from the home document (shared while it is, else personal to the
-  pusher, never under impersonation), and pushing from a shared home needs a writer of it and a
+  `knowledge_index.apply_push` is the only writer of entries, `share_index` and `_end_share` the
+  only writers of `KnowledgeShare` (migration `c9e53fbd6f42`, after `a7c31e9b4d20`, with
+  `KnowledgeEntry.index_key`), and `knowledge_index.py` the only module in `app/` naming the three
+  tables (pinned in `tests/test_knowledge_index.py`); visibility is worked out on each read from
+  the home document and the owner's share (shared while either is, else personal to the pusher,
+  never under impersonation). Sharing is the owner's act, of a project scope only, human-only, by
+  `POST /knowledge/shares` with the digest of what was listed; no MCP tool; a push answers
+  `shared_through`. Pushing from a shared home needs a writer of it and a
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
   `source_version` and retires only what no push at it listed; every bound answers with its
   own code; stale is computed per read; the summary's `rule_counts_sent` says whether any live
