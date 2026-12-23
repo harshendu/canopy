@@ -160,18 +160,20 @@ async def _repo_for(
 
 async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, Any]:
     """The spec's intent for a task (C3): the feature it serves, the story it delivers, and the
-    criteria — the story's own first, then the feature-wide ones, then the other stories' as
+    criteria — the task's stories' first, then the feature-wide ones, then the other stories' as
     context — each with its reference, story, kind and priority. A spec without stories lists
-    every criterion, as before."""
+    every criterion, as before. Where two stories name the task, `story` is the first and
+    `note` names the others."""
     from app.services import lifecycle_service
     from app.services import specs as spec_service
 
     criteria = await spec_service.criteria_of(session, int(spec.id or 0))
     stories = {s.id: s for s in await spec_service.stories_of(session, [int(spec.id or 0)])}
-    mine = next((s for s in stories.values() if s.task_id == task.id), None)
+    own = [s for s in stories.values() if s.task_id == task.id]
+    mine = own[0] if own else None
 
     def rank(criterion: SpecCriterion) -> int:
-        if mine is not None and criterion.story_id == mine.id:
+        if any(criterion.story_id == s.id for s in own):
             return 0
         return 1 if criterion.story_id is None else 2
 
@@ -203,6 +205,10 @@ async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, An
         intent["story"] = {"id": mine.id, "ref": mine.ref, "title": sanitize(mine.title),
                            "narrative": cut(mine.narrative, 1000)[0] or None,
                            "priority": mine.priority}
+        if len(own) > 1:
+            intent["note"] = (f"This task also delivers {', '.join(s.ref for s in own[1:])}: "
+                              f"{'its' if len(own) == 2 else 'their'} criteria are this "
+                              "task's too.")
     elif stories:
         intent["story"] = None
         intent["note"] = ("The spec has stories, but this task delivers none of them: no "

@@ -17,8 +17,8 @@ make only those.
 
 From the brief:
 - **Intent** — the spec's acceptance criteria (`intent.criteria`). When the spec has stories,
-  judge this task's criteria only: those whose `story` is `intent.story.ref`, and the
-  feature-wide ones (`story` null). The other stories' are context: give them no verdict, and do
+  judge this task's criteria only: those whose `story` is `intent.story.ref` (or a story
+  `intent.note` says this task also delivers), and the feature-wide ones (`story` null). The other stories' are context: give them no verdict, and do
   not fail the change for them. When it has none, every criterion is this task's. Each of this
   task's criteria is something to find evidence for in the change.
 - **The plan** — `history.plan` (and its `state`: if a person approved it, the change must match

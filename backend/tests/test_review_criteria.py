@@ -206,6 +206,24 @@ def _verdict(ref: str, verdict: str = "met", **extra: Any) -> dict[str, Any]:
     return {"criterion_ref": ref, "verdict": verdict, **extra}
 
 
+async def test_the_brief_names_every_story_the_task_delivers(client: Any, db_session: Any
+                                                           ) -> None:
+    """Two stories may name one task, and both stories' criteria are then the task's: the brief
+    says so, or a reviewer judging only `intent.story` leaves them without a verdict."""
+    w = await _world(client, db_session)
+    stories = (await client.get(f"{API}/specs/{w.spec_id}", headers=w.hdr["arch"])).json()
+    other = next(s for s in stories["stories"] if s["ref"] == "S-2")
+    moved = await client.patch(f"{API}/spec-stories/{other['id']}", headers=w.hdr["arch"],
+                               json={"task_id": w.task_id})
+    assert moved.status_code == 200, moved.text
+    await _build(client, w)
+    brief = (await _claim(client, w, "arch", "reviewer"))["brief"]
+    intent = brief["intent"]
+    assert intent["story"]["ref"] == "S-1"
+    assert intent["note"] == ("This task also delivers S-2: its criteria are this task's too.")
+    assert [c["ref"] for c in intent["criteria"]] == ["AC-1.1", "AC-1.2", "AC-2.1", "AC-0.1"]
+
+
 async def _connect(client: Any, db: Any) -> dict[str, str]:
     """An admin turns the learning-suite link on."""
     db.add(User(email="admin@e.com", role=UserRole.admin,

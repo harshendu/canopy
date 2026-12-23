@@ -214,6 +214,6 @@ def test_the_reviewers_prompt_sends_criteria_and_the_commit() -> None:
     assert ('submit_review(claim_id=7, kind="review", verdict=…, findings=[…], '
             "criteria=[{criterion_ref, verdict}], head_sha=…)") in prompt
     for words in ("one verdict per criterion of this task", "`intent.story.ref`",
-                  "feature-wide", "no verdict", "the commit you reviewed",
+                  "`intent.note`", "feature-wide", "no verdict", "the commit you reviewed",
                   "evaluation.advisories"):
         assert words in prompt, words

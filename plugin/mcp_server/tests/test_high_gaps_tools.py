@@ -119,6 +119,8 @@ def test_no_tool_shares_knowledge() -> None:
 
 def test_the_review_tool_says_how_criteria_go() -> None:
     doc = _doc(_tools(FakeClient(), work), "submit_review")
+    assert "criterion of this task" in doc and "`intent.note`" in doc
+    assert "give the other stories' none" in doc
     for words in ("`criteria`", "met | partly | not_met | cannot_tell", "`deferred_reason`",
                   "criteria_dropped", "review_criteria_unmet", "review_criteria_missing",
                   "review_heavy_suite_only", "not a waiver", "writes no criterion's status"):
@@ -174,14 +176,14 @@ def test_the_reviewer_judges_only_this_tasks_criteria() -> None:
     """The brief lists the other stories' criteria too, as context; canopy drops a verdict on
     one, so a reviewer must neither judge them nor fail the change for them."""
     skill = _text("skills", "reviewing-changes", "SKILL.md")
-    for words in ("judge this task's criteria only", "`intent.story.ref`",
+    for words in ("judge this task's criteria only", "`intent.story.ref`", "`intent.note`",
                   "the feature-wide ones (`story` null)",
                   "give them no verdict, and do not fail the change for them"):
         assert words in skill, words
     assert "judge each acceptance criterion on its own evidence" not in skill
     agent = _text("agents", "change-reviewer.md")
     for words in ("one `criteria` verdict per criterion of this task", "`intent.story.ref`",
-                  "feature-wide", "no verdict"):
+                  "`intent.note`", "feature-wide", "no verdict"):
         assert words in agent, words
     assert "per acceptance criterion the brief lists" not in agent
 

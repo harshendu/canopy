@@ -567,7 +567,9 @@ def register(mcp, client) -> None:
         citations only while canopy is connected.
 
         `criteria` (a review only; a QA report judges criteria through its cases): your verdict
-        on each acceptance criterion, [{criterion_ref (AC-1.2, as the brief lists it), verdict:
+        on each acceptance criterion of this task (where the spec has stories: those of
+        `intent.story`, of any story `intent.note` names and the feature-wide ones; give the
+        other stories' none), [{criterion_ref (AC-1.2, as the brief lists it), verdict:
         met | partly | not_met | cannot_tell, note, deferred_reason}], at most 100, each
         reference once. canopy keeps them on the review with the criterion's text and writes no
         criterion's status from them. `deferred_reason` is your words for why one can wait, not

@@ -89,7 +89,8 @@ ROLE_STEPS = {
         "submit_review(claim_id={claim}, kind=\"review\", verdict=…, findings=[…], "
         "criteria=[{{criterion_ref, verdict}}], head_sha=…). Give one verdict per criterion of "
         "this task (met | partly | not_met | cannot_tell): when the spec has stories, those "
-        "whose `story` is `intent.story.ref` and the feature-wide ones, and the other stories' "
+        "whose `story` is `intent.story.ref` (or a story `intent.note` names) and the "
+        "feature-wide ones, and the other stories' "
         "get no verdict. Say in your last message what the answer's evaluation.advisories say. "
         "Don't fix what you find: a failed review goes back to the implementer."
     ),
