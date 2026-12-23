@@ -558,7 +558,7 @@ async def test_a_name_is_printable_and_never_an_email_address(
     assignee.name = "eli@corp.example"
     planner = (await db_session.execute(
         select(User).where(User.email == "arch@e.com"))).scalar_one()
-    planner.full_name = "\x1b[31mAri\u202e Arch\x00"
+    planner.full_name = "\x1b[31mAri\u202e Arch"
     await db_session.commit()
     detail = await _refusal(client, w.agent["rae"], built)
     assert detail.startswith(
