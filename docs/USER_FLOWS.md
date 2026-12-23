@@ -4111,6 +4111,12 @@ criteria (§AE3, §AE6); two are kept only while connected:
   hand-off's answer, `get_task_execution`, the Agents view).
 - **Standalone**, neither is stored, and what was stored while connected is hidden until the
   link is on again (`tests/test_learning_suite_isolation.py`).
+- **What the suite sends and reads from 0.39.0** (§LS5c, §LS5d): its review call carries
+  `criteria`, only to a canopy at contract 2.5 or later: each criterion canopy holds, with the
+  verdict `review done` recorded, a note (the review's reason, at most 500 characters) and, for one
+  the person deferred here, their reason as `deferred_reason` (which canopy shows and no suite
+  counts). A claim canopy refuses is reported with its message (up to 300 characters), so the
+  session sees who may claim it (§AE3).
 - **UI:** task panel → **Agent work**: the working claim's profile, and under **Claims** every
   claim the task has had, oldest first, each with "Profile: build · heavy effort · kits …"; each
   review and QA report with its verdict, findings, cases and how distinct its session was, and
@@ -4129,6 +4135,103 @@ criteria (§AE3, §AE6); two are kept only while connected:
   one line to make only the canopy calls the suite prints.
 - **The contract:** the additions are optional, so they break nothing; they are contract 2.2's
   (§LS2, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7 and §16.13).
+
+### LS5c. A second machine takes a story over *(suite 0.39.0)*
+For a connected feature whose stories are run through canopy's queue
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23). canopy's records are the source: the suite's
+files are one machine's. Nothing here is a canopy screen; canopy's part is the reads and the
+claims.
+
+- **Flow** *(a session in a checkout of the repository)*: `/deep-context:feature <KEY>`
+  (`canopy_feature.py start --feature KEY`), then `canopy_feature.py next --feature KEY`, run
+  again as long as it ends `Then run … again.`: first the reads, then the records of each story
+  canopy shows worked, then what it took.
+- **canopy calls** (the suite prints them): `get_feature` (`GET /api/v1/lifecycle/features/{ref}`),
+  `get_spec` (`GET /api/v1/specs/{id}`), `get_draft_plan` (`GET /api/v1/draft-plans/{id}`),
+  `get_task_execution` (`GET /api/v1/tasks/{id}/execution`, at most 10 per `next`; one read in
+  this session in the last 10 minutes is not read again unless canopy's read of the feature shows
+  the task changed, or the story was set back here).
+- **The plan.** With no `plan.json` here, it is written from canopy's finalised draft plan and
+  spec (order, branches, bases); `design.json` is not rebuilt, the design's and PRD's links are
+  printed, and with it absent the suite never sends or clears design references, components or
+  decisions. A plan canopy has not finalised, or one still waiting for its tracker's sync, is
+  said, and nothing is taken.
+- **A story is taken as built only from a hand-off**, never from the column: its branch holds the
+  hand-off's commit (canopy has it built, which means the hand-off links a pull request, and the
+  commit is not already in the default branch), or, the branch gone after a merge, canopy has the
+  task done with a merged pull request and the hand-off's commit is in the default branch. The
+  branch, commit and pull request canopy names are checked for form and repository before git
+  sees them, and the suite never fetches by itself. Each story not taken says why (no hand-off,
+  sent back, branch not here, or rewritten, …). With the project's agent intake off canopy holds
+  no build record, so none is marked built. Work kept on this machine is never replaced.
+- **A story canopy has built is not built again.** `build start` exits 2 and points at `next`,
+  unless canopy sent it back (a failed review or QA report, or a sign-off that asked for changes,
+  after the latest hand-off) or the person says so (`feature.py build start S-n --adopt --by
+  "<their words>"`). A story built by hand uses the same `--adopt` step, then `build done S-n`.
+- **The hook** holds a `claim_work` that names no task as it holds one naming a story's task,
+  when canopy could pick a story of the followed feature for it (with or without a plan here),
+  and its refusal points at `next`. A second person takes a story's stage with
+  `canopy_feature.py work start --story S-n --stage build|review|verify`; canopy decides who may
+  claim it (§AE3, §AE6): a build of an assigned task is the assignee's or a planner's (an
+  unassigned one goes to whoever claims it), and a review or a verify may be widened per column.
+- **Verify on a machine holding taken-over code** asks before it runs that code, naming who built
+  it, and asks again when the taken-over commit changes.
+
+### LS5d. A review or QA made elsewhere *(suite 0.39.0; canopy's side §AE3)*
+- **What counts.** A canopy review counts for a story's review checks when all hold: verdict
+  `pass` or `concerns` with no open `blocker` finding; a verdict for **every must criterion** the
+  story holds (`checked` alone never counts, so a canopy at contract 2.4 never makes one count);
+  each judged criterion `met`, or `cannot_tell` on one not verified by review, or deferred here by
+  the person in their own words (`feature.py review defer S-n AC --reason "<their words>"`;
+  canopy's `deferred_reason` is shown and never counts); a `head_sha` naming the story's commit,
+  with no commit of origin's branch missing here; a claim canopy can compare with the build's,
+  by another session; made after the latest hand-off and after the story was last set back; and at
+  heavy effort a run of the suite (`provenance.suite`, the session's word). The suite's own
+  finished review of a build holds the story: a review made elsewhere does not pass it.
+- **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check,
+  one line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
+  <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
+  story's latest hand-off`: `review it again`, whatever its verdict, and nobody is told to build
+  again a story rebuilt here since a fail. A counted review stops counting when a sign-off asked
+  for changes after the latest hand-off. A later fail (a review or a QA report) takes "reviewed"
+  back once, a local review included; when the records that do so to a story taken from canopy
+  also hold a newer rework hand-off, the suite takes that hand-off in the same step and names no
+  build start.
+- **Where it shows.** The learn matrix and the export read `canopy: <verdicts> (<who>)` in the
+  review column; a QA report canopy holds reads `canopy QA: pass|fail (<who>)` under verify when
+  there is no local verdict, and a fail reads `verify: failed in canopy (<who>)`. A move's note
+  adds `S-2 reviewed in canopy (<who>), not by the suite.`
+- **QA done elsewhere never meets Verify's checks**: they need a run of the code (recipe,
+  validation plan, health, tests), which a QA report does not carry.
+
+### LS5e. Handing a feature over in a file, and re-binding a copied folder *(suite 0.39.0)*
+canopy is the state's source; this carries only documents
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23).
+
+- **Re-bind.** A feature folder copied to another machine binds to the current checkout of the
+  same repository on the first command that picks it, when its own checkout is not there.
+- **Export** *(a person)*: `feature.py handover export [--out <file>]` writes `idea.md`, `prd.md`,
+  `design.md` and `design.json` (and, standalone only, `stories.json`), outside any git checkout.
+  It leaves out approvals, builds, reviews, waivers, the plan, the recipe and validation plan,
+  run evidence and this machine's paths, refuses a text the secret patterns match, and says how
+  many knowledge rows wait on this machine.
+- **Import** *(a person)*: `feature.py handover import <file>` previews; with `--by "<their
+  words>"` it adds only the files the folder lacks, never overwrites. A connected feature needs
+  `canopy_feature.py start --feature KEY` first; a standalone one takes the next free `F-n`.
+  Another repository's file, an unknown file name, a file over 5 MB or not of the hand-over
+  schema is refused.
+- **Keep** *(a person)*: `feature.py handover keep --to <a folder that exists> --by "<their
+  words>"` (or `--off`) keeps a copy there, rewritten after `advance`, `build done` and `review
+  done`, never through a symlink and never over text the folder did not write or take from there.
+  The setting is tied to the machine that made it: on another, nothing is written and it says so
+  once. Once, on a connected feature with an approved PRD and no copy, `next` offers it.
+- **The link** *(a person, then the session)*: `canopy_feature.py handover-link --feature KEY
+  --url <http(s) link> --by "<their words>"`, and `next` prints `register_design_doc` (kind
+  `handover`, linked to the feature; `POST /api/v1/docs`) once. A machine without the PRD is
+  told of canopy's link, with a warning that anyone who can register a document there can add
+  one. When canopy already holds that address as a document of another kind, `next` says once that
+  a colleague's machine will not be told of it.
+- **The knowledge store stays one person's**, and so do its unsent rows.
 
 ### LS5b. The knowledge index *(C5)*
 What the suite knows, indexed in canopy so that a component, a decision or a project shows it and
@@ -4181,6 +4284,11 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   An agent token limited to other projects may not push into an index shared on this one (`403
   token_project_scope`, `This agent token is limited to other projects, and these entries are
   shared on one it does not cover.`).
+- **What the session says after a push** (suite 0.39.0, to a canopy at contract 2.5 or later):
+  `only you see these entries`, with the way to share them (Governance → Knowledge → Share with
+  everyone); for Global, that canopy cannot share them from a project; and, once shared, that
+  everyone who uses canopy sees them, what was just pushed included. `index show` repeats it.
+  An older canopy gets the earlier wording.
 - **Visibility follows the home document and the owner's share, on every read**: while the home
   document is shared (a Claude doc while shared in Claude) its entries are seen by whoever may see
   it; while the owner shares their index (below) its live entries are seen by everyone who uses
@@ -4363,6 +4471,11 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   path for the direct route and the proposal item). Frontend: `components/knowledge/`,
   `lib/knowledge.ts`. Standalone the routes answer 409 and nothing shows
   (`tests/test_learning_suite_isolation.py`).
+- The suite's half of §LS5a to §LS5e is in the learning repository
+  (`plugins/deep-context/skills/deep-context/scripts/`: `elsewhere.py`, `feature.py`,
+  `canopy_feature.py`, `canopy_queue.py`, `handover.py`, `canopy_index.py`); canopy's response
+  keys it reads are pinned by `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads`
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23).
 - The demo seed connects the link with one handshake, maps the checkout monorepo, sets four profiles
   and runs a Payments task through the connected queue (§Z1): its plan, hand-off, review and QA
   report each carry the suite's provenance and cite the vault decision, and the review (by a
@@ -4395,11 +4508,16 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   personal, there is no team knowledge home (`home_doc_id`) by sharing and no per-entry share; an
   absent owner's unshared index stays unseen, and a share keeps publishing the owner's later
   pushes even after their role changes, until a person stops it.
-- A review made in canopy, with its verdict per criterion (§AE3), does not yet count in the learning
-  suite: the suite release that would count it is not built (`LEARNING_SUITE.md` §16.22). When it
-  is, a verify or QA done elsewhere will still leave the suite's Verify unmet, a story reviewed at
-  heavy will still need a suite-run review (`provenance.suite` is the session's word), and "a
-  separate session" stays attested, not observed.
+- Across machines (§LS5c to §LS5e; suite 0.39.0 and canopy's contract 2.5, on branches, not yet
+  merged or released): a half-done build is not taken over, nor anything with agent intake off; a
+  hand-built story needs the person's `build start --adopt`; a second person builds only a task
+  assigned to them (or as a planner of the project); a squash- or rebase-merged story whose branch
+  is gone is not taken over (its hand-off's commit is in no branch). Verify and QA done elsewhere
+  still leave the suite's Verify unmet; a story reviewed at heavy needs a suite-run review, and
+  `provenance.suite` is the session's word; "a separate session" is attested, not observed. An
+  unplanned absence is covered only if a copy was kept (§LS5e); the knowledge store and its unsent
+  rows stay on one machine; approvals, builds and reviews of a standalone feature are not handed
+  over; the run recipe is compared with the receiver's checkout, not the run's commit.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
@@ -4538,7 +4656,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   owner, a planner, or a session for them. After a reopen, canopy's own moves count only what
   happened since the latest one — a status change, a pull request together with a hand-off, a
   review — so the stories' old state never undoes it. With nothing newer the feature stays where
-  the person put it, and the next step says "since it was reopened".
+  the person put it, and the next step says "since it was reopened". A connected suite (0.39.0)
+  follows the reopen from canopy's history too, and records made before it never count there
+  (§LS5c, §LS5d).
 - **State:** **Pause**, **Resume**, **Close**, **Abandon** · `POST …/state` `{action, reason?,
   waive?}` · **MCP** `set_feature_state`. Pausing and resuming: the owner, a planner, sessions;
   time paused is not time in the stage. Closing: from learn, once each failing check of learn
@@ -5149,6 +5269,9 @@ backlog:
 - The queue, connected (§LS5a): the board's cards don't show an artifact's provenance or how
   distinct its session was — the task panel and the gate page do; a **team's** columns take a
   template through the API alone (the Pipeline's **Start from a template…** is a project's).
+- The learning suite across machines (§LS5c to §LS5e): canopy's pages show a review and its
+  verdict per criterion (§AE3), but not whether the suite counts it for the story; that is worked
+  out in the suite at each check.
 - Feature lifecycle (§FL): the features that wait on a person reach a session through
   `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
   cards, the initiative strip and the alerts show the waits; where an idea came from
@@ -5176,9 +5299,12 @@ backlog:
 - **Telling people a review is theirs to take** (§AE13): a widened column notifies nobody and
   there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
   merge or a person's move.
-- **Counting a canopy review in the learning suite** (§LS7): the suite release that would do it is
-  not built; and by design a verify or QA done elsewhere will not meet the suite's Verify, and a
-  canopy review will not stand in for the suite-run review a heavy story needs.
+- **What the learning suite does not take from another machine** (§LS7): a half-done build, a QA
+  report as Verify, a canopy review in place of the suite-run review a heavy story needs, and a
+  standalone feature's approvals, builds and reviews. Counting a canopy review and taking a story
+  over are the suite's 0.39.0 (§LS5c, §LS5d), on a branch, not yet merged or released.
+- **A team knowledge home or multi-writer store** (§LS7): the suite's knowledge store stays one
+  person's.
 - **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner
   can share.
 - **OIDC/SSO + `HttpOnly`-cookie tokens** (§A1): a substantial auth overhaul; the `Bearer` JWT path
