@@ -290,6 +290,9 @@ review counts; **"verify: not verified" stays**; a canopy QA fail reads `verify:
 - `S-2 not taken: canopy's hand-off names <value>, which is no branch (or no pull request) of this repository.`
 - `S-2 not taken: canopy records it sent back (<review | QA report | sign-off> by <who>): feature.py build start
   S-2.`
+- `S-2 not taken: canopy's hand-off of its build by <who> counts as made before the story was set back: feature.py
+  build start S-2. If it was made since: feature.py build start S-2 --adopt --by "<your words>", then build done
+  S-2.` (canopy was reopened after the story was built elsewhere, and its hand-off is not newer than the reopen.)
 
 "Sent back" = a review or QA report with verdict fail whose id is greater than the latest hand-off's, or a gate
 decided `request_changes` after that hand-off (canopy's own two times).
@@ -359,6 +362,13 @@ first, then import`; the words check's existing sentence.
 `feature.py handover keep --to <folder> --by "<words>"` | `--off`: the folder exists and is outside any checkout;
 the file is rewritten after `advance`, `build done`, `review done` (`Hand-over refreshed: <file>.`), through a
 temporary file and `os.replace`, never through a symlink; a failure is one line and never fails the command.
+When the copy's name changes (the feature was linked to canopy), the old file stays and it is said once: `<old>
+stays as it was: share <new> from now on.`
+
+A field of `design.json` or `stories.json` read as a list that is not one is left out, on export and import, with
+`<file>'s <field> is not a list, so it is left out.`; a story's profile the suite would not take is left out with
+`<S-n>'s profile is not one the suite takes, so it is left out.`; a `design.json` nested too deeply is refused:
+`design.json is nested too deeply.`
 
 Once, on a connected feature with an approved PRD and no copy kept, `next` says: `KEY's PRD and design are only
 on this machine. To keep a copy a colleague can import: feature.py handover keep --to <a folder you share> --by
