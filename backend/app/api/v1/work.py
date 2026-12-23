@@ -638,7 +638,7 @@ async def advance_check(
     if pr_url is not None and pr_url.strip():
         pr_link, fact = await work_service.handoff_pull_request(session, task, pr_url)
         ctx = dataclasses.replace(ctx, pull_request=fact)
-    if to_status and task.active_claim_id is not None:
+    if task.active_claim_id is not None:
         # As the submit would answer this session, from the column its claim works. Only the
         # claim's holder can submit, so anyone else asking just gets the checks.
         held = await session.get(WorkClaim, task.active_claim_id)
@@ -647,8 +647,10 @@ async def advance_check(
             stage = pipeline.stage(held.stage) or current
             if stage is not None:
                 try:
-                    await work_service.check_to_status(
-                        session, caller, task, pipeline, stage, target)
+                    await work_service.check_still_worked(session, held, caller, task, stage)
+                    if to_status:
+                        await work_service.check_to_status(
+                            session, caller, task, pipeline, stage, target)
                 except WorkError as exc:
                     raise http(exc) from exc
     result = stage_policy.evaluate(target, ctx)

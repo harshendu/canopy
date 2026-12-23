@@ -1814,7 +1814,8 @@ async def may_write_plan(
     """Whether the holder of `claim` may write the task's plan. The latest plan supplies the
     components that choose the governing decisions, the paths rules select on and what
     `plan_approved` judges, so on a review or QA column, where the column's claimants let more
-    people in, only a planner or the assignee writes it (spec 2.1, D6)."""
+    people in, and once the column is no longer worked as the claim's role, only a planner or
+    the assignee writes it (spec 2.1, D6)."""
     if await planner_or_assignee(session, caller, task):
         return True
     project = await session.get(Project, task.project_id)
@@ -1822,7 +1823,21 @@ async def may_write_plan(
         return False
     pipeline = await policy_service.resolve_pipeline(session, project)
     stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
-    return stage is not None and stage.hands_off not in stage_policy.CLAIMANT_ARTIFACTS
+    return (stage is not None and stage.hands_off not in stage_policy.CLAIMANT_ARTIFACTS
+            and stage.worked_by == claim.role)
+
+
+async def check_still_worked(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task, stage: StageDef
+) -> None:
+    """A claim keeps the role it was made under, and a planner may change who works its column
+    while it is held. Anyone but a planner or the assignee hands off only while the column is
+    still worked as that role: an admitted reviewer must not turn into the builder. The dry run
+    asks the same."""
+    if stage.worked_by != claim.role and not await planner_or_assignee(session, caller, task):
+        raise WorkError("wrong_artifact",
+                        f"{stage.status_name} is no longer worked as {claim.role}: release it",
+                        409)
 
 
 async def check_to_status(
@@ -1879,6 +1894,7 @@ async def submit_work(
     stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
     if stage is None:
         raise WorkError("stage_missing", "The task's column no longer exists", 409)
+    await check_still_worked(session, claim, caller, task, stage)
     # The claim's role decides what it may hand off (§18.2): a reviewer session submits a
     # review, never code; an implementer a hand-off, never its own verdict.
     if kind.value != stage.hands_off:
