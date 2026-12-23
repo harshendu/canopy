@@ -1311,7 +1311,8 @@ surfaces where decisions get made — the engineer workspace and the project ale
   Removing one leaves their work in place without them (their tasks are unassigned; projects,
   features, risks and the like lose their owner; their comments keep their name) and removes what
   is only about them: allocations, time off, team and initiative seats, reviewer seats on
-  decisions, tracker accounts, and the same in scenarios.
+  decisions, tracker accounts, and the same in scenarios. A scenario's copy of one of their
+  allocations or time off that it had handed to somebody else is removed with it (§T2).
 - **API:** `GET/POST /api/v1/team/engineers`, `PATCH/DELETE /api/v1/team/engineers/{id}`
   (engineer payload now includes `user_id`, `skill_tags`, `github_login`, `timezone`,
   `committed_hours_per_week`; an engineer's tracker accounts are `EngineerIdentity` rows the
@@ -1823,8 +1824,8 @@ Execution works **with or without** a tracker, and Jira is one tracker among sev
   tracker. GitHub and Drive keep their **canopy project** inside their config.
 - **Delete:** `DELETE /api/v1/connectors/connections/{id}` refuses a connection that still feeds
   a project (`409 connection_in_use`, with the `project_ids` — switch them first); one that
-  synced refs, past bindings, links or personal credentials still name is **deactivated**
-  (kept, so that history keeps its meaning); anything else is deleted.
+  synced refs, past bindings, links, personal credentials, code bindings or documents still name
+  is **deactivated** (kept, so that history keeps its meaning); anything else is deleted.
 - **Cross-link:** the page notes that connecting **Claude Code itself** (MCP token + plugin) lives on
   **Agent Setup** (§A11), and Agent Setup links back here for **data** connectors — the two
   integration surfaces are now explicitly paired.

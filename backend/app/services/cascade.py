@@ -356,12 +356,9 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         .where(col(ActivityEvent.component_id).in_(comp_ids))
         .values(component_id=None)
     )
-    # Scenario rows of this project go with it (below); those elsewhere that copied or name one
-    # of its rows let go of it (as removed, so no apply creates it again).
-    for live_model, live_ids in (
-        (Task, task_ids), (Dependency, dep_ids), (Milestone, mile_ids), (Allocation, alloc_ids),
-    ):
-        await drop_scenario_copies(session, live_model, live_ids)
+    # Scenario rows that snapshot this project go first. A row of another project that names
+    # one of them lets go of it; then every copy left of one of this project's live rows is
+    # marked removed, so no apply creates it again.
     await session.execute(
         update(ScenarioAllocation)
         .where(col(ScenarioAllocation.task_id).in_(stask_ids))
@@ -375,6 +372,20 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         .where(col(ScenarioTask.parent_id).in_(scenario_tasks))
         .values(parent_id=None)
     )
+    await session.execute(
+        delete(ScenarioDependency).where(
+            or_(
+                col(ScenarioDependency.predecessor_id).in_(scenario_tasks),
+                col(ScenarioDependency.successor_id).in_(scenario_tasks),
+            )
+        )
+    )
+    for copy in (ScenarioAllocation, ScenarioMilestone, ScenarioTask, ScenarioProject):
+        await session.execute(delete(copy).where(col(copy.project_id) == pid))
+    for live_model, live_ids in (
+        (Task, task_ids), (Dependency, dep_ids), (Milestone, mile_ids), (Allocation, alloc_ids),
+    ):
+        await drop_scenario_copies(session, live_model, live_ids)
     await session.execute(
         delete(LeadershipNote).where(
             col(LeadershipNote.scope_level) == LeadershipScope.project,
@@ -443,17 +454,6 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         delete(ProposalItem).where(col(ProposalItem.proposal_id).in_(prop_ids)),
         delete(DraftDependency).where(col(DraftDependency.plan_id).in_(plan_ids)),
         delete(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)),
-        # scenario rows that snapshot this (now-deleted) live project
-        delete(ScenarioDependency).where(
-            or_(
-                col(ScenarioDependency.predecessor_id).in_(stask_ids),
-                col(ScenarioDependency.successor_id).in_(stask_ids),
-            )
-        ),
-        delete(ScenarioAllocation).where(col(ScenarioAllocation.project_id) == pid),
-        delete(ScenarioMilestone).where(col(ScenarioMilestone.project_id) == pid),
-        delete(ScenarioTask).where(col(ScenarioTask.project_id) == pid),
-        delete(ScenarioProject).where(col(ScenarioProject.project_id) == pid),
         # the project's own board workflow (override): its stage policies and columns first
         delete(StagePolicy).where(
             col(StagePolicy.owner_type) == "workflow", col(StagePolicy.owner_id).in_(workflow_ids)
