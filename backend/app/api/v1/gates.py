@@ -208,4 +208,6 @@ async def wait_for_gate(
         # REPEATABLE READ would otherwise keep showing the first snapshot).
         await session.rollback()
         gate = await _gate(session, gate_id)
+        # The rollback expired the caller's row too, and `gate_read` reads it.
+        await session.refresh(caller.user)
     return await gate_read(session, gate, caller)

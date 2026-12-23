@@ -306,6 +306,10 @@ async def create_claim(
                     "code": "already_claimed", "retryable": True,
                     "message": "Another session claimed this work at the same moment",
                 }) from exc
+            # The rollback expired the caller's rows, which the next try reads.
+            await session.refresh(caller.user)
+            if caller.token is not None:
+                await session.refresh(caller.token)
             await asyncio.sleep(0.05 * contended)
             continue
         remaining = deadline - time.monotonic()
