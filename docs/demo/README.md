@@ -214,7 +214,8 @@ be: the driver needs to be a planner of the project only to send the feature's r
 - **If a second person must review inside canopy's queue**, *with these versions* (not run here) a planner
   widens the Review column under **Who may claim** (**Execution → Agents → Pipeline**), and the reviewer takes the
   story over in the suite and reviews there, or with canopy's plugin alone; the driver's suite counts that review
-  where it meets the conditions ([G-02](./GAPS.md#g-02), [G-03](./GAPS.md#g-03)). In the versions the run used,
+  where it meets the conditions ([G-02](./GAPS.md#g-02), [G-03](./GAPS.md#g-03)). For a story reviewed at heavy,
+  as the variation's second story is, only a review run by the suite counts. In the versions the run used,
   only a planner could claim it, with canopy's own `claim_work` on a machine whose suite had not opened the
   feature, and the driver's suite then closed the feature only on the driver's override. The variation ran that, with
   the suite installed and connected on the second machine; a machine without the suite was tried only in act 7.
@@ -2020,9 +2021,14 @@ closed past unmet checks, when it had more review than the main run's, not less.
 **Gaps met here:** [G-02](./GAPS.md#g-02) (only a planner could do this at all);
 [G-03](./GAPS.md#g-03) (a stage done outside the suite leaves the suite's own checks unmet for good).
 
-*What these versions change (not run here):* the lead's suite counts a canopy review that meets its conditions for
-the story, and its learn matrix names who did it, so this close would not need an override for the review. It would
-still not count a QA done elsewhere as Verify.
+*What these versions change (not run here):* this close would still need the override. S-2 is at heavy, so only a
+review run by the suite counts, and Claire's was made with canopy's own calls. Claire would have to take the story
+over in the suite and run the suite's review there (`/deep-context:feature INVENTORY-F1`, then
+`canopy_feature.py next --feature INVENTORY-F1`, then
+`canopy_feature.py work start --feature INVENTORY-F1 --story S-2 --stage review`). A review made with canopy's
+plugin alone, as here, counts only below heavy, and only when it meets the other conditions too, a verdict for every
+must criterion among them ([`USER_FLOWS.md` §LS5d](../USER_FLOWS.md)). A QA done elsewhere still never counts as
+Verify.
 
 ### A pull request merges with no approval
 

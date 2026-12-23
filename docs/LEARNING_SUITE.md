@@ -3922,8 +3922,7 @@ word; "a separate session" is attested, not observed; `Global` stays personal an
 
 The design is `docs/superpowers/specs/2026-12-22-high-gaps-design.md` (sections 2 to 6; its section 10 is what stays
 open). The suite's half is in the learning repository on branch `claude/eager-fermi-2xe4tu`, to be released as 0.39.0;
-neither repository's branch is merged or released, and at the time of writing (suite commit `1550c617`) its plugin
-manifests still read 0.38.0 and the last fixes below (R17 to R19) were being added. Paths below are under
+neither repository's branch is merged or released. Paths below are under
 `plugins/deep-context/skills/deep-context/scripts/`.
 
 **A second machine takes a story over** (G-01; USER_FLOWS §LS5c). canopy's records are the source; a second machine
@@ -3945,14 +3944,14 @@ needs no copy of the first's folder.
 
 **A review or QA made elsewhere** (G-02 with G-03; USER_FLOWS §LS5d). `elsewhere.standing` decides, from the records,
 whether a canopy review counts for a story's review checks: its verdict is `pass` or `concerns` with no open blocker
-finding, every must criterion has a verdict, held criteria are met
-or deferred by the person in their own words (canopy's `deferred_reason` never counts), the head names the story's
-commit, another session made it after the latest hand-off, and a heavy story needs `provenance.suite`. A review made
-before the latest hand-off reads "it was made before the story's latest hand-off" even when it failed (R15); a counted
-review stops counting when a sign-off asked for changes after the latest hand-off (R10); the suite's own finished
-review holds the story. A later fail takes "reviewed" back once per record. The learn matrix and export show canopy's
-review verdicts and its QA reports; neither ever meets the Verify stage's checks. The suite's own review call sends
-`criteria` to a canopy at contract 2.5 or later (`canopy_queue.review_args`).
+finding, every must criterion has a verdict, each judged criterion is `met`, or `cannot_tell` on one not verified by
+review, or deferred here by the person in their own words (canopy's `deferred_reason` never counts), the head names
+the story's commit, another session made it after the latest hand-off, and a heavy story needs `provenance.suite`. A
+review made before the latest hand-off reads "it was made before the story's latest hand-off" even when it failed
+(R15); a counted review stops counting when a sign-off asked for changes after the latest hand-off (R10); the suite's
+own finished review holds the story. A later fail takes "reviewed" back once per record. The learn matrix and export
+show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's checks. The suite's own review
+call sends `criteria` to a canopy at contract 2.5 or later (`canopy_queue.review_args`).
 
 **Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
 `canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;
@@ -3971,7 +3970,8 @@ machine will not be told (R19). canopy changed no code for this.
 **canopy's side of the joins.** The response keys the suite reads are pinned by
 `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads` (`get_task_execution`, `get_feature`). The
 suite's own tests (`test_elsewhere.py`, `test_handover.py`, and the take-over and counting classes of
-`test_feature.py` and `test_canopy_feature.py`) run in the learning repository's CI, not canopy's.
+`test_feature.py` and `test_canopy_feature.py`) are in the learning repository, which has no CI: nothing runs them
+automatically, canopy's CI included.
 
 **What stays open** (spec section 10; USER_FLOWS §LS7):
 
