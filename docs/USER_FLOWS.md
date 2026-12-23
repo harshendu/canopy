@@ -3329,7 +3329,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   submit_review's criteria; send head_sha, the commit you reviewed.`) and, connected at heavy
   effort, `review_heavy` (the heavy sentence above). After a fail, the next brief's
   `history.findings[]` for that review carries `criteria_not_met` (reference, verdict, note cut to
-  300, at most 20). The intent lists the criteria of **every** story the task delivers first; with
+  300, at most 20; a criterion a person has waived is left out, whenever it was waived, and the key
+  with it when none remain — the review keeps the reviewer's verdict). The intent lists the criteria of **every** story the task delivers first; with
   two or more, `intent.story` is the first and `intent.note` names the others. A brief over its 24
   KB budget never drops the newest review's reason: it cuts that row's text instead.
 - **UI** (the task panel's **Agent work** and the gate page): a review's header reads `Latest
@@ -3415,7 +3416,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   the claim it holds, its `profile` only while connected) ·
   `POST /api/v1/gates/{id}/decide` `{decision, note?, option?, subject_revision}` (**human-only**)
   · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
-  `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner)
+  `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner;
+  a sign-off, meaning a decision column's gate or a hand-off approval, a planner only: anyone else,
+  their agent session included, gets `403 not_requester`, "Only a planner can withdraw a sign-off")
   · `GET /api/v1/gates/{id}/wait?timeout_s=` (≤ 25 s) · **MCP:** `list_gates`, `get_gate`,
   `wait_for_gate` — there is **no tool to decide** (deliberate).
 - **Separation of duties.** The gates that judge the work — a decision column's **sign-off** and a
@@ -4160,11 +4163,15 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   yours.` / `You, a planner of this project or an admin can stop sharing at any time.`; buttons
   `Cancel` (focused; Escape cancels) and `Share {n} entries`. If the entries changed while it was
   open (`409 index_changed`), the dialog stays on the re-read list with `The entries changed while
-  this was open. Check the new list, then share.`; after sharing entries with links: `Shared. The
+  this was open. Check the new list, then share.`; if the re-read index has no live entry left (a
+  stopped one stays listed), the dialog closes and canopy's reason shows below the list; after
+  sharing entries with links: `Shared. The
   links open only for people you give access to your knowledge sheet.` **Stopping** asks `Stop
   sharing {label}?` / `Only you will see these entries again. Nothing is deleted.` (another's:
   `Stop sharing {name}'s entries from {label}?` / `Only {name} will see them. Nothing is deleted,
-  and {name} can share them again.`).
+  and {name} can share them again.`). Stopping another person's share takes its row off the list, and
+  the section stays to say `Stopped sharing {name}'s entries from {label}. Only {name} sees them.`,
+  with the focus on that line.
 - **Chips** on every entry row (the Knowledge tab, the component panel, a decision's **Checked
   by**, a feature's **Suite checks**): `only you`, `shared by you` or `shared by {name}` (tooltips
   `Only you see this entry.` and `Shared by its owner; the link goes to <host>.`); an entry shared

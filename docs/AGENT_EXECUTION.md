@@ -910,7 +910,7 @@ brief carries the decision in `history`. A session that would rather wait calls 
   and a list on a QA report is refused (QA judges criteria through its cases). The review's answer
   carries advisories in `evaluation.advisories`, never blocking: `review_criteria_unmet`,
   `review_criteria_missing`, and, connected at heavy effort, `review_heavy_suite_only`. A failed
-  review's next brief carries `history.findings[].criteria_not_met`.
+  review's next brief carries `history.findings[].criteria_not_met`, without the criteria a person has waived.
 - **The loop is bounded.** Every fail or request-changes adds one to the task's rework count for
   the stage it returns to (derived from work events, not stored). At `max_rework` (default 3)
   canopy opens an escalation gate — "this review loop is not converging" — with the findings of
@@ -1177,7 +1177,7 @@ arrive with `ai.stage_policy`).
 | `GET /gates?status=&mine=&project_id=&kind=` · `GET /gates/{id}` | the inbox; one gate with its evidence bundle, the subject artifact, the diff from the previous revision and the trail | any |
 | `POST /gates/{id}/decide` `{decision, note?, option?, plan?, subject_revision}` | respond; `plan` carries the approver's revision for *edit and approve* | an eligible approver · **human-only** |
 | `POST /gates/{id}/reassign` `{approver_engineer_ids}` | hand the decision to someone else; `422 no_eligible_decider` when the gate excludes someone and nobody outside that set could decide afterwards (admins count) | planner · **human-only** |
-| `POST /gates/{id}/cancel` | withdraw (the asking session, or a planner) | claim holder · planner · agent |
+| `POST /gates/{id}/cancel` | withdraw (the asking session, or a planner; a column's gate or a hand-off approval: a planner only) | claim holder (not a sign-off) · planner · agent (not a sign-off) |
 | `GET /gates/{id}/wait?timeout_s=` | long poll until decided (≤ 25 s per call) | any · agent |
 
 **Policy and rules** — feature gate `ai.stage_policy`; every write is human-only.
