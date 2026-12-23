@@ -84,9 +84,14 @@ ROLE_STEPS = {
     ),
     "reviewer": (
         "Review the pull request for `{key}` against the spec, the approved plan, the binding "
-        "decisions and the team's rules. Record findings by severity and a verdict with "
-        "submit_review(claim_id={claim}, kind=\"review\", verdict=…, findings=[…]). Don't fix "
-        "what you find: a failed review goes back to the implementer."
+        "decisions and the team's rules. Record findings by severity, a verdict, a verdict per "
+        "acceptance criterion and the commit you reviewed with "
+        "submit_review(claim_id={claim}, kind=\"review\", verdict=…, findings=[…], "
+        "criteria=[{{criterion_ref, verdict}}], head_sha=…). Give one verdict per criterion of "
+        "this task (met | partly | not_met | cannot_tell): when the spec has stories, those "
+        "whose `story` is `intent.story.ref` and the feature-wide ones, and the other stories' "
+        "get no verdict. Say in your last message what the answer's evaluation.advisories say. "
+        "Don't fix what you find: a failed review goes back to the implementer."
     ),
     "qa": (
         "Verify each acceptance criterion against the running change and record what you did "
