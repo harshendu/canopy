@@ -244,6 +244,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
   `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
   are advisories only. Claim, artifact and gate reads carry display names, never emails.
+  The suite (0.39.0, its own repository) sends those verdicts, counts a canopy review for a story's
+  review checks and takes a story built elsewhere from canopy's hand-off, so canopy's records are
+  the state it reads (`docs/LEARNING_SUITE.md` §16.23).
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the
@@ -374,8 +377,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   and to follow its 0.34.2, which answers canopy's asks 1 to 12 still at 2.3 (the knowledge
   sheet's link, rule counts, `DR:<key>` citations, profiles by pack id, a theme's paths), is
   §16.19, with the asks of the suite in §18; what 2.4 adds, the suite's run ledger's `run`, `packs`
-  and `items` in an artifact's provenance, is §16.20. Features are C2 (below); stories are C3; the
-  measures and a feature's traceability are C6 (as built §16.14).
+  and `items` in an artifact's provenance, is §16.20; canopy's half of the five high gaps, which
+  raised the contract to 2.5, is §16.22, and the suite's half (a second machine taking a story over,
+  a canopy review counting, a hand-over file; suite 0.39.0) is §16.23. Features are C2 (below);
+  stories are C3; the measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
