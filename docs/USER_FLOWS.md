@@ -4163,8 +4163,9 @@ claims.
   this session in the last 10 minutes is not read again unless canopy's read of the feature shows
   the task changed, or the story was set back here). A story is read when canopy shows work of it
   this folder does not have, one whose branch here has moved past the build recorded included. A
-  canopy below contract 2.2 gives no such record: none is read, `next` says no story is taken
-  over, and `build start` does not send anyone to `next`.
+  canopy below contract 2.2 gives no such record: none is read, no story is taken over (`next`
+  says so where the plan came from canopy and a story is still to do), and `build start` does not
+  send anyone to `next`.
 - **The plan.** With no `plan.json` here, it is written from canopy's finalised draft plan and
   spec (order, branches, bases); `design.json` is not rebuilt, the design's and PRD's links are
   printed, and with it absent the suite never sends or clears design references, components or
@@ -4183,11 +4184,12 @@ claims.
 - **A story built here that another machine then built on.** While the branch here lacks the later
   hand-off's commit, `next` says how to update it (for a story reviewed here, only when a fail made
   before that hand-off is about to take the review back), `build start` waits for that commit (or
-  the person's `--adopt --by`), and `review start` and `review done` refuse. Once the branch holds
-  it, a story built here with no review kept is taken from that hand-off; one with a review kept, or
-  a review under way of that same code, is not taken again, and who built the code is noted, so
-  `verify start` names them. A fetched branch that holds canopy's hand-off is the feature's: `build
-  start` does not ask to adopt it.
+  the person's `--adopt --by`), and `review start` and `review done` refuse. Where the two branches
+  have gone apart, or the default branch already has the commit, nothing is said and nothing waits.
+  Once the branch holds it, a story built here with no review kept is taken from that hand-off; one
+  with a review kept, or a review under way of that same code, is not taken again, and who built the
+  code is noted, so `verify start` names them. A fetched branch that holds canopy's hand-off is the
+  feature's: `build start` does not ask to adopt it.
 - **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
   canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
   or a sign-off that asked for changes, after the latest hand-off) or the person says so
@@ -4218,9 +4220,10 @@ claims.
   line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
   story's latest hand-off`: `review it again`, whatever its verdict (a later fail or a sign-off's
-  request for changes made since that hand-off still says to build again), and nobody is told to
-  build again a story rebuilt since a fail, here or elsewhere: the line says it was built again, how
-  to get that commit if the branch lacks it, and `feature.py review start S-n`. A counted review
+  request for changes made since that hand-off still says to build again). Nobody is told to build
+  again a story rebuilt since a fail, here or elsewhere; where a later-fail line would have asked
+  for that build of a story built again elsewhere, it says instead that the story was built again,
+  how to get that commit if the branch lacks it, and `feature.py review start S-n`. A counted review
   stops counting when a sign-off asked for changes after the latest hand-off. A later fail (a review
   or a QA report) takes "reviewed" back once, a local review included; when the records that do so
   to a story taken from canopy also hold a newer rework hand-off, the suite takes that hand-off in
@@ -4253,8 +4256,9 @@ canopy is the state's source; this carries only documents
   words>"` (or `--off`) keeps a copy there, rewritten after `advance`, `build done` and `review
   done`, never through a symlink and never over text the folder did not write or take from there.
   The setting is tied to the machine that made it: on another, nothing is written and it says so
-  once. Once on each machine, on a connected feature with an approved PRD and no copy kept from
-  it, `next` offers it.
+  once. Once (and once more on another machine that gets a copied folder whose copy was kept
+  elsewhere), on a connected feature with an approved PRD and no copy kept from that machine,
+  `next` offers it.
 - **The link** *(a person, then the session)*: `canopy_feature.py handover-link --feature KEY
   --url <http(s) link> --by "<their words>"`, and `next` prints `register_design_doc` (kind
   `handover`, linked to the feature; `POST /api/v1/docs`) once. Only a planner of the project

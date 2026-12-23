@@ -91,7 +91,8 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 **Read this first.** The walkthrough ran canopy and the suite as they stood before five high gaps
 ([G-01 to G-05](./GAPS.md)) were closed, two of them only in part. The fixes are on canopy's branch
 `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (suite
-0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
+0.39.0), **neither merged nor released**; the suite's 0.39.0 commits are not all pushed yet (on 2026-12-23 its
+branch on GitHub still held 0.38.0). Where a way of working below says *needs these versions*, that
 step was **not run** in this walkthrough. Everything else is what the run did, with the versions it used.
 
 One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so

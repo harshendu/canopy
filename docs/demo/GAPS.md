@@ -5,7 +5,8 @@ what happened, and a fix to consider. The walkthrough itself fixed nothing: it r
 
 **Since the walkthrough**, the five high gaps (G-01 to G-05) have been closed, two of them only in part, on branches:
 canopy's `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name
-(suite 0.39.0). **Neither is merged or released.** The walkthrough was not run again against them; what
+(suite 0.39.0). **Neither is merged or released**, and the suite's 0.39.0 commits are not all pushed yet (on
+2026-12-23 its branch on GitHub still held 0.38.0). The walkthrough was not run again against them; what
 the entries below say happened is what the old versions did. Each of the five ends with what the branches change and
 what stays open. The other 31 gaps are as the walkthrough recorded them.
 
@@ -133,8 +134,9 @@ canopy shows built is taken over from its hand-off (not from the card's column).
 stage with `canopy_feature.py work start --story S-n --stage build|review|verify`, and the hook's refusal of an
 unnamed `claim_work` points at `next`. `build start` refuses a story canopy has past its build unless canopy sent
 it back or the person says so. A machine that had built a story before another built on it is told how to get that
-build before it builds or reviews there. [`USER_FLOWS.md` §LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md`
-§16.23](../LEARNING_SUITE.md).
+build before it builds or reviews there, where its branch only lacks it or is not here; where the two branches have
+gone apart, or the default branch has the commit, nothing is said and nothing waits. [`USER_FLOWS.md`
+§LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
 
 *Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
 person can build only a task assigned to them or to no one (it then becomes theirs; another person's task only a

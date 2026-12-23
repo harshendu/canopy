@@ -636,7 +636,7 @@ inside a string are left out, as in 4.2 and 5.2.
   review again: feature.py review start S-n.`
 - Reason `canopy records it sent back (sign-off by <name>)`, remedy `build it again: feature.py build start S-n`.
 - `it read <12>, and S-n is at no commit git can name here`.
-- `it gives no verdict on the story's criteria` (a story with no criteria ranked).
+- `it gives no verdict on the story's criteria` (a story with no criteria, where the review gives no verdict).
 - The remedy of a missing verdict is `feature.py review start S-n` alone where canopy takes no verdict per criterion
   (contract 2.4 and before).
 - Who: `an unnamed canopy user` where canopy gives neither a name nor an id.
@@ -676,7 +676,8 @@ inside a string are left out, as in 4.2 and 5.2.
   larger than 5 MB: an import refuses that.` (and `… together: …`); `<name> cannot be read as text.`; `<name> has no
   document to hand over yet (<names>).`; `<target> is there and is no hand-over file: name another place.`; `<target>
   holds another hand-over ("<title>", from <by>): name another place.`; `<target> holds <names>, which this feature's
-  folder lacks here: import it first (feature.py handover import <target>), or name another place.`; `<target>
+  folder lacks here: import it first (feature.py handover import <target>), or name another place.` (for a standalone
+  feature the command reads `feature.py handover import <target> --feature <F-n>`); `<target>
   changed since this folder last wrote it, and holds other text than yours in <names>: keep to another folder, or
   move that file away.`; `<target> is a symlink, and a hand-over is never written through one.`; `<target> is inside a
   git repository, and the plugin never writes into one: choose a file outside it.`; `<target> is a folder: name a

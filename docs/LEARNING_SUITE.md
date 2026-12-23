@@ -3921,8 +3921,9 @@ word; "a separate session" is attested, not observed; `Global` stays personal an
 ### 16.23 The suite's half of five high gaps: suite 0.39.0 (2026-12-22)
 
 The design is `docs/superpowers/specs/2026-12-22-high-gaps-design.md` (sections 2 to 6; its section 10 is what stays
-open; its section 12 is what changed while building). The suite's half is in the learning repository on branch
-`claude/eager-fermi-2xe4tu`, as version 0.39.0; neither repository's branch is merged or released. Paths below are under
+open; its section 12 is what changed while building). The suite's half is in the learning repository, as
+version 0.39.0 on its branch `claude/eager-fermi-2xe4tu`. **Those commits are not all pushed yet**: on 2026-12-23 the
+branch on GitHub still held 0.38.0. Neither repository's branch is merged or released. Paths below are under
 `plugins/deep-context/skills/deep-context/scripts/`.
 
 **A second machine takes a story over** (G-01; USER_FLOWS §LS5c). canopy's records are the source; a second machine
@@ -3931,7 +3932,8 @@ needs no copy of the first's folder.
 - `canopy_feature.py next` reads `get_task_execution` for each story canopy shows worked that this folder does not
   have, one whose branch here has moved past the recorded build included (at most 10 a run; not again within 10
   minutes in one session unless canopy's read shows a change or the story was set back here; none from a canopy below
-  contract 2.2, which gives no such record, and `next` says no story is taken over), takes the plan from canopy's
+  contract 2.2, which gives no such record, and no story is taken over; `next` says so where the plan came from canopy
+  and a story is still to do), takes the plan from canopy's
   finalised draft plan and spec when there is no `plan.json`, and marks a story built only from a hand-off: the branch
   holds the hand-off's commit, or canopy has the task done with a merged pull request and the commit is in the default
   branch. `elsewhere.py` (pure) checks what canopy's strings may name before git sees them; the suite never fetches.
@@ -3940,9 +3942,10 @@ needs no copy of the first's folder.
 - A story built here that another machine built on: while the branch lacks the later hand-off's commit, `next` says
   how to update it (in the worktree that holds it, where it is checked out elsewhere; for a story reviewed here, only
   when a fail before that hand-off is about to take the review back), and `build start` (without `--adopt --by`),
-  `review start` and `review done` wait. Once the branch holds it, a story with no review kept is taken from it; one
-  with a review kept, or under way of that same code, is not taken again, and `verify start` names who built the code.
-  A fetched branch holding canopy's hand-off is the feature's. A take that was refused is tried again at the next
+  `review start` and `review done` wait. Where the two branches have gone apart, or the default branch already has the
+  commit, nothing is said and nothing waits. Once the branch holds it, a story with no review kept is taken from it;
+  one with a review kept, or under way of that same code, is not taken again, and `verify start` names who built the
+  code. A fetched branch holding canopy's hand-off is the feature's. A take that was refused is tried again at the next
   `next`.
 - The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
 - A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
