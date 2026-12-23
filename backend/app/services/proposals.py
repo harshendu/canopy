@@ -394,6 +394,10 @@ _REF_KEYS: dict[tuple[ProposalEntity, ProposalAction], dict[str, str]] = {
     },
 }
 
+# Refs that stand for a task id (`parent_ref` also does, and is refused as `invalid_parent`).
+_TASK_REF_KEYS = frozenset({"predecessor_ref", "successor_ref", "task_ref", "blocking_task_ref"})
+INVALID_REF = "invalid_ref"
+
 # The staged entity a `doc_link.entity_ref` may name, per link target type.
 _LINKABLE_REF_ENTITIES: dict[str, ProposalEntity] = {
     DocLinkEntity.task.value: ProposalEntity.task,
@@ -718,11 +722,10 @@ async def check_items(
     bindings: set[tuple[object, ...]] = set()  # each code binding once in a proposal
     moves = _planned_parents(items)  # where the tasks end up, for the parent loop check
     # what each ref handle names, for links that must point at the right kind of entity
-    ref_types = {
-        item.ref: item.entity_type
-        for item in items
-        if item.ref and item.action == ProposalAction.create
-    }
+    ref_types: dict[str, ProposalEntity] = {}
+    for item in items:
+        if item.ref and item.action == ProposalAction.create:
+            ref_types.setdefault(item.ref, item.entity_type)  # a duplicate is refused below
 
     for index, item in enumerate(items):
         try:
@@ -800,6 +803,10 @@ async def _check_create(
         ref_value = payload.get(ref_key)
         if ref_value is not None and ref_value not in declared_refs:
             raise ValueError(f"{ref_key} '{ref_value}' does not match any earlier item's ref")
+        if (ref_key in _TASK_REF_KEYS and ref_value is not None
+                and (ref_types or {}).get(ref_value) != ProposalEntity.task):
+            raise ItemRefusedError(INVALID_REF,
+                                   f"{ref_key} '{ref_value}' does not name a task")
 
     if entity == ProposalEntity.task:
         if not str(fields.get("name") or "").strip():

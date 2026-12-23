@@ -2908,6 +2908,10 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   changes are judged together, so one proposal can turn a branch upside down; setting or
   clearing an inline parent that would close a loop is refused even where the loop shows on
   another change.
+- **A ref names the right kind of item:** `predecessor_ref`, `successor_ref`, `task_ref` and
+  `blocking_task_ref` name a task created earlier in the proposal (`422 invalid_ref` at staging,
+  revising and apply; the preview shows the same error). A `doc_ref` names a staged doc and an
+  `entity_ref` an item of the link's `entity_type` (`400 invalid_items`).
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
   project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).

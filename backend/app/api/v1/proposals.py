@@ -326,10 +326,11 @@ async def revise_proposal(
             {"item_id": i.item_id, "add_index": i.add_index, "error": i.error}
             for i in exc.issues
         ]
-        parent = next((i for i in exc.issues if i.code == wbs.INVALID_PARENT), None)
-        if parent is not None:  # as staging and applying answer it
+        coded = next((i for i in exc.issues
+                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF)), None)
+        if coded is not None:  # as staging and applying answer it
             raise HTTPException(status_code=422, detail={
-                "code": wbs.INVALID_PARENT, "message": parent.error, "errors": errors}) from exc
+                "code": coded.code, "message": coded.error, "errors": errors}) from exc
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "invalid_items", "errors": errors},
