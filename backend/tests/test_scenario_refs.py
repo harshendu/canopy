@@ -37,6 +37,7 @@ async def _world(client: Any, session: Any) -> dict[str, Any]:
                                  headers=headers, json={"title": key})
         assert made.status_code == 201, made.text
         world[key] = made.json()["id"]
+        await session.commit()  # a fresh snapshot (MySQL, MariaDB) sees the API's rows
         rows = (await session.execute(select(ScenarioTask.name, ScenarioTask.id).where(
             ScenarioTask.scenario_id == world[key]))).all()
         world[f"{key}_tasks"] = dict(rows)
