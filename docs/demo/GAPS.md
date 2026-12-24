@@ -175,9 +175,9 @@ canopy's refusal). A planner can widen who may claim a column that hands off a r
 **Execution → Agents → Pipeline**, the column's **Who may claim** ("Also anyone with an engineer record (not
 viewers)" or "Also these engineers"; a person's only). A refused claim now says who may and, for a column nobody
 widened, who can widen it. Separately, whether or not a column is widened, a sign-off opened from now on leaves out
-everyone who handed off work on the task, and the person whose session asked, unless the column's box **Not the
-person whose agent did the work** is off; where that would leave nobody able to decide, it leaves out fewer, at the
-last nobody. [`USER_FLOWS.md` §AE2 to §AE6](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.22](../LEARNING_SUITE.md).
+everyone who handed off work on the task, and the person whose session asked, unless the column's box **Not
+whoever handed off the work or asked for sign-off** is off; where that would leave nobody able to decide, it leaves
+out fewer, at the last nobody. [`USER_FLOWS.md` §AE2 to §AE6](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.22](../LEARNING_SUITE.md).
 
 *Stays open:* named or admitted people are not told; the default still refuses; a team's or template's columns are
 widened only by their owners, for every project on them; separation covers gate decisions and GitHub approvals, not

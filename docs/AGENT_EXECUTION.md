@@ -909,7 +909,8 @@ brief carries the decision in `history`. A session that would rather wait calls 
   reference is dropped and named (`criteria_dropped`), a repeated one is `422 invalid_criterion`,
   and a list on a QA report is refused (QA judges criteria through its cases). The review's answer
   carries advisories in `evaluation.advisories`, never blocking: `review_criteria_unmet`,
-  `review_criteria_missing`, and, connected at heavy effort, `review_heavy_suite_only`. A failed
+  `review_criteria_missing`, and, connected, on a task that delivers a story reviewed at heavy,
+  `review_heavy_suite_only`. A failed
   review's next brief carries `history.findings[].criteria_not_met`, without the criteria a person has waived.
 - **The loop is bounded.** Every fail or request-changes adds one to the task's rework count for
   the stage it returns to (derived from work events, not stored). At `max_rework` (default 3)

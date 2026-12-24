@@ -3395,11 +3395,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
     `The review says {verdict}, but {n} must criteria are not marked met: {refs}.` (`1 must
     criterion is not marked met` for one).
   - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and,
-    while connected, `A feature in the learning suite will not count this review until every must
-    criterion has one.`
-  - `review_heavy_suite_only` (connected, the claim's review effort heavy): `This story is
-    reviewed at heavy: the learning suite counts only a review it ran itself. Yours is recorded
-    and moves the card.`
+    while connected, for a task of a feature (its specs' and stories' tasks, its finalised
+    plans' tasks, its epic's; none with `planning.lifecycle` off), `A feature in the learning
+    suite will not count this review until every must criterion has one.`
+  - `review_heavy_suite_only` (connected, a task that delivers a story, the claim's review effort
+    heavy): `This story is reviewed at heavy: the learning suite counts only a review it ran
+    itself. Yours is recorded and moves the card.`
 
   The card moves as the verdict says. The skills tell the session to tell the user these.
 - **The brief's review additions.** A review column's exit contract carries `review_criteria`
@@ -3408,7 +3409,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   intent.note names and the feature-wide ones, never the other stories'; send head_sha, the commit
   you reviewed.` — the intent lists the other stories' criteria too, and a verdict on one is
   dropped) and, connected at heavy
-  effort, `review_heavy` (the heavy sentence above). After a fail, the next brief's
+  effort on a task that delivers a story, `review_heavy` (the heavy sentence above). After a fail,
+  the next brief's
   `history.findings[]` for that review carries `criteria_not_met` (reference, verdict, note cut to
   300, at most 20; a criterion a person has waived is left out, whenever it was waived, and the key
   with it when none remain — the review keeps the reviewer's verdict). The intent lists the criteria of **every** story the task delivers first; with
@@ -3417,7 +3419,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **UI** (the task panel's **Agent work** and the gate page): a review's header reads `Latest
   review · revision 1 · pass · by Claire Dubois (agent session)` (a QA report's gains the same
   byline); collapsed, `Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met` (zero
-  parts omitted); an amber line when a pass or concerns has any criterion not marked met (`The review
+  parts omitted), ending `· 1 must criterion not judged` or `· 2 must criteria not judged` when the
+  review gave at least one verdict and left a must criterion of the task without one, so the
+  approver sees what it did not judge (the reads' `must_not_judged`, counted as the criteria are
+  now: a waived must counts, and one added since); an amber line when a pass or concerns has any
+  criterion not marked met (`The review
   says pass, but 1 criterion is not marked met.`); expanded, each criterion with its text, `AC-2.2 · Not met:
   <note> · Reviewer's note on deferring: <reason> (not a waiver)` (Met, Partly met, Not met, Can't
   tell), then `These are this review's words. The spec's criteria are unchanged.`; `Reviewed commit
@@ -3502,13 +3508,15 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
   `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner;
   a sign-off, meaning a decision column's gate or a hand-off approval, a planner only: anyone else,
-  their agent session included, gets `403 not_requester`, "Only a planner can withdraw a sign-off")
+  their agent session included, gets `403 not_requester`, "Only a planner can withdraw a sign-off"; a
+  viewer nothing, not even a question of their own: 403)
   · `GET /api/v1/gates/{id}/wait?timeout_s=` (≤ 25 s) · **MCP:** `list_gates`, `get_gate`,
   `wait_for_gate` — there is **no tool to decide** (deliberate).
 - **Separation of duties.** The gates that judge the work — a decision column's **sign-off** and a
   **hand-off approval** — exclude everyone who handed off work on the task under a claim, not only
   the last, and the person whose token's session asked. This is `exclude_requester`, on by default
-  (on a decision column, the box **Not the person whose agent did the work**): off, nobody is
+  (on a decision column, the box **Not whoever handed off the work or asked for sign-off**): off,
+  nobody is
   excluded from deciding in canopy, hand-off authors included (a GitHub approval or change request by
   the person whose session asked still does not count). A ladder keeps someone able to decide: (1) all the hand-off
   authors and the requester; (2) the hand-off authors; (3) the latest hand-off's author only; (4)
@@ -3547,7 +3555,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   initiative's owners, then the team's directors), less whoever separation of duties excludes
   (above); **a viewer never decides**, however the gate names them (viewers are read-only, §A3a:
   nothing is *waiting on* them, `may_decide` is false and a decision answers `403
-  not_an_approver`); a decision names the revision reviewed (`409
+  not_an_approver`): their GitHub approval or change request decides no gate either (a merge is a
+  fact about the code and counts whoever merged), a policy write that adds a viewer as an approver
+  is refused (§AE6), and they write nothing on the work queue — claiming, a claim's heartbeat,
+  artifacts, questions, hand-off, release and usage, and withdrawing a gate answer `403`, their
+  own included (a session of theirs can only let its lease lapse); a decision names the revision reviewed (`409
   stale_subject` if the work changed meanwhile); **nothing is approved by a timeout**. A
   decision routes the task: an answer or a retry offers it again with the answer in the next
   brief (a retry also resets the attempt count); take over undelegates it; reject cancels it.
@@ -3571,8 +3583,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   managers for the team's, admins for the workspace template) opens a drawer: who works it, the
   entry checks as a checklist with an enforcement each (`off` · `warn` · `block`, applying to
   agents or everyone), the **plan** / **hand-off** checkpoints and when they need a person, the
-  **decision** settings (who approves, **Not the person whose agent did the work** (§AE4), whether a
-  PR approval or merge counts), `max_rework` and the instructions sessions read in their brief.
+  **decision** settings (who approves, **Not whoever handed off the work or asked for sign-off**
+  (§AE4), whether a PR approval or merge counts), `max_rework` and the instructions sessions read
+  in their brief. Escape closes the drawer, as Cancel does (unsaved changes are dropped), and the
+  focus returns to what opened it.
   **Start from a template…** (**Reset to a template…** once the project has policies) offers two:
   **Agentic delivery**, the Appendix A columns — Backlog → Ready → In Progress (implementer) → In
   Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories**
@@ -3612,7 +3626,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **API:** `GET|PUT /api/v1/projects/{id}/workflow/policy` · `GET|PUT /api/v1/teams/{id}/workflow/policy`
   · `GET|PUT /api/v1/workflows/template/policy` (`{policies: {column: document | null}}` replaces
   every policy at that scope; `{}` returns it to the built-in default; `422 policy_invalid` names
-  the column) · `POST /api/v1/projects/{id}/workflow/apply-template` ·
+  the column: every malformed shape of a document is one, never a 500, and so is an unknown key at
+  the top of a column's document (`Unknown key 'entry': a column's policy takes worked_by, …`) —
+  what `GET` and a template's preview answer is taken back as sent. A write that adds a viewer
+  engineer to a column's approvers (`decision`, or a checkpoint's `decision`) is `422
+  viewer_cannot_decide` (`A viewer can't decide: {names}. Name someone else.`), on every policy
+  write; a viewer a stored policy already names does not block a save) ·
+  `POST /api/v1/projects/{id}/workflow/apply-template` ·
   `POST /api/v1/teams/{id}/workflow/apply-template` (`{template, dry_run, move_tasks_to}`;
   `template` is `agentic-delivery`, the default, or `feature-stories`, anything else `422`; the
   preview lists the moves). Reads are open; every write is **human-only**. **MCP:**
@@ -4343,9 +4363,10 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   always, a planner who may edit the project, an admin; canopy never ends a share because a role
   changed. Both are human-only (`403 human_only`) and refused under impersonation (`403
   impersonating`). Only live entries are shared (a retired one stays the owner's).
-- **UI** (Governance → **Knowledge** → **Sharing**, shown when there is something to list). The
-  tab's intro now says `Entries your sessions push are visible only to you until you share them
-  (see Sharing below), unless their knowledge document is itself shared.`, and the empty tab adds
+- **UI** (Governance → **Knowledge** → **Sharing**, shown when there is something to list: an
+  index of yours, or one someone shared). The tab's intro says `Entries your sessions push are
+  visible only to you until you share them (see Sharing below), unless their knowledge document is
+  itself shared.` (the `(see Sharing below)` only when the section shows), and the empty tab adds
   `Entries a teammate's sessions pushed appear here only once that teammate shares them.` One row
   per index (`{label}` is the repository label, or `this project (no repository named)`):
 
@@ -4359,7 +4380,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   | not shared, nothing live | `{label}: nothing live to share.` | none |
 
   A viewer with personal Global entries reads `Your library (Global) entries stay yours: canopy
-  keeps one per person, across repositories, so a project cannot share it.` The **share dialog**:
+  keeps one per person, across repositories, so a project cannot share it.`, with or without the
+  section. The **share dialog**:
   `Share {n} entries with everyone who uses canopy?`, `From {label}. They appear on this project.`,
   the titles grouped by kind (with `(proposed)` / `(stale)` and each link's host) in a scroll region
   named `Entries to share`, and `What your sessions push for {label} later is shared too, until

@@ -160,16 +160,20 @@ refused: 422 `no_eligible_decider`, `Everyone named here built part of this task
   agent tokens: the suite's own deferrals arrive under one.
 - D15. Three non-blocking advisories in the submit answer's `evaluation.advisories`, only where the task has must
   criteria:
-  - `review_criteria_unmet` (pass or concerns, a must criterion not `met`): `The review says {verdict}, but {n}
-    must criteria are not met: {refs}.`
-  - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and, connected, `A
-    feature in the learning suite will not count this review until every must criterion has one.`
-  - `review_heavy_suite_only` (connected, the claim's review effort heavy): `This story is reviewed at heavy: the
-    learning suite counts only a review it ran itself. Yours is recorded and moves the card.`
-  The brief's exit contract carries the heavy sentence too, and `review_criteria`: `One verdict per acceptance
-  criterion the brief lists (met | partly | not_met | cannot_tell) in submit_review's criteria; send head_sha,
-  the commit you reviewed.` On a fail, the rework brief's findings carry the criteria not `met` (ref, verdict,
-  note cut to 300, at most 20). Skills tell the session to tell the user these.
+  - `review_criteria_unmet` (pass or concerns, a must criterion not `met`, a waived one aside): `The review says
+    {verdict}, but {n} must criteria are not marked met: {refs}.`
+  - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and, connected on a
+    task of a feature (with `planning.lifecycle` on), `A feature in the learning suite will not count this review
+    until every must criterion has one.`
+  - `review_heavy_suite_only` (connected, a task that delivers a story, the claim's review effort heavy): `This
+    story is reviewed at heavy: the learning suite counts only a review it ran itself. Yours is recorded and moves
+    the card.`
+  The brief's exit contract carries the heavy sentence too, on the same conditions, and `review_criteria`: `One
+  verdict per acceptance criterion of this task (met | partly | not_met | cannot_tell) in submit_review's
+  criteria: where the spec has stories, those of intent.story, of any story intent.note names and the
+  feature-wide ones, never the other stories'; send head_sha, the commit you reviewed.` On a fail, the rework
+  brief's findings carry the criteria not `met` (ref, verdict, note cut to 300, at most 20). Skills tell the
+  session to tell the user these.
 - D16. Artifact reads gain `author_name`, claim reads `holder_name`; a name is whitespace-collapsed, cut to 80,
   and `user <id>` when the account has none (never the email).
 
@@ -178,9 +182,12 @@ in the order sent, `text` the criterion at review time cut to 300.
 
 UI (task drawer card and gate page):
 - header `Latest review · revision 1 · pass · by Claire Dubois (agent session)`;
-- collapsed `Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met` (zero parts omitted);
+- collapsed `Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met` (zero parts omitted), then,
+  when the review gave at least one verdict and left a must criterion of the task without one, `· 1 must
+  criterion not judged` / `· 2 must criteria not judged`, so the approver sees what it did not judge
+  (`ArtifactRead.must_not_judged`, counted per read: a waived must counts, and one added since);
 - amber line when pass or concerns and any criterion is not `met`: `The review says pass, but 1 criterion is not
-  met.`
+  marked met.`
 - expanded, each with the criterion's text inline: `AC-2.2 · Not met: <note> · Reviewer's note on deferring:
   <reason> (not a waiver)`; labels Met, Partly met, Not met, Can't tell;
 - under the list `These are this review's words. The spec's criteria are unchanged.`;
@@ -430,6 +437,8 @@ push without impersonation.
 entries (live), titles [{ref, kind, title, state, home_url, targets}] (yours only), digest (yours only),
 can_share, can_stop`. `KnowledgeEntryRead` and `TraceCheckRead` gain `shared_by`, `yours`.
 `KnowledgePushResult` gains `shared_through: "home_document" | "share" | null`. No new MCP tool.
+A push's `visibility` is `shared` through either, else `personal`, so a suite before 0.39.0, which reads it alone,
+never calls entries everyone sees private.
 
 | Code | Status | Message |
 |---|---|---|
@@ -446,8 +455,8 @@ can_share, can_stop`. `KnowledgeEntryRead` and `TraceCheckRead` gain `shared_by`
 ### 6.4 UI (Governance -> Knowledge)
 
 Intro's last sentence: `Entries your sessions push are visible only to you until you share them (see Sharing
-below), unless their knowledge document is itself shared.` Empty tab adds: `Entries a teammate's sessions pushed
-appear here only once that teammate shares them.`
+below), unless their knowledge document is itself shared.` (`(see Sharing below)` only when that section shows.)
+Empty tab adds: `Entries a teammate's sessions pushed appear here only once that teammate shares them.`
 
 Section "Sharing" (only when the list has rows). `{label}` is the scope label or `this project (no repository
 named)`:
@@ -461,8 +470,8 @@ named)`:
 | yours, stopped | `{label}: {name} stopped sharing it on {date}. Only you see it.` (own: `you stopped sharing it on {date}`) | `Share again…` if `can_share` |
 | no live entry | `{label}: nothing live to share.` | none |
 
-Footnote when the viewer has personal Global entries: `Your library (Global) entries stay yours: canopy keeps one
-per person, across repositories, so a project cannot share it.`
+Footnote when the viewer has personal Global entries, with or without the section: `Your library (Global) entries
+stay yours: canopy keeps one per person, across repositories, so a project cannot share it.`
 
 Share dialog: title `Share {n} entries with everyone who uses canopy?`; subtitle `From {label}. They appear on
 this project.`; the titles grouped by kind with `(proposed)`/`(stale)` and each link's host; bullets `What your

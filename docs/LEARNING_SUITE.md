@@ -3955,8 +3955,9 @@ call sends `criteria` to a canopy at contract 2.5 or later (`canopy_queue.review
 
 **Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
 `canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;
-the push record keeps `shared_through` and the contract, and `index show` repeats it. Sharing itself stays canopy's
-dialog, a person's act.
+the push record keeps `shared_through` and the contract, and `index show` repeats it. canopy's push answers
+`visibility` `shared` through either route (`shared_through` says which), so a suite before 0.39.0, which reads it
+alone, never says only the person sees entries everyone does. Sharing itself stays canopy's dialog, a person's act.
 
 **Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep` (`handover.py`,
 schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories; never approvals,
