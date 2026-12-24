@@ -15,6 +15,7 @@ import {
   mayWidenClaimants,
   templateClaimantsNote,
   withClaimants,
+  withParam,
   withWorkedBy,
   classEvidenceText,
   checkDef,
@@ -445,5 +446,18 @@ describe("who may claim (a review or QA column)", () => {
     expect(CLAIMANTS_REMOVED_TEXT).toBe(
       '"Who may claim" is removed: this column no longer hands off a review or QA report.',
     );
+  });
+});
+
+describe("a check's fields", () => {
+  it("keeps what was typed and leaves an emptied field out", () => {
+    expect(withParam({ role: "reviewer" }, "by", "session")).toEqual({ role: "reviewer", by: "session" });
+    // The server refuses an empty "by" or number: emptied, the field is simply not sent.
+    expect(withParam({ role: "reviewer", by: "session" }, "by", "")).toEqual({ role: "reviewer" });
+    expect(withParam(undefined, "max_changed_lines", "200", true)).toEqual({ max_changed_lines: 200 });
+    expect(withParam({ max_changed_lines: 200 }, "max_changed_lines", "", true)).toEqual({});
+    expect(withParam({ max_changed_lines: 200 }, "max_changed_lines", "4a", true)).toEqual({});
+    // A typed zero stays, so the server can say why it won't do.
+    expect(withParam({}, "max_changed_lines", "0", true)).toEqual({ max_changed_lines: 0 });
   });
 });

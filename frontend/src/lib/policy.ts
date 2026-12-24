@@ -223,6 +223,20 @@ export function withClaimants(
   return next;
 }
 
+/** A check's fields after one was typed in. An emptied field is left out, so the check takes its
+ *  default: the server refuses an empty "by" or an empty number. */
+export function withParam(
+  params: Record<string, unknown> | undefined,
+  name: string,
+  typed: string,
+  isNumber = false,
+): Record<string, unknown> {
+  const rest = Object.fromEntries(Object.entries(params ?? {}).filter(([key]) => key !== name));
+  const value = isNumber ? Number(typed) : typed;
+  if (typed === "" || (isNumber && !Number.isFinite(value))) return rest;
+  return { ...rest, [name]: value };
+}
+
 /** The document after "Who works it" changed: the setting goes with the review or QA report.
  *  A column no agent works keeps no `artifact` or `checkpoints`: the server refuses both. */
 export function withWorkedBy(

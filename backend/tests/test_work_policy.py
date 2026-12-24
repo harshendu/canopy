@@ -689,3 +689,19 @@ def test_a_viewers_approval_is_no_pr_approval() -> None:
     assert refused.message == "No approval from someone other than the requester"
     assert approved("Sam-gh", "tess-gh").results[0].message == "Approved by tess-gh"
 
+
+
+def test_the_requesters_own_approval_never_counts_whatever_the_capitals() -> None:
+    """GitHub logins are case-insensitive: "Bea-GH" is the requester "bea-gh"."""
+    target = stage_policy.StageDef(
+        status_name="Done", category="done", position=4,
+        enter_checks=[CheckSpec("pr_approved", {}, "block")])
+
+    def approved(*logins: str) -> stage_policy.Evaluation:
+        pr = PullRequestFact(state="open", approved_by=list(logins))
+        return stage_policy.evaluate(target, EvalContext(
+            actor="system", pull_request=pr, requester_logins=frozenset({"Bea-gh"})))
+
+    [refused] = approved("BEA-GH", " bea-gh ").failures
+    assert refused.message == "No approval from someone other than the requester"
+    assert approved("bEa-Gh", "tess-gh").results[0].message == "Approved by tess-gh"

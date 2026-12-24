@@ -1058,9 +1058,11 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
     if name == "pr_approved":
         if pr is not None and pr.basis == LINK_NAMED:
             return False, _named_only(pr, "its approvals")
+        # GitHub logins are case-insensitive, as the gate path reads them.
+        requester = {login.strip().casefold() for login in ctx.requester_logins}
         outside = [
             login for login in (pr.approved_by if pr is not None else [])
-            if login not in ctx.requester_logins
+            if login.strip().casefold() not in requester
         ]
         others = [o for o in outside if o.strip().casefold() not in ctx.viewer_logins]
         ok = bool(others)

@@ -38,6 +38,7 @@ import {
   templateClaimantsNote,
   templateLabel,
   withClaimants,
+  withParam,
   withWorkedBy,
   workedByText,
 } from "../lib/policy";
@@ -445,9 +446,7 @@ export function PolicyDrawer({
                           list={p.options ? `${def.check}-${p.name}` : undefined}
                           value={String(current.params?.[p.name] ?? "")}
                           onChange={(e) =>
-                            setCheck(def.check, {
-                              params: { ...current.params, [p.name]: p.number ? Number(e.target.value) || "" : e.target.value },
-                            })
+                            setCheck(def.check, { params: withParam(current.params, p.name, e.target.value, p.number) })
                           }
                           className="w-28 rounded border border-slate-300 px-1 py-0.5 text-xs"
                         />
