@@ -935,19 +935,23 @@ def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Eva
         if (spec.check in CLAIM_TIME_CHECKS) != (phase == "claim"):
             continue
         passed, message = _check(spec, ctx)
+        # An unattested `block` rule makes the attestations check block whatever the column says,
+        # and the result says so: a refusal never lists a check at `warn`.
+        strict = spec.enforcement == "block" or (
+            not passed
+            and spec.check == "attestations_complete"
+            and any(ctx.rule_enforcement.get(k) == "block" for k in ctx.rules_required
+                    if ctx.attested.get(k) not in ("done", "n/a"))
+        )
         result = CheckResult(
-            check=spec.check, label=spec.label(), enforcement=spec.enforcement,
+            check=spec.check, label=spec.label(),
+            enforcement="block" if strict else spec.enforcement,
             fact=fact_of(spec), passed=passed, message=message,
             applies_to=spec.applies_to,
         )
         results.append(result)
         if passed:
             continue
-        strict = spec.enforcement == "block" or (
-            spec.check == "attestations_complete"
-            and any(ctx.rule_enforcement.get(k) == "block" for k in ctx.rules_required
-                    if ctx.attested.get(k) not in ("done", "n/a"))
-        )
         blocking = strict and (ctx.actor != "human" or spec.applies_to == "everyone")
         (failures if blocking else warnings).append(result)
     return Evaluation(target=target.status_name, allowed=not failures, failures=failures,

@@ -416,8 +416,9 @@ async def test_rules_inherit_lock_and_become_definition_of_done(
     missing = await client.post(f"{API}/work/claims/{claim_id}/submit", json={
         "handoff": {"summary": "done"}}, headers=impl)
     assert missing.status_code == 409
-    checks = {f["check"] for f in missing.json()["detail"]["evaluation"]["failures"]}
-    assert "attestations_complete" in checks
+    failed = {f["check"]: f for f in missing.json()["detail"]["evaluation"]["failures"]}
+    # The column only warns, but the block rule is what refused: the failure says block.
+    assert failed["attestations_complete"]["enforcement"] == "block"
     ok = await client.post(f"{API}/work/claims/{claim_id}/submit", json={"handoff": {
         "summary": "done", "attestations": [{"rule_key": "tests", "status": "done",
                                              "evidence": "tests/test_vault.py"}]}},
