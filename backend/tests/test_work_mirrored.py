@@ -243,3 +243,21 @@ async def test_mirrored_agent_work_clears_instead_of_moving(client: Any, db_sess
     # Taking the task back drops what was cleared.
     await client.post(f"{API}/tasks/{two}/delegation", json={"delegation": None}, headers=arch)
     assert (await _task(db_session, two)).clearance_status is None
+
+
+@pytest.mark.asyncio
+async def test_a_tracker_statuses_policy_refuses_a_viewer_approver(
+    client: Any, db_session: Any
+) -> None:
+    arch, pid, _tracker, _ids = await _world(client, db_session)
+    viewer = User(email="sam@e.com", full_name="Sam", role=UserRole.viewer, hashed_password="x")
+    db_session.add(viewer)
+    await db_session.flush()
+    sam = Engineer(name="Sam", user_id=viewer.id)
+    db_session.add(sam)
+    await db_session.commit()
+    decision = {"approvers": "engineers", "approver_engineer_ids": [sam.id]}
+    refused = await client.put(f"{API}/projects/{pid}/workflow/policy", headers=arch, json={
+        "policies": {"In Review": {"worked_by": "human", "decision": decision}}})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "viewer_cannot_decide"

@@ -57,7 +57,12 @@ from app.services import (
     work_queue,
     work_service,
 )
-from app.services.access import project_can_edit
+from app.services.access import (
+    project_can_edit,
+    viewer_cannot_decide,
+    viewer_logins,
+    viewer_names,
+)
 from app.services.org import project_team_id
 from app.services.stage_policy import ConditionFacts, DecisionFact, DecisionSpec, StageDef
 from app.services.work_service import Caller, WorkError, record_event
@@ -825,17 +830,9 @@ async def reassign(
     missing = [e for e in wanted if e not in found]
     if missing:
         raise WorkError("unknown_engineer", f"No such engineers: {missing}", 422)
-    viewers = (
-        await session.execute(
-            select(Engineer.name)
-            .join(User, col(User.id) == col(Engineer.user_id))
-            .where(col(Engineer.id).in_(wanted), col(User.role) == UserRole.viewer)
-            .order_by(col(Engineer.name))
-        )
-    ).scalars().all()
+    viewers = await viewer_names(session, wanted)
     if viewers:
-        raise WorkError("viewer_cannot_decide",
-                        f"A viewer can't decide: {', '.join(viewers)}. Name someone else.", 422)
+        raise WorkError("viewer_cannot_decide", viewer_cannot_decide(viewers), 422)
     was_approvers, was_engineers = gate.approvers, list(gate.approver_engineer_ids or [])
     previous = {"approvers": was_approvers, "engineer_ids": was_engineers}
     gate.approvers = "engineers"
@@ -990,6 +987,8 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
             select(Gate).where(Gate.task_id == task.id, Gate.status == GateStatus.open.value)
         )
     ).scalars().all()
+    # A viewer decides nothing. A merge is a fact about the code and counts whoever merged.
+    viewers = await viewer_logins(session) if open_gates else frozenset()
     for gate in open_gates:
         satisfied_by = set(gate.satisfied_by or [])
         excluded = await _excluded_logins(session, gate, requester_ids)
@@ -998,11 +997,14 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
             # Noted whatever the merge decides: a gate it leaves open shows it, too.
             gate.evidence = {**(gate.evidence or {}), "merge_note": merged_note}
             gate.response_note = merged_note
+        # Whose review decides nothing here: who worked on the task, and viewers (`excluded`
+        # alone also words the merge note, which says the person worked on it).
+        ignored = excluded | viewers
         approvers = [login for login in (pr.approved_by or [])
-                     if login.strip().casefold() not in excluded]
+                     if login.strip().casefold() not in ignored]
         change_request = pr_signals.latest_change_request(
             r for r in pr.reviews or []
-            if str(r.get("login") or "").strip().casefold() not in excluded)
+            if str(r.get("login") or "").strip().casefold() not in ignored)
         if "pr_merge" in satisfied_by and pr.merged:
             await _finish(session, gate, GateDecision.approve.value,
                           via=DecidedVia.pr_merge.value, user=None, label=pr.merged_by,

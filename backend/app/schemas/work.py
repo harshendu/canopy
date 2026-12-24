@@ -161,6 +161,8 @@ class ArtifactRead(BaseModel):
     distinct: DistinctnessRead | None = None
     # The author's name: never an email address, `user <id>` when the account has none.
     author_name: str | None = None
+    # A review that gave a verdict per criterion: the task's must criteria it gave none.
+    must_not_judged: int | None = None
 
 
 class DecisionRead(BaseModel):

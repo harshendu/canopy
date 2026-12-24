@@ -580,8 +580,8 @@ def register(mcp, client) -> None:
         `criteria_dropped`. The answer's `evaluation.advisories` never block; tell the user
         them: `review_criteria_unmet` (pass or concerns, a must criterion not met),
         `review_criteria_missing` (a must criterion with no verdict) and
-        `review_heavy_suite_only` (at heavy, the learning suite counts only a review it ran
-        itself).
+        `review_heavy_suite_only` (a story reviewed at heavy: the learning suite counts only a
+        review it ran itself).
 
         A holder who is neither a planner nor the assignee moves the card only to the next
         column, or back with a fail: leave out `to_status` (422 `to_status_not_allowed`)."""

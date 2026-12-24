@@ -4,6 +4,7 @@ read gives its author, holder and decider (the high-gaps design, 3.1 D10 to D16,
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import Any
 
 import pytest
@@ -75,6 +76,7 @@ class World:
     spec_id: int
     task_id: int
     criteria: dict[str, int]
+    stories: dict[str, int]
 
 
 PEOPLE: dict[str, tuple[str | None, UserRole, str]] = {
@@ -151,6 +153,7 @@ async def _spec(client: Any, w: World, feature_id: int | None = None) -> None:
     other = await client.post(f"{base}/stories", headers=h, json={"title": "Export refunds"})
     assert story.status_code == 201 and other.status_code == 201, story.text + other.text
     one, two = story.json()["id"], other.json()["id"]
+    w.stories = {"S-1": int(one), "S-2": int(two)}
     for body in (
         {"text": LONG_TEXT, "story_id": one},
         {"text": "A refund is logged", "story_id": one, "priority": "should"},
@@ -401,7 +404,8 @@ def _codes(out: list[dict[str, Any]]) -> list[str]:
 def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
     must = ["AC-1.1", "AC-1.2", "AC-0.1"]
     judged = _judged(AC_1_1="met", AC_1_2="partly")
-    out = review_criteria.advisories("pass", judged, must, connected=False, effort=None)
+    advise = partial(review_criteria.advisories, delivers_story=True, in_feature=True)
+    out = advise("pass", judged, must, connected=False, effort=None)
     assert out == [
         {"code": "review_criteria_unmet", "criteria": ["AC-1.2"], "omitted": 0,
          "message": "The review says pass, but 1 must criterion is not marked met: AC-1.2."},
@@ -409,17 +413,17 @@ def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
          "message": "No verdict for AC-0.1."},
     ]
     # Concerns are warned as a pass is; a fail says so itself, and only what is missing.
-    assert _codes(review_criteria.advisories(
+    assert _codes(advise(
         "concerns", judged, must, connected=False, effort=None))[0] == "review_criteria_unmet"
-    assert _codes(review_criteria.advisories(
+    assert _codes(advise(
         "fail", judged, must, connected=False, effort=None)) == ["review_criteria_missing"]
     # not_met and cannot_tell are not marked met either; "not met" would be wrong of the latter.
     every = _judged(AC_1_1="not_met", AC_1_2="cannot_tell", AC_0_1="met")
-    [unmet] = review_criteria.advisories("pass", every, must, connected=False, effort=None)
+    [unmet] = advise("pass", every, must, connected=False, effort=None)
     assert unmet["message"] == ("The review says pass, but 2 must criteria are not marked met: "
                                 "AC-1.1, AC-1.2.")
     # Connected, the missing one says what the suite will do; at heavy, that it will not count.
-    out = review_criteria.advisories("pass", judged, must, connected=True, effort="heavy")
+    out = advise("pass", judged, must, connected=True, effort="heavy")
     assert _codes(out) == ["review_criteria_unmet", "review_criteria_missing",
                            "review_heavy_suite_only"]
     assert out[1]["message"] == f"No verdict for AC-0.1. {COUNTED_SENTENCE}"
@@ -427,26 +431,33 @@ def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
                       "message": HEAVY_SENTENCE}
     # Heavy alone, with every must judged; not heavy, nothing.
     done = _judged(AC_1_1="met", AC_1_2="met", AC_0_1="met")
-    assert _codes(review_criteria.advisories(
+    assert _codes(advise(
         "pass", done, must, connected=True, effort="heavy")) == ["review_heavy_suite_only"]
-    assert review_criteria.advisories(
+    assert advise(
         "pass", done, must, connected=False, effort="heavy") == []
-    assert review_criteria.advisories(
+    assert advise(
         "pass", done, must, connected=True, effort="medium") == []
     # A task with no must criterion gets none, whatever else.
-    assert review_criteria.advisories("pass", [], [], connected=True, effort="heavy") == []
+    assert advise("pass", [], [], connected=True, effort="heavy") == []
     # Ten references are named, the rest counted.
     many = [f"AC-{n}" for n in range(1, 13)]
-    [missing] = review_criteria.advisories("fail", [], many, connected=False, effort=None)
+    [missing] = advise("fail", [], many, connected=False, effort=None)
     assert missing["criteria"] == many[:10] and missing["omitted"] == 2
     assert missing["message"] == f"No verdict for {', '.join(many[:10])} and 2 more."
     # A criterion a person waived is not one that is not met, though it still needs its verdict.
-    unwaived = review_criteria.advisories(
+    unwaived = advise(
         "pass", judged, must, connected=False, effort=None, waived={"AC-1.2"})
     assert _codes(unwaived) == ["review_criteria_missing"]
-    assert review_criteria.advisories(
+    assert advise(
         "pass", _judged(AC_1_1="met", AC_1_2="met"), must, connected=False, effort=None,
         waived={"AC-0.1"})[0]["criteria"] == ["AC-0.1"]
+    # Without a story the heavy sentence says nothing; without a feature, nothing about a
+    # feature not counting the review.
+    out = advise("pass", judged, must, connected=True, effort="heavy", delivers_story=False)
+    assert _codes(out) == ["review_criteria_unmet", "review_criteria_missing"]
+    out = advise("pass", judged, must, connected=True, effort="heavy", in_feature=False)
+    assert out[1]["message"] == "No verdict for AC-0.1."
+    assert _codes(out)[-1] == "review_heavy_suite_only"
 
 
 async def test_a_pass_with_an_unmet_must_is_accepted_and_warned(
@@ -491,15 +502,47 @@ async def test_connected_and_heavy_the_answer_says_so(client: Any, db_session: A
          "message": HEAVY_SENTENCE}]
 
 
-async def test_connected_a_missing_verdict_says_the_suite_will_not_count_it(
+@pytest.mark.parametrize(("feature", "gate"), [(True, True), (False, True), (True, False)])
+async def test_connected_a_missing_verdict_names_the_suite_only_for_a_features_task(
+    client: Any, db_session: Any, feature: bool, gate: bool
+) -> None:
+    w = await _world(client, db_session, spec=False)
+    admin = await _connect(client, db_session)
+    made = None
+    if feature:
+        made = await client.post(f"{API}/projects/{w.project_id}/features",
+                                 headers=w.hdr["arch"],
+                                 json={"title": "Faster refunds", "no_outcome": True})
+        assert made.status_code == 201, made.text
+    await _spec(client, w, feature_id=made.json()["id"] if made is not None else None)
+    await _build(client, w)
+    if not gate:
+        off = await client.patch(f"{API}/admin/features/planning.lifecycle",
+                                 json={"enabled": False}, headers=admin)
+        assert off.status_code == 200, off.text
+    done = await _review(client, w)
+    [advisory] = done.json()["evaluation"]["advisories"]
+    said = f" {COUNTED_SENTENCE}" if feature and gate else ""
+    assert advisory["message"] == f"No verdict for AC-1.1, AC-0.1.{said}"
+
+
+async def test_connected_and_heavy_a_task_with_no_story_is_not_told_so(
     client: Any, db_session: Any
 ) -> None:
     w = await _world(client, db_session)
     await _connect(client, db_session)
-    await _build(client, w)
-    done = await _review(client, w)
-    [advisory] = done.json()["evaluation"]["advisories"]
-    assert advisory["message"] == f"No verdict for AC-1.1, AC-0.1. {COUNTED_SENTENCE}"
+    await _heavy(client, w)
+    chore = await _task(client, w, "Chore")
+    linked = await client.patch(f"{API}/tasks/{chore}", headers=w.hdr["arch"],
+                                json={"spec_id": w.spec_id})
+    assert linked.status_code == 200, linked.text
+    await _build(client, w, chore)
+    review = await _claim(client, w, "arch", "reviewer", chore)
+    contract = review["brief"]["stage"]["exit_contract"]
+    assert "review_criteria" in contract and "review_heavy" not in contract
+    done = await _review(client, w, [_verdict("AC-0.1")], claim_id=review["claim"]["id"])
+    assert done.status_code == 200, done.text
+    assert done.json()["evaluation"]["advisories"] == []
 
 
 async def test_a_review_call_as_suite_038_sends_it_is_unchanged(
@@ -595,6 +638,9 @@ async def test_the_brief_says_heavy_only_connected_and_heavy(
     assert "review_heavy" not in alone and "review_criteria" in alone
     assert (await _review(client, w, claim_id=first["claim"]["id"])).status_code == 200
     second = await _task(client, w, "Exports")
+    given = await client.patch(f"{API}/spec-stories/{w.stories['S-2']}", headers=w.hdr["arch"],
+                               json={"task_id": second})
+    assert given.status_code == 200, given.text
     await _mode(client, admin, "connected")
     await _build(client, w, second)
     review = await _claim(client, w, "arch", "reviewer", second)
@@ -1071,3 +1117,40 @@ def test_waived_lines_are_dropped_before_the_twenty_line_cap() -> None:
         for n in range(1, 31)]}
     lines = review_criteria.rework_lines(data, waived={1, 2, 3})
     assert [x["criterion_ref"] for x in lines] == [f"AC-{n}" for n in range(4, 24)]
+
+
+async def test_a_read_counts_the_must_criteria_a_review_gave_no_verdict(
+    client: Any, db_session: Any
+) -> None:
+    """The task's musts are AC-1.1 and the feature-wide AC-0.1; AC-1.2 is a should."""
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, [_verdict("AC-1.2")])
+    assert done.status_code == 200, done.text
+    assert [r["must_not_judged"] for r in await _reviews(client, w)] == [2]
+    qa = (await _claim(client, w, "arch", "qa"))["claim"]
+    checked = await _submit(client, w, "arch", qa["id"],
+                            {"review": {"kind": "qa_report", "verdict": "pass"}})
+    assert checked.status_code == 200, checked.text
+    gate = (await client.get(f"{API}/gates/{checked.json()['gate']['id']}",
+                             headers=w.hdr["arch"])).json()
+    assert [r["must_not_judged"] for r in gate["reviews"]] == [2, None]
+    assert gate["handoff"]["must_not_judged"] is None
+    # A must added since the review wasn't judged by it either.
+    added = await client.post(f"{API}/specs/{w.spec_id}/criteria", headers=w.hdr["arch"],
+                              json={"text": "A refund names its actor"})
+    assert added.status_code == 201, added.text
+    assert [r["must_not_judged"] for r in await _reviews(client, w)] == [3]
+
+
+@pytest.mark.parametrize(("sent", "expected"), [
+    (None, None), ([_verdict("AC-1.1"), _verdict("AC-0.1", "partly")], 0),
+])
+async def test_a_review_with_no_verdict_or_every_must_judged_counts_none(
+    client: Any, db_session: Any, sent: list[dict[str, Any]] | None, expected: int | None
+) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    done = await _review(client, w, sent)
+    assert done.status_code == 200, done.text
+    assert [r["must_not_judged"] for r in await _reviews(client, w)] == [expected]

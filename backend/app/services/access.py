@@ -21,6 +21,8 @@ Denials are 403 with a machine-readable `code` so the UI can explain *why*.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -42,6 +44,36 @@ async def engineer_ids_for_user(session: AsyncSession, user: User) -> set[int]:
         await session.execute(select(Engineer.id).where(Engineer.user_id == user.id))
     ).scalars().all()
     return {e for e in rows if e is not None}
+
+
+def viewer_cannot_decide(names: Sequence[str]) -> str:
+    """The words a write that would let a viewer decide is refused with."""
+    return f"A viewer can't decide: {', '.join(names)}. Name someone else."
+
+
+async def viewer_names(session: AsyncSession, engineer_ids: Iterable[int]) -> list[str]:
+    """The names, in order, of those of these engineers whose account is a viewer's. A viewer
+    decides nothing, so no write may name one to decide."""
+    ids = sorted(set(engineer_ids))
+    if not ids:
+        return []
+    rows = await session.execute(
+        select(Engineer.name)
+        .join(User, col(User.id) == col(Engineer.user_id))
+        .where(col(Engineer.id).in_(ids), col(User.role) == UserRole.viewer)
+        .order_by(col(Engineer.name))
+    )
+    return list(rows.scalars().all())
+
+
+async def viewer_logins(session: AsyncSession) -> frozenset[str]:
+    """The GitHub logins (case-folded: GitHub's are case-insensitive) of viewers' accounts."""
+    rows = await session.execute(
+        select(Engineer.github_login)
+        .join(User, col(User.id) == col(Engineer.user_id))
+        .where(col(User.role) == UserRole.viewer, col(Engineer.github_login).is_not(None))
+    )
+    return frozenset(login.strip().casefold() for login in rows.scalars().all() if login)
 
 
 async def led_initiative_ids(session: AsyncSession, user: User) -> set[int]:

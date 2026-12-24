@@ -19,6 +19,7 @@ from app.models.project import Task
 from app.models.spec import SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
+from app.models.work import TaskArtifact
 from app.services import learning_suite, specs, stage_policy, work_queue
 
 MET = "met"
@@ -119,6 +120,26 @@ async def must_criteria_of(session: AsyncSession, task: Task) -> list[SpecCriter
                 or stage_policy.MUST) == stage_policy.MUST]
 
 
+async def must_not_judged(
+    session: AsyncSession, artifacts: Sequence[TaskArtifact]
+) -> dict[int, int]:
+    """By artifact id, for each review that gave a verdict: how many of its task's must criteria
+    (as they are now, a waived one included) it gave none."""
+    musts: dict[int, list[int | None]] = {}
+    counts: dict[int, int] = {}
+    for artifact in artifacts:
+        judged = {v.get("criterion_id") for v in (artifact.data or {}).get("criteria") or []
+                  if isinstance(v, dict)}
+        if artifact.kind != ArtifactKind.review or not judged:
+            continue
+        if artifact.task_id not in musts:
+            task = await session.get(Task, artifact.task_id)
+            musts[artifact.task_id] = (
+                [c.id for c in await must_criteria_of(session, task)] if task is not None else [])
+        counts[int(artifact.id or 0)] = sum(1 for c in musts[artifact.task_id] if c not in judged)
+    return counts
+
+
 def _ref(criterion: SpecCriterion) -> str:
     return criterion.ref or f"#{criterion.id}"
 
@@ -141,13 +162,16 @@ def advisories(
     *,
     connected: bool,
     effort: str | None,
+    delivers_story: bool,
+    in_feature: bool,
     waived: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """What canopy says of a review on a task with must criteria: a pass or concerns that judges
-    a must other than met, must criteria with no verdict, and (connected, the claim's review
-    effort heavy) that the learning suite will not count it. A criterion in `waived` (its
-    reference) is not named as unmet, as a person has dropped it, but still needs its verdict.
-    Pure."""
+    a must other than met, must criteria with no verdict (connected, for a feature's task, with
+    that the suite's feature will not count the review), and (connected, a task that delivers a
+    story, the claim's review effort heavy) that the learning suite counts only its own review.
+    A criterion in `waived` (its reference) is not named as unmet, as a person has dropped it,
+    but still needs its verdict. Pure."""
     if not must_refs:
         return []
     given = {str(j["criterion_ref"]): j["verdict"] for j in judged}
@@ -162,10 +186,11 @@ def advisories(
             f"{'criterion is' if len(unmet) == 1 else 'criteria are'} not marked met: "
             f"{_named(unmet)}."))
     if missing:
+        counted = _COUNTED_SENTENCE if connected and in_feature else ""
         out.append(_advisory(
             "review_criteria_missing", missing,
-            f"No verdict for {_named(missing)}.{_COUNTED_SENTENCE if connected else ''}"))
-    if connected and effort == "heavy":
+            f"No verdict for {_named(missing)}.{counted}"))
+    if connected and delivers_story and effort == "heavy":
         out.append(_advisory("review_heavy_suite_only", [], HEAVY_SENTENCE))
     return out
 
@@ -192,14 +217,22 @@ async def advisories_for(
     profile: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     """`advisories` for a review just submitted: the task's must criteria, whether the learning
-    suite is connected, and the review effort of the profile its claim was made under."""
+    suite is connected, the review effort of the profile its claim was made under, whether the
+    task delivers a story, and whether it is a feature's (`feature_for_profile`, so never with
+    the feature's gate off)."""
+    from app.services import lifecycle_service
+
     must = await must_criteria_of(session, task)
     if not must:
         return []
+    connected = await learning_suite.is_connected(session)
     return advisories(
         verdict, judged, [_ref(c) for c in must],
         waived={_ref(c) for c in must if c.status == CriterionStatus.waived},
-        connected=await learning_suite.is_connected(session), effort=review_effort(profile))
+        connected=connected, effort=review_effort(profile),
+        delivers_story=connected and await specs.story_of_task(session, task) is not None,
+        in_feature=connected
+        and await lifecycle_service.feature_for_profile(session, task) is not None)
 
 
 def rework_lines(

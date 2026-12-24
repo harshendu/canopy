@@ -82,6 +82,14 @@ CLAIMANT_ENGINEERS_MAX = 50
 # An engineer id a database column can hold (a larger one is nobody, not a query).
 _ID_MAX = 2**31 - 1
 
+# The keys of one column's policy document.
+DOC_KEYS = ("worked_by", "artifact", "instructions", "pulls_from", "enter", "on_changes",
+            "decision", "checkpoints", "lease_minutes", "max_attempts", "max_rework", "claimants")
+# A gate's kind is a short database column (MySQL refuses a longer value).
+_DECISION_KIND_MAX = 64
+_COUNT_RE = re.compile(r"[0-9]{1,9}")  # ASCII digits `int()` always reads
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
 DEFAULT_LEASE_MINUTES = 30
 DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_MAX_REWORK = 3
@@ -98,11 +106,15 @@ DEFAULT_PLAN_APPROVAL_WHEN: tuple[str, ...] = (
 
 
 class PolicyError(ValueError):
-    """A stage policy document that cannot be stored (422 `policy_invalid`)."""
+    """A stage policy document that cannot be stored (422; `code` is `policy_invalid` unless a
+    rule of its own refused it)."""
 
-    def __init__(self, message: str, *, column: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, column: str | None = None, code: str = "policy_invalid"
+    ) -> None:
         super().__init__(message)
         self.column = column
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -373,8 +385,9 @@ def pipeline_from_policies(
 ) -> Pipeline:
     """A pipeline from stored policy documents keyed by column name (case-insensitive). With no
     policies at all, the built-in default applies; a stored policy for a column that no longer
-    exists is ignored. `strict` raises PolicyError on an invalid document (saving); otherwise
-    that column simply has no policy (loading — a stale document never breaks a board)."""
+    exists is ignored. `strict` raises PolicyError on an invalid or malformed document (saving);
+    otherwise that column simply has no policy (loading — a stale document never breaks a
+    board)."""
     if not policies:
         return default_pipeline(columns)
     stages = bare_stages(columns)
@@ -386,6 +399,8 @@ def pipeline_from_policies(
             continue
         candidate = replace(stage)
         try:
+            if strict:
+                check_shape(doc, stage.status_name)
             apply_policy_doc(candidate, doc, names)
         except PolicyError:
             if strict:
@@ -393,6 +408,120 @@ def pipeline_from_policies(
             continue
         stages[index] = candidate
     return Pipeline(stages=stages, configured=True)
+
+
+# --------------------------------------------------------------------------- #
+# The shape of a document a write sends
+# --------------------------------------------------------------------------- #
+
+
+def _must(ok: bool, message: str, column: str) -> None:
+    if not ok:
+        raise PolicyError(message, column=column)
+
+
+def _object(value: Any, where: str, column: str) -> Mapping[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise PolicyError(f"{where} must be an object", column=column)
+    return value
+
+
+def _list(value: Any, where: str, column: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise PolicyError(f"{where} must be a list", column=column)
+    return value
+
+
+def _text(value: Any, where: str, column: str) -> None:
+    _must(value is None or isinstance(value, str), f"{where} must be text", column)
+
+
+def _texts(value: Any, where: str, column: str) -> None:
+    _must(all(isinstance(item, str) for item in _list(value, where, column)),
+          f"{where} must be a list of text", column)
+
+
+def _flag(value: Any, where: str, column: str) -> None:
+    _must(value is None or isinstance(value, bool), f"{where} must be true or false", column)
+
+
+def _whole(value: Any, where: str, column: str) -> None:
+    _must(value is None or type(value) is int, f"{where} must be a whole number", column)
+
+
+def _storable(document: Any, column: str) -> None:
+    """Every string in `document` is one a database and a JSON answer can hold (no NUL, no
+    half of a surrogate pair). Iterative, so nesting can't exhaust the stack."""
+    pending = [document]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            _must("\x00" not in item and not _SURROGATE_RE.search(item),
+                  "Text can't hold a NUL or an unpaired surrogate", column)
+        elif isinstance(item, Mapping):
+            pending += [*item.keys(), *item.values()]
+        elif isinstance(item, list):
+            pending += item
+
+
+def _check_shape(check: Any, column: str) -> None:
+    _must(isinstance(check, Mapping), "enter.checks lists objects", column)
+    for key in ("check", "enforcement", "applies_to"):
+        _text(check.get(key), f"enter.checks.{key}", column)
+    params = _object(check.get("params"), "enter.checks.params", column)
+    for key in ("kind", "state", "role", "by"):
+        _text(params.get(key), f"params.{key}", column)
+    _texts(params.get("in"), "params.in", column)
+    _whole(params.get("max_changed_lines"), "params.max_changed_lines", column)
+
+
+def _decision_shape(value: Any, where: str, column: str) -> None:
+    decision = _object(value, where, column)
+    for key in ("kind", "approvers", "on_approve", "on_changes", "on_reject"):
+        _text(decision.get(key), f"{where}.{key}", column)
+    _must(len(decision.get("kind") or "") <= _DECISION_KIND_MAX,
+          f"{where}.kind is at most {_DECISION_KIND_MAX} characters", column)
+    _flag(decision.get("exclude_requester"), f"{where}.exclude_requester", column)
+    _texts(decision.get("satisfied_by"), f"{where}.satisfied_by", column)
+    for key in ("remind_after_hours", "escalate_after_hours"):
+        _whole(decision.get(key), f"{where}.{key}", column)
+    ids = _list(decision.get("approver_engineer_ids"), f"{where}.approver_engineer_ids", column)
+    _must(len(ids) <= CLAIMANT_ENGINEERS_MAX
+          and all(type(i) is int and 1 <= i <= _ID_MAX for i in ids),
+          f"{where}.approver_engineer_ids lists up to {CLAIMANT_ENGINEERS_MAX} engineer ids",
+          column)
+
+
+def check_shape(doc: Mapping[str, Any], column: str) -> None:
+    """What a write may put in a column's policy document: each field of the kind the parser
+    reads (null or absent is its default), no key it would drop without a word, and only text a
+    database can hold (raises PolicyError). Loading doesn't call it, so a document already
+    stored is never dropped for its shape. `conditions`, `pre_approved` and `claimants` are
+    checked where they are read."""
+    _storable(doc, column)
+    if unknown := sorted(set(doc) - set(DOC_KEYS)):
+        raise PolicyError(
+            f"Unknown key {unknown[0]!r}: a column's policy takes {', '.join(DOC_KEYS)}",
+            column=column)
+    for key in ("worked_by", "artifact", "instructions", "on_changes"):
+        _text(doc.get(key), key, column)
+    _texts(doc.get("pulls_from"), "pulls_from", column)
+    for key in ("lease_minutes", "max_attempts", "max_rework"):
+        _whole(doc.get(key), key, column)
+    enter = _object(doc.get("enter"), "enter", column)
+    for check in _list(enter.get("checks"), "enter.checks", column):
+        _check_shape(check, column)
+    if doc.get("decision") is not None:
+        _decision_shape(doc["decision"], "decision", column)
+    for name, value in _object(doc.get("checkpoints"), "checkpoints", column).items():
+        checkpoint = _object(value, f"checkpoints.{name}", column)
+        _flag(checkpoint.get("required"), f"checkpoints.{name}.required", column)
+        if checkpoint.get("decision") is not None:
+            _decision_shape(checkpoint["decision"], f"checkpoints.{name}.decision", column)
 
 
 # --------------------------------------------------------------------------- #
@@ -415,7 +544,7 @@ def _int(value: Any, where: str, column: str, *, lo: int, hi: int, default: int)
         return default
     try:
         number = int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise PolicyError(f"{where} must be a whole number", column=column) from exc
     if not lo <= number <= hi:
         raise PolicyError(f"{where} must be between {lo} and {hi}", column=column)
@@ -474,7 +603,7 @@ def validate_conditions(values: Any, column: str) -> list[str]:
         known = (
             cond in ("always", "never")
             or (head in SIMPLE_CONDITIONS and not arg)
-            or (head == "probation" and arg.isdigit())
+            or (head == "probation" and _COUNT_RE.fullmatch(arg) is not None)
             or (head == "tag" and bool(arg))
             or head == "large_change"
         )
@@ -500,7 +629,7 @@ def parse_decision(doc: Mapping[str, Any], names: Sequence[str], column: str) ->
         when=validate_conditions(doc.get("when"), column),
         approvers=approvers,
         approver_engineer_ids=ids,
-        exclude_requester=bool(doc.get("exclude_requester", True)),
+        exclude_requester=doc.get("exclude_requester") is not False,
         satisfied_by=satisfied,
         remind_after_hours=_int(doc.get("remind_after_hours"), "remind_after_hours", column,
                                 lo=1, hi=24 * 30, default=DEFAULT_REMIND_HOURS),
@@ -594,7 +723,7 @@ def apply_policy_doc(stage: StageDef, doc: Mapping[str, Any], names: Sequence[st
         cp_doc = cp or {}
         decision_doc = cp_doc.get("decision")
         checkpoints[name] = CheckpointSpec(
-            required=bool(cp_doc.get("required", True)),
+            required=cp_doc.get("required") is not False,
             approval_when=validate_conditions(
                 cp_doc.get("approval_when", decision_doc.get("when") if decision_doc else None),
                 column,
@@ -1160,7 +1289,8 @@ def _matched(conditions: Sequence[str], facts: ConditionFacts) -> list[tuple[str
                 reasons.append((cond,
                     f"The task is sized at {facts.task_duration_days} days (limit {max_days})"
                 ))
-        elif head == "probation" and arg.isdigit() and facts.agent_done_count < int(arg):
+        elif (head == "probation" and _COUNT_RE.fullmatch(arg)
+                and facts.agent_done_count < int(arg)):
             reasons.append((cond,
                 f"Fewer than {arg} agent-worked tasks have reached done in this project"
             ))

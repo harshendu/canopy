@@ -14,6 +14,7 @@ from app.core.security import hash_password
 from app.models.base import Provider, UserRole, WorkEventKind
 from app.models.gate import Gate
 from app.models.integration import Connection
+from app.models.org import Team
 from app.models.project import Project, Task
 from app.models.team import Engineer
 from app.models.user import User
@@ -836,3 +837,178 @@ async def test_a_viewer_is_refused_on_a_gate_that_excludes_nobody_too(
     assert asked.status_code == 200, asked.text
     refused = await _reassign(client, w, "bea", asked.json()["id"], "sam")
     assert _refusal(refused)[:2] == (422, "viewer_cannot_decide")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "body"), [
+    ("/gates/{gate}/cancel", None),
+    ("/work/claims/{claim}/heartbeat", {"note": "still here"}),
+    ("/work/claims/{claim}/artifacts", {"kind": "note", "body": "A note"}),
+    ("/work/claims/{claim}/gates", {"title": "And?", "prompt": "?"}),
+    ("/work/claims/{claim}/submit", {"review": {"verdict": "pass", "body": "pass"}}),
+    ("/work/claims/{claim}/release", {"reason": "blocked"}),
+    ("/work/claims/{claim}/usage", {"turns": 3}),
+])
+async def test_a_viewer_writes_nothing_on_a_claim_or_its_gates(
+    client: Any, db_session: Any, path: str, body: dict[str, Any] | None
+) -> None:
+    """rob claimed the review while an architect (and, for the gate, asked a question, which
+    ends the claim); he is a viewer now."""
+    w = await _world(client, db_session, "bea", "rob")
+    await _build(client, w, "bea")
+    claim = await _claim(client, w, "rob", "reviewer")
+    gate_id = None
+    if "{gate}" in path:
+        asked = await client.post(f"{API}/work/claims/{claim['id']}/gates",
+                                  json={"title": "Which?", "prompt": "?"},
+                                  headers=w.agent["rob"])
+        assert asked.status_code == 200, asked.text
+        gate_id = asked.json()["id"]
+    await _make_viewer(db_session, w, "rob")
+    url = API + path.format(gate=gate_id, claim=claim["id"])
+    # His session holds the claim; he may also withdraw a gate by hand.
+    callers = [w.agent["rob"]] + ([w.person["rob"]] if "cancel" in path else [])
+    for headers in callers:
+        refused = await client.post(url, json=body, headers=headers)
+        assert refused.status_code == 403, refused.text
+        assert str(refused.json()["detail"]).startswith("Requires one of:"), refused.text
+
+
+_SAM_CANT = "A viewer can't decide: Sam. Name someone else."
+
+
+def _naming(*ids: int, rule: str = "engineers") -> dict[str, Any]:
+    return {"approvers": rule, "approver_engineer_ids": list(ids)}
+
+
+@pytest.mark.asyncio
+async def test_a_policy_write_may_not_add_a_viewer_as_an_approver(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "tess", "sam")
+    await _make_viewer(db_session, w, "sam")
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    before = (await client.get(url, headers=w.person["bea"])).json()["columns"]
+    sam, tess = w.engineer_id["sam"], w.engineer_id["tess"]
+    for column, doc in (
+        ("Sign-off", {"worked_by": "human", "decision": _naming(tess, sam)}),
+        # Named under another rule, so not yet asked to decide: still a name added.
+        ("Sign-off", {"worked_by": "human",
+                      "decision": _naming(sam, rule="project_planners")}),
+        ("In Progress", {"worked_by": "implementer",
+                         "checkpoints": {"plan": {"decision": _naming(sam)}}}),
+        ("In Progress", {"worked_by": "implementer",
+                         "checkpoints": {"handoff": {"decision": _naming(sam)}}}),
+    ):
+        refused = await client.put(url, json={"policies": {column: doc}},
+                                   headers=w.person["bea"])
+        assert refused.status_code == 422, (column, doc, refused.text)
+        assert refused.json()["detail"] == {
+            "code": "viewer_cannot_decide", "message": _SAM_CANT, "column": column}, doc
+    assert (await client.get(url, headers=w.person["bea"])).json()["columns"] == before
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_already_named_does_not_block_another_save(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "tess", "sam")
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    sam, tess = w.engineer_id["sam"], w.engineer_id["tess"]
+
+    async def save(signoff: dict[str, Any], plan: dict[str, Any], note: str = "") -> Any:
+        return await client.put(url, headers=w.person["bea"], json={"policies": {
+            "In Progress": {"worked_by": "implementer", "instructions": note,
+                            "checkpoints": {"plan": {"decision": plan}}},
+            "Sign-off": {"worked_by": "human", "decision": signoff}}})
+
+    stored = _naming(sam), _naming(sam, rule="project_planners")
+    assert (await save(*stored)).status_code == 200  # named while he may decide
+    await _make_viewer(db_session, w, "sam")
+    for signoff, plan, note in (
+        (*stored, "Keep it small."),
+        (_naming(sam, tess), stored[1], ""),
+    ):
+        saved = await save(signoff, plan, note)
+        assert saved.status_code == 200, saved.text
+    relaxed = await client.post(f"{API}/projects/{w.project_id}/autonomy", headers=w.person["bea"],
+                                json={"checkpoint": "plan", "change_class": "tag:docs",
+                                      "action": "add"})
+    assert relaxed.status_code == 200, relaxed.text
+    # Turning his stored name into an approver is adding him.
+    refused = await save(_naming(sam, tess), _naming(sam))
+    assert _refusal(refused)[:2] == (422, "viewer_cannot_decide")
+    # Taken off, he can't be put back.
+    assert (await save(_naming(tess), stored[1])).status_code == 200
+    refused = await save(_naming(tess, sam), stored[1])
+    assert _refusal(refused) == (422, "viewer_cannot_decide", _SAM_CANT)
+
+
+@pytest.mark.asyncio
+async def test_team_and_template_policies_refuse_a_viewer_too(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "sam", admins=("ada",))
+    await _make_viewer(db_session, w, "sam")
+    team = Team(key="core", name="Core")
+    db_session.add(team)
+    await db_session.commit()
+    columns = [{"name": n, "category": c} for n, c in COLUMNS]
+    doc = {"worked_by": "human", "decision": _naming(w.engineer_id["sam"])}
+    for scope in ("/workflows/template", f"/teams/{team.id}/workflow"):
+        put = await client.put(f"{API}{scope}", json={"columns": columns},
+                               headers=w.person["ada"])
+        assert put.status_code == 200, (scope, put.text)
+        refused = await client.put(f"{API}{scope}/policy", headers=w.person["ada"],
+                                   json={"policies": {"Sign-off": doc}})
+        assert _refusal(refused) == (422, "viewer_cannot_decide", _SAM_CANT), scope
+
+
+async def _signoff_with_a_viewer(client: Any, db: Any) -> tuple[World, int]:
+    """bea built, rob reviewed; sam (a viewer now) and tess had no part: a sign-off is open."""
+    w = await _world(client, db, "bea", "rob", "tess", "sam")
+    await _build(client, w, "bea")
+    gate_id = int((await _review(client, w, "rob"))["gate"]["id"])
+    await _make_viewer(db, w, "sam")
+    return w, gate_id
+
+
+@pytest.mark.asyncio
+async def test_a_viewers_github_approval_does_not_satisfy_the_gate(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff_with_a_viewer(client, db_session)
+    for login in ("sam-gh", "SAM-GH"):
+        await _pr(client, w, approved_by=[login], review_decision="approved")
+        assert (await _gate(db_session, gate_id)).status == "open", login
+    await _pr(client, w, approved_by=["sam-gh", "tess-gh"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.decided_by_label) == (
+        "approved", "pr_review", "tess-gh")
+    assert gate.response_note == "Approved on GitHub by tess-gh"
+
+
+@pytest.mark.asyncio
+async def test_a_viewers_change_request_does_not_decide_it(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff_with_a_viewer(client, db_session)
+    await _pr(client, w)
+    await _change_request(db_session, w, "Sam-GH", "2026-12-22T12:00:00Z")
+    assert (await _gate(db_session, gate_id)).status == "open"
+    # Someone who may decide still can, though the viewer asked for changes later.
+    await _change_request(db_session, w, "tess-gh", "2026-12-22T11:00:00Z")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.decided_by_label) == (
+        "changes_requested", "pr_review", "tess-gh")
+    assert gate.response_note == "tess-gh wants changes"
+
+
+@pytest.mark.asyncio
+async def test_a_merge_by_a_viewer_still_counts(client: Any, db_session: Any) -> None:
+    """A merge is a fact about the code, whoever merged it; only a review is a decision."""
+    w, gate_id = await _signoff_with_a_viewer(client, db_session)
+    await _pr(client, w, merged=True, state="closed", merged_by="sam-gh")
+    gate = await _gate(db_session, gate_id)
+    assert (gate.status, gate.decided_via, gate.response_note) == (
+        "approved", "pr_merge", "The pull request was merged")

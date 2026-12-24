@@ -246,11 +246,15 @@ def _criteria_not_met(artifact: TaskArtifact, waived: set[int]) -> dict[str, Any
 async def _reviewed_at_heavy(
     session: AsyncSession, task: Task, role: str | None, claim: WorkClaim | None
 ) -> bool:
-    """Whether the learning suite is connected and the review is made at heavy effort: the
-    claim's profile, or without a claim the one a claim would be made under."""
+    """Whether the learning suite is connected, the task delivers a story and the review is made
+    at heavy effort: the claim's profile, or without a claim the one a claim would be made
+    under."""
     from app.services import learning_suite
+    from app.services import specs as spec_service
 
     if not await learning_suite.is_connected(session):
+        return False
+    if await spec_service.story_of_task(session, task) is None:
         return False
     profile = claim.profile if claim is not None else (
         await claim_profile(session, task, role or "reviewer"))

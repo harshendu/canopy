@@ -39,9 +39,10 @@ class PipelineRead(BaseModel):
 
 class PolicyUpdate(BaseModel):
     """Replace every policy at one scope: column name → policy document (null or absent = the
-    column has none). An empty map returns the scope to the built-in default."""
+    column has none). An empty map returns the scope to the built-in default. A document is
+    checked by `stage_policy`, so whatever is wrong with it is one 422 `policy_invalid`."""
 
-    policies: dict[str, dict[str, Any] | None] = {}
+    policies: dict[str, Any] = {}
 
 
 class TemplateApplyRequest(BaseModel):

@@ -104,7 +104,7 @@ What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
   and nothing stands).
 - `submit_review` takes a verdict per acceptance criterion (`criteria`), and `head_sha`: the
   suite counts a review made in canopy only with a verdict for every must criterion, on the
-  story's head. Tell the user the answer's `evaluation.advisories`, and at heavy effort the
+  story's head. Tell the user the answer's `evaluation.advisories`, and for a story at heavy effort the
   brief's `stage.exit_contract.review_heavy`: the suite counts only a review it ran itself.
 - A column whose `distinct_actor` reads sessions (`by: session`, the story template's) lets
   one person's second session review the first's work; `find_work` sends this session's ref.

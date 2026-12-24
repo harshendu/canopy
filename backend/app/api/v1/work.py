@@ -169,15 +169,17 @@ async def artifact_reads(
     session: SessionDep, artifacts: Sequence[TaskArtifact]
 ) -> list[ArtifactRead]:
     """Artifacts as the API shows them: a review's or a QA report's `distinct` (how its session
-    compares with the hand-off's, docs/LEARNING_SUITE.md §6.2); the suite's `provenance` and
-    `citations` (§6.3) only while it is connected."""
+    compares with the hand-off's, docs/LEARNING_SUITE.md §6.2), a review's `must_not_judged`;
+    the suite's `provenance` and `citations` (§6.3) only while it is connected."""
     distinct = await work_service.artifact_distinctness(session, artifacts)
     connected = await learning_suite.is_connected(session) if artifacts else False
     names = await review_criteria.names_of(
         session, {a.author_user_id for a in artifacts if a.author_user_id is not None})
+    unjudged = await review_criteria.must_not_judged(session, artifacts)
     out: list[ArtifactRead] = []
     for artifact in artifacts:
         read = ArtifactRead.model_validate(artifact)
+        read.must_not_judged = unjudged.get(int(artifact.id or 0))
         if not connected:
             read.data = learning_suite.hide_artifact_fields(dict(read.data))
         if artifact.author_user_id is not None:
@@ -370,7 +372,8 @@ async def get_claim(session: SessionDep, _: CurrentUser, claim_id: int) -> Claim
 
 @router.post("/work/claims/{claim_id}/heartbeat", response_model=HeartbeatResponse)
 async def heartbeat(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: HeartbeatRequest
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: HeartbeatRequest,
 ) -> HeartbeatResponse:
     """Renew the lease; returns `continue`, or `stop` with the reason (taken over, undelegated,
     intake off, cancelled, claim no longer active)."""
@@ -400,7 +403,8 @@ async def heartbeat(
 
 @router.post("/work/claims/{claim_id}/artifacts", response_model=PlanResponse)
 async def add_claim_artifact(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: ArtifactCreate
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: ArtifactCreate,
 ) -> PlanResponse:
     """Add a `plan` (answers with the decisions that govern the paths it touches and whether a
     person must approve it) or a `note` under a claim."""
@@ -456,7 +460,8 @@ async def add_claim_artifact(
 
 @router.post("/work/claims/{claim_id}/gates", response_model=GateRead)
 async def ask_human(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: AskRequest
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: AskRequest,
 ) -> GateRead:
     """Ask a person: a `question` (it needs an answer) or an `escalation` (it should not go on).
     Ends the claim; the task is held until a person responds in the Reviews inbox."""
@@ -478,7 +483,8 @@ async def ask_human(
 
 @router.post("/work/claims/{claim_id}/submit", response_model=SubmitResponse)
 async def submit(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: SubmitRequest
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: SubmitRequest,
 ) -> SubmitResponse:
     """Hand off: canopy evaluates the target column's entry checks, then advances the task,
     returns it for rework, or opens a gate. A refusal (`checks_failed`) lists what's missing;
@@ -547,7 +553,8 @@ async def submit(
 
 @router.post("/work/claims/{claim_id}/release", response_model=ClaimRead)
 async def release(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: ReleaseRequest
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: ReleaseRequest,
 ) -> ClaimRead:
     """Give the task back with a note for the next session — or say a person is needed
     (`needs_human`: an escalation gate opens). A planner may release anyone's claim."""
@@ -572,7 +579,8 @@ async def release(
 
 @router.post("/work/claims/{claim_id}/usage", response_model=ClaimRead)
 async def report_usage(
-    session: SessionDep, caller: CallerDep, claim_id: int, payload: UsageReport
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, claim_id: int,
+    payload: UsageReport,
 ) -> ClaimRead:
     """A runner reports what the session under this claim cost (turns, tokens, USD) — also
     after the session ended the claim. The claim's own token only; within a day of the end."""
