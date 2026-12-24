@@ -336,6 +336,15 @@ async def test_the_engineer_list_marks_a_viewers_record(client: Any, db_session:
 
 
 @pytest.mark.asyncio
+async def test_the_task_panel_says_who_may_delegate(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    built = await _built(client, w)
+    for who, may in (("arch", True), ("eli", True), ("rae", False), ("vee", False)):
+        seen = (await client.get(f"{API}/tasks/{built}/execution", headers=w.hdr[who])).json()
+        assert seen["may_manage"] is may, who
+
+
+@pytest.mark.asyncio
 async def test_narrowing_leaves_a_held_claim(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session)
     tid, claim = await _admitted_review(client, w)

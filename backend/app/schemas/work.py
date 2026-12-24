@@ -603,6 +603,8 @@ class ExecutionResponse(BaseModel):
     exit_contract: dict[str, Any] | None = None
     readiness: dict[str, Any] | None = None
     tracker_transition: dict[str, Any] | None = None  # a mirrored task's pending move (§17)
+    # The caller may delegate, take back and add guidance: a planner, or the task's assignee.
+    may_manage: bool = False
 
 
 class StageRead(BaseModel):

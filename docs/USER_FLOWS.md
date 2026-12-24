@@ -3140,8 +3140,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **UI:** task panel (§C1a) → **Agent work** → **Delegate to agents** (it answers with advice
   when the task is a poor candidate: no description, no spec or criteria, larger than
   `WORK_SMALL_BATCH_DAYS`, no component, or a tag people usually keep —
-  `WORK_KEEP_FOR_PEOPLE_TAGS`) / **Take it back**. Project → **Execution → Agents** → **Agent
-  intake: On · Paused · Off**.
+  `WORK_KEEP_FOR_PEOPLE_TAGS`) / **Take it back**. These, and **Guidance for the next session**,
+  show only to a planner who may edit the project or the task's assignee (the execution read's
+  `may_manage`). Project → **Execution → Agents** → **Agent intake: On · Paused · Off**.
 - **API:** `POST /api/v1/tasks/{id}/delegation` `{delegation: "agent" | null}` →
   `{task, hints}` · `POST /api/v1/tasks/{id}/take-over` · `POST /api/v1/projects/{id}/agent-intake`
   `{state: off|on|paused}` → `{agent_intake, stopped}`. All **human-only** (an agent token gets

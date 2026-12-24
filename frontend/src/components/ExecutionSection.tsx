@@ -103,6 +103,8 @@ export default function ExecutionSection({
   const waitingClaims = new Set(openGates.map((g) => g.requested_by_claim_id));
   const claims = claimRows(data?.claims ?? [], (c) => claimRowText(c, waitingClaims.has(c.id)));
   const events = data?.events ?? [];
+  // Delegating, taking back and guidance are a planner's or the assignee's, not any contributor's.
+  const mayManage = mayContribute && data?.may_manage !== false;
   const shown = showAll ? events : events.slice(-6);
 
   return (
@@ -111,7 +113,7 @@ export default function ExecutionSection({
         <h3 id="execution-heading" className="text-sm font-semibold text-slate-700">
           Agent work
         </h3>
-        {mayContribute && (
+        {mayManage && (
           <div className="flex gap-2">
             {delegated ? (
               <button
@@ -263,7 +265,7 @@ export default function ExecutionSection({
         </div>
       )}
 
-      {delegated && mayContribute && (
+      {delegated && mayManage && (
         <form
           onSubmit={(e) => {
             e.preventDefault();

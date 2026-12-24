@@ -26,6 +26,7 @@ from app.api.deps import (
     PlannerWriter,
     SessionDep,
     TokenScopeDep,
+    is_contributor,
 )
 from app.models.base import (
     ArtifactKind,
@@ -722,6 +723,8 @@ async def execution(
         exit_contract=work_brief.exit_contract(pipeline, stage) if stage is not None else None,
         readiness=readiness,
         tracker_transition=work_service.tracker_transition(task),
+        may_manage=is_contributor(caller.user)
+        and await work_service.planner_or_assignee(session, caller, task),
     )
 
 

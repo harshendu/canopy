@@ -345,6 +345,16 @@ describe("the sign-off page", () => {
   });
 });
 
+describe("the task drawer's delegation controls", () => {
+  it("shows them only to a planner or the assignee", () => {
+    const controls = ["Take it back", "Guidance for the next session"];
+    const mine = text(drawer(execution({ may_manage: true })));
+    for (const control of controls) expect(mine).toContain(control);
+    const other = text(drawer(execution({ may_manage: false })));
+    for (const control of controls) expect(other).not.toContain(control);
+  });
+});
+
 describe("the task drawer's claim rows", () => {
   const claim = { ...CLAIM, state: "completed" as const, outcome: "gated" as const };
   const row = "reviewer · attempt 1 at Review ·";

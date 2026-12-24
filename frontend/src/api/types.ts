@@ -2751,6 +2751,8 @@ export interface TaskExecution {
   exit_contract: Record<string, unknown> | null;
   readiness: { intake: AgentIntake; by_role: Record<string, RoleReadiness> } | null;
   tracker_transition?: TrackerTransition | null;
+  /** The viewer may delegate, take back and add guidance (a planner, or the assignee). */
+  may_manage?: boolean;
 }
 
 /** A move canopy cleared on a mirrored ticket but may not make itself (§17): someone makes it
