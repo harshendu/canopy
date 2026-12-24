@@ -138,8 +138,10 @@ So, for several teams and many features at once, with the versions the run used:
   unmet, and a story reviewed at heavy still needs a suite-run review ([G-02](./GAPS.md#g-02),
   [G-03](./GAPS.md#g-03)). The pull request's review in GitHub stays the second pair of eyes on the code itself.
 - **A feature can be handed over.** canopy holds the state; `feature.py handover export` and `import` carry the PRD
-  and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach
-  ([G-05](./GAPS.md#g-05), [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
+  and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach. An import previews first,
+  then adds only what is missing, at the colleague's word. The file holds the documents' text and its secret check can
+  miss things, so share it only with people who may read them ([G-05](./GAPS.md#g-05),
+  [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
 - **Shared knowledge.** The owner of a pushed index shares it in the project's **Governance → Knowledge**, **Share
   with everyone**; `Global` entries stay personal ([G-04](./GAPS.md#g-04)).
 
@@ -199,8 +201,9 @@ be: the driver needs to be a planner of the project only to send the feature's r
 - **Know what stays one person's.** The suite's knowledge store and unsent rows stay on one machine
   ([G-05](./GAPS.md#g-05)); what the team keeps is canopy's record. *With these versions* (not run here): the
   feature's documents can be handed over (`feature.py handover keep --to <a folder you share> --by "<your words>"`
-  keeps a copy that a colleague imports with `feature.py handover import <file>`; `canopy_feature.py handover-link`
-  records where it is), and the owner of a project's pushed knowledge entries can share them
+  keeps a copy that a colleague imports with `feature.py handover import <file>`, which previews and then, at their
+  words, adds what their folder lacks; `canopy_feature.py handover-link` records where the file is), and the owner of a
+  project's pushed knowledge entries can share them
   ([G-04](./GAPS.md#g-04)). In the versions the run used, the documents stayed on the driver's machine and only the
   driver saw the pushed entries.
 - **Link each story's task to the decision it implements, by hand** (**Project → Architecture → Decisions →

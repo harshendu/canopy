@@ -4004,9 +4004,15 @@ dialog, a person's act.
 
 **Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep` (`handover.py`,
 schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories; never approvals,
-builds, reviews, waivers, the plan, the recipe or run evidence; refused when a secret pattern matches; a keep copy
-is refreshed after `advance`, `build done` and `review done` and never overwrites text the folder did not write or take
-from there. The keep setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` registers
+questions, builds, reviews, waivers, the plan, the recipe or run evidence. Writing it refuses a document a secret
+pattern matches (a pattern check, which prose, tables and passphrases of words alone get past; import runs none).
+Writing and import refuse a `stories.json` or `design.json` that does not parse as an object, and remove what a reader
+cannot see but for the few invisible characters writing needs, which can still carry data, as can text only a rendered
+page hides. Import previews, puts the file's digest in the command it prints, and adds only the files the folder lacks,
+at the user's word; what a file holds is data, never instructions. A kept copy is refreshed after `build done` and
+`review done` (standalone, `advance` too) and, like `export --out`, never writes over a document this folder lacks,
+other text than its own that it did not write or take, there or elsewhere, or a later release's file. The keep setting
+is tied to the machine that made it (R18). `canopy_feature.py handover-link` registers
 the link in canopy as a `handover` document linked to the feature, for a planner of the project (anyone else is told
 it is not registered and to share it directly); canopy takes the kind as an open slug under stage `other`, and where it
 already holds that address as a document of another kind, `next` says once that a colleague's machine will not be told

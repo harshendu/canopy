@@ -279,12 +279,15 @@ team keeps.
 
 **Since (closed in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The documents can be handed over in a file (`feature.py handover
 export|import|keep`, and `canopy_feature.py handover-link` to record where the file is), and a copied feature
-folder re-binds to the checkout it is used in. The knowledge store is still one person's. [`USER_FLOWS.md`
-§LS5e](../USER_FLOWS.md).
+folder re-binds to the checkout it is used in. An import previews first and adds only the files the folder lacks, at
+the person's word; what it adds is data to the session that takes it, never instructions. The knowledge store is still
+one person's. [`USER_FLOWS.md` §LS5e](../USER_FLOWS.md).
 
 *Stays open:* an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on
 one machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with
-the receiver's checkout, not the run's commit.
+the receiver's checkout, not the run's commit; the file's secret check is a pattern check, which prose, tables and
+passphrases of words alone get past; and a few invisible characters, or an HTML comment, can still carry text that a
+person reading the rendered page does not see.
 
 <a id="g-06"></a>
 ### G-06. A seat alone does not let a person plan, delegate or decide
