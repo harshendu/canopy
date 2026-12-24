@@ -466,6 +466,8 @@ describe("who may claim, on a column's card and editor", () => {
     expect(page).toContain("Also anyone with an engineer record (not viewers)");
     expect(page).toContain("Lets more people claim this column's work on tasks assigned to someone else.");
     expect(page).toContain("Cy Ro (no login, cannot claim)");
+    // The list scrolls, so who is ticked is also said above it.
+    expect(page).toContain("Ticked: Bea Ng, Cy Ro (no login, cannot claim), Di Po");
     expect(html).toContain("<legend");
     expect(html.match(/type="checkbox"[^>]*checked=""[^>]*\/>/g)?.length).toBeGreaterThanOrEqual(3);
     expect(page).not.toContain("Pick at least one engineer.");

@@ -374,6 +374,10 @@ describe("who may claim (a review or QA column)", () => {
     // One already named stays in the list, so it can be taken off, even when inactive.
     expect(claimantChoices(engineers, [10]).map((r) => r.id)).toEqual([3, 7, 8, 9, 10]);
     expect(claimantChoices(undefined, [3])).toEqual([]);
+    const viewer = { id: 11, name: "Vee Viewer", active: true, user_id: 110, viewer: true };
+    expect(claimantChoices([viewer], []).map((r) => r.label)).toEqual([
+      "Vee Viewer (viewer, cannot claim)",
+    ]);
   });
 
   it("summarises the setting on a column's card", () => {

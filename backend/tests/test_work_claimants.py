@@ -327,6 +327,15 @@ async def test_a_named_engineer_reviews_and_others_do_not(client: Any, db_sessio
 
 
 @pytest.mark.asyncio
+async def test_the_engineer_list_marks_a_viewers_record(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    listed = (await client.get(f"{API}/team/engineers", headers=w.hdr["rae"])).json()
+    marks = {e["id"]: e["viewer"] for e in listed}
+    assert marks[w.engineer["vee"]] is True
+    assert marks[w.engineer["rae"]] is False
+
+
+@pytest.mark.asyncio
 async def test_narrowing_leaves_a_held_claim(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session)
     tid, claim = await _admitted_review(client, w)

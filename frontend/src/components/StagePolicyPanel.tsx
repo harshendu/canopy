@@ -636,6 +636,8 @@ function ClaimantsControl({
   const also = doc.claimants?.also ?? "";
   const ids = doc.claimants?.engineer_ids ?? [];
   const scopeNote = claimantsScopeNote(scope);
+  const choices = claimantChoices(engineers, ids);
+  const ticked = choices.filter((c) => c.checked).map((c) => c.label);
   return (
     <div className="space-y-1">
       <label className="block">
@@ -660,8 +662,9 @@ function ClaimantsControl({
       {also === "engineers" && (
         <fieldset>
           <legend className="text-xs font-medium text-slate-600">Also these engineers</legend>
+          {ticked.length > 0 && <p className="text-[11px] text-slate-500">Ticked: {ticked.join(", ")}</p>}
           <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
-            {claimantChoices(engineers, ids).map((choice) => (
+            {choices.map((choice) => (
               <li key={choice.id}>
                 <label className="flex items-center gap-2 text-xs">
                   <input

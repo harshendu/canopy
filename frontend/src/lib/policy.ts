@@ -247,16 +247,17 @@ export function claimantsProblem(doc: StagePolicyDoc): string | null {
 }
 
 /** The checkboxes of "Also these engineers": every active engineer, and any already named, so it
- *  can be taken off. One with no login can't claim anything. */
+ *  can be taken off. One with no login, or a viewer's, can't claim anything. */
 export function claimantChoices(
-  engineers: Pick<Engineer, "id" | "name" | "active" | "user_id">[] | undefined,
+  engineers: Pick<Engineer, "id" | "name" | "active" | "user_id" | "viewer">[] | undefined,
   selected: number[],
 ): { id: number; label: string; checked: boolean }[] {
   return (engineers ?? [])
     .filter((e) => e.active || selected.includes(e.id))
     .map((e) => ({
       id: e.id,
-      label: e.user_id == null ? `${e.name} (no login, cannot claim)` : e.name,
+      label: e.user_id == null ? `${e.name} (no login, cannot claim)`
+        : e.viewer ? `${e.name} (viewer, cannot claim)` : e.name,
       checked: selected.includes(e.id),
     }));
 }

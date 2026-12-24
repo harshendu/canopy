@@ -3586,7 +3586,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Who may claim** (the same drawer, under *Who works it*, on a column that hands off a review
   or a QA report): **Only the assignee or a project planner (default)** · **Also anyone with an
   engineer record (not viewers)** · **Also these engineers** (one checkbox per active engineer;
-  one with no login reads `(no login, cannot claim)`; Save is disabled with none ticked, `Pick at
+  one with no login reads `(no login, cannot claim)`, a viewer's `(viewer, cannot claim)` (the
+  engineer list, `GET /api/v1/team/engineers`, marks it `viewer: true`); the ticked names are
+  listed above the scrolling list, `Ticked: …`; Save is disabled with none ticked, `Pick at
   least one engineer.`). The help under it: `Lets more people claim this column's work on tasks
   assigned to someone else. It does not change the assignee and does not notify anyone: tell them,
   or their session finds it with find_work. People it lets in can send work back and can hold the

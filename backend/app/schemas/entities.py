@@ -407,6 +407,8 @@ class EngineerRead(BaseModel):
     github_login: str | None = None
     timezone: str | None = None
     committed_hours_per_week: float | None = None
+    # The linked account is a viewer (read-only): it can claim no work.
+    viewer: bool = False
 
 
 class AllocationCreate(BaseModel):

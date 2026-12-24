@@ -682,6 +682,8 @@ export interface Engineer {
   github_login: string | null;
   timezone: string | null;
   committed_hours_per_week: number | null;
+  /** The linked account is a viewer (read-only): it can claim no work. */
+  viewer?: boolean;
 }
 
 export type UserRole =
