@@ -7,6 +7,7 @@ import { refusalText } from "../../lib/execution";
 import {
   actionFor,
   afterRefusal,
+  listedIndexes,
   shareBody,
   shareRefusalText,
   sharedNotice,
@@ -16,6 +17,26 @@ import {
   type ShareNotice,
 } from "../../lib/knowledge";
 import ShareIndexDialog from "./ShareIndexDialog";
+
+const indexesKey = (projectId: number) => ["knowledge", projectId, "indexes"];
+
+/** The viewer's own indexes on the project and every shared one, as the Sharing section lists them. */
+export function useKnowledgeIndexes(projectId: number) {
+  return useQuery({
+    queryKey: indexesKey(projectId),
+    queryFn: () => api.get<KnowledgeIndexList>(`/knowledge/indexes?project_id=${projectId}`),
+  });
+}
+
+/** A project cannot share a library (Global) entry, whether or not there is a Sharing section. */
+function LibraryNote() {
+  return (
+    <p className="mt-1 text-xs text-slate-500">
+      Your library (Global) entries stay yours: canopy keeps one per person, across repositories, so a project cannot
+      share it.
+    </p>
+  );
+}
 
 /**
  * The Knowledge tab's "Sharing" (USER_FLOWS §LS5b): the viewer's own indexes on the project and
@@ -30,11 +51,8 @@ export default function KnowledgeSharing({
   hasPersonalGlobal: boolean;
 }) {
   const qc = useQueryClient();
-  const key = ["knowledge", projectId, "indexes"];
-  const list = useQuery({
-    queryKey: key,
-    queryFn: () => api.get<KnowledgeIndexList>(`/knowledge/indexes?project_id=${projectId}`),
-  });
+  const key = indexesKey(projectId);
+  const list = useKnowledgeIndexes(projectId);
   // The index as it was listed when the dialog opened: what is shared is what was read. A
   // background refresh leaves it, and a changed set is refused (`index_changed`), then re-read.
   const [dialog, setDialog] = useState<{ index: KnowledgeIndex; error: string | null } | null>(null);
@@ -99,9 +117,14 @@ export default function KnowledgeSharing({
   };
 
   if (list.isError && !list.data) {
-    return <p className="text-sm text-red-700">Couldn't load the sharing list: {refusalText(list.error)}</p>;
+    return (
+      <div>
+        <p className="text-sm text-red-700">Couldn't load the sharing list: {refusalText(list.error)}</p>
+        {hasPersonalGlobal && <LibraryNote />}
+      </div>
+    );
   }
-  const rows = (list.data?.indexes ?? []).filter((i) => i.yours || i.shared);
+  const rows = listedIndexes(list.data?.indexes);
 
   return (
     <SharingSection
@@ -131,7 +154,7 @@ export default function KnowledgeSharing({
  * The section as it shows: a row per index, then what a share or a stop said, then the open
  * dialog (`children`). The list can empty under an open dialog or a refusal (the last entry
  * retired), or by stopping another's share, and what was said stays; with nothing to show there
- * is no section.
+ * is no section, only the note about the viewer's library entries.
  */
 export function SharingSection({
   rows,
@@ -163,7 +186,8 @@ export function SharingSection({
     if (notice && !open && document.activeElement === document.body) noticeRef.current?.focus();
   }, [notice, rows.length, open]);
 
-  if (rows.length === 0 && !notice && !problem && !open) return null;
+  const note = hasPersonalGlobal ? <LibraryNote /> : null;
+  if (rows.length === 0 && !notice && !problem && !open) return note;
 
   return (
     <section aria-labelledby={headingId} className="rounded-lg border border-slate-200 bg-white p-3">
@@ -195,12 +219,7 @@ export function SharingSection({
           })}
         </ul>
       )}
-      {rows.length > 0 && hasPersonalGlobal && (
-        <p className="mt-1 text-xs text-slate-500">
-          Your library (Global) entries stay yours: canopy keeps one per person, across repositories, so a project
-          cannot share it.
-        </p>
-      )}
+      {note}
       <p ref={noticeRef} tabIndex={-1} role="status" className="mt-1 text-sm text-emerald-700">
         {notice}
       </p>

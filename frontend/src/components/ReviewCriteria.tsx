@@ -31,7 +31,7 @@ export default function ReviewCriteria({
     <div className="mt-1 space-y-1 text-xs text-slate-600">
       {list.length > 0 && (
         <details>
-          <summary className="cursor-pointer">{criteriaSummary(list)}</summary>
+          <summary className="cursor-pointer">{criteriaSummary(list, artifact.must_not_judged)}</summary>
           <ul className="mt-1 space-y-1">
             {list.map((c) => (
               <li key={c.criterion_ref} className="break-words">

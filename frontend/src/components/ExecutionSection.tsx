@@ -104,7 +104,7 @@ export default function ExecutionSection({
   const claims = claimRows(data?.claims ?? [], (c) => claimRowText(c, waitingClaims.has(c.id)));
   const events = data?.events ?? [];
   // Delegating, taking back and guidance are a planner's or the assignee's, not any contributor's.
-  const mayManage = mayContribute && data?.may_manage !== false;
+  const mayManage = mayContribute && data?.may_manage === true;
   const shown = showAll ? events : events.slice(-6);
 
   return (

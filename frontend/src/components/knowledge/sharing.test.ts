@@ -439,7 +439,13 @@ describe("the Sharing section", () => {
 
   it("is not there when the list has no rows", () => {
     expect(section([])).toBe("");
-    expect(section([], true)).toBe("");
+  });
+
+  it("still tells a viewer with library entries that those stay theirs, with no section", () => {
+    const html = section([], true);
+    expect(html).toContain(FOOTNOTE);
+    expect(html).not.toContain(">Sharing<");
+    expect(html).not.toContain("<section");
   });
 
   it("tells a viewer with library entries that those stay theirs", () => {
@@ -447,11 +453,11 @@ describe("the Sharing section", () => {
   });
 
   // a refused share can leave no row: the last entry retired after the list was read
-  function emptied(problem: string | null, dialog: string | null): string {
+  function emptied(problem: string | null, dialog: string | null, hasPersonalGlobal = true): string {
     return renderToString(
       createElement(
         SharingSection,
-        { rows: [], hasPersonalGlobal: true, notice: "", problem, onAct: () => {} },
+        { rows: [], hasPersonalGlobal, notice: "", problem, onAct: () => {} },
         dialog && createElement("div", { role: "dialog" }, dialog),
       ),
     );
@@ -461,7 +467,7 @@ describe("the Sharing section", () => {
     const html = text(emptied("There is nothing to share.", null));
     expect(html).toMatch(/<p[^>]*role="alert"[^>]*>There is nothing to share\.<\/p>/);
     expect(html).not.toContain("<ul");
-    expect(html).not.toContain(FOOTNOTE);
+    expect(html).toContain(FOOTNOTE);
   });
 
   it("keeps an open dialog when the list empties under it", () => {
@@ -482,11 +488,12 @@ describe("the Sharing section", () => {
     expect(html).toMatch(/<p[^>]*tabindex="-1"[^>]*role="status"[^>]*>Stopped sharing Leo Martins's entries/);
     expect(html).toContain(notice);
     expect(html).not.toContain("<ul");
-    expect(html).not.toContain(FOOTNOTE);
+    expect(html).toContain(FOOTNOTE);
   });
 
   it("is nothing with no row, no refusal and no dialog", () => {
-    expect(emptied(null, null)).toBe("");
+    expect(emptied(null, null, false)).toBe("");
+    expect(text(emptied(null, null))).not.toContain("<section");
   });
 });
 
@@ -501,8 +508,22 @@ describe("the Knowledge tab", () => {
     return render(qc, createElement(KnowledgeTab, { projectId: 7 }));
   }
 
-  it("says who sees pushed entries, and that a teammate's appear once shared", () => {
+  it("points at Sharing only when that section shows", () => {
     const html = tab({ entries: [], summary: null });
+    expect(html).toContain("until you share them, unless their knowledge document is itself shared.");
+    expect(html).not.toContain("see Sharing below");
+  });
+
+  it("says library entries stay yours even when nothing can be shared", () => {
+    const mine = entry({ id: 2, personal: true, yours: true, scope_level: "workspace", scope_label: "Global" });
+    const html = tab({ entries: [mine], summary: null });
+    expect(html).toContain("Your library (Global) entries stay yours");
+    expect(html).not.toContain(">Sharing<");
+    expect(html).not.toContain("see Sharing below");
+  });
+
+  it("says who sees pushed entries, and that a teammate's appear once shared", () => {
+    const html = tab({ entries: [], summary: null }, [index({})]);
     expect(html).toContain(
       "Entries your sessions push are visible only to you until you share them (see Sharing below), " +
         "unless their knowledge document is itself shared.",

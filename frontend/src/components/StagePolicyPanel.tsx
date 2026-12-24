@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api/client";
@@ -299,6 +299,7 @@ export function PolicyDrawer({
 }) {
   const initial: StagePolicyDoc = column.policy ?? { worked_by: column.worked_by };
   const [doc, setDoc] = useState<StagePolicyDoc>(structuredClone(initial));
+  const dialogRef = useRef<HTMLDivElement>(null);
   // "Who may claim" went with the review or QA report this column no longer hands off.
   const [removedClaimants, setRemovedClaimants] = useState(false);
   const problem = claimantsProblem(doc);
@@ -322,12 +323,32 @@ export function PolicyDrawer({
     setDoc({ ...doc, enter: { checks: next } });
   };
   const agentStage = !!doc.worked_by && doc.worked_by !== "human";
+  // Focus the drawer while it is open, and hand focus back to what opened it.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => opener?.focus();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const plan = doc.checkpoints?.plan;
   const planWhen = Array.isArray(plan?.approval_when) ? plan.approval_when : [];
   const decision: DecisionDoc = doc.decision ?? {};
 
   return (
-    <div role="dialog" aria-modal aria-label={`Stage policy: ${column.status}`} className="fixed inset-0 z-50 flex justify-end bg-black/30">
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal
+      aria-label={`Stage policy: ${column.status}`}
+      className="fixed inset-0 z-50 flex justify-end bg-black/30 focus:outline-none"
+    >
       <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-xl">
         <div className="flex items-start justify-between">
           <div>
@@ -521,7 +542,7 @@ export function PolicyDrawer({
                   checked={decision.exclude_requester !== false}
                   onChange={(e) => setDoc({ ...doc, decision: { ...decision, exclude_requester: e.target.checked } })}
                 />
-                Not the person whose agent did the work
+                Not whoever handed off the work or asked for sign-off
               </label>
               {(["pr_approval", "pr_merge"] as const).map((via) => {
                 const satisfied = decision.satisfied_by ?? ["canopy"];

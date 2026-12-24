@@ -173,6 +173,11 @@ function indexDay(iso: string | null): string {
   return parseUtc(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** The indexes the Sharing section lists: the viewer's own and every shared one. */
+export function listedIndexes(indexes: KnowledgeIndex[] | undefined): KnowledgeIndex[] {
+  return (indexes ?? []).filter((i) => i.yours || i.shared);
+}
+
 /** What the Sharing section says of one index, and its button (null: none). */
 export function sharingRow(index: KnowledgeIndex): { text: string; button: string | null } {
   const label = indexLabel(index);

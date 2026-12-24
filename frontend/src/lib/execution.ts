@@ -217,13 +217,18 @@ export function criteriaOf(data: unknown): CriterionVerdict[] {
   });
 }
 
-/** "Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met", or "" with none. */
-export function criteriaSummary(list: CriterionVerdict[]): string {
+/** "Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met", or "" with none; then
+ *  the task's must criteria the review gave no verdict, so the approver sees what it left out. */
+export function criteriaSummary(list: CriterionVerdict[], mustNotJudged?: number | null): string {
   const parts = VERDICT_ORDER.flatMap((verdict) => {
     const n = list.filter((c) => c.verdict === verdict).length;
     return n ? [`${n} ${CRITERION_VERDICT_TEXT[verdict].toLowerCase()}`] : [];
   });
-  return parts.length ? `Reviewer's verdict per criterion: ${parts.join(" · ")}` : "";
+  if (!parts.length) return "";
+  if (mustNotJudged) {
+    parts.push(`${mustNotJudged} must ${mustNotJudged === 1 ? "criterion" : "criteria"} not judged`);
+  }
+  return `Reviewer's verdict per criterion: ${parts.join(" · ")}`;
 }
 
 /** The warning when a review passes (or has concerns) with a criterion judged other than met:

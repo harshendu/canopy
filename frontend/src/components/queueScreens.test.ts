@@ -18,6 +18,7 @@ import type {
   WorkClaim,
 } from "../api/types";
 import type { Card } from "../lib/board";
+import { decisionText } from "../lib/policy";
 import GateReview from "../pages/GateReview";
 import AgentsView from "./AgentsView";
 import { BoardCardView } from "./board/BoardCard";
@@ -151,6 +152,13 @@ describe("the task drawer", () => {
     expect(html).toContain("Answers in 2 s");
     expect(html).toContain("These are this review's words. The spec's criteria are unchanged.");
     expect(html).toContain("Reviewed commit 1a2b3c4");
+  });
+
+  it("tells the approver which must criteria a review did not judge", () => {
+    const html = text(drawer(execution({ artifacts: [{ ...REVIEW, must_not_judged: 2 }] })));
+    expect(html).toContain("1 met · 1 not met · 2 must criteria not judged");
+    const page = gatePage(GATE, { reviews: [{ ...REVIEW, must_not_judged: 1 }] });
+    expect(page).toContain("1 met · 1 not met · 1 must criterion not judged");
   });
 
   it("says so when a review of a spec's task judged no criterion, and only then", () => {
@@ -353,6 +361,15 @@ describe("the task drawer's delegation controls", () => {
     const other = text(drawer(execution({ may_manage: false })));
     for (const control of controls) expect(other).not.toContain(control);
   });
+
+  it("shows none before canopy has said who may", () => {
+    const loading = text(
+      render(createElement(ExecutionSection, { task: TASK, projectId: 1, mayContribute: true })),
+    );
+    for (const control of ["Take it back", "Guidance for the next session", "Delegate to agents"]) {
+      expect(loading).not.toContain(control);
+    }
+  });
 });
 
 describe("the task drawer's claim rows", () => {
@@ -506,6 +523,20 @@ describe("who may claim, on a column's card and editor", () => {
   it("has no control on a column that hands off a hand-off", () => {
     const column = { ...REVIEW_COLUMN, worked_by: "implementer", hands_off: "handoff", policy: { worked_by: "implementer" } };
     expect(text(policyDrawer(column))).not.toContain("Who may claim");
+  });
+
+  it("words the separation box as the Sign-off card does", () => {
+    const column = {
+      ...REVIEW_COLUMN,
+      status: "Sign-off",
+      worked_by: "human",
+      hands_off: null,
+      policy: { worked_by: "human", decision: { approvers: "project_planners" } },
+    };
+    const page = text(policyDrawer(column));
+    expect(page).toContain("Not whoever handed off the work or asked for sign-off");
+    expect(page).not.toContain("Not the person whose agent did the work");
+    expect(decisionText(column.policy.decision)).toContain("not whoever handed off the work or asked for sign-off");
   });
 
   it("warns in the template dialog", () => {

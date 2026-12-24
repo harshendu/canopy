@@ -2627,6 +2627,8 @@ export interface TaskArtifact {
   distinct?: Distinctness | null;
   /** Who recorded it: the account's name, `user <id>` when it has none. */
   author_name?: string | null;
+  /** A review with a verdict per criterion: the task's must criteria it gave none. */
+  must_not_judged?: number | null;
 }
 
 /** A reviewer's verdict on one acceptance criterion, as a review keeps it in

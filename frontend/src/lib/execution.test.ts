@@ -351,6 +351,16 @@ describe("a review's verdict per criterion", () => {
     expect(criteriaSummary([])).toBe("");
   });
 
+  it("adds how many must criteria the review did not judge", () => {
+    const base = "Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met";
+    const list = criteriaOf(data);
+    expect(criteriaSummary(list, 1)).toBe(`${base} · 1 must criterion not judged`);
+    expect(criteriaSummary(list, 2)).toBe(`${base} · 2 must criteria not judged`);
+    expect(criteriaSummary(list, 0)).toBe(base);
+    expect(criteriaSummary(list, null)).toBe(base);
+    expect(criteriaSummary([], 2)).toBe("");
+  });
+
   it("warns when a passing review left a criterion not marked met", () => {
     const list = criteriaOf(data);
     expect(unmetLine("pass", list)).toBe("The review says pass, but 2 criteria are not marked met.");

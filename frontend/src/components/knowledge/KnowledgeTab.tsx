@@ -4,11 +4,19 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { ADR, Component, KnowledgeBrief, KnowledgeKind, KnowledgeList } from "../../api/types";
 import { refusalText } from "../../lib/execution";
-import { KIND_LABELS, KIND_ORDER, countsText, groupByKind, ruleListEmpty, targetText } from "../../lib/knowledge";
+import {
+  KIND_LABELS,
+  KIND_ORDER,
+  countsText,
+  groupByKind,
+  listedIndexes,
+  ruleListEmpty,
+  targetText,
+} from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import { featureOn, useFeatures } from "../../lib/useFeatures";
 import KnowledgeEntryRow from "./KnowledgeEntryRow";
-import KnowledgeSharing from "./KnowledgeSharing";
+import KnowledgeSharing, { useKnowledgeIndexes } from "./KnowledgeSharing";
 
 /**
  * Project → Governance → Knowledge (docs/LEARNING_SUITE.md §7): what the learning suite knows
@@ -35,6 +43,9 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
     queryFn: () => api.get<KnowledgeList>(`/knowledge?project_id=${projectId}`),
   });
   const hasPersonalGlobal = (all.data?.entries ?? []).some((e) => e.scope_level === "workspace" && e.personal);
+  const indexes = useKnowledgeIndexes(projectId);
+  // The Sharing section is there when it has a row to list.
+  const sharingShows = listedIndexes(indexes.data?.indexes).length > 0;
   const architectureOn = featureOn(features, "architecture");
   const components = useQuery({
     queryKey: ["components", projectId],
@@ -63,8 +74,8 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
             Global): its house rules, decision checks, component profiles, lessons and run recipes.
             canopy keeps each one's title and a link to its row in the suite's knowledge sheet; the
             text stays in the suite's review store. Entries your sessions push are visible only to
-            you until you share them (see Sharing below), unless their knowledge document is itself
-            shared.
+            you until you share them{sharingShows && " (see Sharing below)"}, unless their knowledge
+            document is itself shared.
           </p>
         </div>
         <div className="flex items-center gap-3 text-sm">
