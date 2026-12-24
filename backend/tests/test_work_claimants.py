@@ -449,6 +449,11 @@ async def test_refusal_names_who_may_on_each_column(client: Any, db_session: Any
     assert await _refusal(client, w.agent["rae"], open_task, "implementer") == BUILD.format(**who)
     assert await _refusal(client, w.agent["rae"], built) == DEFAULT.format(
         **who, w=PROJECT_W.format(c="In Review"))
+    # A viewer reading the drawer is not told a column can be widened for them: none can.
+    seen = (await client.get(f"{API}/tasks/{built}/execution", headers=w.hdr["vee"])).json()
+    assert seen["readiness"]["by_role"]["reviewer"]["detail"] == (
+        "Assigned to Eli Eng: only they or a planner (Ari Arch) can claim it. Viewers can't claim "
+        "work.")
     # A contributor who may not: no engineer record, or a viewer (who reads it on the drawer).
     await _widen(client, w, {"also": "contributors"})
     assert await _refusal(client, w.agent["nel"], built) == CONTRIBUTORS.format(a="Eli Eng")
@@ -456,6 +461,10 @@ async def test_refusal_names_who_may_on_each_column(client: Any, db_session: Any
     assert viewer["readiness"]["by_role"]["reviewer"]["detail"] == CONTRIBUTORS.format(a="Eli Eng")
     await _widen(client, w, {"also": "engineers", "engineer_ids": [w.engineer["vee"]]})
     assert await _refusal(client, w.agent["rae"], built) == NAMED.format(**who, c="In Review")
+    # Named or not, a viewer can't.
+    seen = (await client.get(f"{API}/tasks/{built}/execution", headers=w.hdr["vee"])).json()
+    assert seen["readiness"]["by_role"]["reviewer"]["detail"] == (
+        NAMED.format(**who, c="In Review") + " Viewers can't claim work, named or not.")
 
     # A token limited to other projects says so, whatever the column.
     other = Project(key="OTH", name="Other")

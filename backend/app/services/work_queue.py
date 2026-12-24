@@ -147,20 +147,22 @@ def person_name(*candidates: str | None) -> str | None:
 
 def not_permitted_detail(
     *, assignee: str, planner: str | None, others: int, column: str, hands_off: str,
-    claimants: Claimants | None, columns_from: str,
+    claimants: Claimants | None, columns_from: str, viewer: bool = False,
 ) -> str:
     """Who may claim another person's task (spec 2.3): the assignee by name, one planner with
     `+N` for the rest (none: an admin), and — for a review or QA column nobody widened — who can
     widen it, by where the columns come from (`columns_from`: project | tracker | team |
-    template)."""
+    template). A `viewer` reading it is told instead that no setting lets a viewer claim."""
     a, c = one_line(assignee, NAME_LIMIT), one_line(column, NAME_LIMIT)
     p = f"({one_line(planner, NAME_LIMIT)}{f' +{others}' if others else ''})" if planner else ""
     someone = f"a planner {p}" if planner else "an admin"
     if hands_off not in CLAIMANT_ARTIFACTS:
         owner = f"a project planner {p}" if planner else "an admin"
         text = f"Assigned to {a}: only they or {owner} can claim it."
+        if viewer:
+            text += " Viewers can't claim work."
     elif claimants is None:
-        widen = {
+        widen = "Viewers can't claim work." if viewer else {
             "team": f"A director or manager of the team can widen it on {c}.",
             "template": f"An admin can widen it on {c}.",
         }.get(columns_from,
@@ -169,6 +171,8 @@ def not_permitted_detail(
     elif claimants.also == "engineers":
         text = (f"Assigned to {a}: only they, {someone} or the engineers named for {c} can "
                 "claim it.")
+        if viewer:
+            text += " Viewers can't claim work, named or not."
     else:
         text = (f"Assigned to {a}: they, a planner or anyone with an engineer record (not a "
                 "viewer) can claim it.")

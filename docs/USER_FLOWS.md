@@ -3191,8 +3191,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `{W}` says who can widen it, by where the columns come from: a project's or a tracker's, `A
   planner can widen this: Agents > Pipeline > {column} > Who may claim.`; a team's, `A director or
   manager of the team can widen it on {column}.`; the workspace template's, `An admin can widen it
-  on {column}.` The UI's readiness reason reads **Your sessions may not claim it**, and the MCP
-  server's `not_ready` hint tells the session to give the user that message.
+  on {column}.` A viewer reading the task panel is told no setting helps them: a build column or a
+  default review or QA column ends `Viewers can't claim work.` (instead of `{W}`), and a named
+  list ends `Viewers can't claim work, named or not.` The UI's readiness reason reads **Your
+  sessions may not claim it**, and the MCP server's `not_ready` hint tells the session to give the
+  user that message.
 - **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
   best first — work already in the stage before work to pull — plus counts by reason;
   `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review

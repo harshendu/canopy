@@ -401,7 +401,7 @@ async def caller_facts(session: AsyncSession, caller: Caller, project: Project) 
 
 
 async def who_may_claim(
-    session: AsyncSession, project: Project, task: Task, stage: StageDef
+    session: AsyncSession, project: Project, task: Task, stage: StageDef, *, viewer: bool = False
 ) -> str:
     """The `{detail}` of a `not_permitted` refusal of another person's task at `stage`: who may
     claim it, and who can widen it (spec 2.3; `work_queue.not_permitted_detail`). Names are never
@@ -425,7 +425,7 @@ async def who_may_claim(
         planner=(work_queue.person_name(named[0].full_name) or f"user {named[0].id}")
         if named else None,
         others=len(planners) - 1, column=stage.status_name, hands_off=stage.hands_off,
-        claimants=stage.claimants, columns_from=view.scope,
+        claimants=stage.claimants, columns_from=view.scope, viewer=viewer,
     )
 
 
@@ -466,7 +466,8 @@ async def readiness_of(
         if caller.project_ids_allowed and task.project_id not in caller.project_ids_allowed:
             verdict.detail = work_queue.OTHER_PROJECTS_ONLY
         elif stage is not None:
-            verdict.detail = await who_may_claim(session, work.project, task, stage)
+            verdict.detail = await who_may_claim(session, work.project, task, stage,
+                                                 viewer=not caller.contributor)
     return verdict
 
 
