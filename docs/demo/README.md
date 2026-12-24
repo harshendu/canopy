@@ -90,8 +90,9 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 
 **Read this first.** The walkthrough ran canopy and the suite as they stood before five high gaps
 ([G-01 to G-05](./GAPS.md)) were closed, two of them only in part. The fixes are on canopy's branch
-`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (to be
-released as 0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
+`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (suite
+0.39.0), **neither merged nor released**; the suite's 0.39.0 commits are not all pushed yet (on 2026-12-23 its
+branch on GitHub still held 0.38.0). Where a way of working below says *needs these versions*, that
 step was **not run** in this walkthrough. Everything else is what the run did, with the versions it used.
 
 One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so
@@ -128,16 +129,20 @@ So, for several teams and many features at once, with the versions the run used:
 - **A second person can take a story's stage.** On their machine, `/deep-context:feature <KEY>`, then
   `canopy_feature.py next --feature KEY` (again while it ends "Then run … again"): the suite takes the plan from
   canopy and marks a story built from canopy's hand-off. Then `canopy_feature.py work start --feature KEY --story S-n
-  --stage build|review|verify`. A build is still only for the assignee or a planner, and a half-done build is not
-  taken over ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
+  --stage build|review|verify`. A build of an assigned task is still only the assignee's or a planner's, and a
+  half-done build is not taken over
+  ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
 - **A peer can review inside canopy's queue**, once a planner widens the Review column (**Execution → Agents →
   Pipeline**, the column's **Who may claim**), and the suite counts the review for the story when it meets the
   conditions in [USER_FLOWS §LS5d](../USER_FLOWS.md). A verify or QA done elsewhere still leaves the suite's Verify
   unmet, and a story reviewed at heavy still needs a suite-run review ([G-02](./GAPS.md#g-02),
   [G-03](./GAPS.md#g-03)). The pull request's review in GitHub stays the second pair of eyes on the code itself.
 - **A feature can be handed over.** canopy holds the state; `feature.py handover export` and `import` carry the PRD
-  and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach
-  ([G-05](./GAPS.md#g-05), [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
+  and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach. Without the colleague's
+  words an import only previews; with them it adds only what is missing (a feature canopy keeps needs
+  `canopy_feature.py start --feature KEY` first). The file holds the documents' text, so share it only with people who
+  may read them, and read it first: its secret check can miss things ([G-05](./GAPS.md#g-05),
+  [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
 - **Shared knowledge.** The owner of a pushed index shares it in the project's **Governance → Knowledge**, **Share
   with everyone**; `Global` entries stay personal ([G-04](./GAPS.md#g-04)).
 
@@ -197,10 +202,11 @@ be: the driver needs to be a planner of the project only to send the feature's r
 - **Know what stays one person's.** The suite's knowledge store and unsent rows stay on one machine
   ([G-05](./GAPS.md#g-05)); what the team keeps is canopy's record. *With these versions* (not run here): the
   feature's documents can be handed over (`feature.py handover keep --to <a folder you share> --by "<your words>"`
-  keeps a copy that a colleague imports with `feature.py handover import <file>`; `canopy_feature.py handover-link`
-  records where it is), and the owner of a project's pushed knowledge entries can share them
-  ([G-04](./GAPS.md#g-04)). In the versions the run used, the documents stayed on the driver's machine and only the
-  driver saw the pushed entries.
+  keeps a copy that a colleague, after `canopy_feature.py start --feature KEY`, imports with
+  `feature.py handover import <file>`, which previews and then, at their words, adds what their folder lacks;
+  `canopy_feature.py handover-link` records where the file is), and the owner of a project's pushed knowledge entries
+  can share them ([G-04](./GAPS.md#g-04)). In the versions the run used, the documents stayed on the driver's machine
+  and only the driver saw the pushed entries.
 - **Link each story's task to the decision it implements, by hand** (**Project → Architecture → Decisions →
   the decision → Link a task that implements it… → Link**, a planner). A feature's accepted decisions do not
   reach its stories' briefs otherwise ([G-10](./GAPS.md#g-10)). The run did not make the link. Made after the

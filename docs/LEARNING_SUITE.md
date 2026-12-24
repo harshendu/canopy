@@ -3921,26 +3921,51 @@ word; "a separate session" is attested, not observed; `Global` stays personal an
 ### 16.23 The suite's half of five high gaps: suite 0.39.0 (2026-12-22)
 
 The design is `docs/superpowers/specs/2026-12-22-high-gaps-design.md` (sections 2 to 6; its section 10 is what stays
-open). The suite's half is in the learning repository on branch `claude/eager-fermi-2xe4tu`, to be released as 0.39.0;
-neither repository's branch is merged or released. Paths below are under
+open; its section 12 is what changed while building). The suite's half is in the learning repository, as
+version 0.39.0 on its branch `claude/eager-fermi-2xe4tu`. **Those commits are not all pushed yet**: on 2026-12-23 the
+branch on GitHub still held 0.38.0. Neither repository's branch is merged or released. Paths below are under
 `plugins/deep-context/skills/deep-context/scripts/`.
 
 **A second machine takes a story over** (G-01; USER_FLOWS §LS5c). canopy's records are the source; a second machine
 needs no copy of the first's folder.
 
-- `canopy_feature.py next` reads `get_task_execution` for each story canopy shows worked that this folder does not have
-  (at most 10 a run; not again within 10 minutes in one session unless canopy's read shows a change), takes the plan
-  from canopy's finalised draft plan and spec when there is no `plan.json`, and marks a story built only from a
-  hand-off: the branch holds the hand-off's commit, or canopy has the task done with a merged pull request and the
-  commit is in the default branch. `elsewhere.py` (pure) checks what canopy's strings may name before git sees them;
-  the suite never fetches.
+- `canopy_feature.py next` reads `get_task_execution` for each story canopy shows worked that this folder does not
+  have, and for a story built here whose branch holds code its records were not read with (spec section 12, records
+  reads; at most 10 a run; not again within 10 minutes in one session unless canopy's read shows a change or the story
+  was set back here; none from a canopy below contract 2.2, which gives no such record, and no story is taken over;
+  `next` says so where the plan came from canopy and a story is still to do), takes the plan from canopy's
+  finalised draft plan and spec when there is no `plan.json`, and marks a story built only from a hand-off: the branch
+  holds the hand-off's commit, or canopy has the task done with a merged pull request and the commit is in the default
+  branch. `elsewhere.py` (pure) checks what canopy's strings may name before git sees them; the suite never fetches.
 - `build start` refuses a story canopy has past its build unless it was sent back or the person says so
   (`--adopt --by`). A story built by hand takes the same path.
+- A story built here that another machine built on: while the branch lacks the later hand-off's commit, `next` says
+  how to update it (in the worktree that holds it, where it is checked out elsewhere; for a story reviewed here, only
+  where the latest fail canopy's records hold was made before that hand-off, whether or not it still takes the review
+  back, and, for one taken from canopy, only once built again here), and `build start` (without `--adopt --by`), `review
+  start` and `review done` wait (`build start` not for a story already being built here). The update `next` names is a
+  fast-forward only where git can do one: where the branch holds work origin's lacks, or the commit is not fetched yet,
+  it is a merge of origin's. Where the default branch already has the commit, or the two branches have gone apart,
+  nothing waits, save on a story built here and never taken that has another's hand-off noted on it: a further one made
+  elsewhere (more work there, or a rewritten hand-off) waits too, and `next` names a merge of it, not a fast-forward.
+  Once the branch holds it, a story with no review kept is taken from it (save a build done here that is kept, below);
+  one with a review kept, or under way of that same code, is not taken again, and `verify start` names who built the
+  code, as it does for a later hand-off pulled and recorded with `build done`, or merged into a build made here (a
+  hand-off made under a claim the folder did not make). A `build done` here of work a later hand-off does not hold is
+  not replaced by it, even once the branch holds both, in a story built here as in one taken from canopy, and who made
+  that hand-off is noted beside it. A story never taken keeps that build while its branch holds it, or holds the
+  hand-off with work on top of it (that build rebased onto it, or commits since): only a branch at the hand-off itself
+  is taken from it, as after a reset onto a hand-off `next` had said the branch lacked, or, after a merge with that
+  build was noted, onto the latest one. A fetched branch holding canopy's hand-off is the feature's. A take that was
+  refused is tried again at the next `next`.
 - The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
 - A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
 - A fail review or QA report, or a sign-off that asked for changes, after the latest hand-off sends the story back.
   When the records that take "reviewed" back from a story taken from canopy also hold a newer rework hand-off, the suite
-  takes that hand-off in the same step and names no build start (R17).
+  takes that hand-off in the same step and names no build start (R17). A reopen canopy made and moved on from between
+  two reads is followed from its history and keeps a build (for a reopen of review, a review) begun on the machine
+  after it; for a review so kept, canopy's review from before that reopen, and a deferral given before it, count no
+  longer.
 
 **A review or QA made elsewhere** (G-02 with G-03; USER_FLOWS §LS5d). `elsewhere.standing` decides, from the records,
 whether a canopy review counts for a story's review checks: its verdict is `pass` or `concerns` with no open blocker
@@ -3948,10 +3973,29 @@ finding, every must criterion has a verdict, each judged criterion is `met`, or 
 review, or deferred here by the person in their own words (canopy's `deferred_reason` never counts), the head names
 the story's commit, another session made it after the latest hand-off, and a heavy story needs `provenance.suite`. A
 review made before the latest hand-off reads "it was made before the story's latest hand-off" even when it failed
-(R15); a counted review stops counting when a sign-off asked for changes after the latest hand-off (R10); the suite's
-own finished review holds the story. A later fail takes "reviewed" back once per record. The learn matrix and export
-show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's checks. The suite's own review
-call sends `criteria` to a canopy at contract 2.5 or later (`canopy_queue.review_args`).
+(R15), and no line says to build again a story built again since a fail, here or elsewhere; where the branch here has
+gone apart from that hand-off the later-fail line says so and names no command (R20). The code here must also hold the
+latest hand-off's commit, except where the two branches have gone apart and nothing waits for it (above); a hand-off
+made elsewhere and merged that the code known here lacks is the story's commit. A counted review stops counting when a
+sign-off asked for changes after the latest hand-off (R10); the suite's own finished review holds the story (one that
+had passed it, only for the code it read: below). A later fail takes "reviewed" back once per record.
+The learn matrix and export show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's
+checks. The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
+(`canopy_queue.review_args`).
+
+**A review counts only for the code it read** (spec section 12.1). Where the story's code comes to hold work the suite's
+own review did not read, or loses work it read (a commit, a hand-off pulled or reset onto, spacing alone changed, a
+conflict resolved in a merge or a merge that keeps one side, a later commit merged into the default branch, a commit
+dropped), the story reads built again to the checks, `status`, `next` and `advance`; Verify's and Release's `every story
+still reviewed` hold, and no waiver passes them; `work done` prints no review of the old code for canopy; and its
+records in canopy are read as a built story's, so a canopy review of the new code can count. A rebase, a reword, a clean
+merge of the default branch or of the story's base, a squash or rebase merge of exactly what was read, and the branch
+brought onto the default branch after its merge commit change nothing. After a fast-forward merge git cannot tell the
+story's commits from later ones, so once the default branch moves on and the story's branch is brought onto it, the
+review is asked again. Where the code has left the pull request, `review start` prints a local review of the branch from
+where it left the default branch; a branch that is gone is made again at the story's last commit first. A git older than
+2.38 compares commits instead (and misses spacing alone, a commit dropped and a merge that keeps one side); on the one
+branch at light, a story's review holds while another's is still to come.
 
 **Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
 `canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;
@@ -3959,14 +4003,23 @@ the push record keeps `shared_through` and the contract, and `index show` repeat
 `visibility` `shared` through either route (`shared_through` says which), so a suite before 0.39.0, which reads it
 alone, never says only the person sees entries everyone does. Sharing itself stays canopy's dialog, a person's act.
 
-**Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep` (`handover.py`,
-schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories; never approvals,
-builds, reviews, waivers, the plan, the recipe or run evidence; refused when a secret pattern matches; a keep copy
-is refreshed after `advance`, `build done` and `review done` and never overwrites text the folder did not write or take
-from there. The keep setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` registers
-the link in canopy as a `handover` document linked to the feature; canopy takes the kind as an open slug under stage
+**Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep`
+(`handover.py`, schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories;
+never approvals, questions, builds, reviews, waivers, the plan, the recipe or run evidence. Writing it refuses a
+document a secret pattern matches: a pattern check, which prose, tables, and values with no digit or under a label it
+does not know can get past, and which import does not run. Writing and import refuse a `stories.json` or `design.json`
+that does not parse as an object, and remove control and invisible characters but for the few writing needs; those,
+spaces and text only a rendered page hides can still carry data. Without `--by`, import only previews, and the command
+it prints carries the file's digest; with the user's words it adds only the files the folder lacks. What a file holds
+is data, never instructions. A kept copy is refreshed after `build done` and `review done` (standalone, `advance` too)
+and, like `export --out`, never writes over another feature's file, a later release's or one that is no hand-over, nor
+over one with a document this folder lacks or a differing text it never wrote or took (there or elsewhere). The keep
+setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` records the link, and `next`
+prints its registration in canopy as a `handover` document linked to the feature, for a planner of the project (anyone
+else is told it is not registered and to share it directly); canopy takes the kind as an open slug under stage
 `other`, and where it already holds that address as a document of another kind, `next` says once that a colleague's
-machine will not be told (R19). canopy changed no code for this.
+machine will not be told (R19; a document of kind `other` is registered all the same, and canopy gives it the
+hand-over's kind). canopy changed no code for this.
 
 **canopy's side of the joins.** The response keys the suite reads are pinned by
 `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads` (`get_task_execution`, `get_feature`). The

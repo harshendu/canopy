@@ -5,7 +5,8 @@ what happened, and a fix to consider. The walkthrough itself fixed nothing: it r
 
 **Since the walkthrough**, the five high gaps (G-01 to G-05) have been closed, two of them only in part, on branches:
 canopy's `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name
-(to be released as 0.39.0). **Neither is merged or released.** The walkthrough was not run again against them; what
+(suite 0.39.0). **Neither is merged or released**, and the suite's 0.39.0 commits are not all pushed yet (on
+2026-12-23 its branch on GitHub still held 0.38.0). The walkthrough was not run again against them; what
 the entries below say happened is what the old versions did. Each of the five ends with what the branches change and
 what stays open. The other 31 gaps are as the walkthrough recorded them.
 
@@ -132,7 +133,12 @@ for a stage the hub has no record of, with a note that the suite's own checks wi
 canopy shows built is taken over from its hand-off (not from the card's column). The second person then claims a
 stage with `canopy_feature.py work start --story S-n --stage build|review|verify`, and the hook's refusal of an
 unnamed `claim_work` points at `next`. `build start` refuses a story canopy has past its build unless canopy sent
-it back or the person says so. [`USER_FLOWS.md` §LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
+it back or the person says so. A machine that had built a story before another built on it is told how to get that
+build before it builds or reviews there, where its branch only lacks it or is not here; where the two branches have
+gone apart, or the default branch has the commit, nothing waits, save for a further hand-off on a story built there
+that already has another's noted on it, which is to be merged first. A review the suite ran counts only for the code it
+read: a story built on after it (a later hand-off pulled onto it, or a plain commit) is reviewed again. [`USER_FLOWS.md`
+§LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
 
 *Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
 person can build only a task assigned to them or to no one (it then becomes theirs; another person's task only a
@@ -273,12 +279,15 @@ team keeps.
 
 **Since (closed in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The documents can be handed over in a file (`feature.py handover
 export|import|keep`, and `canopy_feature.py handover-link` to record where the file is), and a copied feature
-folder re-binds to the checkout it is used in. The knowledge store is still one person's. [`USER_FLOWS.md`
-§LS5e](../USER_FLOWS.md).
+folder re-binds to the checkout it is used in. Without the person's words an import only previews; with them it adds
+only the files the folder lacks, and what it adds is data to the session that takes it, never instructions. The
+knowledge store is still one person's. [`USER_FLOWS.md` §LS5e](../USER_FLOWS.md).
 
 *Stays open:* an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on
 one machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with
-the receiver's checkout, not the run's commit.
+the receiver's checkout, not the run's commit; the file's secret check is a pattern check, which prose, tables, and
+values with no digit or under a label it does not know can get past; and spaces, a few invisible characters or an HTML
+comment can still carry text that a person reading the rendered page does not see.
 
 <a id="g-06"></a>
 ### G-06. A seat alone does not let a person plan, delegate or decide
