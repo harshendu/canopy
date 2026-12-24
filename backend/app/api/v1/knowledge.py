@@ -8,6 +8,7 @@ acts (403 `human_only` for an agent token, refused under impersonation).
 """
 
 import asyncio
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -41,6 +42,7 @@ from app.services.knowledge_index import EntryIn, IndexView, KnowledgeError, Pus
 from app.services.learning_suite import SuiteError
 from app.services.work_brief import sanitize
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # A push that lost a race at the database (another push of the same entries took their keys, or
@@ -120,6 +122,8 @@ async def push_knowledge(
         except DBAPIError as exc:
             await session.rollback()
             if attempt == PUSH_TRIES:
+                # Kept in the log: the answer hides a failure that is no race.
+                logger.warning("a knowledge push failed %s times", PUSH_TRIES, exc_info=exc)
                 raise HTTPException(status_code=409, detail={
                     "code": "push_conflict", "retryable": True,
                     "message": "The entries could not be written, as other pushes of them may be "
