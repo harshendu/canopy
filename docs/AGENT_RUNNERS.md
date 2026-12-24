@@ -77,8 +77,9 @@ itself. The same holds for a QA runner.
 A GitHub workflow that starts a reviewer session when a PR opens or changes. The reviewer claims
 the task in *In Review* (canopy refuses if the same session implemented it), reviews against the
 brief, and submits a verdict; it has no edit tools, so it can't be talked into changing the code.
-The verdict carries one entry per acceptance criterion the brief lists (`submit_review`'s
-`criteria`) and `head_sha`, the commit it reviewed. A claim let in by *Who may claim* cannot
+The verdict carries one entry per acceptance criterion of the task — its story's and the
+feature-wide ones, not the other stories' the brief also lists (`submit_review`'s `criteria`) —
+and `head_sha`, the commit it reviewed. A claim let in by *Who may claim* cannot
 replace the builder's plan or move the card past the next column.
 
 ```yaml

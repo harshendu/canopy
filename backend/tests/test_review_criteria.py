@@ -36,9 +36,12 @@ POLICIES: dict[str, Any] = {
 }
 LONG_TEXT = "Refunds are idempotent by order. " + "x" * 400
 
+# This task's criteria only: canopy keeps no verdict on another story's.
 VERDICT_INSTRUCTION = (
-    "One verdict per acceptance criterion the brief lists (met | partly | not_met | "
-    "cannot_tell) in submit_review's criteria; send head_sha, the commit you reviewed.")
+    "One verdict per acceptance criterion of this task (met | partly | not_met | cannot_tell) in "
+    "submit_review's criteria: where the spec has stories, those of intent.story, of any story "
+    "intent.note names and the feature-wide ones, never the other stories'; send head_sha, the "
+    "commit you reviewed.")
 HEAVY_SENTENCE = (
     "This story is reviewed at heavy: the learning suite counts only a review it ran itself. "
     "Yours is recorded and moves the card.")

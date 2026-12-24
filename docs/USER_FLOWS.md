@@ -3398,8 +3398,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 
   The card moves as the verdict says. The skills tell the session to tell the user these.
 - **The brief's review additions.** A review column's exit contract carries `review_criteria`
-  (`One verdict per acceptance criterion the brief lists (met | partly | not_met | cannot_tell) in
-  submit_review's criteria; send head_sha, the commit you reviewed.`) and, connected at heavy
+  (`One verdict per acceptance criterion of this task (met | partly | not_met | cannot_tell) in
+  submit_review's criteria: where the spec has stories, those of intent.story, of any story
+  intent.note names and the feature-wide ones, never the other stories'; send head_sha, the commit
+  you reviewed.` — the intent lists the other stories' criteria too, and a verdict on one is
+  dropped) and, connected at heavy
   effort, `review_heavy` (the heavy sentence above). After a fail, the next brief's
   `history.findings[]` for that review carries `criteria_not_met` (reference, verdict, note cut to
   300, at most 20; a criterion a person has waived is left out, whenever it was waived, and the key

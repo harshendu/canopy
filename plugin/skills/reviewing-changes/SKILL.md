@@ -29,7 +29,7 @@ From the brief:
 - **Rules** — `rules.guidance` (team process) and `rules.attestations` (the Definition of Done the
   hand-off attested — check the evidence, don't take it on faith).
 - **The exit contract** — `stage.exit_contract.review_criteria` asks for one verdict per
-  acceptance criterion the brief lists; give them for this task's only, as under **Intent**.
+  acceptance criterion of this task, as under **Intent**.
   `stage.exit_contract.review_heavy` (connected, at heavy effort) says the learning suite counts
   only a review it ran itself: tell the user that before you start.
 
