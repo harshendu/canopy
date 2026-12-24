@@ -3388,7 +3388,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `evaluation.advisories`:
   - `review_criteria_unmet` (pass or concerns, and a must criterion judged other than `met`; one
     a person waived is not counted, though it still needs its verdict):
-    `The review says {verdict}, but {n} must criteria are not met: {refs}.`
+    `The review says {verdict}, but {n} must criteria are not marked met: {refs}.` (`1 must
+    criterion is not marked met` for one).
   - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and,
     while connected, `A feature in the learning suite will not count this review until every must
     criterion has one.`
@@ -3412,8 +3413,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **UI** (the task panel's **Agent work** and the gate page): a review's header reads `Latest
   review · revision 1 · pass · by Claire Dubois (agent session)` (a QA report's gains the same
   byline); collapsed, `Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met` (zero
-  parts omitted); an amber line when a pass or concerns has any criterion not met (`The review says
-  pass, but 1 criterion is not met.`); expanded, each criterion with its text, `AC-2.2 · Not met:
+  parts omitted); an amber line when a pass or concerns has any criterion not marked met (`The review
+  says pass, but 1 criterion is not marked met.`); expanded, each criterion with its text, `AC-2.2 · Not met:
   <note> · Reviewer's note on deferring: <reason> (not a waiver)` (Met, Partly met, Not met, Can't
   tell), then `These are this review's words. The spec's criteria are unchanged.`; `Reviewed commit
   1a2b3c4`; and on a review of a task with a spec that judged none, `No verdict per criterion was

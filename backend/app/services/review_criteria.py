@@ -143,8 +143,8 @@ def advisories(
     effort: str | None,
     waived: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """What canopy says of a review on a task with must criteria: a pass or concerns that leaves
-    a judged must not met, must criteria with no verdict, and (connected, the claim's review
+    """What canopy says of a review on a task with must criteria: a pass or concerns that judges
+    a must other than met, must criteria with no verdict, and (connected, the claim's review
     effort heavy) that the learning suite will not count it. A criterion in `waived` (its
     reference) is not named as unmet, as a person has dropped it, but still needs its verdict.
     Pure."""
@@ -155,9 +155,11 @@ def advisories(
     missing = [r for r in must_refs if r not in given]
     out: list[dict[str, Any]] = []
     if unmet and verdict in ("pass", "concerns"):
+        # "partly" and "cannot_tell" count too, so: not marked met, never "not met".
         out.append(_advisory(
             "review_criteria_unmet", unmet,
-            f"The review says {verdict}, but {len(unmet)} must criteria are not met: "
+            f"The review says {verdict}, but {len(unmet)} must "
+            f"{'criterion is' if len(unmet) == 1 else 'criteria are'} not marked met: "
             f"{_named(unmet)}."))
     if missing:
         out.append(_advisory(

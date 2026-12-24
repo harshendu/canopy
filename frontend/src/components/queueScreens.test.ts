@@ -144,7 +144,7 @@ describe("the task drawer", () => {
     expect(html).toContain("Latest QA report · revision 1 · pass · by Claire Dubois");
     expect(html).not.toContain("Claire Dubois (agent session)Latest QA");
     expect(html).toContain("Reviewer's verdict per criterion: 1 met · 1 not met");
-    expect(html).toContain("The review says pass, but 1 criterion is not met.");
+    expect(html).toContain("The review says pass, but 1 criterion is not marked met.");
     expect(html).toContain(
       "AC-2.2 · Not met: times out · Reviewer's note on deferring: next sprint (not a waiver)",
     );
@@ -314,7 +314,7 @@ describe("the sign-off page", () => {
     expect(page).toContain("review revision 1 · pass · by Claire Dubois (agent session)");
     expect(page).toContain("QA report revision 1 · pass · by Claire Dubois");
     expect(page).toContain("Reviewer's verdict per criterion: 1 met · 1 not met");
-    expect(page).toContain("The review says pass, but 1 criterion is not met.");
+    expect(page).toContain("The review says pass, but 1 criterion is not marked met.");
     expect(page).toContain("These are this review's words. The spec's criteria are unchanged.");
     expect(page).toContain("Reviewed commit 1a2b3c4");
   });

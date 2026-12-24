@@ -394,7 +394,7 @@ def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
     out = review_criteria.advisories("pass", judged, must, connected=False, effort=None)
     assert out == [
         {"code": "review_criteria_unmet", "criteria": ["AC-1.2"], "omitted": 0,
-         "message": "The review says pass, but 1 must criteria are not met: AC-1.2."},
+         "message": "The review says pass, but 1 must criterion is not marked met: AC-1.2."},
         {"code": "review_criteria_missing", "criteria": ["AC-0.1"], "omitted": 0,
          "message": "No verdict for AC-0.1."},
     ]
@@ -403,10 +403,10 @@ def test_advisories_say_what_is_unmet_missing_and_heavy() -> None:
         "concerns", judged, must, connected=False, effort=None))[0] == "review_criteria_unmet"
     assert _codes(review_criteria.advisories(
         "fail", judged, must, connected=False, effort=None)) == ["review_criteria_missing"]
-    # not_met and cannot_tell are not met either.
+    # not_met and cannot_tell are not marked met either; "not met" would be wrong of the latter.
     every = _judged(AC_1_1="not_met", AC_1_2="cannot_tell", AC_0_1="met")
     [unmet] = review_criteria.advisories("pass", every, must, connected=False, effort=None)
-    assert unmet["message"] == ("The review says pass, but 2 must criteria are not met: "
+    assert unmet["message"] == ("The review says pass, but 2 must criteria are not marked met: "
                                 "AC-1.1, AC-1.2.")
     # Connected, the missing one says what the suite will do; at heavy, that it will not count.
     out = review_criteria.advisories("pass", judged, must, connected=True, effort="heavy")
@@ -451,7 +451,7 @@ async def test_a_pass_with_an_unmet_must_is_accepted_and_warned(
     # AC-1.2 is a should; AC-0.1 is a feature-wide must with no verdict.
     assert done.json()["evaluation"]["advisories"] == [
         {"code": "review_criteria_unmet", "criteria": ["AC-1.1"], "omitted": 0,
-         "message": "The review says pass, but 1 must criteria are not met: AC-1.1."},
+         "message": "The review says pass, but 1 must criterion is not marked met: AC-1.1."},
         {"code": "review_criteria_missing", "criteria": ["AC-0.1"], "omitted": 0,
          "message": "No verdict for AC-0.1."},
     ]

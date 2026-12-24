@@ -217,7 +217,8 @@ export function criteriaSummary(list: CriterionVerdict[]): string {
   return parts.length ? `Reviewer's verdict per criterion: ${parts.join(" · ")}` : "";
 }
 
-/** The warning when a review passes (or has concerns) with a criterion not met. */
+/** The warning when a review passes (or has concerns) with a criterion judged other than met:
+ *  "partly" and "can't tell" count, so it says "not marked met", never "not met". */
 export function unmetLine(
   verdict: string | null | undefined,
   list: CriterionVerdict[],
@@ -225,7 +226,7 @@ export function unmetLine(
   if (verdict !== "pass" && verdict !== "concerns") return null;
   const n = list.filter((c) => c.verdict !== "met").length;
   if (n === 0) return null;
-  return `The review says ${verdict}, but ${n} ${n === 1 ? "criterion is" : "criteria are"} not met.`;
+  return `The review says ${verdict}, but ${n} ${n === 1 ? "criterion is" : "criteria are"} not marked met.`;
 }
 
 /** "AC-2.2 · Not met: <note> · Reviewer's note on deferring: <reason> (not a waiver)". */

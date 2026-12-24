@@ -338,15 +338,15 @@ describe("a review's verdict per criterion", () => {
     expect(criteriaSummary([])).toBe("");
   });
 
-  it("warns when a passing review left a criterion not met", () => {
+  it("warns when a passing review left a criterion not marked met", () => {
     const list = criteriaOf(data);
-    expect(unmetLine("pass", list)).toBe("The review says pass, but 2 criteria are not met.");
+    expect(unmetLine("pass", list)).toBe("The review says pass, but 2 criteria are not marked met.");
     expect(unmetLine("concerns", list.slice(2, 3))).toBe(
-      "The review says concerns, but 1 criterion is not met.",
+      "The review says concerns, but 1 criterion is not marked met.",
     );
-    // Partly met and cannot tell are not met either.
+    // Partly met and cannot tell count too, though neither says "not met".
     expect(unmetLine("pass", [{ criterion_ref: "AC-1", verdict: "cannot_tell" }])).toBe(
-      "The review says pass, but 1 criterion is not met.",
+      "The review says pass, but 1 criterion is not marked met.",
     );
     expect(unmetLine("fail", list)).toBeNull();
     expect(unmetLine(null, list)).toBeNull();
