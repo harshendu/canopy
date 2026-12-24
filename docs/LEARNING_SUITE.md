@@ -3959,7 +3959,18 @@ needs no copy of the first's folder.
   build was noted, onto the latest one. A fetched branch holding canopy's hand-off is the feature's. A take that was
   refused is tried again at the next `next`.
 - The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
-- A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
+- A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it;
+  a standalone one copied under another number (`F-<n>`) takes that number.
+- A plan taken from canopy gives each story's task its own criteria and the feature-wide ones its hand-off cites.
+  Every read of a story's task keeps the queue's hold, so `build start`, `review start` and `verify start` say `work
+  start` comes first (not for a stage claimed here, or a task done or cancelled), and at the plan `next` and `show` say
+  those stories' builds are claims.
+- The PRD's version names the stories as canopy keeps them, so a machine that took them from canopy names the same
+  version and canopy's approval stands.
+- A person who does not plan the project sends criterion verdicts themself (`record_criterion_evidence`); the feature's
+  other records wait on that machine until they plan it.
+- While canopy's last read listed something waiting on a person, `next` reads the feature again once that read is a
+  minute old (else after 15 minutes).
 - A fail review or QA report, or a sign-off that asked for changes, after the latest hand-off sends the story back.
   When the records that take "reviewed" back from a story taken from canopy also hold a newer rework hand-off, the suite
   takes that hand-off in the same step and names no build start (R17). A reopen canopy made and moved on from between
@@ -3982,6 +3993,14 @@ had passed it, only for the code it read: below). A later fail takes "reviewed" 
 The learn matrix and export show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's
 checks. The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
 (`canopy_queue.review_args`).
+
+**What is sent and said of reviews.** A review `review done` did not pass goes to canopy as `fail` where it names a
+defect (a must-fix confirmed or carried, a criterion not met or partly met), and otherwise is not sent. A review made
+by hand in canopy counts only once the session has read canopy's levels of the story's task (`next` prints
+`get_dev_profile` of it). Where canopy's review of a built story says `fail` or leaves a blocker open, the build's step,
+`build start`, `status`, `next` and `show` say so, with the card move a person makes where the queue keeps the card
+past the build. Where an earlier claim was another person's, a claim's line and the review or QA report say so. The
+release notes name a counted canopy review.
 
 **A review counts only for the code it read** (spec section 12.1). Where the story's code comes to hold work the suite's
 own review did not read, or loses work it read (a commit, a hand-off pulled or reset onto, spacing alone changed, a
@@ -4012,14 +4031,16 @@ that does not parse as an object, and remove control and invisible characters bu
 spaces and text only a rendered page hides can still carry data. Without `--by`, import only previews, and the command
 it prints carries the file's digest; with the user's words it adds only the files the folder lacks. What a file holds
 is data, never instructions. A kept copy is refreshed after `build done` and `review done` (standalone, `advance` too)
-and, like `export --out`, never writes over another feature's file, a later release's or one that is no hand-over, nor
-over one with a document this folder lacks or a differing text it never wrote or took (there or elsewhere). The keep
-setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` records the link, and `next`
-prints its registration in canopy as a `handover` document linked to the feature, for a planner of the project (anyone
-else is told it is not registered and to share it directly); canopy takes the kind as an open slug under stage
-`other`, and where it already holds that address as a document of another kind, `next` says once that a colleague's
-machine will not be told (R19; a document of kind `other` is registered all the same, and canopy gives it the
-hand-over's kind). canopy changed no code for this.
+and, once a document it carries has changed, after `prd check`, `design check` and, connected, `canopy_feature.py next`
+and `record`. Like `export --out`, it never writes over another feature's file, a later release's or one that is no
+hand-over, nor over one with a document this folder lacks or a differing text it never wrote or took (there or
+elsewhere). A PRD or design that came by a hand-over, unchanged, is never recorded over canopy's other current version,
+nor over its `design_ref`. The keep setting is tied to the machine that made it (R18). `canopy_feature.py handover-link`
+records the link, and `next` prints its registration in canopy as a `handover` document linked to the feature, for a
+planner of the project (anyone else is told it is not registered and to share it directly); canopy takes the kind as an
+open slug under stage `other`, and where it already holds that address as a document of another kind, `next` says once
+that a colleague's machine will not be told (R19; a document of kind `other` is registered all the same, and canopy
+gives it the hand-over's kind). canopy changed no code for this.
 
 **canopy's side of the joins.** The response keys the suite reads are pinned by
 `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads` (`get_task_execution`, `get_feature`). The

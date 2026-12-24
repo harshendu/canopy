@@ -3345,7 +3345,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   "the same session"). A
   `fail` verdict sends the task back to the
   column the work came from (**rework**, with the review in the next brief); past the column's
-  `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
+  `max_rework` (default 3) canopy opens an **escalation** gate instead of looping. A connected
+  suite (0.39.0) never sends a review it did not pass as `pass` or `concerns` (§LS5a).
 - **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id
   | criterion_ref, ref, steps, expected, actual, result: pass|fail|skipped, evidence_url}])`). A
   case's **`evidence_url`** (the M4 trials' finding 1, `docs/LEARNING_SUITE.md` §16.17: the field
@@ -4174,7 +4175,11 @@ criteria (§AE3, §AE6); two are kept only while connected:
   verdict `review done` recorded, a note (the review's reason, at most 500 characters) and, for one
   the person deferred here, their reason as `deferred_reason` (which canopy shows and no suite
   counts). A claim canopy refuses is reported with its message (up to 300 characters), so the
-  session sees who may claim it (§AE3).
+  session sees who may claim it (§AE3). A review its own `review done` did not pass (the story
+  still `reviewing`) never goes as `pass` or `concerns`, which canopy counts as reviewed: with a
+  must-fix confirmed or carried over, or a criterion not met or partly met, `work done` prints it
+  as `fail`; otherwise it prints nothing until what the review waits on (an unsure or unverified
+  must-fix, a criterion it could not tell) is settled.
 - **UI:** task panel → **Agent work**: the working claim's profile, and under **Claims** every
   claim the task has had, oldest first, each with "Profile: build · heavy effort · kits …"; each
   review and QA report with its verdict, findings, cases and how distinct its session was, and
@@ -4223,7 +4228,12 @@ claims.
   spec (order, branches, bases); `design.json` is not rebuilt, the design's and PRD's links are
   printed, and with it absent the suite never sends or clears design references, components or
   decisions. A plan canopy has not finalised, or one still waiting for its tracker's sync, is
-  said, and nothing is taken.
+  said, and nothing is taken. Each story's task takes its own criteria and the feature-wide ones
+  its hand-off cites (canopy's plan does not say which story holds one), also when that hand-off
+  is read after the plan was taken.
+- **The PRD's version** names `prd.md` and the stories as canopy keeps them (criteria as their
+  text, with canopy's default kind and priorities), so a machine that took the stories from canopy
+  names the same version and canopy's approval stands.
 - **A story is taken as built only from a hand-off**, never from the column: its branch holds the
   hand-off's commit (canopy has it built, which means the hand-off links a pull request, and the
   commit is not already in the default branch), or, the branch gone after a merge, canopy has the
@@ -4267,6 +4277,14 @@ claims.
   or a sign-off that asked for changes, after the latest hand-off) or the person says so
   (`feature.py build start S-n --adopt --by "<their words>"`). A story built by hand uses the same
   `--adopt` step, then `build done S-n`.
+- **Stories canopy's queue holds** (delegated to agents, the intake on). Every read of a story's
+  task, a take-over's too, keeps that: `build start`, `review start` and `verify start` then say
+  `work start` comes first, unless this machine holds the stage's claim or canopy has the task done
+  or cancelled, and at the plan `next` and `show` say those stories' builds are claims there.
+- **A person who does not plan the project** still sends each criterion's verdict themself
+  (`record_criterion_evidence`, which canopy takes from any contributor). The feature's other
+  records wait on that machine, which alone holds them; `next` there sends them once the person
+  plans the project.
 - **The hook** holds a `claim_work` that names no task as it holds one naming a story's task,
   when canopy could pick a story of the followed feature for it (with or without a plan here),
   and its refusal points at `next`. A second person takes a story's stage with
@@ -4292,6 +4310,10 @@ claims.
   a run of the suite (`provenance.suite`, the session's word). The suite's own finished review of a
   build holds the story: a review made elsewhere does not pass it. One that had passed the story no
   longer holds it once the code has changed (next).
+- **A review made by hand** in canopy (no `provenance.suite`) counts only once this session has
+  read canopy's development levels of the story's task, since a story's effort may be its task's
+  own: `next` prints `get_dev_profile` of the task
+  (`GET /api/v1/tasks/{id}/dev-profile/effective`) for a story with such a review.
 - **A review the suite ran counts only for the code it read.** Where the story's code comes to hold
   work that review did not read (a commit, a hand-off pulled or reset onto, spacing alone changed,
   a conflict resolved in a merge or a merge that keeps one side), or loses work it read (a commit
@@ -4317,10 +4339,20 @@ claims.
   fail (a review or a QA report) takes "reviewed" back once, a local review included; when the
   records that do so to a story taken from canopy also hold a newer rework hand-off, the suite takes
   that hand-off in the same step and names no build start.
+- **What the author is told.** Where canopy's review of a built story says `fail` or leaves a
+  blocker open, the build's step, `build start`, `status` and `canopy_feature.py next` and `show`
+  say so with the blockers; where canopy's queue keeps the card past the build, they say a person
+  moves it back to the implementer's column before the build is claimed again (the suite never
+  moves a task).
+- **Whose session it was.** A review or QA claim's line, and the review or QA report the suite
+  sends, say `the same person, a separate session` only where the earlier claims were this
+  person's, `another person than the build's, a separate session` (or `the review's`) where not,
+  and only `a separate session` where canopy's read cannot tell.
 - **Where it shows.** The learn matrix and the export read `canopy: <verdicts> (<who>)` in the
   review column; a QA report canopy holds reads `canopy QA: pass|fail (<who>)` under verify when
   there is no local verdict, and a fail reads `verify: failed in canopy (<who>)`. A move's note
-  adds `S-2 reviewed in canopy (<who>), not by the suite.`
+  adds `S-2 reviewed in canopy (<who>), not by the suite.` The release notes name a counted
+  canopy review too: `reviewed in canopy (<verdict>, <who>)`.
 - **QA done elsewhere never meets Verify's checks**: they need a run of the code (recipe,
   validation plan, health, tests), which a QA report does not carry.
 
@@ -4329,7 +4361,9 @@ canopy is the state's source; this carries only documents
 ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23).
 
 - **Re-bind.** A feature folder copied to another machine binds to the current checkout of the
-  same repository on the first command that picks it, when its own checkout is not there.
+  same repository on the first command that picks it, when its own checkout is not there. A
+  standalone folder copied under another number (`F-<n>`) takes that number, said once, so that
+  `--feature F-<n>` and the printed commands mean the copy.
 - **Export** *(a person)*: `feature.py handover export [--out <file>]` writes `idea.md`, `prd.md`,
   `design.md` and `design.json` (and, standalone only, `stories.json`), outside any git checkout
   (without `--out`, in the plugin's cache). It leaves out approvals, questions and their answers,
@@ -4355,10 +4389,15 @@ canopy is the state's source; this carries only documents
   first (for a standalone feature, with `--feature F-n`). Refused: another repository's file, an
   unknown file name, a file over 5 MB or not of the hand-over schema, an unparseable table, a
   symlinked document in the feature's folder.
+- **What came is not recorded over canopy's** *(connected)*: a PRD or design that came by a
+  hand-over and is unchanged since, where canopy's current version differs, is never recorded as
+  a new version, and where such a `design.json` would change a criterion's `design_ref` canopy
+  holds, canopy's stays; `next` says both. A change made here is recorded and sent as usual.
 - **Keep** *(a person)*: `feature.py handover keep --to <a folder that exists> --by "<their
   words>"` keeps a copy there (`keep --off` stops), rewritten after `build done` and `review done`
-  (standalone, also `advance`). Nothing else rewrites it on its own: a later change to the PRD or
-  design reaches it at the next of those, or when `keep` is run again. A rewrite that fails says
+  (standalone, also `advance`) and, once a document it carries has changed since it was written,
+  after `prd check`, `design check` and, for a connected feature, `canopy_feature.py next` and
+  `record`. Nothing else rewrites it on its own; `keep` run again does. A rewrite that fails says
   one line and fails nothing. The setting is tied to the machine that made it: on another, nothing
   is written and it says so once. Once (and once more on another machine that gets a copied folder
   whose copy was kept elsewhere), on a connected feature with an approved PRD and no copy kept from
@@ -4841,6 +4880,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   they stood and each waiver (its check, its reason, `waiver` or `go_on`, and by whom).
 - **Who:** the feature's owner (a contributor) or a planner of its project, and sessions acting
   for them (`403 not_permitted`); a token scoped to other projects is refused.
+- **A person's answer reaches a connected session soon:** while its last read of the feature
+  listed something waiting on a person, `canopy_feature.py next` reads it again once that read is
+  a minute old (otherwise after 15 minutes).
 
 ### FL4. Across projects: the initiative strip and a session's summary
 - **UI:** the initiative cockpit's **Features by stage**: its projects' live features by stage
@@ -5429,6 +5471,10 @@ backlog:
   plugin) — no React wizard (deliberate); the Docs **tab** itself is built (read + add links).
 - Project rename/archive/date edits (B4) — the header has the weekend toggle + health/status/tags
   meta bar; renaming/archiving/dates are still API-only.
+- Decisions (§G2, §G3): changing the components of a decision that already exists is API-only
+  (`PATCH /api/v1/architecture/adrs/{id}` with `component_ids`, which replaces the list). The
+  Decisions tab sets them when a decision is created and no MCP tool changes them afterwards
+  (`transition_adr` sends only `status` and `decide_by`), so name them when it is proposed.
 - Agent work (§AE): **reassigning** a gate to named engineers and **withdrawing** a gate are
   API-only (`POST /gates/{id}/reassign`, `/cancel`); **edit and approve** (a planner's own plan
   revision in one step) isn't offered on the gate page — add a note or request changes instead;
