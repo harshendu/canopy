@@ -349,7 +349,8 @@ export function decisionText(d: DecisionDoc): string {
   const who = APPROVERS.find((a) => a.value === d.approvers)?.label ?? d.approvers ?? "the project's planners";
   const via = (d.satisfied_by ?? ["canopy"]).filter((s) => s !== "canopy");
   const parts = [`${who} sign off ${conditionsText(d.when) === "always" ? "every task" : `when ${conditionsText(d.when)}`}`];
-  if (d.exclude_requester !== false) parts.push("not the requester");
+  // Separation (on by default) leaves out every hand-off author as well as the requester.
+  if (d.exclude_requester !== false) parts.push("not whoever handed off the work or asked for sign-off");
   if (via.length) parts.push(`a ${via.map((v) => (v === "pr_merge" ? "merge" : "PR approval")).join(" or ")} counts`);
   return parts.join(" · ");
 }

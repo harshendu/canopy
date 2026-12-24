@@ -139,7 +139,12 @@ describe("policy wording", () => {
     ]);
     expect(
       decisionText({ approvers: "project_planners", when: "always", satisfied_by: ["canopy", "pr_approval", "pr_merge"] }),
-    ).toBe("The project's planners sign off every task · not the requester · a PR approval or merge counts");
+    ).toBe(
+      "The project's planners sign off every task · not whoever handed off the work or asked for sign-off · a PR approval or merge counts",
+    );
+    expect(decisionText({ approvers: "project_planners", when: "always", exclude_requester: false })).toBe(
+      "The project's planners sign off every task",
+    );
   });
 
   it("finds where a scope's policy is edited", () => {
