@@ -244,6 +244,19 @@ describe("who holds a claim", () => {
     expect(claimWorkingText({ label: null, holder_name: null })).toBe("An agent session is working on it");
   });
 
+  it("says a claim that ended at a gate waits only while something still does", () => {
+    const gated = { ...claim, state: "completed" as const, outcome: "gated" as const };
+    expect(claimRowText(gated)).toBe("reviewer · attempt 1 at Review · waiting on a person · Claire Dubois");
+    expect(claimRowText(gated, false)).toBe(
+      "reviewer · attempt 1 at Review · stopped for a decision · Claire Dubois",
+    );
+    expect(gateClaimText({ ...gated, holder_name: undefined }, false)).toBe(
+      "reviewer-laptop · reviewer · attempt 1 at Review · stopped for a decision",
+    );
+    // Only a gated claim is worded by whether it still waits.
+    expect(claimRowText(claim, false)).toBe("reviewer · attempt 1 at Review · working · Claire Dubois");
+  });
+
   it("adds the name to claim rows, the gate page's claim and the Agents view", () => {
     expect(claimRowText(claim)).toBe("reviewer · attempt 1 at Review · working · Claire Dubois");
     expect(claimRowText({ ...claim, holder_name: null })).toBe("reviewer · attempt 1 at Review · working");

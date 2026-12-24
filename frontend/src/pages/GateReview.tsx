@@ -141,7 +141,9 @@ export default function GateReview() {
           {claim && (
             <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
               <h2 className="font-semibold text-slate-700">The session's claim</h2>
-              <p className="mt-1 text-slate-600">{gateClaimText(claim)}</p>
+              <p className="mt-1 text-slate-600">
+                {gateClaimText(claim, gate.status === "open" && gate.requested_by_claim_id === claim.id)}
+              </p>
               {claimProfile && <p className="mt-1 text-xs text-slate-500">Profile: {claimProfile}</p>}
             </section>
           )}

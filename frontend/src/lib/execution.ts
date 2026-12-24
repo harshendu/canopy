@@ -109,12 +109,15 @@ export function claimAttempt(claim: Pick<WorkClaim, "stage" | "column_attempt">)
   return `attempt ${claim.column_attempt} at ${claim.stage}`;
 }
 
-/** "implementer · attempt 1 at Review · handed off" — one line for a claim. */
+/** "implementer · attempt 1 at Review · handed off" — one line for a claim. One that ended at a
+ *  gate is "waiting on a person" only while `waiting`: once that gate is decided, it says it
+ *  stopped for a decision. */
 export function claimSummary(
   claim: Pick<
     WorkClaim,
     "role" | "stage" | "column_attempt" | "state" | "outcome" | "end_reason"
   >,
+  waiting = true,
 ): string {
   const parts = [claim.role, claimAttempt(claim)];
   if (claim.state === "active") parts.push("working");
@@ -123,7 +126,9 @@ export function claimSummary(
     parts.push(
       claim.outcome === "superseded" && reason
         ? `stopped: ${reason}`
-        : (OUTCOME_LABEL[claim.outcome] ?? claim.outcome),
+        : claim.outcome === "gated" && !waiting
+          ? "stopped for a decision"
+          : (OUTCOME_LABEL[claim.outcome] ?? claim.outcome),
     );
   }
   return parts.join(" · ");
@@ -144,15 +149,19 @@ export function claimWorkingText(claim: {
 type SummaryClaim = Parameters<typeof claimSummary>[0] & Pick<WorkClaim, "holder_name">;
 
 /** A claim row: the summary and whose session it is. */
-export function claimRowText(claim: SummaryClaim): string {
-  return claim.holder_name ? `${claimSummary(claim)} · ${claim.holder_name}` : claimSummary(claim);
+export function claimRowText(claim: SummaryClaim, waiting = true): string {
+  const summary = claimSummary(claim, waiting);
+  return claim.holder_name ? `${summary} · ${claim.holder_name}` : summary;
 }
 
 /** The gate page's claim: the same row, and the session's label while no name is sent. */
-export function gateClaimText(claim: SummaryClaim & Pick<WorkClaim, "agent_label">): string {
+export function gateClaimText(
+  claim: SummaryClaim & Pick<WorkClaim, "agent_label">,
+  waiting = true,
+): string {
   return claim.holder_name
-    ? claimRowText(claim)
-    : `${claim.agent_label ?? "An agent session"} · ${claimSummary(claim)}`;
+    ? claimRowText(claim, waiting)
+    : `${claim.agent_label ?? "An agent session"} · ${claimSummary(claim, waiting)}`;
 }
 
 /** The Agents view's line: who, on which session, doing what. */

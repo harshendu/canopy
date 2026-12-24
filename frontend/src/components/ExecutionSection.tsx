@@ -99,8 +99,9 @@ export default function ExecutionSection({
   const qaReport = latest(data?.artifacts ?? [], "qa_report");
   const claimProfile = claimProfileText(data?.active_claim?.profile);
   // Every claim the task has had, each with the profile it was made under (connected, §6.6).
-  const claims = claimRows(data?.claims ?? [], claimRowText);
   const openGates = (data?.gates ?? []).filter((g) => g.status === "open");
+  const waitingClaims = new Set(openGates.map((g) => g.requested_by_claim_id));
+  const claims = claimRows(data?.claims ?? [], (c) => claimRowText(c, waitingClaims.has(c.id)));
   const events = data?.events ?? [];
   const shown = showAll ? events : events.slice(-6);
 

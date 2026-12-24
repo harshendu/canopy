@@ -318,6 +318,37 @@ describe("the sign-off page", () => {
     expect(page).toContain("These are this review's words. The spec's criteria are unchanged.");
     expect(page).toContain("Reviewed commit 1a2b3c4");
   });
+
+  it("says the claim that asked is waiting only while its gate is open", () => {
+    const claim = { ...CLAIM, state: "completed" as const, outcome: "gated" as const };
+    const row = "reviewer · attempt 1 at Review ·";
+    const open = gatePage(GATE, { claim });
+    expect(open).toContain(`${row} waiting on a person · Claire Dubois`);
+    const decided = gatePage(
+      { ...GATE, status: "approved", decision: "approve", decided_at: "2026-12-22T11:00:00" },
+      { claim },
+    );
+    expect(decided).toContain(`${row} stopped for a decision · Claire Dubois`);
+    expect(decided).not.toContain("waiting on a person");
+    // A claim that ended at an earlier checkpoint is not what a later gate waits on.
+    const later = gatePage({ ...GATE, requested_by_claim_id: null }, { claim });
+    expect(later).toContain(`${row} stopped for a decision · Claire Dubois`);
+  });
+});
+
+describe("the task drawer's claim rows", () => {
+  const claim = { ...CLAIM, state: "completed" as const, outcome: "gated" as const };
+  const row = "reviewer · attempt 1 at Review ·";
+
+  it("wait on a person while the claim's gate is open, and no longer once it is decided", () => {
+    const open = text(drawer(execution({ claims: [claim], gates: [GATE] })));
+    expect(open).toContain(`${row} waiting on a person · Claire Dubois`);
+    const decided = text(
+      drawer(execution({ claims: [claim], gates: [{ ...GATE, status: "approved" }] })),
+    );
+    expect(decided).toContain(`${row} stopped for a decision · Claire Dubois`);
+    expect(decided).not.toContain("waiting on a person");
+  });
 });
 
 describe("the Agents view and the board card", () => {
