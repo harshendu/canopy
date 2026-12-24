@@ -329,6 +329,18 @@ describe("who may claim (a review or QA column)", () => {
     expect(withWorkedBy(review, "implementer").removedClaimants).toBe(false);
   });
 
+  it("hands off what the new role does, when the role has its own", () => {
+    // A template column stores its artifact; the drawer has no control for it.
+    const verify = withClaimants({ worked_by: "qa", artifact: "qa_report" }, "contributors");
+    const builds = withWorkedBy(verify, "implementer");
+    expect(handsOffOf(builds.doc)).toBe("handoff");
+    expect("claimants" in builds.doc).toBe(false);
+    expect(builds.removedClaimants).toBe(true);
+    const build = { worked_by: "implementer", artifact: "handoff" as const };
+    expect(handsOffOf(withWorkedBy(build, "reviewer").doc)).toBe("review");
+    expect(handsOffOf(withWorkedBy(build, "qa").doc)).toBe("qa_report");
+  });
+
   it("leaves nothing only an agent column may carry once no agent works the column", () => {
     // The server refuses `artifact` and `checkpoints` on a queue or decision column, and the
     // drawer shows no control for either there.

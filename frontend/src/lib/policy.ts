@@ -233,6 +233,9 @@ export function withWorkedBy(
   if (!workedBy || workedBy === "human") {
     delete next.artifact;
     delete next.checkpoints;
+  } else if (workedBy === "implementer" || ROLE_ARTIFACT.has(workedBy)) {
+    // The drawer has no control for a stored artifact, so a role with its own default takes it.
+    delete next.artifact;
   }
   if (!next.claimants || mayWidenClaimants(next)) return { doc: next, removedClaimants: false };
   delete next.claimants;

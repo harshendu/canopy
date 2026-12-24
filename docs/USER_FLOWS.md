@@ -3595,7 +3595,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   assigned to someone else. It does not change the assignee and does not notify anyone: tell them,
   or their session finds it with find_work. People it lets in can send work back and can hold the
   task.` Columns that are a team's or the template's add `Saved for {scope}: applies to every
-  project that uses these columns.` Changing *Who works it* so the column hands off neither drops
+  project that uses these columns.` Changing *Who works it* to an implementer, reviewer or QA
+  agent also sets what the column hands off to that role's (a hand-off, a review, a QA report), and
+  changing it so the column hands off neither a review nor a QA report drops
   the setting (`"Who may claim" is removed: this column no longer hands off a review or QA
   report.`); the template dialog warns when any column has it (`"Who may claim" goes back to the
   default on every column.`); the column card reads `Also claimable by anyone with an engineer
