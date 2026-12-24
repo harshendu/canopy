@@ -720,7 +720,7 @@ alternative G).
 | `gate_approved` (`kind`) | a gate of that kind was approved since the last rework | observed |
 | `pr_linked` (`state`) | a PR is linked to the task (optionally: open / merged) | observed (GitHub) |
 | `pr_checks` (`state`) | the PR's checks are passing at its current head | observed (GitHub) |
-| `pr_approved` | a person other than the requester approved the PR at its current head | observed (GitHub) |
+| `pr_approved` | a person other than the requester approved the PR at its current head; a viewer's approval does not count | observed (GitHub) |
 | `pr_size` (`max_changed_lines`) | the PR is within the team's small-batch limit | observed (GitHub) |
 | `verdict` (`kind`, `in`) | the latest review / QA verdict is in the allowed set and not stale | attested by another role |
 | `criteria_met` | every acceptance criterion of the linked spec is met or waived | attested by another role |

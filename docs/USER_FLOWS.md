@@ -3555,8 +3555,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   initiative's owners, then the team's directors), less whoever separation of duties excludes
   (above); **a viewer never decides**, however the gate names them (viewers are read-only, §A3a:
   nothing is *waiting on* them, `may_decide` is false and a decision answers `403
-  not_an_approver`): their GitHub approval or change request decides no gate either (a merge is a
-  fact about the code and counts whoever merged), a policy write that adds a viewer as an approver
+  not_an_approver`): their GitHub approval or change request decides no gate either, and their
+  approval satisfies no `pr_approved` check (a merge is a fact about the code and counts whoever
+  merged), a policy write that adds a viewer as an approver
   is refused (§AE6), and they write nothing on the work queue — claiming, a claim's heartbeat,
   artifacts, questions, hand-off, release and usage, and withdrawing a gate answer `403`, their
   own included (a session of theirs can only let its lease lapse); a decision names the revision reviewed (`409
@@ -3627,8 +3628,14 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   · `GET|PUT /api/v1/workflows/template/policy` (`{policies: {column: document | null}}` replaces
   every policy at that scope; `{}` returns it to the built-in default; `422 policy_invalid` names
   the column: every malformed shape of a document is one, never a 500, and so is an unknown key at
-  the top of a column's document (`Unknown key 'entry': a column's policy takes worked_by, …`) —
-  what `GET` and a template's preview answer is taken back as sent. A write that adds a viewer
+  any level of a column's document (`Unknown key 'entry': a column's policy takes worked_by, …` ·
+  `Unknown key 'chekcs' in enter: it takes checks`) — what `GET` and a template's preview answer is
+  taken back as sent. The limits on a write (a decision's `kind` at most 64 characters, at most 50
+  approver engineer ids, a `probation:N` of up to 9 digits 0-9, no NUL or unpaired surrogate) hold
+  for what it adds: a value an older canopy stored over one is taken back unchanged in its own
+  field, blocks no other save (autonomy's included) and never drops the column's policy. On any
+  route, a request body that can't be echoed back (a number out of range, half a surrogate pair,
+  nesting too deep) is a `422` without the input, never a 500. A write that adds a viewer
   engineer to a column's approvers (`decision`, or a checkpoint's `decision`) is `422
   viewer_cannot_decide` (`A viewer can't decide: {names}. Name someone else.`), on every policy
   write; a viewer a stored policy already names does not block a save) ·
@@ -3640,8 +3647,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Checks** a column can require — each **observed** (canopy saw it) or **attested** (a session
   stated it): predecessors done · no open blockers · spec approved · an artifact this round · the
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
-  by someone other than the requester / under a size · a review or QA verdict · acceptance
-  criteria met · the Definition of Done attested (§AE7) · another actor than the implementer
+  by someone other than the requester (a viewer's approval doesn't count) / under a size ·
+  a review or QA verdict · acceptance criteria met · the Definition of Done attested (§AE7) ·
+  another actor than the implementer
   (claim-time, `distinct_actor`: `by: token`, the default and observed — another token or
   person — or `by: session` — the same person's separate session counts too, on the sessions'
   word, so the result is **attested** and shows under what a session stated; the asking session
