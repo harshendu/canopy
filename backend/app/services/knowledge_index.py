@@ -910,7 +910,9 @@ async def apply_push(
     await session.flush()
     return PushResult(
         added=added, updated=updated, unchanged=unchanged, retired=retired,
-        not_found=not_found, visibility="shared" if shared else "personal",
+        # Shared through its owner's share too: a suite before 0.39.0 reads only this, and would
+        # otherwise say only the pusher sees entries everyone does.
+        not_found=not_found, visibility="shared" if shared or by_share else "personal",
         unmatched=PushUnmatched(components=targets.unmatched_components,
                                 adrs=targets.unmatched_adrs),
         scope=PushScope(level=push.scope_level, id=scope_id, label=scope_label,

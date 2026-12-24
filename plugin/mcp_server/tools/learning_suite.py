@@ -378,7 +378,7 @@ def register(mcp, client) -> None:
 
         The answer's `shared_through` says how everyone sees what was pushed: `home_document`,
         `share` (you shared this index on the project, so what you push later is seen too) or
-        null (only you). Sharing is a person's act in canopy (the project's Governance ->
+        null (only you); its `visibility` is `shared` with either. Sharing is a person's act in canopy (the project's Governance ->
         Knowledge -> Share with everyone; a project's entries only, never Global): no tool does
         it. An agent token limited to other projects cannot push into an index shared on this
         one (403 `token_project_scope`)."""

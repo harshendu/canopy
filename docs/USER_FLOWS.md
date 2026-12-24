@@ -4299,6 +4299,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   answer: `added`, `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`,
   `scope`, and `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the
   pusher shares this index, below, so what they push later is seen too) or null (only the pusher).
+  `visibility` is `shared` through either, else `personal`, so a suite that reads only it (before
+  0.39.0) does not call entries others see private.
   An agent token limited to other projects may not push into an index shared on this one (`403
   token_project_scope`, `This agent token is limited to other projects, and these entries are
   shared on one it does not cover.`).

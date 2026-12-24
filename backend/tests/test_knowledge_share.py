@@ -682,9 +682,9 @@ async def test_later_pushes_are_shared_and_publish(client, db_session) -> None:
     try:
         later = await _push(client, w, "arch", [_rule("[ORG:a1]"), _rule("[ORG:a2]")],
                             source_version="r1")
-        # the home document's visibility stays what it was: 2.5 adds `shared_through`
+        # shared either way: a suite before 0.39.0 reads only `visibility`, so it says shared
         assert (later.json()["shared_through"], later.json()["visibility"]) == (
-            "share", "personal")
+            "share", "shared")
         assert published.get_nowait() == {"type": "knowledge", "project_id": w["pay"]}
         assert await _entry_seen(client, w, "eng") == ["[ORG:a1]", "[ORG:a2]"]
         # a resend that changes nothing tells nobody
