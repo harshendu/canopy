@@ -891,14 +891,12 @@ async def test_the_reviewer_who_opened_a_sign_off_cannot_withdraw_it(
     assert gate["kind"] == kind
 
     url = f"{API}/gates/{gate['id']}/cancel"
-    for headers in (w.agent["rae"], w.hdr["rae"]):
+    # Whether or not they asked (rae did; eli and the planner's agent session did not), only a
+    # planner withdraws a sign-off, and that is what they are told.
+    for headers in (w.agent["rae"], w.hdr["rae"], w.hdr["eli"], w.agent["arch"]):
         refused = await client.post(url, headers=headers)
         assert refused.status_code == 403, refused.text
         assert refused.json()["detail"] == WITHDRAW
-    # Anyone else who is not a planner still gets the requester's sentence.
-    other = await client.post(url, headers=w.hdr["eli"])
-    assert other.status_code == 403 and other.json()["detail"]["message"] == (
-        "Only who asked (or a planner) can withdraw it")
     assert [g["status"] for g in (await _execution(client, w, tid))["gates"]] == ["open"]
 
     withdrawn = await client.post(url, headers=w.hdr["arch"])

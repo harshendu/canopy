@@ -362,9 +362,12 @@ async def _engineer_ids(session: AsyncSession, user: User) -> set[int]:
 
 
 async def may_decide(session: AsyncSession, gate: Gate, user: User) -> tuple[bool, str | None]:
-    """(may, why not). Admins may always decide; separation of duties is checked separately."""
+    """(may, why not). Admins may always decide, a viewer never (viewers are read-only,
+    however the gate names them); separation of duties is checked separately."""
     if not user.is_active:
         return False, "inactive"
+    if user.role == UserRole.viewer:
+        return False, "viewer"
     task = await session.get(Task, gate.task_id)
     project = await session.get(Project, gate.project_id)
     if task is None or project is None:
@@ -761,11 +764,11 @@ async def cancel(session: AsyncSession, gate: Gate, caller: Caller, *, as_planne
     who asked for one is often the one it excludes."""
     if gate.status != GateStatus.open.value:
         raise WorkError("gate_closed", "This gate was already decided", 409)
-    if not as_planner and gate.requested_by_user_id != caller.user_id:
-        raise WorkError("not_requester", "Only who asked (or a planner) can withdraw it", 403)
     if not as_planner and (gate.origin == "column"
                            or gate.kind == GateKind.handoff_approval.value):
         raise WorkError("not_requester", "Only a planner can withdraw a sign-off", 403)
+    if not as_planner and gate.requested_by_user_id != caller.user_id:
+        raise WorkError("not_requester", "Only who asked (or a planner) can withdraw it", 403)
     await _finish(session, gate, GateDecision.cancelled.value, via=DecidedVia.canopy.value,
                   user=caller.user, label=None, note="withdrawn", data={})
     record_event(session, kind=WorkEventKind.gate_decided, project_id=gate.project_id,
@@ -810,7 +813,8 @@ async def reassign(
 ) -> Gate:
     """Hand the decision to named engineers (a planner, human-only). Escalation still widens
     it over time; separation of duties still applies, with the set the gate opened with — so a
-    reassignment that leaves nobody outside it to decide is refused."""
+    reassignment that leaves nobody outside it to decide is refused, as is one that names a
+    viewer."""
     if gate.status != GateStatus.open.value:
         raise WorkError("gate_closed", "This gate was already decided", 409)
     wanted = sorted({int(e) for e in engineer_ids})
@@ -821,6 +825,17 @@ async def reassign(
     missing = [e for e in wanted if e not in found]
     if missing:
         raise WorkError("unknown_engineer", f"No such engineers: {missing}", 422)
+    viewers = (
+        await session.execute(
+            select(Engineer.name)
+            .join(User, col(User.id) == col(Engineer.user_id))
+            .where(col(Engineer.id).in_(wanted), col(User.role) == UserRole.viewer)
+            .order_by(col(Engineer.name))
+        )
+    ).scalars().all()
+    if viewers:
+        raise WorkError("viewer_cannot_decide",
+                        f"A viewer can't decide: {', '.join(viewers)}. Name someone else.", 422)
     was_approvers, was_engineers = gate.approvers, list(gate.approver_engineer_ids or [])
     previous = {"approvers": was_approvers, "engineer_ids": was_engineers}
     gate.approvers = "engineers"

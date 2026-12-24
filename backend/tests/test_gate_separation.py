@@ -771,3 +771,68 @@ async def test_reassigning_a_gate_that_excludes_nobody_is_not_refused(
     gate_id = (await _review(client, w, "bea"))["gate"]["id"]
     assert (await _reassign(client, w, "bea", gate_id, "bea")).status_code == 200
     assert (await _decide(client, w, "bea", gate_id)).status_code == 200
+
+
+# --------------------------------------------------------------------------- #
+# Viewers are read-only
+# --------------------------------------------------------------------------- #
+
+
+async def _make_viewer(db: Any, w: World, name: str) -> None:
+    user = await db.get(User, w.user_id[name])
+    assert user is not None
+    user.role = UserRole.viewer
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_named_to_decide_cannot_decide(client: Any, db_session: Any) -> None:
+    """Sam is named on the gate while he may decide it, and is then made a viewer."""
+    w = await _world(client, db_session, "bea", "rob", "tess", "sam")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    assert (await _reassign(client, w, "tess", gate_id, "sam", "tess")).status_code == 200
+    assert await _mine(client, w, "sam") == [gate_id]
+    await _make_viewer(db_session, w, "sam")
+
+    assert await _mine(client, w, "sam") == []
+    read = (await client.get(f"{API}/gates/{gate_id}", headers=w.person["sam"])).json()
+    assert read["gate"]["may_decide"] is False
+    for decision in ("approve", "request_changes", "reject", "take_over"):
+        refused = await _decide(client, w, "sam", gate_id, decision)
+        assert _refusal(refused) == (403, "not_an_approver", "You can't decide this gate"), decision
+    assert await _deciders(db_session, w, await _gate(db_session, gate_id)) == {"tess"}
+    task = await db_session.get(Task, w.task_id)
+    await db_session.refresh(task)
+    assert task.status == "Sign-off"
+
+
+@pytest.mark.asyncio
+async def test_a_reassignment_that_names_a_viewer_is_refused(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob", "tess", "sam")
+    await _make_viewer(db_session, w, "sam")
+    await _build(client, w, "bea")
+    gate_id = (await _review(client, w, "rob"))["gate"]["id"]
+    for names in (("sam",), ("sam", "tess")):
+        refused = await _reassign(client, w, "tess", gate_id, *names)
+        assert _refusal(refused) == (
+            422, "viewer_cannot_decide", "A viewer can't decide: Sam. Name someone else."), names
+    gate = await _gate(db_session, gate_id)
+    assert (gate.approvers, gate.approver_engineer_ids) == ("project_planners", [])
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_is_refused_on_a_gate_that_excludes_nobody_too(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session, "bea", "rob", "sam")
+    await _make_viewer(db_session, w, "sam")
+    await _build(client, w, "bea")
+    claim = await _claim(client, w, "rob", "reviewer")
+    asked = await client.post(f"{API}/work/claims/{claim['id']}/gates",
+                              json={"title": "Which?", "prompt": "?"}, headers=w.agent["rob"])
+    assert asked.status_code == 200, asked.text
+    refused = await _reassign(client, w, "bea", asked.json()["id"], "sam")
+    assert _refusal(refused)[:2] == (422, "viewer_cannot_decide")

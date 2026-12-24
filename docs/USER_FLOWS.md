@@ -3525,14 +3525,18 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Reassigning** never changes the excluded set. On a gate that excludes someone, a reassignment
   after which nobody outside that set may decide (admins, and whoever escalation has added, count)
   is refused, `422 no_eligible_decider`; a gate that excludes nobody is not checked, so it may be
-  handed to people who cannot decide it. The message goes by who was named: `No one named here has
-  an account that could decide this: name someone else.`; `Everyone named here built part of this
-  task: name someone who did not.`; `Everyone named here made this request themselves: name someone
-  else.`; `Everyone named here built part of this task or made this request: name someone else.`
+  handed to engineers with no active account. Naming a viewer is always refused, `422
+  viewer_cannot_decide` (`A viewer can't decide: {names}. Name someone else.`). The
+  `no_eligible_decider` message goes by who was named: `No one named here has an account that
+  could decide this: name someone else.`; `Everyone named here built part of this task: name
+  someone who did not.`; `Everyone named here made this request themselves: name someone else.`;
+  `Everyone named here built part of this task or made this request: name someone else.`
 - **Rules:** who may decide follows the gate's approver rule (a question: the assignee or the
   project's planners), widened over time by **escalation** (the project owner, then the
   initiative's owners, then the team's directors), less whoever separation of duties excludes
-  (above); a decision names the revision reviewed (`409
+  (above); **a viewer never decides**, however the gate names them (viewers are read-only, §A3a:
+  nothing is *waiting on* them, `may_decide` is false and a decision answers `403
+  not_an_approver`); a decision names the revision reviewed (`409
   stale_subject` if the work changed meanwhile); **nothing is approved by a timeout**. A
   decision routes the task: an answer or a retry offers it again with the answer in the next
   brief (a retry also resets the attempt count); take over undelegates it; reject cancels it.
