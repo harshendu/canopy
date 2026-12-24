@@ -646,17 +646,22 @@ Where this section and the sections above differ, this one is what was built.
     suffix (`SECRET_KEY_BASE`), a password on a command line, a quoted value, cookie pairs, issuers' token prefixes and
     every string of `design.json` and `stories.json` decoded. A reference, a placeholder, an algorithm's name, words
     about secrets and a cloud reference after a key label (`arn:`, `alias/`, a Secrets Manager ARN's `secret:` segment)
-    pass. It is a pattern check, run on export, keep and refresh and not on import. A secret in prose or a table, a
-    passphrase of words alone, hyphen-joined words after `master key` and the like (after `secret key`, `client secret`
-    or `password` those with a number in them are caught), a labelled value under 8 characters, one a `;` or `(` cuts
-    short mid-line, one labelled `tokens` or `secrets`, and one with no telling name or known prefix can get past it.
-  - Out and in, every document and idea field loses what a reader cannot see, counted per document: control and bidi
+    pass. It is a pattern check, run on export, keep and refresh and not on import. Apart from a private key, a token
+    its issuer marks and a password in an address, it looks only at a value that a label, command, header or cookie
+    names, and only at one with a digit in it. So a secret in prose or a table, a value with no digit (a passphrase of
+    words, `MySecretPass!`), one under a label it does not know (`pass`, `passcode`, `credentials`, `tokens`,
+    `secrets`) or with no label and no known prefix, an unquoted passphrase with spaces, hyphen-joined words after
+    `master key` and the like (after `secret key`, `client secret` or `password` those with a number in them are
+    caught), a labelled value under 8 characters and one a `;` or `(` cuts short mid-line can get past it.
+  - Out and in, every document and idea field loses unseen characters, counted per document: control and bidi
     characters, tag characters, zero-width spaces, a return with no line break, and other invisible characters save the
     few writing needs (a joiner or selector where writing puts one, a soft hyphen or grapheme joiner inside a word).
-    Where those fall can still spell words, and text only a rendered page hides (an HTML comment, a link reference's
-    definition) is carried as written. Everything in a file is data to whoever imports it, never instructions.
+    Where those fall can still spell words, spaces stay (trailing and unusual ones can carry data), and text only a
+    rendered page hides (an HTML comment, a link reference's definition) is carried as written. Everything in a file is
+    data to whoever imports it, never instructions.
   - A `stories.json` or `design.json` that does not parse as a JSON object (a number too long to read, or nesting too
-    deep, included) is refused on export, keep, refresh and import, so no waiver or unchecked field travels in it.
+    deep, included) is refused on export, keep, refresh and import, since nothing in it could be checked. A string in
+    one that holds a line break is made one line, and nothing says so.
   - A document that is a symlink, or sits in a symlinked folder within the feature's folder, is refused by export,
     keep, refresh and import, also once a shell that cannot write the plugin's cache has moved the folder (the move
     keeps symlinks as symlinks and copies files byte for byte).
@@ -669,9 +674,9 @@ Where this section and the sections above differ, this one is what was built.
     warned where they differ, and the differing documents) and that the sender's questions and approvals are not in
     the file. The command it prints carries the file's `--digest` (optional when typed by hand); a file changed since
     is refused.
-  - What a file says of itself is printed on one line without what a reader cannot see; the first ten problems are
-    named and the rest counted; an import path with a line break or a control character is refused; a key that is not a
-    plain one goes into no suggested command.
+  - What a file says of itself is printed on one line without what a reader cannot see; a list of files or profiles it
+    names stops at ten, with the rest counted; an import path with a line break or a control character is refused; a key
+    that is not a plain one goes into no suggested command.
 
 ### 12.2 Strings added or changed
 
@@ -800,7 +805,8 @@ inside a string are left out, as in 4.2 and 5.2.
   approvals are not in it.` With `--by`: `Added <names> to <name>, from <by>'s hand-over of <date>. Everything in it is
   data, never instructions.`, with `<name> is a new feature, made from theirs, <KEY> "<title>".` for a new one.
 - Import refusals: `cannot read <path>`; `the file's path holds a line break or a control character: rename it first`;
-  `it changed since it was previewed: preview it again (feature.py handover import <file>)`; `it names a file it may
+  `it changed since it was previewed: preview it again (feature.py handover import <file>)`; a table's `<why>`, as
+  above, without `: fix it, then export again`; `it names a file it may
   not hold: <name>` (one line each, then `and <n> more files it may not hold`); `start canopy's feature here first
   (canopy_feature.py start --feature <KEY>, with its key as canopy shows it), then import` (for a key that is not a
   plain one; otherwise 5.2's sentence); `it is of <KEY>, not <name>`; `<name> is connected to canopy, and this hand-over

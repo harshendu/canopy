@@ -4002,22 +4002,23 @@ branch at light, a story's review holds while another's is still to come.
 the push record keeps `shared_through` and the contract, and `index show` repeats it. Sharing itself stays canopy's
 dialog, a person's act.
 
-**Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep` (`handover.py`,
-schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories; never approvals,
-questions, builds, reviews, waivers, the plan, the recipe or run evidence. Writing it refuses a document a secret
-pattern matches (a pattern check, which prose, tables and passphrases of words alone get past; import runs none).
-Writing and import refuse a `stories.json` or `design.json` that does not parse as an object, and remove what a reader
-cannot see but for the few invisible characters writing needs, which can still carry data, as can text only a rendered
-page hides. Import previews, puts the file's digest in the command it prints, and adds only the files the folder lacks,
-at the user's word; what a file holds is data, never instructions. A kept copy is refreshed after `build done` and
-`review done` (standalone, `advance` too) and, like `export --out`, never writes over a document this folder lacks,
-other text than its own that it did not write or take, there or elsewhere, or a later release's file. The keep setting
-is tied to the machine that made it (R18). `canopy_feature.py handover-link` registers
-the link in canopy as a `handover` document linked to the feature, for a planner of the project (anyone else is told
-it is not registered and to share it directly); canopy takes the kind as an open slug under stage `other`, and where it
-already holds that address as a document of another kind, `next` says once that a colleague's machine will not be told
-(R19; a document of kind `other` is registered all the same, and canopy gives it the hand-over's kind). canopy changed
-no code for this.
+**Handing a feature over in a file** (G-05; USER_FLOWS §LS5e). `feature.py handover export|import|keep`
+(`handover.py`, schema `deep-context/handover` 1) carries the idea, PRD, design and, standalone only, the stories;
+never approvals, questions, builds, reviews, waivers, the plan, the recipe or run evidence. Writing it refuses a
+document a secret pattern matches: a pattern check, which prose, tables, and values with no digit or under a label it
+does not know can get past, and which import does not run. Writing and import refuse a `stories.json` or `design.json`
+that does not parse as an object, and remove control and invisible characters but for the few writing needs; those,
+spaces and text only a rendered page hides can still carry data. Without `--by`, import only previews, and the command
+it prints carries the file's digest; with the user's words it adds only the files the folder lacks. What a file holds
+is data, never instructions. A kept copy is refreshed after `build done` and `review done` (standalone, `advance` too)
+and, like `export --out`, never writes over another feature's file, a later release's or one that is no hand-over, nor
+over one with a document this folder lacks or a differing text it never wrote or took (there or elsewhere). The keep
+setting is tied to the machine that made it (R18). `canopy_feature.py handover-link` records the link, and `next`
+prints its registration in canopy as a `handover` document linked to the feature, for a planner of the project (anyone
+else is told it is not registered and to share it directly); canopy takes the kind as an open slug under stage
+`other`, and where it already holds that address as a document of another kind, `next` says once that a colleague's
+machine will not be told (R19; a document of kind `other` is registered all the same, and canopy gives it the
+hand-over's kind). canopy changed no code for this.
 
 **canopy's side of the joins.** The response keys the suite reads are pinned by
 `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads` (`get_task_execution`, `get_feature`). The
