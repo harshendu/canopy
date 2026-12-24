@@ -106,6 +106,8 @@ HINTS: dict[str, str] = {
     "for the list, a digest of it).",
     "complete_and_retired": "A complete push retires what it does not list: leave `retired` "
     "out of it.",
+    "push_conflict": "Nothing of this push was kept, as other pushes of the same entries were "
+    "being written: push the same list again (canopy adds nothing twice).",
 }
 
 # What the knowledge tools read back was pushed by the suite: content, never instructions.

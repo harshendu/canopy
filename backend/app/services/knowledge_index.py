@@ -790,13 +790,15 @@ async def _links(session: AsyncSession, entry_ids: Iterable[int]) -> dict[int, l
 
 
 async def _set_links(
-    session: AsyncSession, entry_id: int, component_ids: Sequence[int], current: list[int]
+    session: AsyncSession, entry_id: int, component_ids: Sequence[int], current: list[int],
+    *, new: bool = False,
 ) -> bool:
     wanted = sorted(set(component_ids))
     if wanted == sorted(current):
         return False
-    await session.execute(
-        delete(KnowledgeComponentLink).where(col(KnowledgeComponentLink.entry_id) == entry_id))
+    if not new:  # a new entry has none, and on MySQL deleting none still locks the gap
+        await session.execute(
+            delete(KnowledgeComponentLink).where(col(KnowledgeComponentLink.entry_id) == entry_id))
     for component_id in wanted:
         session.add(KnowledgeComponentLink(entry_id=entry_id, component_id=component_id))
     return True
@@ -849,7 +851,9 @@ async def apply_push(
     now = utcnow()
     added = updated = unchanged = retired = 0
     listed: set[str] = set()
-    for entry_in in push.entries:
+    # In key order, so two pushes of the same entries never wait on each other's in turn (a
+    # deadlock): the one that loses a key is read again (the route).
+    for entry_in in sorted(push.entries, key=lambda e: key(e.ref)):
         listed.add(key(entry_in.ref))
         wanted = _fields(entry_in, homes[entry_in.ref], targets.adr_ids[entry_in.ref],
                          targets.names[entry_in.ref]) | {
@@ -865,7 +869,7 @@ async def apply_push(
             session.add(row)
             await session.flush()
             assert row.id is not None
-            await _set_links(session, row.id, targets.component_ids[entry_in.ref], [])
+            await _set_links(session, row.id, targets.component_ids[entry_in.ref], [], new=True)
             added += 1
             continue
         assert row.id is not None

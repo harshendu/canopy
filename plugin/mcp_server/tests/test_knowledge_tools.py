@@ -49,7 +49,7 @@ def test_refusals_come_back_with_what_to_do() -> None:
     for code, status in (("home_not_writable", 403), ("not_planner", 403),
                          ("invalid_title", 422), ("workspace_by_name", 422),
                          ("learning_suite_off", 409), ("home_doc_not_found", 404),
-                         ("too_many_entries", 422)):
+                         ("too_many_entries", 422), ("push_conflict", 409)):
         client = FakeClient({("POST", "/knowledge/push"): _status(
             status, {"code": code, "message": "refused"})})
         tools = _tools(client, learning_suite)

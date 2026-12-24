@@ -7,9 +7,11 @@ their own index of a project, and it or a planner of the project stops it: both 
 acts (403 `human_only` for an agent token, refused under impersonation).
 """
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import DBAPIError
 
 from app.api.deps import (
     AgentTokenDep,
@@ -40,6 +42,10 @@ from app.services.learning_suite import SuiteError
 from app.services.work_brief import sanitize
 
 router = APIRouter()
+
+# A push that lost a race at the database (another push of the same entries took their keys, or
+# two deadlocked) is made again, in a new transaction that reads what the other wrote.
+PUSH_TRIES = 5
 
 
 async def _connected(session: SessionDep) -> None:
@@ -101,14 +107,28 @@ async def push_knowledge(
         source_version=payload.source_version, complete=payload.complete,
         retired=list(payload.retired), home_doc_id=payload.home_doc_id,
     )
-    try:
-        result = await knowledge_index.apply_push(
-            session, user=user, impersonator=impersonator, push=push,
-            token_project_ids=token.project_ids or () if token is not None else ())
-    except KnowledgeError as exc:
-        await session.rollback()
-        raise _http(exc) from exc
-    await session.commit()
+    for attempt in range(1, PUSH_TRIES + 1):
+        try:
+            result = await knowledge_index.apply_push(
+                session, user=user, impersonator=impersonator, push=push,
+                token_project_ids=token.project_ids or () if token is not None else ())
+            await session.commit()
+            break
+        except KnowledgeError as exc:
+            await session.rollback()
+            raise _http(exc) from exc
+        except DBAPIError as exc:
+            await session.rollback()
+            if attempt == PUSH_TRIES:
+                raise HTTPException(status_code=409, detail={
+                    "code": "push_conflict", "retryable": True,
+                    "message": "The entries could not be written, as other pushes of them may be "
+                    "under way. Nothing of this push was kept: push it again."}) from exc
+            # The rollback expired the rows the next try reads.
+            for row in (user, impersonator, token):
+                if row is not None:
+                    await session.refresh(row)
+            await asyncio.sleep(0.05 * attempt)
     # A personal index is its owner's alone: no project-wide event announces it.
     changed = result["added"] or result["updated"] or result["retired"]
     if changed and result["shared_through"] is not None:

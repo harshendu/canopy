@@ -4295,7 +4295,9 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   nothing keeps its time), retires the references in `retired` (one the scope and home lack is in
   `not_found`), and with `complete` — which needs a `source_version` (`422 version_required`) —
   retires the entries no push at that version listed, so a scope over 500 entries goes in parts at
-  one version, and an empty complete push at a new version retires the scope's whole index. The
+  one version, and an empty complete push at a new version retires the scope's whole index. Pushes
+  of the same entries at once all land: one that loses a key or deadlocks is made again, seeing
+  what the other wrote (`409 push_conflict`, nothing kept, only if it keeps losing). The
   answer: `added`, `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`,
   `scope`, and `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the
   pusher shares this index, below, so what they push later is seen too) or null (only the pusher).
