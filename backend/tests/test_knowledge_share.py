@@ -36,8 +36,8 @@ IMPERSONATING = (
     "A personal index is its owner's alone: it is not shared or stopped while you act as "
     "someone else.")
 NOT_ALLOWED = (
-    "Sharing on this project needs a part in it: a planner, its owner, or a task you are "
-    "assigned or have claimed (viewers cannot).")
+    "Sharing on this project needs a part in it: a planner of this project, its owner, or a "
+    "task you are assigned or have claimed (viewers cannot).")
 NOT_ALLOWED_STOP = (
     "Only the person who shared it, a planner of this project or an admin can stop it.")
 NOTHING = "There is nothing to share: every entry from that repository is retired."

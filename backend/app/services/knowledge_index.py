@@ -1083,8 +1083,9 @@ async def share_index(
             "not_found", "You have no entries under that repository in this project.", 404)
     if not await _may_share(session, user, project):
         raise KnowledgeError(
-            "not_allowed_to_share", "Sharing on this project needs a part in it: a planner, its "
-            "owner, or a task you are assigned or have claimed (viewers cannot).", 403)
+            "not_allowed_to_share", "Sharing on this project needs a part in it: a planner of "
+            "this project, its owner, or a task you are assigned or have claimed (viewers "
+            "cannot).", 403)
     changed = False
     if share is None or share.stopped_at is not None:
         live = [e for e in rows if e.state != KnowledgeState.retired.value]
