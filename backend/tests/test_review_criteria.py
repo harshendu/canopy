@@ -333,6 +333,16 @@ async def test_a_repeated_ref_is_refused(
     assert live["id"] == claim["id"] and live["state"] == "active"
 
 
+async def test_a_blank_ref_is_refused(client: Any, db_session: Any) -> None:
+    w = await _world(client, db_session)
+    await _build(client, w)
+    claim = (await _claim(client, w, "arch", "reviewer"))["claim"]
+    refused = await _review(client, w, [_verdict("   ")], claim_id=claim["id"])
+    assert refused.status_code == 422, refused.text
+    assert await _reviews(client, w) == []
+    assert (await _execution(client, w))["active_claim"]["id"] == claim["id"]
+
+
 async def test_criteria_on_a_qa_report_are_refused(client: Any, db_session: Any) -> None:
     w = await _world(client, db_session)
     await _build(client, w)

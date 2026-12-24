@@ -274,7 +274,8 @@ class CriterionVerdictIn(BaseModel):
     is kept on the review and writes no criterion's status. `deferred_reason` is the reviewer's
     word, never a waiver."""
 
-    criterion_ref: str = Field(min_length=1, max_length=32)
+    criterion_ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                   max_length=32)]
     verdict: Literal["met", "partly", "not_met", "cannot_tell"]
     note: str | None = Field(default=None, max_length=2000)
     deferred_reason: str | None = Field(default=None, max_length=1000)
