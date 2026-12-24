@@ -54,7 +54,8 @@ def viewer_cannot_decide(names: Sequence[str]) -> str:
 async def viewer_names(session: AsyncSession, engineer_ids: Iterable[int]) -> list[str]:
     """The names, in order, of those of these engineers whose account is a viewer's. A viewer
     decides nothing, so no write may name one to decide."""
-    ids = sorted(set(engineer_ids))
+    # An id no column holds (one an older policy stored unchecked) names nobody.
+    ids = sorted(i for i in set(engineer_ids) if 0 < i < 2**31)
     if not ids:
         return []
     rows = await session.execute(

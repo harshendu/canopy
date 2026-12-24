@@ -11,11 +11,12 @@ person must look, and routing. No database, no clock reads — callers pass fact
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.services import flow
 
@@ -85,9 +86,17 @@ _ID_MAX = 2**31 - 1
 # The keys of one column's policy document.
 DOC_KEYS = ("worked_by", "artifact", "instructions", "pulls_from", "enter", "on_changes",
             "decision", "checkpoints", "lease_minutes", "max_attempts", "max_rework", "claimants")
+# The keys inside it (a check's `params` are each check's own, `CHECKS`).
+_ENTER_KEYS = ("checks",)
+_CHECK_KEYS = ("check", "enforcement", "applies_to", "params")
+_DECISION_KEYS = ("kind", "when", "approvers", "approver_engineer_ids", "exclude_requester",
+                  "satisfied_by", "remind_after_hours", "escalate_after_hours", "on_approve",
+                  "on_changes", "on_reject")
+_CHECKPOINT_KEYS = ("required", "approval_when", "decision", "pre_approved")
+_CLAIMANT_KEYS = ("also", "engineer_ids")
 # A gate's kind is a short database column (MySQL refuses a longer value).
 _DECISION_KIND_MAX = 64
-_COUNT_RE = re.compile(r"[0-9]{1,9}")  # ASCII digits `int()` always reads
+_COUNT_RE = re.compile(r"[0-9]{1,9}")  # how a write counts a `probation:` condition
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 DEFAULT_LEASE_MINUTES = 30
@@ -382,16 +391,18 @@ def pipeline_from_policies(
     policies: Mapping[str, Mapping[str, Any]],
     *,
     strict: bool = True,
+    stored: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Pipeline:
     """A pipeline from stored policy documents keyed by column name (case-insensitive). With no
     policies at all, the built-in default applies; a stored policy for a column that no longer
-    exists is ignored. `strict` raises PolicyError on an invalid or malformed document (saving);
-    otherwise that column simply has no policy (loading — a stale document never breaks a
-    board)."""
+    exists is ignored. `strict` raises PolicyError on an invalid or malformed document (saving;
+    `stored` is what those columns hold now, see `check_shape`); otherwise that column simply has
+    no policy (loading — a stale document never breaks a board)."""
     if not policies:
         return default_pipeline(columns)
     stages = bare_stages(columns)
     by_key = {k.strip().casefold(): v for k, v in policies.items()}
+    held = {k.strip().casefold(): v for k, v in (stored or {}).items()}
     names = [s.status_name for s in stages]
     for index, stage in enumerate(stages):
         doc = by_key.get(stage.key)
@@ -400,7 +411,7 @@ def pipeline_from_policies(
         candidate = replace(stage)
         try:
             if strict:
-                check_shape(doc, stage.status_name)
+                check_shape(doc, stage.status_name, held.get(stage.key))
             apply_policy_doc(candidate, doc, names)
         except PolicyError:
             if strict:
@@ -415,113 +426,186 @@ def pipeline_from_policies(
 # --------------------------------------------------------------------------- #
 
 
-def _must(ok: bool, message: str, column: str) -> None:
-    if not ok:
-        raise PolicyError(message, column=column)
+class _Problem(NamedTuple):
+    """One rule of a write that a document breaks."""
+
+    message: str
+    # The field that breaks it, and what is there. "" for a rule no stored value excuses (a
+    # wrong container, a key canopy would drop).
+    where: str = ""
+    value: Any = None
 
 
-def _object(value: Any, where: str, column: str) -> Mapping[str, Any]:
-    if value is None:
+_Problems = Iterator[_Problem]
+
+
+def _object(value: Any, where: str) -> Generator[_Problem, None, Mapping[str, Any]]:
+    if value is not None and not isinstance(value, Mapping):
+        yield _Problem(f"{where} must be an object")
         return {}
-    if not isinstance(value, Mapping):
-        raise PolicyError(f"{where} must be an object", column=column)
-    return value
+    return value or {}
 
 
-def _list(value: Any, where: str, column: str) -> list[Any]:
-    if value is None:
+def _list(value: Any, where: str) -> Generator[_Problem, None, list[Any]]:
+    if value is not None and not isinstance(value, list):
+        yield _Problem(f"{where} must be a list")
         return []
-    if not isinstance(value, list):
-        raise PolicyError(f"{where} must be a list", column=column)
-    return value
+    return value or []
 
 
-def _text(value: Any, where: str, column: str) -> None:
-    _must(value is None or isinstance(value, str), f"{where} must be text", column)
+def _text(value: Any, label: str, where: str = "") -> _Problems:
+    if value is not None and not isinstance(value, str):
+        yield _Problem(f"{label} must be text", where or label, value)
 
 
-def _texts(value: Any, where: str, column: str) -> None:
-    _must(all(isinstance(item, str) for item in _list(value, where, column)),
-          f"{where} must be a list of text", column)
+def _texts(value: Any, label: str, where: str = "") -> _Problems:
+    items = yield from _list(value, label)
+    if not all(isinstance(item, str) for item in items):
+        yield _Problem(f"{label} must be a list of text", where or label, value)
 
 
-def _flag(value: Any, where: str, column: str) -> None:
-    _must(value is None or isinstance(value, bool), f"{where} must be true or false", column)
+def _flag(value: Any, label: str) -> _Problems:
+    if value is not None and not isinstance(value, bool):
+        yield _Problem(f"{label} must be true or false", label, value)
 
 
-def _whole(value: Any, where: str, column: str) -> None:
-    _must(value is None or type(value) is int, f"{where} must be a whole number", column)
+def _whole(value: Any, label: str, where: str = "") -> _Problems:
+    if value is not None and type(value) is not int:
+        yield _Problem(f"{label} must be a whole number", where or label, value)
 
 
-def _storable(document: Any, column: str) -> None:
-    """Every string in `document` is one a database and a JSON answer can hold (no NUL, no
-    half of a surrogate pair). Iterative, so nesting can't exhaust the stack."""
-    pending = [document]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, str):
-            _must("\x00" not in item and not _SURROGATE_RE.search(item),
-                  "Text can't hold a NUL or an unpaired surrogate", column)
-        elif isinstance(item, Mapping):
-            pending += [*item.keys(), *item.values()]
-        elif isinstance(item, list):
-            pending += item
+def _keys(value: Mapping[str, Any], allowed: Sequence[str], subject: str) -> _Problems:
+    if unknown := sorted(set(value) - set(allowed)):
+        yield _Problem(f"Unknown key {unknown[0]!r}{subject} {', '.join(allowed)}")
 
 
-def _check_shape(check: Any, column: str) -> None:
-    _must(isinstance(check, Mapping), "enter.checks lists objects", column)
+def _storable(document: Mapping[str, Any]) -> _Problems:
+    """Every string in a column's document is one a database and a JSON answer can hold (no NUL,
+    no half of a surrogate pair), each under the field it is in. Iterative, so nesting can't
+    exhaust the stack."""
+    for key, value in document.items():
+        pending = [key, value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, str):
+                if "\x00" in item or _SURROGATE_RE.search(item):
+                    yield _Problem("Text can't hold a NUL or an unpaired surrogate",
+                                   f"{key} text", item)
+            elif isinstance(item, Mapping):
+                pending += [*item.keys(), *item.values()]
+            elif isinstance(item, list):
+                pending += item
+
+
+def _probation(conditions: Any, where: str) -> _Problems:
+    """A `probation:N` a write sends counts in up to 9 ASCII digits."""
+    if not isinstance(conditions, list):
+        return
+    for raw in conditions:
+        condition = raw.strip() if isinstance(raw, str) else ""
+        head, _, arg = condition.partition(":")
+        if head == "probation" and arg.isdigit() and not _COUNT_RE.fullmatch(arg):
+            yield _Problem(f"{where}: probation counts up to 999999999, in the digits 0 to 9",
+                           where, condition)
+
+
+def _check_problems(check: Any) -> _Problems:
+    if not isinstance(check, Mapping):
+        yield _Problem("enter.checks lists objects")
+        return
+    yield from _keys(check, _CHECK_KEYS, " in enter.checks: it takes")
     for key in ("check", "enforcement", "applies_to"):
-        _text(check.get(key), f"enter.checks.{key}", column)
-    params = _object(check.get("params"), "enter.checks.params", column)
+        yield from _text(check.get(key), f"enter.checks.{key}")
+    params = yield from _object(check.get("params"), "enter.checks.params")
+    # A check's parameters are its own, so a stored one excuses only that check's.
+    name = check.get("check") if isinstance(check.get("check"), str) else ""
     for key in ("kind", "state", "role", "by"):
-        _text(params.get(key), f"params.{key}", column)
-    _texts(params.get("in"), "params.in", column)
-    _whole(params.get("max_changed_lines"), "params.max_changed_lines", column)
+        yield from _text(params.get(key), f"params.{key}", f"{name}.params.{key}")
+    yield from _texts(params.get("in"), "params.in", f"{name}.params.in")
+    yield from _whole(params.get("max_changed_lines"), "params.max_changed_lines",
+                      f"{name}.params.max_changed_lines")
 
 
-def _decision_shape(value: Any, where: str, column: str) -> None:
-    decision = _object(value, where, column)
+def _decision_problems(value: Any, where: str) -> _Problems:
+    decision = yield from _object(value, where)
+    yield from _keys(decision, _DECISION_KEYS, f" in {where}: it takes")
     for key in ("kind", "approvers", "on_approve", "on_changes", "on_reject"):
-        _text(decision.get(key), f"{where}.{key}", column)
-    _must(len(decision.get("kind") or "") <= _DECISION_KIND_MAX,
-          f"{where}.kind is at most {_DECISION_KIND_MAX} characters", column)
-    _flag(decision.get("exclude_requester"), f"{where}.exclude_requester", column)
-    _texts(decision.get("satisfied_by"), f"{where}.satisfied_by", column)
+        yield from _text(decision.get(key), f"{where}.{key}")
+    kind = decision.get("kind")
+    if isinstance(kind, str) and len(kind) > _DECISION_KIND_MAX:
+        yield _Problem(f"{where}.kind is at most {_DECISION_KIND_MAX} characters",
+                       f"{where}.kind", kind)
+    yield from _flag(decision.get("exclude_requester"), f"{where}.exclude_requester")
+    yield from _texts(decision.get("satisfied_by"), f"{where}.satisfied_by")
     for key in ("remind_after_hours", "escalate_after_hours"):
-        _whole(decision.get(key), f"{where}.{key}", column)
-    ids = _list(decision.get("approver_engineer_ids"), f"{where}.approver_engineer_ids", column)
-    _must(len(ids) <= CLAIMANT_ENGINEERS_MAX
-          and all(type(i) is int and 1 <= i <= _ID_MAX for i in ids),
-          f"{where}.approver_engineer_ids lists up to {CLAIMANT_ENGINEERS_MAX} engineer ids",
-          column)
+        yield from _whole(decision.get(key), f"{where}.{key}")
+    named = f"{where}.approver_engineer_ids"
+    ids = yield from _list(decision.get("approver_engineer_ids"), named)
+    message = f"{named} lists up to {CLAIMANT_ENGINEERS_MAX} engineer ids"
+    if len(ids) > CLAIMANT_ENGINEERS_MAX:
+        yield _Problem(message, named, ids)
+    for i in ids:
+        if type(i) is not int or not 1 <= i <= _ID_MAX:
+            yield _Problem(message, f"{named} item", i)
+    yield from _probation(decision.get("when"), f"{where}.when")
 
 
-def check_shape(doc: Mapping[str, Any], column: str) -> None:
-    """What a write may put in a column's policy document: each field of the kind the parser
-    reads (null or absent is its default), no key it would drop without a word, and only text a
-    database can hold (raises PolicyError). Loading doesn't call it, so a document already
-    stored is never dropped for its shape. `conditions`, `pre_approved` and `claimants` are
-    checked where they are read."""
-    _storable(doc, column)
-    if unknown := sorted(set(doc) - set(DOC_KEYS)):
-        raise PolicyError(
-            f"Unknown key {unknown[0]!r}: a column's policy takes {', '.join(DOC_KEYS)}",
-            column=column)
+def _shape_problems(doc: Mapping[str, Any]) -> _Problems:
+    """Where a column's document breaks a rule of a write, in the order the fields are read."""
+    yield from _storable(doc)
+    yield from _keys(doc, DOC_KEYS, ": a column's policy takes")
     for key in ("worked_by", "artifact", "instructions", "on_changes"):
-        _text(doc.get(key), key, column)
-    _texts(doc.get("pulls_from"), "pulls_from", column)
+        yield from _text(doc.get(key), key)
+    yield from _texts(doc.get("pulls_from"), "pulls_from")
     for key in ("lease_minutes", "max_attempts", "max_rework"):
-        _whole(doc.get(key), key, column)
-    enter = _object(doc.get("enter"), "enter", column)
-    for check in _list(enter.get("checks"), "enter.checks", column):
-        _check_shape(check, column)
+        yield from _whole(doc.get(key), key)
+    enter = yield from _object(doc.get("enter"), "enter")
+    yield from _keys(enter, _ENTER_KEYS, " in enter: it takes")
+    for check in (yield from _list(enter.get("checks"), "enter.checks")):
+        yield from _check_problems(check)
     if doc.get("decision") is not None:
-        _decision_shape(doc["decision"], "decision", column)
-    for name, value in _object(doc.get("checkpoints"), "checkpoints", column).items():
-        checkpoint = _object(value, f"checkpoints.{name}", column)
-        _flag(checkpoint.get("required"), f"checkpoints.{name}.required", column)
+        yield from _decision_problems(doc["decision"], "decision")
+    checkpoints = yield from _object(doc.get("checkpoints"), "checkpoints")
+    for name, value in checkpoints.items():
+        where = f"checkpoints.{name}"
+        checkpoint = yield from _object(value, where)
+        yield from _keys(checkpoint, _CHECKPOINT_KEYS, f" in {where}: it takes")
+        yield from _flag(checkpoint.get("required"), f"{where}.required")
+        yield from _probation(checkpoint.get("approval_when"), f"{where}.approval_when")
         if checkpoint.get("decision") is not None:
-            _decision_shape(checkpoint["decision"], f"checkpoints.{name}.decision", column)
+            yield from _decision_problems(checkpoint["decision"], f"{where}.decision")
+    if isinstance(doc.get("claimants"), Mapping):
+        yield from _keys(doc["claimants"], _CLAIMANT_KEYS, " in claimants: it takes")
+
+
+def _excused(problem: _Problem, held: Sequence[_Problem]) -> bool:
+    """Whether the stored document breaks the same rule in the same field with the same value."""
+    if not problem.where:
+        return False
+    for had in held:
+        try:
+            if (had.where, type(had.value)) == (problem.where, type(problem.value)) \
+                    and had.value == problem.value:
+                return True
+        except RecursionError:  # nested too deep to compare, so not what is stored
+            return False
+    return False
+
+
+def check_shape(
+    doc: Mapping[str, Any], column: str, stored: Mapping[str, Any] | None = None
+) -> None:
+    """What a write may put in a column's policy document (raises PolicyError): each field of the
+    kind the parser reads (null or absent is its default), within what a database and a gate can
+    hold, only text they can, and no key canopy would drop without a word. What the column's
+    `stored` document already holds is excused: it was taken before a rule here was written, and
+    the drawer sends every column back. Loading doesn't call it, so a document already stored is
+    never dropped for its shape. `conditions`, `pre_approved` and `claimants` are checked where
+    they are read."""
+    held = [p for p in _shape_problems(stored or {}) if p.where]
+    for problem in _shape_problems(doc):
+        if not _excused(problem, held):
+            raise PolicyError(problem.message, column=column)
 
 
 # --------------------------------------------------------------------------- #
@@ -598,12 +682,14 @@ def validate_conditions(values: Any, column: str) -> list[str]:
         raise PolicyError("Conditions must be 'always', 'never' or a list", column=column)
     out: list[str] = []
     for raw in values:
-        cond = str(raw).strip()
+        if not isinstance(raw, str):
+            raise PolicyError("A condition must be text", column=column)
+        cond = raw.strip()
         head, _, arg = cond.partition(":")
         known = (
             cond in ("always", "never")
             or (head in SIMPLE_CONDITIONS and not arg)
-            or (head == "probation" and _COUNT_RE.fullmatch(arg) is not None)
+            or (head == "probation" and arg.isdigit())  # a write is held to `check_shape`
             or (head == "tag" and bool(arg))
             or head == "large_change"
         )
@@ -860,6 +946,7 @@ class EvalContext:
     approved_gate_kinds: frozenset[str] = frozenset()  # approved since the last rework
     pull_request: PullRequestFact | None = None
     requester_logins: frozenset[str] = frozenset()  # the issuer's GitHub login(s)
+    viewer_logins: frozenset[str] = frozenset()  # case-folded: a viewer approves nothing
     rules_required: Sequence[str] = ()  # attestation rule keys that apply
     attested: Mapping[str, str] = field(default_factory=dict)  # rule key -> status
     # A rule's own enforcement (warn | block): an unattested `block` rule refuses the move even
@@ -971,13 +1058,16 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
     if name == "pr_approved":
         if pr is not None and pr.basis == LINK_NAMED:
             return False, _named_only(pr, "its approvals")
-        others = [
+        outside = [
             login for login in (pr.approved_by if pr is not None else [])
             if login not in ctx.requester_logins
         ]
+        others = [o for o in outside if o.strip().casefold() not in ctx.viewer_logins]
         ok = bool(others)
-        return ok, (f"Approved by {', '.join(others)}" if ok
-                    else "No approval from someone other than the requester")
+        if ok:
+            return ok, f"Approved by {', '.join(others)}"
+        message = "No approval from someone other than the requester"
+        return ok, f"{message} (a viewer's doesn't count)" if outside else message
     if name == "pr_size":
         if pr is not None and pr.basis == LINK_NAMED:
             return False, _named_only(pr, "its size")
@@ -1289,14 +1379,22 @@ def _matched(conditions: Sequence[str], facts: ConditionFacts) -> list[tuple[str
                 reasons.append((cond,
                     f"The task is sized at {facts.task_duration_days} days (limit {max_days})"
                 ))
-        elif (head == "probation" and _COUNT_RE.fullmatch(arg)
-                and facts.agent_done_count < int(arg)):
+        elif head == "probation" and arg.isdigit() and facts.agent_done_count < _count(arg):
             reasons.append((cond,
                 f"Fewer than {arg} agent-worked tasks have reached done in this project"
             ))
         elif head == "tag" and arg and arg in facts.tags:
             reasons.append((cond, f"The task is tagged {arg}"))
     return reasons
+
+
+def _count(digits: str) -> float:
+    """The count of a `probation:` condition. One `int()` can't read (a superscript digit,
+    thousands of digits) is a count no project reaches, so the person still looks."""
+    try:
+        return int(digits)
+    except ValueError:
+        return math.inf
 
 
 def _large_change_limits(arg: str) -> tuple[int, int]:

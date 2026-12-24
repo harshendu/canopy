@@ -14,6 +14,7 @@ from sqlmodel import select
 from app.core.security import hash_password
 from app.models.base import UserRole
 from app.models.org import Team
+from app.models.policy import StagePolicy
 from app.models.project import Project
 from app.models.team import Engineer
 from app.models.user import User
@@ -197,6 +198,59 @@ async def test_a_column_or_a_body_of_the_wrong_kind_is_refused(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "route", "content"), [
+    # Values that pass through the JSON parser but can't be written back into an answer.
+    ("PUT", "workflow/policy", '{"policies": 1e400}'),
+    ("PUT", "workflow/policy", '{"policies": NaN}'),
+    ("PUT", "workflow/policy", '{"policies": "\\ud800"}'),
+    ("PUT", "workflow/policy", '{"\\ud800": 1, "policies": [1e400]}'),
+    ("POST", "autonomy",
+     '{"checkpoint": "plan", "change_class": "tag:\\ud800", "action": "add"}'),
+    ("POST", "autonomy", '{"checkpoint": NaN, "change_class": "tag:docs", "action": "add"}'),
+])
+async def test_a_body_that_cannot_be_echoed_is_a_422(
+    client: Any, db_session: Any, method: str, route: str, content: str
+) -> None:
+    headers, _, url = await _architect(client, db_session)
+    base = url.removesuffix("workflow/policy")
+    resp = await client.request(method, base + route, content=content,
+                                headers={**headers, "Content-Type": "application/json"})
+    assert resp.status_code == 422, resp.text
+    errors = resp.json()["detail"]
+    assert errors and all(e["msg"] and e["loc"][0] == "body" for e in errors), errors
+
+
+_DEEP = "[" * 1500 + "]" * 1500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", [
+    '{"policies": ' + _DEEP + "}",  # refused by the request's own validation
+    '{"policies": {"In Progress": {"worked_by": "implementer",'  # and by canopy's
+    ' "checkpoints": {"plan": {"approval_when": ' + _DEEP + "}}}}}",
+])
+async def test_a_body_nested_too_deep_is_a_422(
+    client: Any, db_session: Any, content: str
+) -> None:
+    headers, _, url = await _architect(client, db_session)
+    resp = await client.put(url, content=content,
+                            headers={**headers, "Content-Type": "application/json"})
+    # Python 3.11 can't parse this deep, so FastAPI answers 400 before anything reads it.
+    assert resp.status_code in (400, 422), resp.text[:300]
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_validation_error_still_echoes_the_input(
+    client: Any, db_session: Any
+) -> None:
+    headers, _, url = await _architect(client, db_session)
+    resp = await _put(client, url, headers, {"policies": "x"})
+    assert resp.status_code == 422, resp.text
+    [error] = resp.json()["detail"]
+    assert (error["type"], error["input"]) == ("dict_type", "x")
+
+
+@pytest.mark.asyncio
 async def test_a_misspelt_key_of_a_column_is_refused_not_dropped(
     client: Any, db_session: Any
 ) -> None:
@@ -220,6 +274,72 @@ async def test_a_misspelt_key_of_a_column_is_refused_not_dropped(
 
 
 @pytest.mark.asyncio
+async def test_a_stored_id_no_column_holds_can_be_asked_to_decide(
+    client: Any, db_session: Any
+) -> None:
+    """An id an older canopy stored unchecked names nobody: the viewer lookup skips it."""
+    headers, _, url = await _architect(client, db_session)
+    made = await _put(client, url, headers, {"policies": {
+        "In Review": {"worked_by": "human", "decision": {"approvers": "project_planners"}}}})
+    assert made.status_code == 200, made.text
+    decision = made.json()["columns"][2]["policy"]["decision"]
+    await _rewrite_row(db_session, "In Review",
+                       decision={**decision, "approver_engineer_ids": [2**70]})
+    sent = _sent_back((await client.get(url, headers=headers)).json())
+    sent["In Review"]["decision"]["approvers"] = "engineers"
+    resp = await _put(client, url, headers, {"policies": sent})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_misspelt_key_inside_a_column_is_refused_too(
+    client: Any, db_session: Any
+) -> None:
+    headers, engineer, url = await _architect(client, db_session)
+    decision = {"worked_by": "human", "decision": {"kind": "signoff"}}
+    documents = {"In Progress": _implementer(engineer), "In Review": _reviewer(engineer)}
+    assert (await _put(client, url, headers, {"policies": documents})).status_code == 200
+    before = (await client.get(url, headers=headers)).json()["columns"]
+    for column, document, path, key in (
+        ("In Progress", documents["In Progress"], ("enter",), "chekcs"),
+        ("In Progress", documents["In Progress"], ("enter", "checks", 0), "enforce"),
+        ("In Progress", documents["In Progress"], _PLAN, "approval_whne"),
+        ("In Progress", documents["In Progress"], _DECISION, "exclude_requestor"),
+        ("In Review", documents["In Review"], ("claimants",), "alsoo"),
+        ("In Review", decision, ("decision",), "exclude_requestor"),
+    ):
+        wrong = copy.deepcopy(document)
+        node: Any = wrong
+        for step in path:
+            node = node[step]
+        node[key] = False
+        resp = await _put(client, url, headers, {"policies": {**documents, column: wrong}})
+        assert resp.status_code == 422, (path, key, resp.text)
+        detail = resp.json()["detail"]
+        assert (detail["code"], detail["column"]) == ("policy_invalid", column), (path, key)
+        assert detail["message"].startswith(f"Unknown key '{key}' in "), detail["message"]
+    assert (await client.get(url, headers=headers)).json()["columns"] == before
+
+
+def test_what_canopy_writes_itself_is_known() -> None:
+    """Every field the parsed forms serialise is one a write takes."""
+    decision = stage_policy.DecisionSpec(approvers="engineers", approver_engineer_ids=[1])
+    stages = (
+        stage_policy.StageDef(status_name="X", category="in_progress", position=1,
+                              worked_by="human", decision=decision),
+        stage_policy.StageDef(
+            status_name="Y", category="in_progress", position=2, worked_by="reviewer",
+            enter_checks=[stage_policy.CheckSpec("artifact", {"kind": "plan"}, "warn",
+                                                 "everyone")],
+            checkpoints={"plan": stage_policy.CheckpointSpec(decision=decision,
+                                                             pre_approved=["tag:docs"])},
+            claimants=stage_policy.Claimants("engineers", (1,))),
+    )
+    for stage in stages:
+        stage_policy.check_shape(stage.policy_doc(), stage.status_name)
+
+
+@pytest.mark.asyncio
 async def test_no_value_keeps_the_separation_and_the_plan_on(
     client: Any, db_session: Any
 ) -> None:
@@ -233,11 +353,131 @@ async def test_no_value_keeps_the_separation_and_the_plan_on(
     assert (plan["required"], plan["decision"]["exclude_requester"]) == (True, True)
 
 
-def test_a_probation_condition_counts_in_ascii_digits() -> None:
-    assert stage_policy.validate_conditions(["probation:5"], "c") == ["probation:5"]
-    for bad in ("probation:²", "probation:\u0661", "probation:" + "9" * 10, "probation:"):
+def _plan_when(condition: str) -> dict[str, Any]:
+    return {"worked_by": "implementer",
+            "checkpoints": {"plan": {"approval_when": [condition]}}}
+
+
+def test_a_probation_condition_is_written_in_ascii_digits() -> None:
+    stage_policy.check_shape(_plan_when("probation:5"), "c")
+    for bad in ("probation:²", "probation:\u0661", "probation:" + "9" * 10):
         with pytest.raises(stage_policy.PolicyError):
-            stage_policy.validate_conditions([bad], "c")
+            stage_policy.check_shape(_plan_when(bad), "c")
+        # What a canopy without the bound stored still loads.
+        assert stage_policy.validate_conditions([bad], "c") == [bad]
+    with pytest.raises(stage_policy.PolicyError):
+        stage_policy.validate_conditions(["probation:"], "c")
+
+
+async def _rewrite_row(db: Any, column: str, **values: Any) -> None:
+    """A stored column as a canopy without today's limits left it (new objects: JSON is not
+    tracked in place)."""
+    row = (await db.execute(
+        select(StagePolicy).where(StagePolicy.status_name == column))).scalar_one()
+    for name, value in values.items():
+        setattr(row, name, value)
+    await db.commit()
+
+
+_LONG_KIND = "k" * 65
+_OLD_PLAN_WHEN = ["probation:1000000000", "probation:²"]
+_OLD_DECISION_WHEN = ["tag:a\x00b", "probation:" + "9" * 12]
+
+
+async def _stored_over_the_limits(client: Any, db: Any) -> tuple[dict[str, str], str]:
+    headers, _, url = await _architect(client, db)
+    made = await client.put(url, headers=headers, json={"policies": {
+        "In Progress": {
+            "worked_by": "implementer",
+            "enter": {"checks": [{"check": "artifact", "enforcement": "warn",
+                                  "params": {"kind": "plan"}}]},
+            "checkpoints": {"plan": {"approval_when": ["one_way_door"],
+                                     "decision": {"approvers": "project_planners"}}},
+        },
+        "In Review": {"worked_by": "human", "decision": {"approvers": "project_planners"}},
+    }})
+    assert made.status_code == 200, made.text
+    columns = {c["status"]: c["policy"] for c in made.json()["columns"] if c["policy"]}
+    plan = columns["In Progress"]["checkpoints"]["plan"]
+    await _rewrite_row(db, "In Progress", enter={"checks": [
+        {"check": "artifact", "enforcement": "warn", "params": {"kind": 7}}]}, checkpoints={
+        "plan": {**plan, "approval_when": _OLD_PLAN_WHEN,
+                 "decision": {**plan["decision"], "when": _OLD_DECISION_WHEN}}})
+    await _rewrite_row(db, "In Review", decision={
+        **columns["In Review"]["decision"], "kind": _LONG_KIND,
+        "approver_engineer_ids": list(range(1, 52))})
+    return headers, url
+
+
+@pytest.mark.asyncio
+async def test_what_was_stored_before_a_limit_is_still_loaded_and_taken_back(
+    client: Any, db_session: Any
+) -> None:
+    headers, url = await _stored_over_the_limits(client, db_session)
+
+    async def read() -> dict[str, Any]:
+        resp = await client.get(url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        return _sent_back(resp.json())
+
+    async def save(policies: dict[str, Any], what: str) -> None:
+        resp = await _put(client, url, headers, {"policies": policies})
+        assert resp.status_code == 200, (what, resp.text)
+
+    sent = await read()
+    # A count too long to write no longer drops the column's policy when it is read.
+    assert set(sent) == {"In Progress", "In Review"}
+    plan = sent["In Progress"]["checkpoints"]["plan"]
+    assert (plan["approval_when"], plan["decision"]["when"]) == (
+        _OLD_PLAN_WHEN, _OLD_DECISION_WHEN)
+    await save(sent, "as read")
+    # The drawer sends every column back: editing one must not trip over another, nor over
+    # what stands elsewhere in the same column.
+    sent["In Progress"]["lease_minutes"] = 45
+    await save(sent, "another column edited")
+    sent["In Review"]["decision"]["exclude_requester"] = False
+    await save(sent, "another field of the same column edited")
+    relaxed = await client.post(
+        url.removesuffix("/workflow/policy") + "/autonomy", headers=headers,
+        json={"checkpoint": "plan", "change_class": "tag:docs", "action": "add"})
+    assert relaxed.status_code == 200, relaxed.text
+    after = await read()
+    assert after["In Review"]["decision"]["kind"] == _LONG_KIND
+    assert after["In Review"]["decision"]["approver_engineer_ids"] == list(range(1, 52))
+    assert after["In Progress"]["checkpoints"]["plan"]["approval_when"] == _OLD_PLAN_WHEN
+    assert after["In Progress"]["enter"]["checks"][0]["params"] == {"kind": 7}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("column", "path", "value"), [
+    # The same limits for anything a write adds or changes.
+    ("In Review", ("decision", "kind"), "k" * 66),
+    ("In Review", ("decision", "approver_engineer_ids"), list(range(1, 53))),
+    ("In Review", ("decision", "approver_engineer_ids"), list(range(2, 53))),
+    ("In Progress", ("checkpoints", "plan", "approval_when"),
+     [*_OLD_PLAN_WHEN, "probation:1000000001"]),
+    ("In Progress", ("checkpoints", "plan", "decision", "when"), ["probation:9999999999"]),
+    ("In Progress", ("enter", "checks", 0, "params", "kind"), 8),
+    ("In Progress", ("instructions",), "a\x00b"),
+    ("In Progress", ("instructions",), _OLD_DECISION_WHEN[0]),
+    # A stored value is excused where it stands, not wherever it is copied.
+    ("In Progress", ("checkpoints", "plan", "decision", "kind"), _LONG_KIND),
+    ("In Progress", ("checkpoints", "plan", "decision", "approver_engineer_ids"),
+     list(range(1, 52))),
+    ("In Progress", ("checkpoints", "plan", "decision", "when"), ["probation:1000000000"]),
+])
+async def test_a_write_may_not_add_what_a_stored_policy_was_excused(
+    client: Any, db_session: Any, column: str, path: tuple[str | int, ...], value: Any
+) -> None:
+    headers, url = await _stored_over_the_limits(client, db_session)
+    before = (await client.get(url, headers=headers)).json()["columns"]
+    sent = _sent_back({"columns": before})
+    refused = await _put(client, url, headers,
+                         {"policies": {**sent, column: _set(sent[column], path, value)}})
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["column"]) == ("policy_invalid", column)
+    assert (await client.get(url, headers=headers)).json()["columns"] == before
 
 
 def _sent_back(pipeline: dict[str, Any]) -> dict[str, Any]:

@@ -656,3 +656,36 @@ def test_recurring_review_notes_become_rule_suggestions() -> None:
     # Already a rule that says it: nothing to suggest.
     assert rs.suggest(notes, [("migration-tests", "Migrations come with a test",
                                "Every schema change has a migration test")]) == []
+
+
+def test_a_probation_count_stored_before_the_bound_still_asks() -> None:
+    facts = stage_policy.ConditionFacts(agent_done_count=10**6)
+    assert stage_policy.matched_conditions(["probation:1000000000"], facts) == [
+        "Fewer than 1000000000 agent-worked tasks have reached done in this project"]
+    # A count `int()` can't read (a superscript, thousands of digits) is one no project reaches:
+    # the person still looks.
+    for unread in ("probation:\u00b2", "probation:" + "9" * 5000):
+        assert stage_policy.matched_conditions([unread], facts), unread[:20]
+    # One the project has passed asks nothing, as ever.
+    assert stage_policy.matched_conditions(
+        ["probation:5"], stage_policy.ConditionFacts(agent_done_count=5)) == []
+
+
+def test_a_viewers_approval_is_no_pr_approval() -> None:
+    target = stage_policy.StageDef(
+        status_name="Done", category="done", position=4,
+        enter_checks=[CheckSpec("pr_approved", {}, "block")])
+
+    def approved(*logins: str) -> stage_policy.Evaluation:
+        pr = PullRequestFact(state="open", approved_by=list(logins))
+        return stage_policy.evaluate(target, EvalContext(
+            actor="system", pull_request=pr, requester_logins=frozenset({"bea-gh"}),
+            viewer_logins=frozenset({"sam-gh"})))
+
+    [refused] = approved("SAM-GH", "bea-gh").failures
+    assert refused.message == ("No approval from someone other than the requester "
+                               "(a viewer's doesn't count)")
+    [refused] = approved("bea-gh").failures
+    assert refused.message == "No approval from someone other than the requester"
+    assert approved("Sam-gh", "tess-gh").results[0].message == "Approved by tess-gh"
+

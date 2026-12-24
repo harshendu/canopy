@@ -22,7 +22,7 @@ from app.models.project import Blocker, Dependency, Project, Task
 from app.models.spec import Spec
 from app.models.team import Engineer
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, specs, stage_policy
+from app.services import access, flow, specs, stage_policy
 from app.services.stage_policy import (
     ActorFact,
     ArtifactFact,
@@ -284,6 +284,8 @@ async def evaluation_context(
         plan_needed = True
     actors = await stage_actors(session, task.id, pipeline)
     requester_ids = {a.user_id for a in actors.values() if a.user_id is not None}
+    reads_approvals = any(c.check == "pr_approved"
+                          for stage in pipeline.stages for c in stage.enter_checks)
     rules_required, attested, rule_enforcement = (
         extra_rules if extra_rules is not None else ([], {}, {})
     )
@@ -306,6 +308,7 @@ async def evaluation_context(
         approved_gate_kinds=frozenset(approved_kinds),
         pull_request=pr_fact(await checked_pull_request(session, task.id)),
         requester_logins=await github_logins(session, requester_ids),
+        viewer_logins=await access.viewer_logins(session) if reads_approvals else frozenset(),
         rules_required=rules_required,
         attested=attested,
         rule_enforcement=rule_enforcement,

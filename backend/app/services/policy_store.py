@@ -118,9 +118,14 @@ async def has_policies(
     )
 
 
-def validate(columns: Sequence[flow.ColumnDef], policies: Mapping[str, Any]) -> Pipeline:
+def validate(
+    columns: Sequence[flow.ColumnDef],
+    policies: Mapping[str, Any],
+    stored: Mapping[str, Mapping[str, Any]] | None = None,
+) -> Pipeline:
     """The pipeline these documents make (raises `stage_policy.PolicyError`). A document for a
-    column the workflow doesn't have is refused rather than silently dropped."""
+    column the workflow doesn't have is refused rather than silently dropped. `stored` is what
+    the columns hold now: a write is refused only for what it adds to them."""
     names = {c.name.casefold(): c.name for c in columns}
     clean: dict[str, Mapping[str, Any]] = {}
     for name, doc in policies.items():
@@ -134,7 +139,7 @@ def validate(columns: Sequence[flow.ColumnDef], policies: Mapping[str, Any]) -> 
         if not isinstance(doc, Mapping):
             raise stage_policy.PolicyError("A policy must be an object", column=found)
         clean[found] = doc
-    return stage_policy.pipeline_from_policies(columns, clean)
+    return stage_policy.pipeline_from_policies(columns, clean, stored=stored)
 
 
 async def _check_engineers(session: AsyncSession, pipeline: Pipeline) -> None:
@@ -215,10 +220,10 @@ async def save(
     """Replace the policies of one workflow — or, with `owner_type="binding"`, of one tracker
     binding (`workflow_id` is then the binding's id) — validated first. An empty set returns it
     to the built-in default. Does not commit."""
-    pipeline = validate(columns, policies)
+    stored = await policies_for(session, workflow_id, owner_type)
+    pipeline = validate(columns, policies, stored)
     await _check_engineers(session, pipeline)
-    await _check_approvers(session, pipeline,
-                           await policies_for(session, workflow_id, owner_type))
+    await _check_approvers(session, pipeline, stored)
     for row in await rows_for(session, workflow_id, owner_type):
         await session.delete(row)
     await session.flush()

@@ -1012,3 +1012,38 @@ async def test_a_merge_by_a_viewer_still_counts(client: Any, db_session: Any) ->
     gate = await _gate(db_session, gate_id)
     assert (gate.status, gate.decided_via, gate.response_note) == (
         "approved", "pr_merge", "The pull request was merged")
+
+
+@pytest.mark.asyncio
+async def test_a_viewers_approval_does_not_satisfy_a_pr_approved_check(
+    client: Any, db_session: Any
+) -> None:
+    """The sign-off is given in canopy and waits for Done's `pr_approved`."""
+    w, gate_id = await _signoff_with_a_viewer(client, db_session)
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    columns = (await client.get(url, headers=w.person["bea"])).json()["columns"]
+    policies = {c["status"]: c["policy"] for c in columns if c["policy"]}
+    policies["Done"] = {"enter": {"checks": [{"check": "pr_approved"}]}}
+    saved = await client.put(url, json={"policies": policies}, headers=w.person["bea"])
+    assert saved.status_code == 200, saved.text
+    await _pr(client, w)
+    given = await _decide(client, w, "tess", gate_id)
+    assert given.status_code == 200, given.text
+
+    async def task_status() -> str:
+        task = await db_session.get(Task, w.task_id)
+        assert task is not None
+        await db_session.refresh(task)
+        return str(task.status)
+
+    for logins in (["SAM-GH"], ["sam-gh", "bea-gh"]):  # a viewer, and one who worked on it
+        await _pr(client, w, approved_by=logins, review_decision="approved")
+        gate = await _gate(db_session, gate_id)
+        assert (gate.routed_at, await task_status()) == (None, "Sign-off"), logins
+        [failure] = gate.evidence["waiting_for"]["failures"]
+        assert failure["message"] == ("No approval from someone other than the requester "
+                                      "(a viewer's doesn't count)")
+    await _pr(client, w, approved_by=["sam-gh", "tess-gh"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert gate.routed_at is not None and await task_status() == "Done"
+

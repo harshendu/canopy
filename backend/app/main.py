@@ -3,8 +3,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
@@ -78,6 +81,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _utf8(value: object) -> str:
+    return str(value).encode("utf-8", "replace").decode("utf-8")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's 422, which echoes the input it refused. Where that can't be written back (a
+    number out of range, half a surrogate pair, nesting too deep) it would be a 500, so answer
+    without the input."""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except (ValueError, RecursionError):
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": error["type"], "msg": _utf8(error["msg"]),
+             "loc": [part if isinstance(part, int) else _utf8(part) for part in error["loc"]]}
+            for error in exc.errors()
+        ]})
+
 
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 app.include_router(webhook_router, prefix="/webhooks")
