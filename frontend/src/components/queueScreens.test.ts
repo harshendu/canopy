@@ -319,6 +319,15 @@ describe("the sign-off page", () => {
     expect(page).toContain("Reviewed commit 1a2b3c4");
   });
 
+  it("says the card is held in its column only while the gate holds it", () => {
+    expect(gatePage(GATE)).toContain("· held in Sign-off · waiting");
+    const approved = {
+      ...GATE, status: "approved" as const, decision: "approve" as const, decided_at: "2026-12-22T11:00:00",
+    };
+    expect(gatePage(approved)).toContain("· raised in Sign-off · approved");
+    expect(gatePage({ ...approved, waiting_for_evidence: true })).toContain("· held in Sign-off · approved");
+  });
+
   it("says the claim that asked is waiting only while its gate is open", () => {
     const claim = { ...CLAIM, state: "completed" as const, outcome: "gated" as const };
     const row = "reviewer · attempt 1 at Review ·";

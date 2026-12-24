@@ -3485,9 +3485,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   marked), a QA report lists its cases with the criterion each one set, **The session's claim**
   names the claim the gate holds (the one that asked, else the one that made what is under
   review; a claim that ended for a decision reads "waiting on a person" only while its gate is
-  open, else "stopped for a decision", on the task panel's claim rows too), and — connected (§LS5a) — the profile that claim was made under, and **Recorded by
+  open, else "stopped for a decision", on the task panel's claim rows too), and — connected
+  (§LS5a) — the profile that claim was made under, and **Recorded by
   the learning suite** shows the suite's record (its version, the profile, the reasoning effort,
-  the cross-validation counts) and what the work cites. Stage policy
+  the cross-validation counts) and what the work cites. The page's header says `held in {column}`
+  while the gate holds the card, else `raised in {column}`. Stage policy
   adds three kinds (§AE6): **plan approval** and **hand-off approval** (a checkpoint's
   conditions held) and **sign-off** (a decision column). Gates also show
   on board cards (a link), in the task panel, on `/me` and `/me/today`, and in the Agents view.

@@ -96,7 +96,10 @@ export default function GateReview() {
               {task.key ? `${task.key} ` : ""}
               {task.name}
             </Link>
-            {gate.stage ? ` · held in ${gate.stage}` : ""} ·{" "}
+            {gate.stage
+              ? ` · ${gate.status === "open" || gate.waiting_for_evidence ? "held in" : "raised in"} ${gate.stage}`
+              : ""}{" "}
+            ·{" "}
             {gate.status === "open"
               ? `waiting ${waitedPhrase(gate.age_hours)}`
               : `${gate.status.replaceAll("_", " ")} ${timeAgo(gate.decided_at)}`}
