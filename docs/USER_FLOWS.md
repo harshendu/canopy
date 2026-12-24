@@ -4193,7 +4193,9 @@ claims.
   fail canopy's records hold was made before that hand-off, whether or not it still takes the review
   back, and, for one taken from canopy, only once built again here), `build start` waits for that
   commit (unless the story is already being built here, or the person says `--adopt --by`), and
-  `review start` and `review done` refuse. Where the default branch already has the commit, or the
+  `review start` and `review done` refuse. The update `next` names is a fast-forward only where git
+  can do one: where the branch holds work origin's lacks, or the commit is not fetched yet, it is a
+  merge of origin's. Where the default branch already has the commit, or the
   two branches have gone apart, nothing waits (a story that would be taken from that hand-off says
   why it is not; a later-fail line says the two have gone apart, §LS5d). Gone apart still waits in
   one case: a story built here and never taken that has another's hand-off noted on it. A further
@@ -4202,15 +4204,17 @@ claims.
   built here with no review kept is taken from it, a review under way of older code included. A
   `build done` here of work the hand-off does not hold is not replaced, though: the build stays as
   recorded, and who made the hand-off is noted beside it, so `verify start` names them. For a story
-  never taken from canopy this holds only while the branch has that build: once a reset or a rebase
-  has taken it off, the story is taken from a hand-off `next` had said the branch lacked, or, after
-  a merge with the build was noted, from the latest one the branch is at. A story with a review
+  never taken from canopy this holds while the branch has that build, or holds the hand-off with
+  work on top of it (that build rebased onto it, or commits since): only a branch at the hand-off
+  itself is taken from it, as after a reset onto a hand-off `next` had said the branch lacked, or,
+  after a merge with the build was noted, onto the latest one. A story with a review
   kept, or a review under way of that same code, is not taken again either, and who built the code
   is noted, so `verify start` names them. They are named too where the branch was brought up over an
   earlier build here and recorded with `build done` before canopy's record of that build was read,
   and where a later hand-off made elsewhere is merged into a build recorded here (both for a
   hand-off made under a claim that this folder did not make). A fetched branch that holds canopy's
-  hand-off is the feature's: `build start` does not ask to adopt it.
+  hand-off is the feature's: `build start` does not ask to adopt it. A review kept here counts only
+  for the code it read (§LS5d).
 - **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
   canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
   or a sign-off that asked for changes, after the latest hand-off) or the person says so
@@ -4239,7 +4243,19 @@ claims.
   it, that hand-off's commit is the story's); a claim canopy can compare with the build's, by another
   session; made after the latest hand-off and after the story was last set back; and at heavy effort
   a run of the suite (`provenance.suite`, the session's word). The suite's own finished review of a
-  build holds the story: a review made elsewhere does not pass it.
+  build holds the story: a review made elsewhere does not pass it. One that had passed the story no
+  longer holds it once the code has changed (next).
+- **A review the suite ran counts only for the code it read.** Where the story's code comes to hold
+  work that review did not read (a commit, a hand-off pulled or reset onto, spacing alone changed,
+  a conflict resolved in a merge or a merge that keeps one side), or loses work it read (a commit
+  dropped), the story reads `built (changed since its review)` and is reviewed again (`feature.py
+  review start S-n`). Verify's and Release's `every story still reviewed` then hold, and no waiver
+  passes them; `canopy_feature.py work done` prints no review of the old code for canopy; and a
+  canopy review of the new code can count, under the rules above. A rebase, a reword, a clean merge
+  of the default branch or of the story's base, and a squash or rebase merge of exactly what was
+  read change nothing. A git older than 2.38 compares commits instead, which misses spacing alone, a
+  dropped commit and a merge that keeps one side. On the one branch of a light plan, a story's review
+  holds while another's is still to come.
 - **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check, one
   line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the

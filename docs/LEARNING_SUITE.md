@@ -3943,18 +3943,21 @@ needs no copy of the first's folder.
   how to update it (in the worktree that holds it, where it is checked out elsewhere; for a story reviewed here, only
   where the latest fail canopy's records hold was made before that hand-off, whether or not it still takes the review
   back, and, for one taken from canopy, only once built again here), and `build start` (without `--adopt --by`), `review
-  start` and `review done` wait (`build start` not for a story already being built here). Where the default branch
-  already has the commit, or the two branches have gone apart, nothing waits, save on a story built here and never taken
-  that has another's hand-off noted on it: a further one made elsewhere (more work there, or a rewritten hand-off) waits
-  too, and `next` names a merge of it, not a fast-forward. Once the branch holds it, a story with no review kept is
-  taken from it (save a build done here that is kept, below); one with a review kept, or under way of that same code, is
-  not taken again, and `verify start` names who built the code, as it does for a later hand-off pulled and recorded with
-  `build done`, or merged into a build made here (a hand-off made under a claim the folder did not make). A `build done`
-  here of work a later hand-off does not hold is not replaced by it, even once the branch holds both, in a story built
-  here as in one taken from canopy, and who made that hand-off is noted beside it. A story never taken keeps that build
-  while its branch holds it: once a reset or a rebase has taken it off, the story is taken from a hand-off `next` had
-  said the branch lacked, or, after a merge with that build was noted, from the latest one the branch is at. A fetched
-  branch holding canopy's hand-off is the feature's. A take that was refused is tried again at the next `next`.
+  start` and `review done` wait (`build start` not for a story already being built here). The update `next` names is a
+  fast-forward only where git can do one: where the branch holds work origin's lacks, or the commit is not fetched yet,
+  it is a merge of origin's. Where the default branch already has the commit, or the two branches have gone apart,
+  nothing waits, save on a story built here and never taken that has another's hand-off noted on it: a further one made
+  elsewhere (more work there, or a rewritten hand-off) waits too, and `next` names a merge of it, not a fast-forward.
+  Once the branch holds it, a story with no review kept is taken from it (save a build done here that is kept, below);
+  one with a review kept, or under way of that same code, is not taken again, and `verify start` names who built the
+  code, as it does for a later hand-off pulled and recorded with `build done`, or merged into a build made here (a
+  hand-off made under a claim the folder did not make). A `build done` here of work a later hand-off does not hold is
+  not replaced by it, even once the branch holds both, in a story built here as in one taken from canopy, and who made
+  that hand-off is noted beside it. A story never taken keeps that build while its branch holds it, or holds the
+  hand-off with work on top of it (that build rebased onto it, or commits since): only a branch at the hand-off itself
+  is taken from it, as after a reset onto a hand-off `next` had said the branch lacked, or, after a merge with that
+  build was noted, onto the latest one. A fetched branch holding canopy's hand-off is the feature's. A take that was
+  refused is tried again at the next `next`.
 - The hook holds an unnamed `claim_work` whenever it could hold one of the followed feature's story tasks.
 - A copied feature folder re-binds to the current checkout of the same repository on the first command that picks it.
 - A fail review or QA report, or a sign-off that asked for changes, after the latest hand-off sends the story back.
@@ -3974,11 +3977,25 @@ review made before the latest hand-off reads "it was made before the story's lat
 gone apart from that hand-off the later-fail line says so and names no command (R20). The code here must also hold the
 latest hand-off's commit, except where the two branches have gone apart and nothing waits for it (above); a hand-off
 made elsewhere and merged that the code known here lacks is the story's commit. A counted review stops counting when a
-sign-off asked for changes after the latest hand-off (R10); the suite's own finished review holds the story. A later
-fail takes "reviewed" back once per record.
+sign-off asked for changes after the latest hand-off (R10); the suite's own finished review holds the story (one that
+had passed it, only for the code it read: below). A later fail takes "reviewed" back once per record.
 The learn matrix and export show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's
 checks. The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
 (`canopy_queue.review_args`).
+
+**A review counts only for the code it read** (spec section 12.1). Where the story's code comes to hold work the suite's
+own review did not read, or loses work it read (a commit, a hand-off pulled or reset onto, spacing alone changed, a
+conflict resolved in a merge or a merge that keeps one side, a later commit merged into the default branch, a commit
+dropped), the story reads built again to the checks, `status`, `next` and `advance`; Verify's and Release's `every story
+still reviewed` hold, and no waiver passes them; `work done` prints no review of the old code for canopy; and its
+records in canopy are read as a built story's, so a canopy review of the new code can count. A rebase, a reword, a clean
+merge of the default branch or of the story's base, a squash or rebase merge of exactly what was read, and the branch
+brought onto the default branch after its merge commit change nothing. After a fast-forward merge git cannot tell the
+story's commits from later ones, so once the default branch moves on and the story's branch is brought onto it, the
+review is asked again. Where the code has left the pull request, `review start` prints a local review of the branch from
+where it left the default branch; a branch that is gone is made again at the story's last commit first. A git older than
+2.38 compares commits instead (and misses spacing alone, a commit dropped and a merge that keeps one side); on the one
+branch at light, a story's review holds while another's is still to come.
 
 **Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
 `canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;

@@ -623,12 +623,24 @@ Where this section and the sections above differ, this one is what was built.
   for a review so kept, canopy's review from before that reopen, and a deferral given before it, count no longer.
 - A build made here, and a later hand-off made elsewhere. A `build done` of work that hand-off does not hold is not
   replaced by it, not even once the branch holds both, in a story built here as in one taken from canopy, and who made
-  the hand-off is noted beside it. A story never taken keeps that build while its branch holds it: once a reset or a
-  rebase has taken it off, the story is taken from a hand-off `next` had said the branch lacked, or, after a merge with
-  that build was noted, from the latest one the branch is at.
+  the hand-off is noted beside it. A story never taken keeps that build while its branch holds it, or holds the hand-off
+  with work on top of it (that build rebased onto it, or commits since): only a branch at the hand-off itself is taken
+  from it, as after a reset onto a hand-off `next` had said the branch lacked, or, after a merge with that build was
+  noted, onto the latest one.
 - A further hand-off after a noted merge. Where the two branches have gone apart nothing waits, save on a story built
   here and never taken that has another's hand-off noted on it: a further one made elsewhere (more work there, or a
   rewritten hand-off) waits as one the branch only lacks does, and `next` names a merge of it, not a fast-forward.
+- A finished review counts only for the code it read (beside 3.2 and 4.2). A story reviewed here whose code comes to
+  hold work that review did not read, or loses work it read, reads built again to the checks, `status`, `next`,
+  `advance` and verify's story choice; Verify's and Release's `every story still reviewed` hold with no waiver, no
+  review call is printed for the old code, its records in canopy are read as a built story's, and a canopy review of the
+  new code can count. A rebase, a reword, a clean merge of the default branch or of the story's base, a squash or rebase
+  merge of exactly what was read, and the branch brought onto the default branch after its merge commit change nothing.
+  Where the code has left the pull request, `review start` prints a local review of the branch from where it left the
+  default branch; a branch that is gone is made again at the story's last commit first. Limits: a git older than 2.38
+  compares commits (and misses spacing alone, a commit dropped and a merge that keeps one side); after a fast-forward
+  merge, a branch brought onto a default branch that has moved on is reviewed again; on the one branch at light, a
+  story's review holds while another's is still to come.
 
 ### 12.2 Strings added or changed
 
@@ -650,8 +662,9 @@ inside a string are left out, as in 4.2 and 5.2.
 - `<commands>`: `git -C <root> switch <b> && git -C <root> merge --ff-only origin/<b>`; where another worktree holds
   the branch, `git -C <worktree> merge --ff-only origin/<b>`; where that worktree is gone, `git -C <root> worktree
   prune && ` first; where origin's commit is not fetched, `git -C <root> fetch origin <b>, then ` first (alone for a
-  branch that is not here). For a further hand-off after a noted merge (12.1), `merge --no-edit` stands for
-  `merge --ff-only`.
+  branch that is not here). `merge --no-edit` stands for `merge --ff-only` where git could not fast-forward, or cannot
+  tell yet (the branch holds work origin's lacks, or origin's commit is not fetched), and for a further hand-off after a
+  noted merge (12.1).
 - `S-n not taken: <b> here does not hold the hand-off's commit <12>, and the two have gone apart: merge it
   (<commands>).` (`next`, for that further hand-off where it and the branch have gone apart; otherwise, and where its
   commit is not fetched, it reads `update it (…)`, with the same merge commands)
@@ -662,6 +675,21 @@ inside a string are left out, as in 4.2 and 5.2.
 - `It was built again since, and <branch> here has gone apart from the hand-off's commit <12>.` (R20: follows the
   later-fail line, which then names no `feature.py build start S-n`; in `check review`, `next` and the line said when
   "reviewed" is taken back)
+
+**A review that counts no longer** (`feature.py`, `canopy_feature.py`)
+
+- `S-n: its review read <12>, and its code is at <12> now, with work that review did not read: it counts as reviewed no
+  longer. feature.py review start S-n.` (a line under the review, verify and release checks, and printed by `build
+  done`); where a merge since the review brought in commits that neither the default branch nor the story's base holds
+  here, and there is an origin, it goes on `If a merge brought in a newer <default> than this machine holds, fetch it
+  first: git -C <root> fetch origin <default>.`
+- `(changed since its review)` (after the story in a check line, and in the story lines of `status` and `next`).
+- `S-n is built here, changed since its review: its verify comes once it is reviewed again (feature.py review start
+  S-n)`.
+- `canopy_feature.py work done: S-n: its review read <12>, …: it counts as reviewed no longer. feature.py review start
+  S-n. Nothing is printed.`
+- `<b> is gone: make it again at the story's last commit:` followed by `git -C <root> branch <b> <commit>` (`review
+  start`).
 
 **Counting a canopy review** (`feature.py`, `elsewhere.py`)
 

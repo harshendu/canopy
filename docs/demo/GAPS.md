@@ -136,7 +136,8 @@ unnamed `claim_work` points at `next`. `build start` refuses a story canopy has 
 it back or the person says so. A machine that had built a story before another built on it is told how to get that
 build before it builds or reviews there, where its branch only lacks it or is not here; where the two branches have
 gone apart, or the default branch has the commit, nothing waits, save for a further hand-off on a story built there
-that already has another's noted on it, which is to be merged first. [`USER_FLOWS.md`
+that already has another's noted on it, which is to be merged first. A review the suite ran counts only for the code it
+read: a story built on after it (a later hand-off pulled onto it, or a plain commit) is reviewed again. [`USER_FLOWS.md`
 §LS5c](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.23](../LEARNING_SUITE.md).
 
 *Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
