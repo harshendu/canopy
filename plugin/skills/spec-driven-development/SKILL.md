@@ -101,7 +101,7 @@ When every effective criterion is `met`, `set_spec_status(spec_id, "verified")`.
   machine-checkable architecture rule — then the criterion defends itself continuously.
 - canopy stores the spec, stories, criteria, verdicts and links; Jira still owns ticket status
   (never written back).
-- Stories and criteria are written by a planner who plans the spec's project (and the project
+- Stories and criteria are written by whoever may plan the spec's project (and the project
   of a task a story gains or loses), since they decide a task's sign-off; a contributor (and
   their session) records verdicts, evidence and a criterion's text, except that a waiver is
   the person's own. A refusal answers `ok: false` with `what_to_do`.

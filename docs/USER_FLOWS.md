@@ -140,7 +140,7 @@ allowed; legacy `member` ≈ architect):
 |-----------------------------------------|-----|---------|-----------|--------|------|
 |Users (register / role / active)         |rw   |r        |r          |r       |r     |
 |Project create / settings / holidays (B) |rw   |rw       |r          |r       |r     |
-|Plan: tasks / deps / milestones / replan |rw   |rw       |rw         |own task|r     |
+|Plan: tasks / deps / milestones / replan |rw   |rw       |rw         |own task; own project|r     |
 |Capacity: engineers / roles / alloc (F)  |rw   |rw       |rw         |r       |r     |
 |ADR propose / comment (G2/G6)            |rw   |rw       |rw         |rw      |r     |
 |ADR status transition / components       |rw   |rw       |rw         |r       |r     |
@@ -152,7 +152,9 @@ allowed; legacy `member` ≈ architect):
 
 - **Engineer "own task":** an engineer (linked via `Engineer.user_id`) may `PATCH` only a task
   whose `assignee_engineer_id` is theirs (e.g. update progress); creating/deleting tasks, editing
-  the dependency graph, and replanning stay planner-only.
+  the dependency graph, and replanning are for whoever may plan the project.
+- **Engineer "own project":** an engineer who is a project's **owner** plans that project and no
+  other (§R6 lists what that opens and what still takes a planner's role). A viewer never plans.
 - **Connectors (J):** connection lifecycle + the shared/service OAuth authorize is `ArchitectWriter`
   (admin/architect); sync, ingest, draft finalise, doc harvest, tracker links, and status-history
   are `PlannerWriter` (+ eng-manager). Per-user SSO connect (J2a) is open to any contributor (non-viewer)
@@ -175,7 +177,10 @@ allowed; legacy `member` ≈ architect):
 
 ### A5. Engineer ↔ login link & workspace **[new]**
 - A team **Engineer** record can be linked to a login via `Engineer.user_id` (set on the **Team**
-  page's per-engineer "link to a login" select, or `PATCH /api/v1/team/engineers/{id}`). That link
+  page's per-engineer "link to a login" select, or `PATCH /api/v1/team/engineers/{id}`; both
+  **an admin's, in person**, since the link carries the engineer's seats: `403 admin_only`, or
+  `human_only` for an agent token. A planner may still name the login when they *create* the
+  record, which holds no seat yet). That link
   powers the engineer **workspace** (§M): a logged-in user sees the tasks and decisions tied to
   their engineer record.
 - **Not built (v2 §A5):** self-service `/onboarding` (engineers confirming their own
@@ -208,7 +213,8 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   scope (`agent_token`), and each token records **when it was last used** (`last_used_at`,
   refreshed at most once a minute) — shown on the Agent Setup list.
 - **What an agent token is blocked from (403):** delegating a task, switching a project's agent
-  intake, taking work back, and deciding or reassigning a gate (§AE — and `409 use_work_claim`
+  intake, changing a project's owner or an engineer's login (§R6, §A5), taking work back, and
+  deciding or reassigning a gate (§AE — and `409 use_work_claim`
   on moving a delegated card); accepting a decision that is **not explicitly
   two-way** (`PATCH /architecture/adrs/{id}` → `accepted` unless `reversibility=two_way` — an
   *unclassified* decision fails closed too, §G2); **finalising a draft plan**
@@ -464,7 +470,8 @@ The org model above initiatives (`app/models/org.py`, `app/models/leadership.py`
   (`Project.pod_id`). An initiative **spans the pods of its projects** (derived, never stored).
 
 The role matrix (§A3a) still says *what kind* of write a role may make; ownership says *where*.
-For a planner-role user (architect / engineering manager / legacy member):
+An initiative owner's and a director's seats count for a planner role (architect / engineering
+manager / legacy member); a project owner's counts for an engineer too, never for a viewer:
 - an **initiative owner** plans the whole initiative and every project in it;
 - a **team director** plans every initiative in their team;
 - a **project owner** plans their own project, even inside an initiative they do not own;
@@ -473,27 +480,47 @@ For a planner-role user (architect / engineering manager / legacy member):
 Admins are exempt. An initiative with **no owners and no team** keeps the plain role rules
 (back-compat for data created before teams and owners existed). Contributor writes by engineers (own-task progress,
 blockers, criterion verdicts, decision comments) are **not** scoped — they stay role-governed.
-Enforced centrally in `app/services/access.py` (`ensure_initiative_editable` for initiative-level
-writes, `ensure_project_editable` for project-level ones) and called from: initiative
-edit/delete, project create-into/edit/delete, replan, task / milestone / dependency
-create-edit-delete, ADR create/edit, draft plans (incl. push), scenario
-create/edit/delete/apply. A denied write is `403 {code:"not_initiative_lead", initiative_id,
-message}`.
+Enforced centrally in `app/services/access.py`. A denied write is `403
+{code:"not_initiative_lead", initiative_id, message}`.
+
+**What an engineer who owns a project may do there**, as a planner would: create, edit, move and
+delete tasks; milestones; dependencies (the right to plan **both** projects, for everyone, on
+delete as on create); replan and baseline; specs, stories and criteria; draft plans and finalising
+them (through the project's own tracker only); delegate tasks and switch the intake; decide gates
+(who is excluded is unchanged, §AE); development profiles and their floors; features; the
+repository map; review, apply and reject the project's proposals (§AA); approve docs filed under
+the project or its tasks (§V). **What still takes a planner's role** (`can_govern`, or the route's
+role): the columns' policies, pre-approvals and workflow, rules, webhooks, reassigning a gate;
+tracking, syncs and connectors; a decision's status; the project's settings, ownership and
+deletion; initiatives, teams, sprints and scenarios; components, risks, outcomes, retros and
+activity. A proposal's rule or sprint-membership items answer `403 planner_role_needed` at apply:
+exclude them or ask a planner.
+
+**Changing who owns it:** a project's owner or initiative is changed only by someone who may plan
+the project **as it is now**, and its owner only by a person (`403 human_only` for an agent
+token). Changing an engineer's login is an admin's (§A5).
 - **UI:** `/initiatives` shows **Initiatives I own** first (for planners who own any), then every
   initiative **grouped by team** (director, manager, pods in the heading), each row with its pods
   ("spans pods" when more than one), its owners and an `owner` / `editable` / `read-only` chip.
   The initiative cockpit shows team · pods · owners and a **read-only banner** when the user
   cannot plan it; sub-project cards show each project's pod and owner. The project cockpit's
-  header shows team · pod · initiative · project owner, with a read-only banner naming the project
-  owner and the initiative's owners. Planning controls are hidden when `can_edit` is false
-  (deeper controls that are still rendered are rejected by the server).
+  header shows team · pod · initiative · project owner and a **Who can plan** link, which opens a
+  short list: each person and why (project owner, initiative owner, team director), then "Admins
+  can plan too." With nobody set it says "No owner is set, so any architect or engineering manager
+  can plan this project." When fewer than two people (admins aside) can plan, the list says so,
+  and a banner says it to those who can: whoever's session did the work may not approve it, so an
+  admin may be the only one left. A **read-only banner** names who plans to everyone else who
+  contributes, engineers too. Planning controls stay hidden while this loads and when it fails
+  ("Couldn't load who can plan."), and follow `can_edit`; controls that take a planner's role
+  follow `can_govern` (deeper controls that are still rendered are rejected by the server).
 - **API:** `GET /api/v1/teams` (teams with pods + director/manager seats; open to all) · admin:
   `POST /teams`, `POST /teams/{id}/pods`, `PUT /teams/{id}/members` · `GET /initiatives/access`
   → `{led_initiative_ids, editable_initiative_ids, owned_project_ids, leads[]}` ·
   `GET|PUT /initiatives/{id}/leads` (replace the owner seats; admin or a current owner) ·
   `GET /initiatives/{id}/rollup` carries `can_edit`, `leads`, `team_id`, `team_name`, `pods` ·
-  `GET /projects/{id}/access` → `{can_edit, initiative_id, initiative_name, leads, owner_name,
-  pod_name, team_name}` · `team_id` on initiative create/update; `pod_id` + `owner_engineer_id`
+  `GET /projects/{id}/access` → `{can_edit, can_govern, planners: [{name, reasons}],
+  planner_count, any_planner, initiative_id, initiative_name, leads, owner_name, pod_name,
+  team_name}` (people by display name, never an email; admins not listed) · `team_id` on initiative create/update; `pod_id` + `owner_engineer_id`
   on project create/update; the portfolio / rollup project summaries carry `pod_name` +
   `owner_name`.
 - **Not built:** UI editors for teams, pods, team seats, initiative owners and project
@@ -674,7 +701,7 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
   start/end/deadline/percent_complete/parent). **`status` is not a PATCH field**: a status change
   is a board **move** (§C9 — `POST /api/v1/tasks/{id}/move`, MCP `move_task`), which records the
   transition and is refused for a task whose status a tracker owns. `assign_task` sets/clears
-  `assignee_engineer_id`. **Delete** is a planner-only **Delete**
+  `assignee_engineer_id`. **Delete** is a **Delete** (for who may plan the project)
   button in the task detail panel (§C1a, `window.confirm`'d) → `DELETE /api/v1/tasks/{id}`, which
   cascades its dependencies/status-history/blockers server-side (`app/services/cascade.py`) and
   promotes any child tasks to the deleted task's parent rather than orphaning them.
@@ -687,7 +714,7 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 
 ### C1a. Task detail panel — owner, estimates, tags, progress, blockers, risks, external links **[updated]**
 - **UI:** click a task bar in the **Gantt** (or a card on the **Board**) to open a right-side
-  **detail panel**. A planner-only **Delete** button sits next to the panel's close (✕) — deletes
+  **detail panel**. A **Delete** button sits next to the panel's close (✕) — deletes
   the task after a confirm, cascading its dependencies/history/blockers (see §C1). Its **status**
   is a select over the workflow's columns for a canopy-owned task (a board move, §C9.3 — recorded
   in the history), or a locked "Status owned by <tracker>" chip with a link for a mirrored one. It
@@ -889,7 +916,7 @@ tracker sent its statuses, where the columns come from — differs.
   task panel (§C1a — a mirrored task shows a locked "Status owned by <tracker>" chip with a link
   instead). Moves are **optimistic** (the card moves at once, rolls back with the server's message
   on a refusal; a WIP warning shows a non-blocking notice). A mirrored card can be reordered but
-  not dropped into another column. **Add card** at a column's foot (planners) creates a task with
+  not dropped into another column. **Add card** at a column's foot (who may plan the project) creates a task with
   that status. Move affordances follow who may move what (below) and hide when
   `tracking.native` is off.
 - **API:** `POST /api/v1/tasks/{id}/move` `{to_status?, after_task_id?, before_task_id?,
@@ -924,7 +951,7 @@ tracker sent its statuses, where the columns come from — differs.
 - **Live refresh:** creating or moving a task publishes a `board` event (§K).
 
 ### C9.4 Edit the columns (workflow editor)
-- **UI:** Board → **Edit columns** (planners) → a panel showing where the columns come from
+- **UI:** Board → **Edit columns** (a planner's role) → a panel showing where the columns come from
   ("inherited from the team / workspace", or this project's own), with each column's name,
   category and WIP limit, reorder, add/remove (removing a column that still holds cards asks
   where they go → `move_tasks_to`), the WIP enforcement, **Save** (`PUT
@@ -2392,8 +2419,8 @@ row per *document*, however many places use it:
   decided on the doc — pins `pinned_version` = the doc's current version), `gate` (should not
   complete until the doc is approved — advisory), `reference` (context). Idempotent per doc +
   entity.
-- **Who may write:** a planner who may edit the doc's home (ownership rules, §R6; 403
-  `not_initiative_lead`); a **contributor** for a doc they registered under a project or their
+- **Who may write:** whoever may plan the doc's home (ownership rules, §R6, a project's owner
+  included; 403 `not_initiative_lead`), and they approve it (`GET /docs/{id}` says `can_approve`); a **contributor** for a doc they registered under a project or their
   own task, linking it to **their own tasks** only; a link's **target** must be work the caller
   may edit — so one PRD can serve two projects without either team editing the other's plan.
   Viewers track personal docs only.
@@ -2995,7 +3022,8 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   dependency cycle is reported (`cycle`, no proposed side) rather than raised. Open proposals
   only (409 once closed). Replan is project-local, so cross-project hand-off edges are not
   simulated. **MCP:** `preview_proposal`.
-- **Review actions (planner + human-only — an agent token gets 403):**
+- **Review actions (who may plan the project, its owner included; for an initiative, a planner who
+  may edit it. Human-only — an agent token gets 403):**
   - **Include / exclude** — a checkbox per change, **Include all / Exclude all**, and
     "Exclude these" per group (`PATCH /api/v1/proposals/{id}/items` `{excluded, item_ids?}`
     for many at once; `PATCH …/items/{item_id}` `{excluded}` for one). Changes that build on
@@ -3506,7 +3534,7 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `distinct`: the task's latest review and QA report, each against the hand-off, and `claim`:
   the claim it holds, its `profile` only while connected) ·
   `POST /api/v1/gates/{id}/decide` `{decision, note?, option?, subject_revision}` (**human-only**)
-  · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
+  · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (a planner's role on the project, human-only) ·
   `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner;
   a sign-off, meaning a decision column's gate or a hand-off approval, a planner only: anyone else,
   their agent session included, gets `403 not_requester`, "Only a planner can withdraw a sign-off"; a
