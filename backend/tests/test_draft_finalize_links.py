@@ -535,7 +535,7 @@ async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
                               json={"delegate": True}, headers=s["arch"])
     assert again.status_code == 200, again.text
     assert again.json()["links"]["delegated"] == 1 and again.json()["links"]["profiles"] == 1
-    db_session.expire_all()
+    await db_session.rollback()  # a new snapshot: MySQL's would still show the task as before
     login = await db_session.get(Task, login_id)
     assert login is not None and login.delegation == "agent"
     profile = await _task_profile(db_session, login_id)

@@ -1049,6 +1049,9 @@ async def _view_of(
     session: AsyncSession, user: User, impersonator: User | None, project: Project,
     index_key: str, share: KnowledgeShare | None,
 ) -> IndexView:
+    """An index as its share was just made or stopped. Whether it is shown is read from the row
+    in hand, its maker's right to share having just been checked: a request that lost the race
+    to share it would not find the winner's row in its own snapshot (MySQL, MariaDB)."""
     assert project.id is not None
     rows = await _index_rows(session, project.id, index_key)
     names = await _person_names(session, [
@@ -1059,7 +1062,7 @@ async def _view_of(
         project_id=project.id, index_key=index_key, rows=rows, share=share, user=user,
         impersonator=impersonator, names=names,
         may_share=await _may_share(session, user, project), may_stop=may_stop,
-        publishing=index_key in await _publishing(session, project.id))
+        publishing=share is not None and share.stopped_at is None)
 
 
 async def list_indexes(
