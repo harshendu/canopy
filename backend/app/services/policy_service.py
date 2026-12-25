@@ -247,15 +247,25 @@ def claim_actor(claim: WorkClaim) -> ActorFact:
                      session_ref=claim.session_ref, session_refs=claim_refs(claim))
 
 
-async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:
+async def logins_by_user(session: AsyncSession, user_ids: set[int]) -> dict[int, set[str]]:
+    """Each person's GitHub logins, as their engineer records name them."""
     if not user_ids:
-        return frozenset()
+        return {}
     rows = (
         await session.execute(
-            select(Engineer.github_login).where(col(Engineer.user_id).in_(user_ids))
+            select(Engineer.user_id, Engineer.github_login)
+            .where(col(Engineer.user_id).in_(user_ids))
         )
-    ).scalars().all()
-    return frozenset(r for r in rows if r)
+    ).all()
+    out: dict[int, set[str]] = {}
+    for user_id, login in rows:
+        if user_id is not None and login:
+            out.setdefault(user_id, set()).add(login)
+    return out
+
+
+async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:
+    return frozenset().union(*(await logins_by_user(session, user_ids)).values())
 
 
 async def evaluation_context(
@@ -319,17 +329,13 @@ async def evaluation_contexts(
     # When each task's current round of work began: its last return for rework.
     started = {tid: max(e.at for e in rows) for tid, rows in returns.items()}
     actors = {tid: stage_actors(claims.get(tid, []), started.get(tid)) for tid in ids}
-    people = {a.user_id for by_role in actors.values() for a in by_role.values()
-              if a.user_id is not None}
-    logins: dict[int, set[str]] = {}
-    if people:
-        for user_id, login in (
-            await session.execute(
-                select(Engineer.user_id, Engineer.github_login)
-                .where(col(Engineer.user_id).in_(people)))
-        ).all():
-            if user_id is not None and login:
-                logins.setdefault(user_id, set()).add(login)
+    builders = {tid: stage_builders(artifacts.get(tid, []), claims.get(tid, [])) for tid in ids}
+    requester_ids = {tid: {a.user_id for a in by_role.values() if a.user_id is not None}
+                     for tid, by_role in actors.items()}
+    builder_ids = {tid: {a.user_id for group in by_role.values() for a in group
+                         if a.user_id is not None} for tid, by_role in builders.items()}
+    logins = await logins_by_user(
+        session, set().union(*requester_ids.values(), *builder_ids.values()))
     reads_approvals = any(c.check == "pr_approved"
                           for stage in pipeline.stages for c in stage.enter_checks)
     viewers = await access.viewer_logins(session) if reads_approvals else frozenset()
@@ -370,16 +376,17 @@ async def evaluation_contexts(
             plan_approval_required=plan_needed,
             approved_gate_kinds=frozenset(approved_kinds),
             pull_request=pr_fact(_checked_row(linked, named)),
-            requester_logins=frozenset(
-                login for a in actors[task.id].values() if a.user_id is not None
-                for login in logins.get(a.user_id, ())),
+            requester_logins=frozenset().union(
+                *(logins.get(u, set()) for u in requester_ids[task.id])),
+            builder_logins=frozenset().union(
+                *(logins.get(u, set()) for u in builder_ids[task.id])),
             viewer_logins=viewers,
             rules_required=rules_required,
             attested=attested,
             rule_enforcement=rule_enforcement,
             current=current,
             stage_actors=actors[task.id],
-            builders=stage_builders(mine, claims.get(task.id, [])),
+            builders=builders[task.id],
         )
     return out
 

@@ -221,7 +221,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
   compared), and with everyone whose hand-off is in the work, in any round
   (`policy_service.stage_builders`, a hand-off a person approved included), the weakest deciding;
-  a refusal says who can claim (`stage_policy.claim_refusal`); a held claim goes back to a
+  a refusal says who can claim (`stage_policy.claim_refusal`), and `pr_approved` counts
+  no GitHub approval of theirs, whatever `exclude_requester` says; a held claim goes back to a
   session only once its stage's claim-time checks pass; pure `stage_policy.distinctness` labels
   how distinct two actors were, shown on reviews, QA reports and gates as the weakest over every hand-off before them (`handoff_id` the latest's;
   the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`

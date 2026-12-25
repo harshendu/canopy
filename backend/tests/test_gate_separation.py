@@ -1036,14 +1036,57 @@ async def test_a_viewers_approval_does_not_satisfy_a_pr_approved_check(
         await db_session.refresh(task)
         return str(task.status)
 
-    for logins in (["SAM-GH"], ["sam-gh", "bea-gh"]):  # a viewer, and one who worked on it
+    built = "bea-gh handed off work on this task, so that approval doesn't count; "
+    for logins, why in ((["SAM-GH"], ""), (["sam-gh", "bea-gh"], built)):  # a viewer; a builder
         await _pr(client, w, approved_by=logins, review_decision="approved")
         gate = await _gate(db_session, gate_id)
         assert (gate.routed_at, await task_status()) == (None, "Sign-off"), logins
         [failure] = gate.evidence["waiting_for"]["failures"]
         assert failure["message"] == ("No approval from someone other than the requester "
-                                      "(a viewer's doesn't count)")
+                                      f"({why}a viewer's doesn't count)")
     await _pr(client, w, approved_by=["sam-gh", "tess-gh"], review_decision="approved")
     gate = await _gate(db_session, gate_id)
     assert gate.routed_at is not None and await task_status() == "Done"
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", [False, True])
+async def test_an_earlier_builders_approval_does_not_satisfy_a_pr_approved_check(
+    client: Any, db_session: Any, held: bool
+) -> None:
+    """Bea's code is still in the pull request after Tess hands it off again, whether or not a
+    person had to approve Bea's hand-off (its claim then ended `gated`); nor does the column's
+    `exclude_requester` change a check, which is about the pull request, not who may decide."""
+    w = await _world(client, db_session, "bea", "rob", "tess", "lee",
+                     signoff={"exclude_requester": False})
+    url = f"{API}/projects/{w.project_id}/workflow/policy"
+    columns = (await client.get(url, headers=w.person["lee"])).json()["columns"]
+    policies = {c["status"]: c["policy"] for c in columns if c["policy"]}
+    policies["Done"] = {"enter": {"checks": [{"check": "pr_approved"}]}}
+
+    async def save(checkpoints: dict[str, Any]) -> None:
+        policies["In Progress"] = {**policies["In Progress"], "checkpoints": checkpoints}
+        saved = await client.put(url, json={"policies": policies}, headers=w.person["lee"])
+        assert saved.status_code == 200, saved.text
+
+    await save({"handoff": {"approval_when": ["always"]}} if held else {})
+    first = await _build(client, w, "bea")
+    if held:
+        assert (await _decide(client, w, "lee", first["gate"]["id"])).status_code == 200
+        await save({})
+    await _review(client, w, "rob", "fail")
+    await _build(client, w, "tess")
+    out = await _review(client, w, "rob")
+    gate_id = out["gate"]["id"]
+    await _pr(client, w)
+    assert (await _decide(client, w, "lee", gate_id)).status_code == 200
+
+    await _pr(client, w, approved_by=["BEA-GH"], review_decision="approved")
+    gate = await _gate(db_session, gate_id)
+    assert gate.routed_at is None
+    [failure] = gate.evidence["waiting_for"]["failures"]
+    assert failure["message"] == (
+        "No approval from someone other than the requester "
+        "(BEA-GH handed off work on this task, so that approval doesn't count)")
+    await _pr(client, w, approved_by=["bea-gh", "lee-gh"], review_decision="approved")
+    assert (await _gate(db_session, gate_id)).routed_at is not None

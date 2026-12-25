@@ -961,6 +961,8 @@ class EvalContext:
     approved_gate_kinds: frozenset[str] = frozenset()  # approved since the last rework
     pull_request: PullRequestFact | None = None
     requester_logins: frozenset[str] = frozenset()  # the issuer's GitHub login(s)
+    # the GitHub login(s) of everyone whose hand-off is in the work, in any round
+    builder_logins: frozenset[str] = frozenset()
     viewer_logins: frozenset[str] = frozenset()  # case-folded: a viewer approves nothing
     rules_required: Sequence[str] = ()  # attestation rule keys that apply
     attested: Mapping[str, str] = field(default_factory=dict)  # rule key -> status
@@ -1077,16 +1079,25 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
             return False, _named_only(pr, "its approvals")
         # GitHub logins are case-insensitive, as the gate path reads them.
         requester = {login.strip().casefold() for login in ctx.requester_logins}
+        builders = {login.strip().casefold() for login in ctx.builder_logins}
+        approved_by = pr.approved_by if pr is not None else []
+        built = [login for login in approved_by if login.strip().casefold() in builders]
         outside = [
-            login for login in (pr.approved_by if pr is not None else [])
-            if login.strip().casefold() not in requester
+            login for login in approved_by
+            if login.strip().casefold() not in requester | builders
         ]
         others = [o for o in outside if o.strip().casefold() not in ctx.viewer_logins]
         ok = bool(others)
         if ok:
             return ok, f"Approved by {', '.join(others)}"
         message = "No approval from someone other than the requester"
-        return ok, f"{message} (a viewer's doesn't count)" if outside else message
+        ignored = []
+        if built:
+            theirs = "that approval doesn't" if len(built) == 1 else "those approvals don't"
+            ignored.append(f"{', '.join(built)} handed off work on this task, so {theirs} count")
+        if outside:
+            ignored.append("a viewer's doesn't count")
+        return ok, f"{message} ({'; '.join(ignored)})" if ignored else message
     if name == "pr_size":
         if pr is not None and pr.basis == LINK_NAMED:
             return False, _named_only(pr, "its size")
