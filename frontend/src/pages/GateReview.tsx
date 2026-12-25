@@ -7,17 +7,22 @@ import type { Gate, GateDecideRequest, GateDecision, GateDetail, TaskArtifact } 
 import {
   DECISION_EFFECT,
   DECISION_LABEL,
+  artifactByline,
   artifactLabel,
-  claimSummary,
   decisionNeedsNote,
   decisionsFor,
   decisionTone,
   eventText,
+  gateBlockedText,
+  gateClaimText,
   gateLabel,
   isParked,
+  mergeNoteText,
   refusalText,
+  separationText,
   trackerMoveText,
   waitedPhrase,
+  workedOnGate,
 } from "../lib/execution";
 import { evidenceChecks, type EvidenceCheck } from "../lib/policy";
 import {
@@ -32,7 +37,9 @@ import {
   qaCasesOf,
 } from "../lib/provenance";
 import { timeAgo } from "../lib/proposals";
+import { useCurrentUser } from "../lib/useCurrentUser";
 import { PageHeader } from "../components/PageHeader";
+import ReviewCriteria from "../components/ReviewCriteria";
 
 /**
  * One gate, decided by a person (docs/AGENT_EXECUTION.md §9.4): what is asked and why, the work
@@ -44,6 +51,7 @@ import { PageHeader } from "../components/PageHeader";
 export default function GateReview() {
   const { gateId } = useParams();
   const id = Number(gateId);
+  const { data: me } = useCurrentUser();
   const detail = useQuery({
     queryKey: ["gate", id],
     queryFn: () => api.get<GateDetail>(`/gates/${id}`),
@@ -66,6 +74,12 @@ export default function GateReview() {
   const claimProfile = claimProfileText(claim?.profile);
   const pr = (gate.evidence?.pull_request ?? null) as Record<string, unknown> | null;
   const checks = evidenceChecks(gate.evidence);
+  const separation = separationText(gate.evidence?.separation, {
+    decided: gate.status !== "open",
+    worked: gate.may_decide && workedOnGate(gate, me?.id),
+  });
+  const mergeNote = mergeNoteText(gate);
+  const hasSpec = task.spec_id != null;
 
   return (
     <div className="space-y-6">
@@ -82,7 +96,10 @@ export default function GateReview() {
               {task.key ? `${task.key} ` : ""}
               {task.name}
             </Link>
-            {gate.stage ? ` · held in ${gate.stage}` : ""} ·{" "}
+            {gate.stage
+              ? ` · ${gate.status === "open" || gate.waiting_for_evidence ? "held in" : "raised in"} ${gate.stage}`
+              : ""}{" "}
+            ·{" "}
             {gate.status === "open"
               ? `waiting ${waitedPhrase(gate.age_hours)}`
               : `${gate.status.replaceAll("_", " ")} ${timeAgo(gate.decided_at)}`}
@@ -128,17 +145,25 @@ export default function GateReview() {
             <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
               <h2 className="font-semibold text-slate-700">The session's claim</h2>
               <p className="mt-1 text-slate-600">
-                {claim.agent_label ?? "An agent session"} · {claimSummary(claim)}
+                {gateClaimText(claim, gate.status === "open" && gate.requested_by_claim_id === claim.id)}
               </p>
               {claimProfile && <p className="mt-1 text-xs text-slate-500">Profile: {claimProfile}</p>}
             </section>
           )}
-          {subject && <ArtifactPanel title="Under review" artifact={subject} previous={previous} />}
+          {subject && (
+            <ArtifactPanel title="Under review" artifact={subject} previous={previous} hasSpec={hasSpec} />
+          )}
           {handoff && handoff.id !== subject?.id && (
             <ArtifactPanel title="The hand-off" artifact={handoff} previous={null} />
           )}
           {reviews.map((r) => (
-            <ArtifactPanel key={r.id} title={`The ${artifactLabel(r.kind)}`} artifact={r} previous={null} />
+            <ArtifactPanel
+              key={r.id}
+              title={`The ${artifactLabel(r.kind)}`}
+              artifact={r}
+              previous={null}
+              hasSpec={hasSpec}
+            />
           ))}
           {pr && (
             <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
@@ -191,18 +216,32 @@ export default function GateReview() {
         </div>
 
         <aside className="space-y-4">
+          {separation && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {separation}
+            </p>
+          )}
+          {/* A note given when a gate is decided or closed replaces the merge note in
+              response_note, so the merge note is also read from the evidence. */}
+          {mergeNote && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {mergeNote}
+            </p>
+          )}
+          {/* A decided gate shows its note with the decision; an open one can carry one too
+              (its pull request was merged by someone who worked on the task). */}
+          {gate.status === "open" && gate.response_note && (
+            <p className="whitespace-pre-wrap rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {gate.response_note}
+            </p>
+          )}
           {gate.status === "open" ? (
             gate.may_decide ? (
               <DecideForm gate={gate} subject={subject} />
             ) : (
               <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">
                 <p className="font-medium text-slate-700">You can’t decide this one.</p>
-                <p className="mt-1">
-                  {gate.exclude_requester
-                    ? "The person whose agent did the work can’t approve it — someone else decides. "
-                    : ""}
-                  It’s for {approversText(gate)}.
-                </p>
+                <p className="mt-1">{gateBlockedText(gate.blocked_reason, approversText(gate))}</p>
               </div>
             )
           ) : (
@@ -384,10 +423,12 @@ function ArtifactPanel({
   title,
   artifact,
   previous,
+  hasSpec = false,
 }: {
   title: string;
   artifact: TaskArtifact;
   previous: TaskArtifact | null;
+  hasSpec?: boolean;
 }) {
   const [showPrevious, setShowPrevious] = useState(false);
   const d = artifact.data;
@@ -400,15 +441,19 @@ function ArtifactPanel({
   const provenance = provenanceOf(d);
   const citations = citationsOf(d);
   const cases = artifact.kind === "qa_report" ? qaCasesOf(d) : [];
+  // A review or a QA report names who recorded it in its heading.
+  const judgement = artifact.kind === "review" || artifact.kind === "qa_report";
+  const byline = judgement ? artifactByline(artifact) : "";
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold text-slate-700">
           {title}: {artifactLabel(artifact.kind)} revision {artifact.revision}
           {artifact.verdict ? ` · ${artifact.verdict}` : ""}
+          {byline ? ` · ${byline}` : ""}
         </h2>
         <span className="text-xs text-slate-400">
-          {artifact.author_kind === "agent" ? "by an agent · " : ""}
+          {!byline && artifact.author_kind === "agent" ? "by an agent · " : ""}
           {timeAgo(artifact.created_at)}
         </span>
       </div>
@@ -423,6 +468,7 @@ function ArtifactPanel({
           {distinctText(artifact.distinct)}
         </p>
       )}
+      <ReviewCriteria artifact={artifact} hasSpec={hasSpec} />
       {typeof d.summary === "string" && d.summary.trim() !== artifact.body.trim() && (
         <p className="mt-2 font-medium text-slate-700">{d.summary}</p>
       )}

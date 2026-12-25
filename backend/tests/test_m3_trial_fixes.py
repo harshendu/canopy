@@ -230,7 +230,10 @@ async def test_a_reviewers_dry_run_says_what_its_review_will(
                             params={"with_handoff": "true"}, headers=w.agent)).json()
     reviewed = await client.post(
         f"{API}/work/claims/{claim.json()['claim']['id']}/submit", headers=w.agent,
-        json={"review": {"kind": "review", "verdict": "pass"}, "session_ref": "sess-review"})
+        json={"review": {"kind": "review", "verdict": "pass",
+                         # Judged, or the answer advises of a must criterion with no verdict.
+                         "criteria": [{"criterion_ref": "AC-1.1", "verdict": "met"}]},
+              "session_ref": "sess-review"})
     assert reviewed.status_code == 200, reviewed.text
     real = reviewed.json()["evaluation"]
     assert dry["target"] == real["target"]

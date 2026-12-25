@@ -60,6 +60,8 @@ class ClaimRead(BaseModel):
     # The profile the claim was made under (docs/LEARNING_SUITE.md §6.6): shown only while the
     # learning suite is connected.
     profile: dict[str, Any] | None = None
+    # The holder's name: never an email address, `user <id>` when the account has none.
+    holder_name: str | None = None
 
 
 class ClaimResponse(BaseModel):
@@ -157,6 +159,10 @@ class ArtifactRead(BaseModel):
     created_at: datetime
     # A review or a QA report: how distinct its session was from the hand-off's (§6.2).
     distinct: DistinctnessRead | None = None
+    # The author's name: never an email address, `user <id>` when the account has none.
+    author_name: str | None = None
+    # A review that gave a verdict per criterion: the task's must criteria it gave none.
+    must_not_judged: int | None = None
 
 
 class DecisionRead(BaseModel):
@@ -265,6 +271,18 @@ class QACase(BaseModel):
     evidence_url: str | None = None
 
 
+class CriterionVerdictIn(BaseModel):
+    """A reviewer's verdict on one acceptance criterion, named by its reference (`AC-1.2`). It
+    is kept on the review and writes no criterion's status. `deferred_reason` is the reviewer's
+    word, never a waiver."""
+
+    criterion_ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                   max_length=32)]
+    verdict: Literal["met", "partly", "not_met", "cannot_tell"]
+    note: str | None = Field(default=None, max_length=2000)
+    deferred_reason: str | None = Field(default=None, max_length=1000)
+
+
 class ReviewIn(BaseModel):
     kind: Literal["review", "qa_report"] = "review"
     verdict: Literal["pass", "concerns", "fail"]
@@ -276,6 +294,8 @@ class ReviewIn(BaseModel):
     # reads it for the decisions it names.
     checked: list[Annotated[str, StringConstraints(min_length=1, max_length=300)]] = Field(
         default=[], max_length=100)
+    # A verdict per acceptance criterion (a review only, never a QA report).
+    criteria: list[CriterionVerdictIn] = Field(default=[], max_length=100)
     head_sha: str | None = Field(default=None, max_length=64)
     # The learning suite's (docs/LEARNING_SUITE.md §6.3), kept only while it is connected, in
     # their own fields; the traceability ledger reads the citations only while connected.
@@ -361,6 +381,9 @@ class GateRead(BaseModel):
     requester_name: str | None = None
     age_hours: float = 0.0
     may_decide: bool = False
+    # Why separation of duties stops the caller deciding this open gate: they handed off work
+    # on the task, or made the request.
+    blocked_reason: Literal["requester", "handed_off"] | None = None
     waiting_for_evidence: bool = False
     # A mirrored task this gate cleared to move: make the move in its tracker (§17).
     tracker_transition: dict[str, Any] | None = None
@@ -516,6 +539,8 @@ class SubmitResponse(BaseModel):
     warnings: list[str] = []
     pr_link: PullRequestLinkRead | None = None
     criteria: QACriteriaRead | None = None
+    # A review's references the task does not have, as sent: their verdicts were not kept.
+    criteria_dropped: list[str] = []
     # The provenance's keys canopy dropped, connected (docs/LEARNING_SUITE.md §6.3).
     provenance_dropped: list[str] = []
 
@@ -580,6 +605,8 @@ class ExecutionResponse(BaseModel):
     exit_contract: dict[str, Any] | None = None
     readiness: dict[str, Any] | None = None
     tracker_transition: dict[str, Any] | None = None  # a mirrored task's pending move (§17)
+    # The caller may delegate, take back and add guidance: a planner, or the task's assignee.
+    may_manage: bool = False
 
 
 class StageRead(BaseModel):

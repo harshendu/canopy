@@ -6,6 +6,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { CANOPY_OWNER, cardLabel, isClosedCategory, trackerName, type Card } from "../../lib/board";
 import {
   claimLooksStale,
+  claimWorkingText,
   gateLabel,
   heartbeatPhrase,
   isParked,
@@ -256,9 +257,9 @@ function AgentBadges({ card, overlay }: { card: Card; overlay: boolean }) {
     const stale = claimLooksStale(card.claim.heartbeat_age_s);
     return (
       <span
-        title={`${card.claim.label ?? "An agent session"} is working on it as ${
-          card.claim.role
-        } — last checked in ${heartbeatPhrase(card.claim.heartbeat_age_s)}`}
+        title={`${claimWorkingText(card.claim)} as ${card.claim.role} — last checked in ${heartbeatPhrase(
+          card.claim.heartbeat_age_s,
+        )}`}
         className={`inline-flex items-center gap-0.5 rounded px-1 font-medium ${
           stale ? "bg-amber-50 text-amber-700" : "bg-violet-100 text-violet-700"
         }`}

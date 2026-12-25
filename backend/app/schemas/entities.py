@@ -407,6 +407,8 @@ class EngineerRead(BaseModel):
     github_login: str | None = None
     timezone: str | None = None
     committed_hours_per_week: float | None = None
+    # The linked account is a viewer (read-only): it can claim no work.
+    viewer: bool = False
 
 
 class AllocationCreate(BaseModel):
@@ -900,6 +902,8 @@ class BoardClaimRead(BaseModel):
     label: str | None = None
     since: datetime
     heartbeat_age_s: int
+    # The holder's name: never an email address, `user <id>` when the account has none.
+    holder_name: str | None = None
 
 
 class BoardGateRead(BaseModel):

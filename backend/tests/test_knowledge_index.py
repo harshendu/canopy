@@ -9,13 +9,14 @@ pushes (each pinned release, `tests/data/suite-knowledge-pushes-<release>.json`:
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlmodel import select
+from sqlmodel import false, select
 
 from app.core.security import hash_password
 from app.models.architecture import ArchitectureComponent, ArchitectureDecision
@@ -25,6 +26,8 @@ from app.models.learning import KnowledgeComponentLink, KnowledgeEntry, ProjectR
 from app.models.project import Project
 from app.models.team import Engineer
 from app.models.user import User
+from app.services import knowledge_index
+from tests.conftest import IS_SQLITE
 
 API = "/api/v1"
 APP = Path(__file__).resolve().parent.parent / "app"
@@ -1034,7 +1037,7 @@ async def test_deleting_a_project_takes_its_index_and_frees_its_decisions(
 # The only writer (§10.2)
 # --------------------------------------------------------------------------- #
 
-_INDEX = {"KnowledgeEntry", "KnowledgeComponentLink"}
+_INDEX = {"KnowledgeEntry", "KnowledgeComponentLink", "KnowledgeShare"}
 _HOME = {APP / "services" / "knowledge_index.py", APP / "models" / "learning.py",
          APP / "models" / "__init__.py"}
 
@@ -1054,6 +1057,7 @@ def test_only_the_index_service_touches_the_index_tables() -> None:
 
 
 def test_the_index_is_written_only_by_apply_push_and_the_cascade() -> None:
+    """A share's row is written only by `share_index` and `_end_share` (and the cascade)."""
     tree = ast.parse((APP / "services" / "knowledge_index.py").read_text())
     writers: set[str] = set()
     for func in ast.walk(tree):
@@ -1067,6 +1071,67 @@ def test_the_index_is_written_only_by_apply_push_and_the_cascade() -> None:
                 and t.value.id == "row" for t in node.targets)
             if builds or assigns:
                 writers.add(func.name)
-    assert writers == {"apply_push", "_set_links", "drop_for_project", "drop_for_doc"}, (
-        writers)
+    assert writers == {"apply_push", "_set_links", "drop_for_project", "drop_for_doc",
+                       "share_index", "_end_share"}, writers
 
+
+
+# --------------------------------------------------------------------------- #
+# Two pushes of the same entries at once
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_a_push_that_loses_to_another_of_the_same_entries_is_read_again(
+    client, db_session, monkeypatch
+) -> None:
+    """The second of two concurrent pushes read before the first committed, then lost to the
+    unique key: it is read again and finds them unchanged."""
+    w = await _world(client, db_session)
+    entries = [_rule("[ORG:a1]", component_ids=[w["refunds"]]), _rule("[ORG:a2]")]
+    assert (await _push(client, w, "arch", entries, source_version="r1")).status_code == 200
+    real = knowledge_index.select
+    missed: list[bool] = []
+
+    def late(*entities: Any) -> Any:
+        statement = real(*entities)
+        if entities == (KnowledgeEntry,) and not missed:
+            missed.append(True)
+            return statement.where(false())
+        return statement
+
+    monkeypatch.setattr(knowledge_index, "select", late)
+    again = await _push(client, w, "arch", entries, source_version="r1")
+    assert missed and again.status_code == 200, again.text
+    assert (again.json()["added"], again.json()["unchanged"]) == (0, 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(IS_SQLITE, reason="a race needs a server database: its own connections")
+async def test_the_same_new_entries_pushed_at_once_are_all_answered(
+    client, db_session, monkeypatch
+) -> None:
+    """Six pushes of the same 40 new entries, each of which read before any wrote: one adds
+    them and the others find them as it left them."""
+    w = await _world(client, db_session)
+    entries = [_rule(f"[ORG:a{n}]", component_ids=[w["refunds"], w["ledger"]] if n % 4 == 0
+                     else []) for n in range(40)]
+    real = knowledge_index._links
+    everyone = asyncio.Barrier(6)
+    reads = 0
+
+    async def together(session: Any, entry_ids: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads <= 6:  # the first read of each push, never a second try's
+            await asyncio.wait_for(everyone.wait(), timeout=30)
+        return await real(session, entry_ids)
+
+    monkeypatch.setattr(knowledge_index, "_links", together)
+    answers = await asyncio.gather(*[
+        _push(client, w, "arch", entries, source_version="r1") for _ in range(6)])
+
+    assert [r.status_code for r in answers] == [200] * 6, [r.text for r in answers]
+    assert sorted((r.json()["added"], r.json()["unchanged"]) for r in answers) == [
+        (0, 40)] * 5 + [(40, 0)]
+    assert len((await db_session.execute(select(KnowledgeEntry))).scalars().all()) == 40

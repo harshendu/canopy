@@ -12,6 +12,7 @@ import {
   verdictSummary,
 } from "../../lib/featureTrace";
 import { fitnessSentence, httpUrl, ledgerFacts, prState, prStateClass, verdictMeta } from "../../lib/traceability";
+import { ShareChip } from "../knowledge/KnowledgeEntryRow";
 
 /**
  * A feature's traceability (docs/LEARNING_SUITE.md §8, USER_FLOWS §FL8): each story from its
@@ -151,6 +152,7 @@ function Trace({ t }: { t: FeatureTrace }) {
                               c.title
                             )}
                             {c.shown_state !== "active" ? ` (${c.shown_state})` : ""}
+                            <ShareChip entry={c} className="ml-1" />
                           </span>
                         );
                       })}

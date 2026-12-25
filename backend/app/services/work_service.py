@@ -52,6 +52,7 @@ from app.models.base import (
     GateKind,
     GateStatus,
     TaskType,
+    UserRole,
     WorkEventKind,
     utcnow,
 )
@@ -61,8 +62,8 @@ from app.models.spec import CASE_REFS_LIMIT, EVIDENCE_NOTE_LIMIT, CriterionEvent
 from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import flow, policy_service, specs, stage_policy, work_queue
-from app.services.access import project_can_edit
+from app.services import flow, policy_service, review_criteria, specs, stage_policy, work_queue
+from app.services.access import engineer_ids_for_user, planners_of, project_can_edit
 from app.services.sprint_service import active_sprints, project_delivery
 from app.services.stage_policy import ActorFact, Pipeline, PullRequestFact, StageDef
 from app.services.work_queue import CallerFacts, ClaimFact, Readiness, TaskFacts
@@ -386,12 +387,45 @@ async def load_project_work(
 
 
 async def caller_facts(session: AsyncSession, caller: Caller, project: Project) -> CallerFacts:
+    from app.services.dev_profile_service import CONTRIBUTOR_ROLES  # it imports this module
+
     token = caller.token
     return CallerFacts(
         may_plan=await project_can_edit(session, caller.user, project),
         engineer_id=caller.engineer_id,
         roles_allowed=list(token.roles or []) if token is not None else [],
         project_ids_allowed=list(token.project_ids or []) if token is not None else [],
+        contributor=UserRole(caller.user.role) in CONTRIBUTOR_ROLES,
+        engineer_ids=await engineer_ids_for_user(session, caller.user),
+    )
+
+
+async def who_may_claim(
+    session: AsyncSession, project: Project, task: Task, stage: StageDef, *, viewer: bool = False
+) -> str:
+    """The `{detail}` of a `not_permitted` refusal of another person's task at `stage`: who may
+    claim it, and who can widen it (spec 2.3; `work_queue.not_permitted_detail`). Names are never
+    emails."""
+    assignee = (await session.get(Engineer, task.assignee_engineer_id)
+                if task.assignee_engineer_id is not None else None)
+    planners = await planners_of(session, project)
+    # An admin is never the planner named: with no other, the sentence says "an admin". The
+    # assignee names themselves already, so another planner is named before them.
+    named = [u for u in planners if u.role != UserRole.admin]
+    theirs = assignee.user_id if assignee is not None else None
+    named.sort(key=lambda u: u.id == theirs)
+    account = await session.get(User, theirs) if theirs is not None else None
+    who = work_queue.person_name(
+        assignee.name if assignee is not None else None,
+        account.full_name if account is not None else None,
+    )
+    view = await resolve_workflow(session, project)
+    return work_queue.not_permitted_detail(
+        assignee=who or "someone else",
+        planner=(work_queue.person_name(named[0].full_name) or f"user {named[0].id}")
+        if named else None,
+        others=len(planners) - 1, column=stage.status_name, hands_off=stage.hands_off,
+        claimants=stage.claimants, columns_from=view.scope, viewer=viewer,
     )
 
 
@@ -403,7 +437,11 @@ async def readiness_of(
     caller: CallerFacts,
     actor: ActorFact | None,
     now: datetime,
+    *,
+    explain: bool = False,
 ) -> Readiness:
+    """`explain` fills a `not_permitted` verdict's detail with who may claim it (a few reads the
+    queue's counts don't need)."""
     assert task.id is not None
     facts = work.facts[task.id]
     stage, pull = work_queue.locate(facts, work.pipeline, role)
@@ -420,10 +458,17 @@ async def readiness_of(
         claim_failures = [
             r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
         ]
-    return work_queue.readiness(
+    verdict = work_queue.readiness(
         facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
         entry_failures=entry_failures, claim_failures=claim_failures, wip_full=work.wip_full,
     )
+    if explain and verdict.reason == work_queue.REASON_NOT_PERMITTED:
+        if caller.project_ids_allowed and task.project_id not in caller.project_ids_allowed:
+            verdict.detail = work_queue.OTHER_PROJECTS_ONLY
+        elif stage is not None:
+            verdict.detail = await who_may_claim(session, work.project, task, stage,
+                                                 viewer=not caller.contributor)
+    return verdict
 
 
 # --------------------------------------------------------------------------- #
@@ -737,7 +782,8 @@ async def _try_claim(
     record_event(session, kind=WorkEventKind.claimed, project_id=project.id or task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id,
                  data={"role": role, "stage": stage.status_name, "attempt": claim.attempt,
-                       "column_attempt": column_attempt, "pulled": pull})
+                       "column_attempt": column_attempt, "pulled": pull,
+                       "hands_off": stage.hands_off})  # read back by `still_worked`
     return claim
 
 
@@ -811,13 +857,15 @@ async def claim_work(
         work = await load_project_work(session, project, task_ids=[task_id])
         verdict = await readiness_of(
             session, work, task, role, await caller_facts(session, caller, project),
-            caller.actor_fact(agent.session_ref), now,
+            caller.actor_fact(agent.session_ref), now, explain=True,
         )
         if not verdict.ready:
             code = ("already_claimed" if verdict.reason == work_queue.REASON_CLAIMED
                     else "no_accountable_owner" if verdict.reason == work_queue.REASON_NO_OWNER
                     else "not_ready")
-            raise WorkError(code, f"Task isn't ready for {role}: {verdict.reason}", 409,
+            why = (verdict.detail if verdict.reason == work_queue.REASON_NOT_PERMITTED
+                   and verdict.detail else verdict.reason)
+            raise WorkError(code, f"Task isn't ready for {role}: {why}", 409,
                             reasons=[verdict.reason], detail_text=verdict.detail)
         stage = work.pipeline.stage(verdict.stage)
         assert stage is not None
@@ -1016,7 +1064,9 @@ async def heartbeat(
     now: datetime | None = None,
 ) -> Directive:
     """Renew the lease (and leave a progress note). A claim that is no longer active gets a
-    `stop` directive with the reason rather than an error, so a runner can stop cleanly."""
+    `stop` directive with the reason rather than an error, so a runner can stop cleanly.
+    `steps` rewrite the latest plan's, only for a holder who may write it
+    (`may_write_plan`); anyone else's are dropped, the lease and the note kept."""
     ensure_holder(claim, caller)
     now = now or utcnow()
     interval = work_queue.heartbeat_interval_s(claim.lease_minutes)
@@ -1037,7 +1087,7 @@ async def heartbeat(
         return Directive("stop", claim.end_reason or claim.state, None, interval)
     if note:
         claim.progress_note = note[:2000]
-    if steps is not None:
+    if steps is not None and await may_write_plan(session, claim, caller, task):
         plan = await latest_artifact(session, claim.task_id, ArtifactKind.plan)
         if plan is not None:
             plan.data = {**(plan.data or {}), "steps": _clean_steps(steps)}
@@ -1398,11 +1448,17 @@ async def submit_plan(
 ) -> PlanResult:
     """Record a plan revision; answer with the decisions that govern the paths it touches and
     whether a person must approve it (the plan checkpoint, §9.3). A required approval opens a
-    gate and ends the claim (`gated`)."""
+    gate and ends the claim (`gated`). 403 `not_permitted` for a holder who may not write the
+    task's plan (`may_write_plan`)."""
     ensure_holder(claim, caller)
     await renew(session, claim)
     task = await session.get(Task, claim.task_id)
     assert task is not None and task.id is not None
+    if not await may_write_plan(session, claim, caller, task):
+        raise WorkError(
+            "not_permitted",
+            "You can claim this column's work, so you can't replace the task's plan; a planner "
+            "or the assignee can.", 403)
     paths = [str(p) for p in data.get("affected_paths") or []][:200]
     from_paths = await components_for_paths(session, task.project_id, paths)
     declared = [int(c) for c in data.get("affected_component_ids") or []]
@@ -1491,6 +1547,8 @@ class SubmitResult:
     pr_link: dict[str, Any] | None = None
     # What a QA report's cases did to the criteria they name (§6.5).
     criteria: dict[str, Any] | None = None
+    # A review's criterion references the task does not have, as sent.
+    criteria_dropped: list[str] = field(default_factory=list)
 
 
 async def handoff_pull_request(
@@ -1744,6 +1802,86 @@ def criteria_not_kept(criteria: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def planner_or_assignee(session: AsyncSession, caller: Caller, task: Task) -> bool:
+    """The caller may plan the task's project, or the task is theirs."""
+    if caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id:
+        return True
+    project = await session.get(Project, task.project_id)
+    return project is not None and await project_can_edit(session, caller.user, project)
+
+
+async def still_worked(session: AsyncSession, claim: WorkClaim, stage: StageDef) -> bool:
+    """Whether `stage` is still worked as when the claim was made: by its role, and, for a claim
+    made to review or QA, still handing off a review or a QA report. A planner may change either
+    while the claim is held, and a role's name says nothing about what it hands off, so the
+    claim's `claimed` event keeps that."""
+    if stage.worked_by != claim.role:
+        return False
+    if stage.hands_off in stage_policy.CLAIMANT_ARTIFACTS:
+        return True
+    claimed = (await session.execute(
+        select(WorkEvent).where(col(WorkEvent.work_claim_id) == claim.id,
+                                col(WorkEvent.kind) == WorkEventKind.claimed.value)
+    )).scalars().first()
+    return claimed is None or claimed.data.get("hands_off") not in stage_policy.CLAIMANT_ARTIFACTS
+
+
+async def may_write_plan(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task
+) -> bool:
+    """Whether the holder of `claim` may write the task's plan. The latest plan supplies the
+    components that choose the governing decisions, the paths rules select on and what
+    `plan_approved` judges, so on a review or QA column, where the column's claimants let more
+    people in, and once the column is no longer worked as when the claim was made
+    (`still_worked`), only a planner or the assignee writes it (spec 2.1, D6)."""
+    if await planner_or_assignee(session, caller, task):
+        return True
+    project = await session.get(Project, task.project_id)
+    if project is None:
+        return False
+    pipeline = await policy_service.resolve_pipeline(session, project)
+    stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
+    return (stage is not None and stage.hands_off not in stage_policy.CLAIMANT_ARTIFACTS
+            and await still_worked(session, claim, stage))
+
+
+async def check_still_worked(
+    session: AsyncSession, claim: WorkClaim, caller: Caller, task: Task, stage: StageDef
+) -> None:
+    """A claim keeps the role it was made under, and a planner may change who works its column,
+    or what it hands off, while it is held. Anyone but a planner or the assignee hands off only
+    while the column is still worked as then (`still_worked`): an admitted reviewer must not
+    turn into the builder. The dry run asks the same."""
+    if (not await still_worked(session, claim, stage)
+            and not await planner_or_assignee(session, caller, task)):
+        raise WorkError("wrong_artifact",
+                        f"{stage.status_name} is no longer worked as {claim.role}: release it",
+                        409)
+
+
+async def check_to_status(
+    session: AsyncSession,
+    caller: Caller,
+    task: Task,
+    pipeline: Pipeline,
+    stage: StageDef,
+    target: StageDef,
+) -> None:
+    """Who is neither a planner nor the assignee moves a card from `stage` only to the next
+    column: whoever a column's claimants let in may not cancel it or skip a column (spec 2.3; a
+    failed verdict sends it back whatever `to_status` says). The dry run asks the same."""
+    if await planner_or_assignee(session, caller, task):
+        return
+    onward = pipeline.next_after(stage)
+    if onward is None:
+        raise WorkError("no_next_stage", "There is no column after this one", 409)
+    if target.key != onward.key:
+        raise WorkError(
+            "to_status_not_allowed",
+            f"You can claim this column's work, so the card moves only to {onward.status_name} or "
+            "back for rework; a planner or the assignee can move it elsewhere.", 422)
+
+
 async def submit_work(
     session: AsyncSession,
     claim: WorkClaim,
@@ -1775,6 +1913,7 @@ async def submit_work(
     stage = pipeline.stage(claim.stage) or pipeline.stage(task.status)
     if stage is None:
         raise WorkError("stage_missing", "The task's column no longer exists", 409)
+    await check_still_worked(session, claim, caller, task, stage)
     # The claim's role decides what it may hand off (§18.2): a reviewer session submits a
     # review, never code; an implementer a hand-off, never its own verdict.
     if kind.value != stage.hands_off:
@@ -1795,6 +1934,7 @@ async def submit_work(
         raise WorkError("plan_missing",
                         f"{stage.status_name} requires a plan before the hand-off — "
                         "submit_plan first", 409)
+    criteria_dropped = await review_criteria.prepare(session, task, kind, data)
     if kind == ArtifactKind.qa_report:
         await check_qa_cases(session, task, data)
     from app.services import gates, ingest
@@ -1819,6 +1959,10 @@ async def submit_work(
     criteria = (await criteria_from_qa(session, task, artifact, claim=claim, caller=caller)
                 if kind == ArtifactKind.qa_report else None)
     returning = kind in (ArtifactKind.review, ArtifactKind.qa_report) and verdict == "fail"
+    # canopy's advice on a review's criteria (never blocking), beside the column's checks.
+    advice = (await review_criteria.advisories_for(
+        session, task, verdict, data.get("criteria") or [], claim.profile)
+        if kind == ArtifactKind.review else [])
     evaluation: dict[str, Any]
     if returning:
         target = pipeline.rework_target(stage)
@@ -1827,13 +1971,14 @@ async def submit_work(
                             409, **({"criteria": criteria_not_kept(criteria)}
                                     if criteria is not None else {}))
         evaluation = {"target": target.status_name, "allowed": True, "failures": [],
-                      "warnings": [], "results": [], "advisories": []}
+                      "warnings": [], "results": [], "advisories": advice}
     else:
         if to_status is not None:
             target_or_none = pipeline.stage(to_status)
             if target_or_none is None:
                 raise WorkError("unknown_status", f"{to_status!r} is not a column", 422)
             target = target_or_none
+            await check_to_status(session, caller, task, pipeline, stage, target)
         else:
             next_stage = pipeline.next_after(stage)
             if next_stage is None:
@@ -1856,6 +2001,7 @@ async def submit_work(
                                if pr_link is not None else {}),
                             **({"criteria": criteria_not_kept(criteria)}
                                if criteria is not None else {}))
+        evaluation["advisories"] = [*evaluation["advisories"], *advice]
         checkpoint = stage.checkpoints.get("handoff")
         if checkpoint is not None:
             reasons, waived, cls = await gates.checkpoint_decision(
@@ -1882,7 +2028,8 @@ async def submit_work(
                                 outcome=ClaimOutcome.gated, reason="handoff_approval",
                                 caller=caller, usage=usage)
                 return SubmitResult(claim=claim, task=task, evaluation=evaluation, gate=gate,
-                                    pr_link=pr_link, criteria=criteria)
+                                    pr_link=pr_link, criteria=criteria,
+                                    criteria_dropped=criteria_dropped)
     record_event(session, kind=WorkEventKind.checks_evaluated, project_id=task.project_id,
                  task_id=task.id, caller=caller, claim_id=claim.id, data=evaluation)
     rework_exhausted = False
@@ -1916,7 +2063,7 @@ async def submit_work(
                        moved_to=None if mirrored else target.status_name,
                        cleared_to=target.status_name if mirrored else None,
                        warnings=[w["check"] for w in evaluation.get("warnings", [])],
-                       pr_link=pr_link, criteria=criteria)
+                       pr_link=pr_link, criteria=criteria, criteria_dropped=criteria_dropped)
     if rework_exhausted:
         out.gate = await gates.open_gate(
             session, task, kind=GateKind.escalation, origin="system", stage=target.status_name,

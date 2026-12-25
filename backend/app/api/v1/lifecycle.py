@@ -167,6 +167,10 @@ async def create_feature(
     )
     if winner is not None:
         refs.answered(response)
+        # The losing create was rolled back, which expired the caller's rows too.
+        await session.refresh(caller.user)
+        if caller.token is not None:
+            await session.refresh(caller.token)
         return {**await _cockpit(session, winner, caller), "existing": True}
     await session.refresh(feature)
     await _changed(feature, "created")

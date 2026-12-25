@@ -222,12 +222,25 @@ async def delete_code_binding(session: SessionDep, _: PlannerWriter, binding_id:
 async def _set_component_links(
     session: AsyncSession, adr_id: int, component_ids: list[int]
 ) -> None:
+    """Link a decision to components of its own project. Ids from elsewhere are left out: a
+    create or update refuses them first (`_check_components`), but a retrospective's and a
+    drift event's are stored unchecked."""
+    adr = await session.get(ArchitectureDecision, adr_id)
+    assert adr is not None
+    own = set((await session.execute(
+        select(col(ArchitectureComponent.id)).where(
+            col(ArchitectureComponent.id).in_(component_ids),
+            ArchitectureComponent.project_id == adr.project_id,
+        )
+    )).scalars().all())
     existing = await session.execute(
         select(ADRComponentLink).where(ADRComponentLink.adr_id == adr_id)
     )
     for link in existing.scalars().all():
         await session.delete(link)
     for cid in dict.fromkeys(component_ids):  # dedupe, keep order
+        if cid not in own:
+            continue
         session.add(ADRComponentLink(adr_id=adr_id, component_id=cid))
 
 

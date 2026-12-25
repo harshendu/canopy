@@ -5,8 +5,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { DelegationResponse, Task, TaskArtifact, TaskExecution } from "../api/types";
 import {
+  artifactByline,
   artifactLabel,
+  claimRowText,
   claimSummary,
+  claimWorkingText,
   eventText,
   gateLabel,
   heartbeatPhrase,
@@ -28,6 +31,7 @@ import {
   qaCasesOf,
 } from "../lib/provenance";
 import { timeAgo } from "../lib/proposals";
+import ReviewCriteria from "./ReviewCriteria";
 
 /**
  * A task's agent work (docs/AGENT_EXECUTION.md §16): delegate it to the work queue or take it
@@ -95,9 +99,12 @@ export default function ExecutionSection({
   const qaReport = latest(data?.artifacts ?? [], "qa_report");
   const claimProfile = claimProfileText(data?.active_claim?.profile);
   // Every claim the task has had, each with the profile it was made under (connected, §6.6).
-  const claims = claimRows(data?.claims ?? [], claimSummary);
   const openGates = (data?.gates ?? []).filter((g) => g.status === "open");
+  const waitingClaims = new Set(openGates.map((g) => g.requested_by_claim_id));
+  const claims = claimRows(data?.claims ?? [], (c) => claimRowText(c, waitingClaims.has(c.id)));
   const events = data?.events ?? [];
+  // Delegating, taking back and guidance are a planner's or the assignee's, not any contributor's.
+  const mayManage = mayContribute && data?.may_manage === true;
   const shown = showAll ? events : events.slice(-6);
 
   return (
@@ -106,7 +113,7 @@ export default function ExecutionSection({
         <h3 id="execution-heading" className="text-sm font-semibold text-slate-700">
           Agent work
         </h3>
-        {mayContribute && (
+        {mayManage && (
           <div className="flex gap-2">
             {delegated ? (
               <button
@@ -179,7 +186,10 @@ export default function ExecutionSection({
       {data?.active_claim && (
         <div className="rounded border border-violet-200 bg-violet-50 px-2 py-1.5 text-xs text-violet-900">
           <p className="font-medium">
-            {data.active_claim.agent_label ?? "An agent session"} is working on it
+            {claimWorkingText({
+              label: data.active_claim.agent_label,
+              holder_name: data.active_claim.holder_name,
+            })}
           </p>
           <p className="text-violet-800">
             {claimSummary(data.active_claim)} · checked in{" "}
@@ -211,7 +221,7 @@ export default function ExecutionSection({
 
       {plan && <ArtifactCard artifact={plan} />}
       {handoff && <ArtifactCard artifact={handoff} />}
-      {review && <ArtifactCard artifact={review} />}
+      {review && <ArtifactCard artifact={review} hasSpec={task.spec_id != null} />}
       {qaReport && <ArtifactCard artifact={qaReport} />}
 
       {claims.length > 0 && (
@@ -255,7 +265,7 @@ export default function ExecutionSection({
         </div>
       )}
 
-      {delegated && mayContribute && (
+      {delegated && mayManage && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -327,7 +337,7 @@ function Readiness({ data }: { data: TaskExecution | undefined }) {
   );
 }
 
-function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
+function ArtifactCard({ artifact, hasSpec = false }: { artifact: TaskArtifact; hasSpec?: boolean }) {
   const [open, setOpen] = useState(false);
   const steps = Array.isArray(artifact.data.steps)
     ? (artifact.data.steps as { content?: string; status?: string }[])
@@ -339,6 +349,12 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
   const provenance = provenanceOf(artifact.data);
   const citations = citationsOf(artifact.data);
   const cases = artifact.kind === "qa_report" ? qaCasesOf(artifact.data) : [];
+  const judgement = artifact.kind === "review" || artifact.kind === "qa_report";
+  const byline = judgement
+    ? artifactByline(artifact)
+    : artifact.author_kind === "agent"
+      ? "by an agent"
+      : "";
   return (
     <div className="rounded border border-slate-200 px-2 py-1.5 text-xs">
       <button
@@ -350,7 +366,7 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
         <span className="font-medium text-slate-700">
           Latest {artifactLabel(artifact.kind)} · revision {artifact.revision}
           {artifact.verdict ? ` · ${artifact.verdict}` : ""}
-          {artifact.author_kind === "agent" ? " · by an agent" : ""}
+          {byline ? ` · ${byline}` : ""}
           {provenance && (
             <span className="ml-1 rounded bg-emerald-50 px-1 text-[10px] text-emerald-700">learning suite</span>
           )}
@@ -363,6 +379,7 @@ function ArtifactCard({ artifact }: { artifact: TaskArtifact }) {
           {distinctText(artifact.distinct)}
         </p>
       )}
+      <ReviewCriteria artifact={artifact} hasSpec={hasSpec} />
       {open && (
         <div className="mt-1 space-y-1 text-slate-600">
           <p className="whitespace-pre-wrap">{artifact.body}</p>

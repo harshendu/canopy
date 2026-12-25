@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from typing import Any
 
 import httpx
 
@@ -64,8 +65,9 @@ HINTS: dict[str, str] = {
     "ask_human / release_work) or resume it (get_work_brief). A claim in another role is "
     "another session's under the same token: leave it to that session and claim once it "
     "hands off.",
-    "not_ready": "The task isn't ready for this role; `reasons` says why. find_work lists "
-    "what is.",
+    "not_ready": "The task isn't ready for this role: reasons says why. For not_permitted, "
+    "tell the user the message: it names who can claim and who can widen it. claim_work with "
+    "that task_id says who may.",
     "not_delegated": "Nobody delegated this task to agents. Ask the user whether they want to "
     "delegate it (they do that in the canopy UI).",
     "role_not_allowed": "This agent token may not work in that role. Use one of `roles`, or "
@@ -77,13 +79,21 @@ HINTS: dict[str, str] = {
     "ask_human to ask a person what should happen.",
     "human_only": "Only a person can do this, in the canopy UI.",
     "wrong_artifact": "This claim's stage hands off something else: an implementer submits "
-    "submit_work, a reviewer or QA session submit_review (see `expected`).",
+    "submit_work, a reviewer or QA session submit_review (see `expected`). If the message says "
+    "the column is no longer worked as your role, release the claim (release_work) instead of "
+    "submitting again.",
     "plan_missing": "This stage requires a plan first: submit_plan, then hand off.",
-    "invalid_criterion": "A QA case named a criterion this task doesn't have "
-    "(`criterion_ids`, `criterion_refs`), or a criterion_id and a criterion_ref that disagree: "
-    "name only the criteria the brief lists (its story's and the spec's feature-wide ones, or "
-    "every criterion of a spec without stories), by id or by reference, or leave the criterion "
-    "out of that case. Nothing was saved and your claim is still active.",
+    "invalid_criterion": "canopy refused the criteria. A QA case names a criterion this task "
+    "doesn't have (`criterion_ids`, `criterion_refs`), or a criterion_id and a criterion_ref "
+    "that disagree: name only the criteria the brief lists (its story's and the spec's "
+    "feature-wide ones, or every criterion of a spec without stories), by id or by reference, "
+    "or leave the criterion out of that case. A review's `criteria` judge each reference once, "
+    "and a QA report takes none (its cases judge them). Nothing was saved and your claim is "
+    "still active.",
+    "to_status_not_allowed": "You can claim this column's work, but only a planner or the "
+    "assignee chooses another column. Leave out `to_status`: the card goes to the next column "
+    "(a fail verdict sends it back for rework). Nothing was saved and your claim is still "
+    "active.",
     "invalid_branch": "The branch isn't a git ref name (letters, digits and . _ / - only; no "
     "'..'; not starting with '-' or '/'; not ending with '/', '.' or '.lock'). Nothing was "
     "saved and your claim is still active: send the branch as git names it, or leave it out.",
@@ -333,7 +343,9 @@ def register(mcp, client) -> None:
         this session (a session that built the work is never handed its review: 409
         `not_ready`, `same_actor`); a claim held in another role is another session's
         (`claim_limit`). canopy keeps every session that works under a claim, so the review
-        must come from one that never did. `claim.attempt` is the task's nth claim across its
+        must come from one that never did. A task assigned to someone else is its assignee's or
+        a planner's to claim, unless a person widened who may claim its review or QA column
+        (409 `not_ready`, `not_permitted`: the message names who may). `claim.attempt` is the task's nth claim across its
         columns; `claim.column_attempt` is its nth at this column ("attempt 1 at Verify"), the
         number to show a person. Connected to the learning suite,
         `claim.profile` is the development profile the claim was made under — {stage, effort,
@@ -527,6 +539,7 @@ def register(mcp, client) -> None:
         usage: dict | None = None,
         provenance: dict | None = None,
         citations: list[str] | None = None,
+        criteria: list[dict[str, Any]] | None = None,
     ) -> dict:
         """Record a review (`kind="review"`) or a QA report (`kind="qa_report"`) for the task you
         claimed in a review / QA stage. `verdict`: pass (canopy moves it on) | concerns (moves
@@ -553,11 +566,30 @@ def register(mcp, client) -> None:
         (paths, decisions as ADR-12, criteria), at most 100 items of 1 to 300 characters; the
         traceability ledger counts a decision it names. `provenance` / `citations`: the
         learning suite's, as for submit_work, kept in their own fields; the ledger reads the
-        citations only while canopy is connected."""
+        citations only while canopy is connected.
+
+        `criteria` (a review only; a QA report judges criteria through its cases): your verdict
+        on each acceptance criterion of this task (where the spec has stories: those of
+        `intent.story`, of any story `intent.note` names and the feature-wide ones; give the
+        other stories' none), [{criterion_ref (AC-1.2, as the brief lists it), verdict:
+        met | partly | not_met | cannot_tell, note, deferred_reason}], at most 100, each
+        reference once. canopy keeps them on the review with the criterion's text and writes no
+        criterion's status from them. `deferred_reason` is your words for why one can wait, not
+        a waiver. Send `head_sha`, the commit you reviewed: canopy copies none for you. A
+        reference the task doesn't have is left out and named in the answer's
+        `criteria_dropped`. The answer's `evaluation.advisories` never block; tell the user
+        them: `review_criteria_unmet` (pass or concerns, a must criterion not met),
+        `review_criteria_missing` (a must criterion with no verdict) and
+        `review_heavy_suite_only` (a story reviewed at heavy: the learning suite counts only a
+        review it ran itself).
+
+        A holder who is neither a planner nor the assignee moves the card only to the next
+        column, or back with a fail: leave out `to_status` (422 `to_status_not_allowed`)."""
         review = _clean({
             "kind": kind, "verdict": verdict, "body": body, "findings": findings or [],
             "cases": cases or [], "checked": checked or [], "head_sha": head_sha,
             "provenance": provenance or None, "citations": citations or None,
+            "criteria": criteria or None,
         })
         result = await _call(client.post(
             f"/work/claims/{claim_id}/submit",
@@ -633,7 +665,11 @@ def register(mcp, client) -> None:
         """A task's agent-work timeline: every claim (who, which role, how it ended, its last
         progress note), the plan / hand-off / review artifacts with their revisions, the gates
         and their decisions, the event log — plus, for a delegated task, why it is or isn't
-        ready for each role. Each review, QA report and gate says how distinct its session was
+        ready for each role. Each artifact names its author (`author_name`) and each claim its
+        holder (`holder_name`): a name, never an email, else `user <id>`. A review's
+        `data.criteria` are its reviewer's verdicts per acceptance criterion (`criterion_ref`,
+        `verdict`, `note`, `deferred_reason`, `text`): that review's words, not the spec's
+        status. Each review, QA report and gate says how distinct its session was
         from the hand-off's (`distinct`). Connected to the learning suite, artifacts carry the
         suite's provenance and citations, and each claim the profile it was made under. This
         session's ref goes with it, as find_work's does, so a column that tells sessions apart
@@ -664,7 +700,8 @@ def register(mcp, client) -> None:
     async def set_task_components(task_id: int, component_ids: list[int]) -> dict:
         """Declare the architecture components a task touches (ids from list_components) —
         how its brief finds the decisions that govern it before any code exists. Replaces the
-        task's set. The claim holder, the assignee or a planner."""
+        task's set. A planner of the project or the task's assignee: holding the task's claim
+        is not enough, as the components choose the decisions that govern it."""
         return await _call(
             client.put(f"/tasks/{task_id}/components", {"component_ids": component_ids})
         )

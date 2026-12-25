@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, status
 from sqlmodel import col, select
 
@@ -11,10 +14,13 @@ from app.api.deps import (
     current_engineer,
     is_planner,
 )
+from app.core.db import get_named
 from app.core.events import publish
 from app.models.architecture import ArchitectureDecision
 from app.models.base import ActorKind, Delegation, TaskType, TokenScope
 from app.models.project import Project, Task, TaskStatusHistory
+from app.models.spec import Spec
+from app.models.team import Engineer
 from app.models.user import User
 from app.schemas.entities import (
     TaskCreate,
@@ -38,6 +44,7 @@ from app.services.cascade import delete_task_cascade
 from app.services.features import feature_enabled
 from app.services.links import collect_task_links, external_urls
 from app.services.metadata import normalize_tags
+from app.services.wbs import INVALID_PARENT, parent_problem
 from app.services.workflow import TrackingError, initialise_native_task
 from app.services.workflow import move_task as workflow_move
 
@@ -70,10 +77,52 @@ def _tracking_http_error(exc: TrackingError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.detail())
 
 
+async def _check_parent(session: SessionDep, parent_id: int, task_id: int | None = None) -> None:
+    """422 `invalid_parent` unless `parent_id` can be the task's parent (`services/wbs.py`)."""
+    problem = await parent_problem(session, parent_id, task_id)
+    if problem is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": INVALID_PARENT, "message": problem, "field": "parent_id"},
+        )
+
+
+# The ids a task body may name besides its project, parent and decision (each has its own check).
+_NAMED: tuple[tuple[str, type[Any], str, str], ...] = (
+    ("spec_id", Spec, "invalid_spec", "Spec"),
+    ("assignee_engineer_id", Engineer, "invalid_engineer", "Engineer"),
+)
+
+
+def _missing(code: str, what: str, value: int, field: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": code, "message": f"{what} {value} does not exist.", "field": field},
+    )
+
+
+async def _check_named(
+    session: SessionDep, data: Mapping[str, Any], task: Task | None = None
+) -> None:
+    """422 unless the spec and engineer `data` names exist. A value `task` holds already is
+    not judged, so sending it back unchanged stays possible."""
+    for field, model, code, what in _NAMED:
+        value = data.get(field)
+        if value is None or (task is not None and value == getattr(task, field)):
+            continue
+        if await get_named(session, model, value) is None:
+            raise _missing(code, what, value, field)
+
+
 @router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
 async def create_task(session: SessionDep, user: PlannerWriter, payload: TaskCreate) -> Task:
+    if await get_named(session, Project, payload.project_id) is None:
+        raise _missing("invalid_project", "Project", payload.project_id, "project_id")
     await ensure_project_editable(session, user, payload.project_id)
+    if payload.parent_id is not None:
+        await _check_parent(session, payload.parent_id)
     data = payload.model_dump(exclude={"status"})
+    await _check_named(session, data)
     data["tags"] = normalize_tags(data.get("tags") or [])
     task = Task(**data)
     session.add(task)
@@ -151,13 +200,17 @@ async def update_task(
         data["tags"] = normalize_tags(data["tags"])
     if data.get("implements_adr_id") is not None:
         # A task implements a decision of its own project (the traceability ledger joins them).
-        adr = await session.get(ArchitectureDecision, data["implements_adr_id"])
+        adr = await get_named(session, ArchitectureDecision, data["implements_adr_id"])
         if adr is None or adr.project_id != task.project_id:
             raise HTTPException(
                 status_code=422,
                 detail={"code": "adr_not_in_project",
                         "message": "A task implements a decision of its own project"},
             )
+    parent_id = data.get("parent_id")
+    if parent_id is not None and parent_id != task.parent_id:
+        await _check_parent(session, parent_id, task_id)
+    await _check_named(session, data, task)
     for field, value in data.items():
         setattr(task, field, value)
     await session.commit()

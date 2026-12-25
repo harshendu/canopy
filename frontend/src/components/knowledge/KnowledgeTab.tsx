@@ -4,17 +4,27 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { ADR, Component, KnowledgeBrief, KnowledgeKind, KnowledgeList } from "../../api/types";
 import { refusalText } from "../../lib/execution";
-import { KIND_LABELS, KIND_ORDER, countsText, groupByKind, ruleListEmpty, targetText } from "../../lib/knowledge";
+import {
+  KIND_LABELS,
+  KIND_ORDER,
+  countsText,
+  groupByKind,
+  listedIndexes,
+  ruleListEmpty,
+  targetText,
+} from "../../lib/knowledge";
 import { httpUrl } from "../../lib/traceability";
 import { featureOn, useFeatures } from "../../lib/useFeatures";
 import KnowledgeEntryRow from "./KnowledgeEntryRow";
+import KnowledgeSharing, { useKnowledgeIndexes } from "./KnowledgeSharing";
 
 /**
  * Project → Governance → Knowledge (docs/LEARNING_SUITE.md §7): what the learning suite knows
  * about this project and the workspace, by kind — titles linking each entry's row in the suite's
  * knowledge sheet, never the text — with what needs a look: components without a profile, house
  * rules never cited, rules often waived (or that the suite has sent no counts to tell), and where
- * each repository's verify can run. Shown while connected.
+ * each repository's verify can run; and who sees the viewer's own entries (Sharing). Shown while
+ * connected.
  */
 export default function KnowledgeTab({ projectId }: { projectId: number }) {
   const features = useFeatures();
@@ -27,6 +37,15 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
     queryKey: ["knowledge", projectId, kind, retired],
     queryFn: () => api.get<KnowledgeList>(`/knowledge?${params.toString()}`),
   });
+  // Every live entry, whatever the filters show (the same query as the list's unfiltered one).
+  const all = useQuery({
+    queryKey: ["knowledge", projectId, "", false],
+    queryFn: () => api.get<KnowledgeList>(`/knowledge?project_id=${projectId}`),
+  });
+  const hasPersonalGlobal = (all.data?.entries ?? []).some((e) => e.scope_level === "workspace" && e.personal);
+  const indexes = useKnowledgeIndexes(projectId);
+  // The Sharing section is there when it has a row to list.
+  const sharingShows = listedIndexes(indexes.data?.indexes).length > 0;
   const architectureOn = featureOn(features, "architecture");
   const components = useQuery({
     queryKey: ["components", projectId],
@@ -54,8 +73,9 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
             What the learning suite knows about this project and the workspace (the library's
             Global): its house rules, decision checks, component profiles, lessons and run recipes.
             canopy keeps each one's title and a link to its row in the suite's knowledge sheet; the
-            text stays in the suite's review store. Entries pushed with no shared home document are
-            seen by the person who pushed them alone.
+            text stays in the suite's review store. Entries your sessions push are visible only to
+            you until you share them{sharingShows && " (see Sharing below)"}, unless their knowledge
+            document is itself shared.
           </p>
         </div>
         <div className="flex items-center gap-3 text-sm">
@@ -78,6 +98,9 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
           </label>
         </div>
       </div>
+
+      {/* keyed: an open share dialog belongs to the project it was opened on */}
+      <KnowledgeSharing key={projectId} projectId={projectId} hasPersonalGlobal={hasPersonalGlobal} />
 
       {list.isError ? (
         <p className="text-sm text-red-700">Couldn't load the knowledge index: {refusalText(list.error)}</p>
@@ -137,7 +160,8 @@ export default function KnowledgeTab({ projectId }: { projectId: number }) {
             <p className="rounded-lg border border-dashed border-slate-200 p-4 text-sm text-slate-500">
               Nothing in the index yet. A session in one of this project's repositories pushes it
               once the suite's review store changes, after a curate, a research or a feature's learn
-              step (MCP <code>push_knowledge_index</code>).
+              step (MCP <code>push_knowledge_index</code>). Entries a teammate's sessions pushed
+              appear here only once that teammate shares them.
             </p>
           ) : (
             groups.map((g) => (

@@ -131,7 +131,7 @@ async def _save_policies(
     except stage_policy.PolicyError as exc:
         await session.rollback()
         raise HTTPException(status_code=422, detail={
-            "code": "policy_invalid", "message": str(exc), "column": exc.column}) from exc
+            "code": exc.code, "message": str(exc), "column": exc.column}) from exc
 
 
 async def _published(team_id: int | None, project_id: int | None) -> None:
@@ -305,7 +305,7 @@ async def _apply_template(
     except stage_policy.PolicyError as exc:
         await session.rollback()
         raise HTTPException(status_code=422, detail={
-            "code": "policy_invalid", "message": str(exc), "column": exc.column}) from exc
+            "code": exc.code, "message": str(exc), "column": exc.column}) from exc
     await session.commit()
     await _published(team_id, project_id)
     preview.applied = True

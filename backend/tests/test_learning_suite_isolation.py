@@ -281,7 +281,7 @@ async def test_the_brief_names_the_connected_hubs_commands(client, db_session) -
         answer = await client.post(f"{API}/integrations/learning-suite/handshake",
                                    headers=s["admin"], json={
                                        "suite": {"name": name, "version": version},
-                                       "contract": "2.4"})
+                                       "contract": "2.5"})
         assert answer.status_code == 200, answer.text
 
     await shake("deep-context", "0.37.0")

@@ -285,6 +285,7 @@ class FeatureTaskRead(BaseModel):
     review_verdict: str | None = None
     has_qa_report: bool
     merged_at: datetime | None = None
+    assignee_name: str | None = None
     pull_requests: list[FeaturePullRequestRead] = []
 
 
@@ -613,6 +614,8 @@ class TraceCheckRead(BaseModel):
     shown_state: str
     home_url: str | None = None
     personal: bool = False
+    shared_by: str | None = None
+    yours: bool = False
 
 
 class TraceDecisionRead(BaseModel):

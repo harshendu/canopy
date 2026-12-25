@@ -21,6 +21,8 @@ Denials are 403 with a machine-readable `code` so the UI can explain *why*.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -42,6 +44,37 @@ async def engineer_ids_for_user(session: AsyncSession, user: User) -> set[int]:
         await session.execute(select(Engineer.id).where(Engineer.user_id == user.id))
     ).scalars().all()
     return {e for e in rows if e is not None}
+
+
+def viewer_cannot_decide(names: Sequence[str]) -> str:
+    """The words a write that would let a viewer decide is refused with."""
+    return f"A viewer can't decide: {', '.join(names)}. Name someone else."
+
+
+async def viewer_names(session: AsyncSession, engineer_ids: Iterable[int]) -> list[str]:
+    """The names, in order, of those of these engineers whose account is a viewer's. A viewer
+    decides nothing, so no write may name one to decide."""
+    # An id no column holds (one an older policy stored unchecked) names nobody.
+    ids = sorted(i for i in set(engineer_ids) if 0 < i < 2**31)
+    if not ids:
+        return []
+    rows = await session.execute(
+        select(Engineer.name)
+        .join(User, col(User.id) == col(Engineer.user_id))
+        .where(col(Engineer.id).in_(ids), col(User.role) == UserRole.viewer)
+        .order_by(col(Engineer.name))
+    )
+    return list(rows.scalars().all())
+
+
+async def viewer_logins(session: AsyncSession) -> frozenset[str]:
+    """The GitHub logins (case-folded: GitHub's are case-insensitive) of viewers' accounts."""
+    rows = await session.execute(
+        select(Engineer.github_login)
+        .join(User, col(User.id) == col(Engineer.user_id))
+        .where(col(User.role) == UserRole.viewer, col(Engineer.github_login).is_not(None))
+    )
+    return frozenset(login.strip().casefold() for login in rows.scalars().all() if login)
 
 
 async def led_initiative_ids(session: AsyncSession, user: User) -> set[int]:
@@ -147,6 +180,38 @@ async def project_can_edit(session: AsyncSession, user: User, project: Project) 
         is_director=is_director,
         is_project_owner=is_owner,
     )
+
+
+async def planners_of(session: AsyncSession, project: Project) -> list[User]:
+    """The active users who may plan `project`: `project_can_edit` for everyone at once, in at
+    most four queries. Planners in id order, admins last."""
+    eligible: set[int] = set()
+    governed = project.owner_engineer_id is not None
+    if project.owner_engineer_id is not None:
+        eligible.add(project.owner_engineer_id)
+    if project.initiative_id is not None:  # as `_initiative_facts` reads one initiative
+        initiative = await session.get(Initiative, project.initiative_id)
+        team_id = initiative.team_id if initiative is not None else None
+        leads = set((await session.execute(
+            select(InitiativeLead.engineer_id).where(
+                InitiativeLead.initiative_id == project.initiative_id))).scalars().all())
+        if leads or team_id is not None:
+            governed = True
+            eligible |= leads
+            if team_id is not None:
+                eligible |= set((await session.execute(
+                    select(TeamMember.engineer_id).where(
+                        TeamMember.team_id == team_id,
+                        TeamMember.role == TeamRole.director))).scalars().all())
+    roles = [UserRole.admin, *OWNERSHIP_ROLES]
+    users = list((await session.execute(
+        select(User).where(col(User.is_active).is_(True), col(User.role).in_(roles))
+        .order_by(col(User.id)))).scalars().all())
+    if governed:
+        allowed = set((await session.execute(
+            select(Engineer.user_id).where(col(Engineer.id).in_(eligible)))).scalars().all())
+        users = [u for u in users if u.role == UserRole.admin or u.id in allowed]
+    return sorted(users, key=lambda u: u.role == UserRole.admin)
 
 
 async def plannable_project_ids(

@@ -30,7 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.models.architecture import ArchitectureComponent, ComponentCodeBinding
-from app.models.base import ArtifactKind, DocScope, GateStatus, WorkEventKind
+from app.models.base import (
+    ArtifactKind,
+    CriterionStatus,
+    DocScope,
+    GateStatus,
+    WorkEventKind,
+)
 from app.models.doc import DocReference
 from app.models.gate import Gate
 from app.models.integration import Connection, PullRequest
@@ -38,8 +44,18 @@ from app.models.learning import PROFILE_NOTE_LIMIT, PROFILE_SCOPED, PROFILE_TARG
 from app.models.project import Blocker, Dependency, Initiative, Project, Task
 from app.models.spec import Spec, SpecCriterion
 from app.models.team import Engineer
+from app.models.user import User
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
-from app.services import design_docs, doc_kinds, policy_service, rules, work_queue, work_service
+from app.services import (
+    design_docs,
+    doc_kinds,
+    policy_service,
+    review_criteria,
+    rules,
+    work_queue,
+    work_service,
+)
+from app.services.gates import shown_label
 from app.services.stage_policy import Pipeline, StageDef, must_criteria_warning
 from app.services.workflow import category_of_task
 
@@ -52,6 +68,7 @@ CAPS = {"decisions": 12, "docs": 20, "rules": 20, "attempts": 8, "notes": 5, "cr
 # Zero-width, bidirectional-control and other invisible formatting characters.
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_HEAD_FORM = re.compile(r"[0-9a-fA-F]{7,64}")
 
 
 def sanitize(text: str | None) -> str:
@@ -91,10 +108,18 @@ def slug(text: str, limit: int = 40) -> str:
 
 
 async def _engineer_name(session: AsyncSession, engineer_id: int | None) -> str | None:
+    """An engineer as the brief names them: never by an email address (a record a tracker made
+    from an address alone is named by it), on one line."""
     if engineer_id is None:
         return None
     engineer = await session.get(Engineer, engineer_id)
-    return engineer.name if engineer is not None else None
+    if engineer is None:
+        return None
+    account = await session.get(User, engineer.user_id) if engineer.user_id else None
+    found = work_queue.person_name(engineer.name, account.full_name if account else None)
+    if found:
+        return work_queue.one_line(found, review_criteria.NAME_LIMIT)
+    return f"user {engineer.user_id}" if engineer.user_id else f"engineer {engineer.id}"
 
 
 def exit_contract(pipeline: Pipeline, stage: StageDef) -> dict[str, Any]:
@@ -141,18 +166,20 @@ async def _repo_for(
 
 async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, Any]:
     """The spec's intent for a task (C3): the feature it serves, the story it delivers, and the
-    criteria — the story's own first, then the feature-wide ones, then the other stories' as
+    criteria — the task's stories' first, then the feature-wide ones, then the other stories' as
     context — each with its reference, story, kind and priority. A spec without stories lists
-    every criterion, as before."""
+    every criterion, as before. Where two stories name the task, `story` is the first and
+    `note` names the others."""
     from app.services import lifecycle_service
     from app.services import specs as spec_service
 
     criteria = await spec_service.criteria_of(session, int(spec.id or 0))
     stories = {s.id: s for s in await spec_service.stories_of(session, [int(spec.id or 0)])}
-    mine = next((s for s in stories.values() if s.task_id == task.id), None)
+    own = [s for s in stories.values() if s.task_id == task.id]
+    mine = own[0] if own else None
 
     def rank(criterion: SpecCriterion) -> int:
-        if mine is not None and criterion.story_id == mine.id:
+        if any(criterion.story_id == s.id for s in own):
             return 0
         return 1 if criterion.story_id is None else 2
 
@@ -184,11 +211,54 @@ async def _intent(session: AsyncSession, task: Task, spec: Spec) -> dict[str, An
         intent["story"] = {"id": mine.id, "ref": mine.ref, "title": sanitize(mine.title),
                            "narrative": cut(mine.narrative, 1000)[0] or None,
                            "priority": mine.priority}
+        if len(own) > 1:
+            intent["note"] = (f"This task also delivers {', '.join(s.ref for s in own[1:])}: "
+                              f"{'its' if len(own) == 2 else 'their'} criteria are this "
+                              "task's too.")
     elif stories:
         intent["story"] = None
         intent["note"] = ("The spec has stories, but this task delivers none of them: no "
                           "criterion is this task's own.")
     return intent
+
+
+def _named_head(handoff: TaskArtifact) -> dict[str, str]:
+    """The hand-off's commit for the reviewer to name (D13): only when it reads as one."""
+    head = handoff.head_sha or ""
+    return {"head_sha": head} if _HEAD_FORM.fullmatch(head) else {}
+
+
+async def _waived_ids(session: AsyncSession, task: Task) -> set[int]:
+    """The task's criteria a person has waived, which no rework round has to fix."""
+    return {cid for cid, c in (await work_service.qa_criteria(session, task)).items()
+            if c.status == CriterionStatus.waived}
+
+
+def _criteria_not_met(artifact: TaskArtifact, waived: set[int]) -> dict[str, Any]:
+    """What a rework round must fix: a failed review's criteria that are not met, the waived
+    ones left out."""
+    if artifact.kind != ArtifactKind.review.value or artifact.verdict != "fail":
+        return {}
+    lines = review_criteria.rework_lines(artifact.data or {}, waived)
+    return {"criteria_not_met": lines} if lines else {}
+
+
+async def _reviewed_at_heavy(
+    session: AsyncSession, task: Task, role: str | None, claim: WorkClaim | None
+) -> bool:
+    """Whether the learning suite is connected, the task delivers a story and the review is made
+    at heavy effort: the claim's profile, or without a claim the one a claim would be made
+    under."""
+    from app.services import learning_suite
+    from app.services import specs as spec_service
+
+    if not await learning_suite.is_connected(session):
+        return False
+    if await spec_service.story_of_task(session, task) is None:
+        return False
+    profile = claim.profile if claim is not None else (
+        await claim_profile(session, task, role or "reviewer"))
+    return review_criteria.review_effort(profile) == "heavy"
 
 
 async def build_brief(
@@ -251,13 +321,20 @@ async def build_brief(
         from app.services.gates import rework_rounds
 
         rework = await rework_rounds(session, task, stage.status_name)
+    contract = exit_contract(pipeline, stage) if stage else None
+    if stage is not None and contract is not None and (
+        stage.hands_off == ArtifactKind.review.value
+    ):
+        contract["review_criteria"] = review_criteria.REVIEW_INSTRUCTION
+        if await _reviewed_at_heavy(session, task, role or stage.worked_by, claim):
+            contract["review_heavy"] = review_criteria.HEAVY_SENTENCE
     brief["stage"] = {
         "trust": POLICY,
         "column": stage.status_name if stage else task.status,
         "role": role or (stage.worked_by if stage else None),
         "worked_by": stage.worked_by if stage else None,
         "instructions": (stage.instructions if stage else "") or "",
-        "exit_contract": exit_contract(pipeline, stage) if stage else None,
+        "exit_contract": contract,
         "claim_checks": [
             {"check": c.label(), "enforcement": c.enforcement}
             for c in (stage.enter_checks if stage else [])
@@ -477,6 +554,7 @@ async def build_brief(
     ).scalars().all()
     reviews = [a for a in artifacts if a.kind in (ArtifactKind.review.value,
                                                    ArtifactKind.qa_report.value)]
+    waived = await _waived_ids(session, task) if reviews else set()
     notes = [a for a in artifacts if a.kind == ArtifactKind.note.value]
     handoff = next((a for a in reversed(artifacts) if a.kind == ArtifactKind.handoff.value), None)
     column_attempts = work_queue.column_attempts(
@@ -511,6 +589,7 @@ async def build_brief(
         ),
         "handoff": (
             {"revision": handoff.revision, "body": cut(handoff.body, 2000)[0],
+             **_named_head(handoff),
              "data": {k: _clean_value(handoff.data.get(k))
                       for k in ("summary", "pr_url", "branch", "known_gaps", "follow_ups")
                       if handoff.data and handoff.data.get(k)}}
@@ -529,7 +608,7 @@ async def build_brief(
              "note": cut(g.response_note, LIMITS["note"])[0] or None,
              "option": (g.response_data or {}).get("option"),
              "question": cut(g.prompt, 600)[0] if g.kind == "question" else None,
-             "decided_by": g.decided_by_label, "decided_via": g.decided_via,
+             "decided_by": shown_label(g), "decided_via": g.decided_via,
              "decided_at": g.decided_at.isoformat() if g.decided_at else None}
             for g in gates if g.status != GateStatus.open.value
         ],
@@ -538,7 +617,7 @@ async def build_brief(
         "findings": [
             {"kind": a.kind, "revision": a.revision, "verdict": a.verdict,
              "findings": (a.data or {}).get("findings") or [],
-             "body": cut(a.body, 1500)[0]}
+             "body": cut(a.body, 1500)[0], **_criteria_not_met(a, waived)}
             for a in reviews[-3:]
         ],
         "notes": [{"author_kind": n.author_kind, "body": cut(n.body, 600)[0],
@@ -743,12 +822,52 @@ async def learning_sections(
     return block, text
 
 
+# How far the newest review or QA report is cut when the brief is still over its budget, in
+# order: the characters of a criterion's note, of the body and of a finding's note, and how many
+# findings are kept (the most severe first). Never to nothing: a rework round needs the reason,
+# so the last level stays (about 1 KB) even when the parts never trimmed are over on their own.
+_KEPT_ROW_CUTS = ((100, 600, 300, 10), (0, 300, 200, 3))
+_SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2, "nit": 3}
+
+
+def _newest_criteria_only(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`rows` with the criteria not met left on the newest failed review alone."""
+    failed = [n for n, row in enumerate(rows)
+              if row.get("kind") == ArtifactKind.review.value and row.get("verdict") == "fail"]
+    return [row if failed and n == failed[-1]
+            else {k: v for k, v in row.items() if k != "criteria_not_met"}
+            for n, row in enumerate(rows)]
+
+
+def _cut_row(row: dict[str, Any], note: int, body: int, finding: int, kept: int
+             ) -> dict[str, Any]:
+    """A findings row cut down. Its verdict and each criterion not met (reference and verdict)
+    always stay."""
+    def short(text: Any, limit: int) -> str:
+        return cut(str(text or ""), limit)[0] if limit else ""
+
+    findings = sorted(
+        (f for f in row.get("findings") or [] if isinstance(f, dict)),
+        key=lambda f: _SEVERITY_ORDER.get(str(f.get("severity")), len(_SEVERITY_ORDER)))
+    out = {**row, "body": short(row.get("body"), body),
+           "findings": [{**f, "note": short(f.get("note"), finding)} for f in findings[:kept]]}
+    if "criteria_not_met" in out:
+        out["criteria_not_met"] = [
+            {**{k: v for k, v in line.items() if k != "note"},
+             **({"note": short(line["note"], note)} if note and line.get("note") else {})}
+            for line in out["criteria_not_met"]
+        ]
+    return out
+
+
 def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str, Any]:
     """Trim the least important parts until the brief fits the budget: the oldest notes,
-    attempts and findings, then documents, successors and unsettled decisions (halving each
-    list, down to empty), then the plan's body and the task's description. The stage, the exit
-    contract, the binding decisions and the learning sections (bounded on their own) are never
-    trimmed."""
+    attempts and findings (an older review's criteria not met first), then documents, successors
+    and unsettled decisions (halving each list, down to empty — the findings down to the newest
+    one), then the plan's body and the task's description, and last the newest finding's own
+    text. The newest review or QA report is never dropped: a rework round works from it. The
+    stage, the exit contract, the binding decisions and the learning sections (bounded on their
+    own) are never trimmed."""
 
     def size() -> int:
         return len(json.dumps(brief, default=str))
@@ -768,7 +887,15 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         block = brief.get(section)
         if not isinstance(block, dict) or not isinstance(block.get(key), list):
             continue
-        while size() > budget and block[key]:
+        least = 0
+        if key == "findings":
+            least = 1
+            if size() > budget:
+                older = _newest_criteria_only(block[key])
+                if older != block[key]:
+                    block[key] = older
+                    mark(f"{section}.{key}")
+        while size() > budget and len(block[key]) > least:
             rows = block[key]
             half = len(rows) // 2
             block[key] = rows[len(rows) - half:] if keep == "tail" and half else rows[:half]
@@ -784,6 +911,14 @@ def fit_to_budget(brief: dict[str, Any], budget: int = BUDGET_BYTES) -> dict[str
         description["text"] = cut(description["text"], 1500)[0]
         description["truncated"] = True
         mark("task.description")
+    findings = history.get("findings") if isinstance(history, dict) else None
+    if isinstance(history, dict) and isinstance(findings, list) and findings:
+        for cuts in _KEPT_ROW_CUTS:
+            if size() <= budget:
+                break
+            history["findings"] = [*history["findings"][:-1],
+                                   _cut_row(history["findings"][-1], *cuts)]
+            mark("history.findings")
     return brief
 
 

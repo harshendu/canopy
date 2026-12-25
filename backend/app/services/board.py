@@ -36,7 +36,7 @@ from app.schemas.entities import (
     BoardTaskRead,
     BoardViewer,
 )
-from app.services import flow, policy_service, work_service
+from app.services import flow, policy_service, review_criteria, work_service
 from app.services.links import external_urls
 from app.services.org import team_project_ids
 from app.services.sprint_service import (
@@ -257,14 +257,16 @@ async def agent_badges(
         return {}, {}
     now = utcnow()
     claims: dict[int, BoardClaimRead] = {}
-    for claim in (
+    held = (
         await session.execute(
             select(WorkClaim).where(
                 col(WorkClaim.task_id).in_(task_ids),
                 col(WorkClaim.state) == ClaimState.active.value,
             )
         )
-    ).scalars().all():
+    ).scalars().all()
+    names = await review_criteria.names_of(session, {c.user_id for c in held})
+    for claim in held:
         assert claim.id is not None
         claims[claim.task_id] = BoardClaimRead(
             id=claim.id,
@@ -272,6 +274,7 @@ async def agent_badges(
             label=claim.agent_label,
             since=claim.claimed_at,
             heartbeat_age_s=max(0, int((now - claim.heartbeat_at).total_seconds())),
+            holder_name=names[claim.user_id],
         )
     gates: dict[int, BoardGateRead] = {}
     for gate in (

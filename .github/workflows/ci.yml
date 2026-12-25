@@ -142,7 +142,14 @@ jobs:
     # concurrency on every production database — SQLite can't show a deadlock or a lost update —
     # and live-refresh events must cross processes over a real Redis. The dialect runs add the
     # M4 trials' fixes (an event's `occurred_at` read and ordered on each server) and the
-    # migration that brought the column, run from nothing on each.
+    # migrations that brought that column and a stage policy's `claimants`, run from nothing
+    # on each. MySQL and MariaDB also run the deletes (projects, initiatives, engineers, the demo
+    # clear): MySQL refuses a delete or update that reads the table it changes, and both check a
+    # table's own foreign keys row by row. All three run first shares of one index at once, and
+    # pushes of the same knowledge entries at once.
+    # MariaDB 11.8 also runs the concurrent claims and shares, and the migrations: from 11.6.2 a
+    # locking read fails where earlier servers read the current row (app/core/db.py turns that
+    # setting off).
     name: Concurrency (claim race on PostgreSQL, MySQL, MariaDB; events over Redis)
     runs-on: ubuntu-latest
     services:
@@ -184,6 +191,17 @@ jobs:
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb118:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: canopy
+          MARIADB_USER: canopy
+          MARIADB_PASSWORD: canopy
+        ports: ["3308:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     defaults:
       run:
         working-directory: backend
@@ -201,15 +219,19 @@ jobs:
       - name: PostgreSQL 16
         env:
           CANOPY_TEST_DATABASE_URL: postgresql+asyncpg://canopy:canopy@127.0.0.1:5432/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns tests/test_knowledge_index.py::test_the_same_new_entries_pushed_at_once_are_all_answered
       - name: MySQL 8.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3306/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns tests/test_knowledge_index.py::test_the_same_new_entries_pushed_at_once_are_all_answered
       - name: MariaDB 11.4
         env:
           CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3307/canopy
-        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py
+        run: pytest -q tests/test_claim_race.py tests/test_m4_trial_fixes.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_a_key_is_matched_exactly tests/test_delete_portability.py tests/test_knowledge_share.py::test_a_deleted_projects_shares_go_with_it tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns tests/test_knowledge_index.py::test_the_same_new_entries_pushed_at_once_are_all_answered
+      - name: MariaDB 11.8
+        env:
+          CANOPY_TEST_DATABASE_URL: mysql+aiomysql://canopy:canopy@127.0.0.1:3308/canopy
+        run: pytest -q tests/test_claim_race.py tests/test_db_engine.py tests/test_migration_activity_occurred_at.py tests/test_migration_claimants.py tests/test_migration_knowledge_shares.py tests/test_migration_scenario_orphans.py tests/test_knowledge_share.py::test_first_shares_at_once_are_all_answered tests/test_knowledge_share.py::test_share_and_stop_at_once_take_turns tests/test_knowledge_index.py::test_the_same_new_entries_pushed_at_once_are_all_answered
       - name: Live-refresh events over Redis
         env:
           CANOPY_TEST_REDIS_URL: redis://127.0.0.1:6379/0

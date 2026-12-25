@@ -5,6 +5,7 @@ from app.api.deps import CurrentUser, PlannerWriter, SessionDep
 from app.models.project import Dependency, Project, Task
 from app.schemas.entities import DependencyCreate, DependencyRead
 from app.services.access import ensure_project_editable, ensure_task_editable
+from app.services.cascade import delete_planning_row
 
 router = APIRouter()
 
@@ -65,5 +66,5 @@ async def delete_dependency(session: SessionDep, user: PlannerWriter, dependency
     dependency = await session.get(Dependency, dependency_id)
     if dependency is not None:
         await ensure_task_editable(session, user, dependency.predecessor_id)
-        await session.delete(dependency)
+        await delete_planning_row(session, dependency)
         await session.commit()

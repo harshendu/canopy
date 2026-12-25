@@ -2,9 +2,12 @@ import type {
   AgentIntake,
   ArtifactKind,
   ClaimOutcome,
+  CriterionVerdict,
+  CriterionVerdictValue,
   Gate,
   GateDecision,
   GateKind,
+  TaskArtifact,
   WorkClaim,
   WorkEvent,
 } from "../api/types";
@@ -106,12 +109,15 @@ export function claimAttempt(claim: Pick<WorkClaim, "stage" | "column_attempt">)
   return `attempt ${claim.column_attempt} at ${claim.stage}`;
 }
 
-/** "implementer · attempt 1 at Review · handed off" — one line for a claim. */
+/** "implementer · attempt 1 at Review · handed off" — one line for a claim. One that ended at a
+ *  gate is "waiting on a person" only while `waiting`: once that gate is decided, it says it
+ *  stopped for a decision. */
 export function claimSummary(
   claim: Pick<
     WorkClaim,
     "role" | "stage" | "column_attempt" | "state" | "outcome" | "end_reason"
   >,
+  waiting = true,
 ): string {
   const parts = [claim.role, claimAttempt(claim)];
   if (claim.state === "active") parts.push("working");
@@ -120,10 +126,204 @@ export function claimSummary(
     parts.push(
       claim.outcome === "superseded" && reason
         ? `stopped: ${reason}`
-        : (OUTCOME_LABEL[claim.outcome] ?? claim.outcome),
+        : claim.outcome === "gated" && !waiting
+          ? "stopped for a decision"
+          : (OUTCOME_LABEL[claim.outcome] ?? claim.outcome),
     );
   }
   return parts.join(" · ");
+}
+
+/** "An agent session of Claire Dubois (reviewer-laptop) is working on it". Without a name
+ *  (none sent) it says the session's label, as before. */
+export function claimWorkingText(claim: {
+  label: string | null;
+  holder_name?: string | null;
+}): string {
+  const who = claim.holder_name
+    ? `An agent session of ${claim.holder_name}${claim.label ? ` (${claim.label})` : ""}`
+    : (claim.label ?? "An agent session");
+  return `${who} is working on it`;
+}
+
+type SummaryClaim = Parameters<typeof claimSummary>[0] & Pick<WorkClaim, "holder_name">;
+
+/** A claim row: the summary and whose session it is. */
+export function claimRowText(claim: SummaryClaim, waiting = true): string {
+  const summary = claimSummary(claim, waiting);
+  return claim.holder_name ? `${summary} · ${claim.holder_name}` : summary;
+}
+
+/** The gate page's claim: the same row, and the session's label while no name is sent. */
+export function gateClaimText(
+  claim: SummaryClaim & Pick<WorkClaim, "agent_label">,
+  waiting = true,
+): string {
+  return claim.holder_name
+    ? claimRowText(claim, waiting)
+    : `${claim.agent_label ?? "An agent session"} · ${claimSummary(claim, waiting)}`;
+}
+
+/** The Agents view's line: who, on which session, doing what. */
+export function agentsClaimLine(claim: SummaryClaim & Pick<WorkClaim, "agent_label">): string {
+  const parts = claim.holder_name
+    ? [claim.holder_name, claim.agent_label]
+    : [claim.agent_label ?? "agent"];
+  return [...parts, claimSummary(claim)].filter(Boolean).join(" · ");
+}
+
+/** "by Claire Dubois (agent session)" — who recorded a review or a QA report; "" when a person
+ *  did and no name is sent. */
+export function artifactByline(
+  artifact: Pick<TaskArtifact, "author_kind" | "author_name">,
+): string {
+  const agent = artifact.author_kind === "agent";
+  if (artifact.author_name) return `by ${artifact.author_name}${agent ? " (agent session)" : ""}`;
+  return agent ? "by an agent" : "";
+}
+
+/* A review's verdict per acceptance criterion (`data.criteria`). The reviewer's words: they
+ * change no criterion, and a "deferred" reason is not a waiver. */
+
+export const CRITERION_VERDICT_TEXT: Record<CriterionVerdictValue, string> = {
+  met: "Met",
+  partly: "Partly met",
+  not_met: "Not met",
+  cannot_tell: "Can't tell",
+};
+
+const VERDICT_ORDER: CriterionVerdictValue[] = ["met", "partly", "not_met", "cannot_tell"];
+
+function isVerdict(value: unknown): value is CriterionVerdictValue {
+  return (VERDICT_ORDER as unknown[]).includes(value);
+}
+
+/** The verdicts a review recorded; anything that isn't one is left out. */
+export function criteriaOf(data: unknown): CriterionVerdict[] {
+  const rows = (data as { criteria?: unknown } | null | undefined)?.criteria;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((raw: unknown) => {
+    if (!raw || typeof raw !== "object") return [];
+    const r = raw as Record<string, unknown>;
+    if (typeof r.criterion_ref !== "string" || !r.criterion_ref || !isVerdict(r.verdict)) return [];
+    const out: CriterionVerdict = { criterion_ref: r.criterion_ref, verdict: r.verdict };
+    if (typeof r.criterion_id === "number") out.criterion_id = r.criterion_id;
+    if (typeof r.note === "string" && r.note) out.note = r.note;
+    if (typeof r.deferred_reason === "string" && r.deferred_reason) {
+      out.deferred_reason = r.deferred_reason;
+    }
+    if (typeof r.text === "string" && r.text) out.text = r.text;
+    return [out];
+  });
+}
+
+/** "Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met", or "" with none; then
+ *  the task's must criteria the review gave no verdict, so the approver sees what it left out. */
+export function criteriaSummary(list: CriterionVerdict[], mustNotJudged?: number | null): string {
+  const parts = VERDICT_ORDER.flatMap((verdict) => {
+    const n = list.filter((c) => c.verdict === verdict).length;
+    return n ? [`${n} ${CRITERION_VERDICT_TEXT[verdict].toLowerCase()}`] : [];
+  });
+  if (!parts.length) return "";
+  if (mustNotJudged) {
+    parts.push(`${mustNotJudged} must ${mustNotJudged === 1 ? "criterion" : "criteria"} not judged`);
+  }
+  return `Reviewer's verdict per criterion: ${parts.join(" · ")}`;
+}
+
+/** The warning when a review passes (or has concerns) with a criterion judged other than met:
+ *  "partly" and "can't tell" count, so it says "not marked met", never "not met". */
+export function unmetLine(
+  verdict: string | null | undefined,
+  list: CriterionVerdict[],
+): string | null {
+  if (verdict !== "pass" && verdict !== "concerns") return null;
+  const n = list.filter((c) => c.verdict !== "met").length;
+  if (n === 0) return null;
+  return `The review says ${verdict}, but ${n} ${n === 1 ? "criterion is" : "criteria are"} not marked met.`;
+}
+
+/** "AC-2.2 · Not met: <note> · Reviewer's note on deferring: <reason> (not a waiver)". */
+export function criterionLine(c: CriterionVerdict): string {
+  const verdict = CRITERION_VERDICT_TEXT[c.verdict];
+  const parts = [c.criterion_ref, c.note ? `${verdict}: ${c.note}` : verdict];
+  if (c.deferred_reason) {
+    parts.push(`Reviewer's note on deferring: ${c.deferred_reason} (not a waiver)`);
+  }
+  return parts.join(" · ");
+}
+
+/** "Reviewed commit 1a2b3c4": the commit the review named (never one canopy filled in). */
+export function reviewedCommit(data: Record<string, unknown>): string | null {
+  const sha = data.head_sha;
+  return typeof sha === "string" && /^[0-9a-f]{7,64}$/i.test(sha)
+    ? `Reviewed commit ${sha.slice(0, 7)}`
+    : null;
+}
+
+/** A review of a task with a spec that judged no criterion says so. */
+export function criteriaMissingText(
+  artifact: Pick<TaskArtifact, "kind" | "data">,
+  hasSpec: boolean,
+): string | null {
+  return artifact.kind === "review" && hasSpec && criteriaOf(artifact.data).length === 0
+    ? "No verdict per criterion was recorded."
+    : null;
+}
+
+/** Why this person can't decide an open gate, and who can. */
+export function gateBlockedText(
+  reason: Gate["blocked_reason"],
+  who: string,
+): string {
+  const forWhom = `It's for ${who}.`;
+  if (reason === "handed_off") {
+    return `You built part of this task, so someone else decides. ${forWhom}`;
+  }
+  if (reason === "requester") {
+    return `This request came from your own agent session, so someone else decides. ${forWhom}`;
+  }
+  return forWhom;
+}
+
+const SEPARATION_TEXT = new Map<unknown, string>([
+  ["authors", "Everyone else who could decide built part of this, so its reviewer or QA may decide."],
+  [
+    "latest_author",
+    "Everyone who can decide built part of this; only the author of the latest hand-off is left out.",
+  ],
+  ["none", "No one else can decide this, so someone who worked on it may."],
+]);
+
+/**
+ * The note about how far separation of duties could go (`gate.evidence.separation`). When
+ * nobody was left out, only a viewer who worked on the task and may decide is told "you".
+ */
+export function separationText(
+  separation: unknown,
+  { decided = false, worked = false }: { decided?: boolean; worked?: boolean } = {},
+): string | null {
+  if (separation === "none") {
+    if (decided) return "No one else could decide this, so someone who worked on it was allowed to.";
+    if (worked) return "No one else can decide this, so you may, although you worked on it.";
+  }
+  return SEPARATION_TEXT.get(separation) ?? null;
+}
+
+/** Whether this person worked on what the gate judges: handed off work on it, or asked. */
+export function workedOnGate(
+  gate: Pick<Gate, "evidence" | "requested_by_user_id">,
+  userId: number | undefined,
+): boolean {
+  if (userId === undefined) return false;
+  const authors = gate.evidence?.handed_off_user_ids;
+  return gate.requested_by_user_id === userId || (Array.isArray(authors) && authors.includes(userId));
+}
+
+/** The merge noted on the gate (`evidence.merge_note`), unless the gate's note already says it. */
+export function mergeNoteText(gate: Pick<Gate, "evidence" | "response_note">): string | null {
+  const note = gate.evidence?.merge_note;
+  return typeof note === "string" && note !== gate.response_note ? note : null;
 }
 
 /** "just now" | "4 min ago" | "2 h ago" for a heartbeat age in seconds. */
@@ -160,7 +360,7 @@ export const READINESS_REASON_TEXT: Record<string, string> = {
   wip_limit: "The column is at its WIP limit",
   parked: "Parked — its attempts are used up",
   not_in_sprint: "Not in the active sprint",
-  not_permitted: "Assigned to someone else",
+  not_permitted: "Your sessions may not claim it",
   role_not_allowed: "No token may work that role",
   no_accountable_owner: "Nobody is accountable — assign it first",
   same_actor: "Needs a different token than the one before (or session, where the column tells sessions apart)",

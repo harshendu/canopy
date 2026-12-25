@@ -6,8 +6,11 @@ scenario task ids to the live ids produced for newly-created tasks, then replans
 project. Newly-created rows are stamped with their live id so a re-apply updates (not
 duplicates). Writes **only** canopy planning rows — never Jira (Jira stays source of truth).
 
-Staleness: a scenario is frozen at `base_captured_at`; if a cloned live task was deleted, or a
-new live task appeared, after that watermark, apply raises a conflict unless `force=True`.
+A live row deleted outside the scenario leaves its copy marked removed with no live id
+(`cascade.drop_scenario_copies`), so apply never creates it again.
+
+Staleness: a scenario is frozen at `base_captured_at`; if a new live task appeared after that
+watermark, apply raises a conflict unless `force=True`.
 """
 
 from __future__ import annotations
@@ -33,8 +36,14 @@ from app.models.scenario import (
 )
 from app.models.team import Allocation, EngineerAvailability
 from app.schemas.scenarios import ScenarioApplyResult, ScenarioConflict
-from app.services.cascade import delete_task_cascade
+from app.services.cascade import delete_planning_row, delete_task_cascade
 from app.services.planner import reschedule_project
+from app.services.scenario_engine import (
+    left_out,
+    live_allocations_of,
+    plan_allocations,
+    wbs_parents,
+)
 
 
 class ScenarioApplyError(Exception):
@@ -52,8 +61,9 @@ class ScenarioConflictError(Exception):
 async def detect_conflicts(
     session: AsyncSession, scenario: Scenario, scenario_tasks: list[ScenarioTask]
 ) -> list[ScenarioConflict]:
-    """Live drift since the snapshot: cloned tasks deleted upstream, or new live tasks added
-    to the initiative after `base_captured_at`."""
+    """Live drift since the snapshot: new live tasks added to the initiative after
+    `base_captured_at`. (A row deleted since is no conflict: its copy is marked removed with
+    it, `cascade.drop_scenario_copies`.)"""
     project_ids = {
         p.id
         for p in (
@@ -65,15 +75,6 @@ async def detect_conflicts(
     }
     conflicts: list[ScenarioConflict] = []
     cloned_live_ids = {t.live_task_id for t in scenario_tasks if t.live_task_id is not None}
-    for t in scenario_tasks:
-        if t.live_task_id is not None and await session.get(Task, t.live_task_id) is None:
-            conflicts.append(
-                ScenarioConflict(
-                    entity_type="task",
-                    entity_id=t.live_task_id,
-                    reason=f"'{t.name}' was deleted upstream after the scenario was captured",
-                )
-            )
     if project_ids:
         for live in (
             await session.execute(select(Task).where(col(Task.project_id).in_(project_ids)))
@@ -89,16 +90,24 @@ async def detect_conflicts(
     return conflicts
 
 
-def _ordered_by_depth(tasks: list[ScenarioTask]) -> list[ScenarioTask]:
-    """Parents before children, so a parent's live id exists before its child links to it."""
+def _ordered_by_depth(
+    tasks: list[ScenarioTask], parents: dict[int, int | None]
+) -> list[ScenarioTask]:
+    """Parents before children, so a parent's live id exists before its child links to it.
+    `parents` is the forest the views draw (`scenario_engine.wbs_parents`); a removed task,
+    which is not in it, keeps its stored parent."""
     by_id = {t.id: t for t in tasks}
 
+    def parent_of(task: ScenarioTask) -> int | None:
+        assert task.id is not None
+        return parents.get(task.id, task.parent_id)
+
     def depth(task: ScenarioTask) -> int:
-        d, seen, cur = 0, set(), task.parent_id
+        d, seen, cur = 0, set(), parent_of(task)
         while cur is not None and cur in by_id and cur not in seen:
             seen.add(cur)
             d += 1
-            cur = by_id[cur].parent_id
+            cur = parent_of(by_id[cur])
         return d
 
     return sorted(tasks, key=lambda t: (depth(t), t.id or 0))
@@ -169,6 +178,13 @@ async def apply_scenario(
         ).scalars().all()
     )
 
+    # What the views leave out is not written: rows for a project that is not the initiative's.
+    s_tasks = [t for t in s_tasks if not left_out(t.live_task_id, t.project_id, project_ids)]
+    s_miles = [s for s in s_miles
+               if not left_out(s.live_milestone_id, s.project_id, project_ids)]
+    s_allocs = plan_allocations(
+        s_allocs, await live_allocations_of(session, s_allocs), project_ids)
+
     conflicts = await detect_conflicts(session, scenario, s_tasks)
     if conflicts and not force:
         raise ScenarioConflictError(conflicts)
@@ -177,9 +193,11 @@ async def apply_scenario(
     remap: dict[int, int] = {}  # scenario task id -> live task id
 
     # --- Tasks (parents first) ---
-    for st in _ordered_by_depth([t for t in s_tasks if t.id is not None]):
+    parents = wbs_parents(s_tasks)  # as the views draw them
+    for st in _ordered_by_depth([t for t in s_tasks if t.id is not None], parents):
         assert st.id is not None
-        parent_live = remap.get(st.parent_id) if st.parent_id is not None else None
+        parent_id = parents.get(st.id)
+        parent_live = remap.get(parent_id) if parent_id is not None else None
         if st.removed:
             if st.live_task_id is not None:
                 await _delete_live_task(session, st.live_task_id)
@@ -224,7 +242,7 @@ async def apply_scenario(
             if sd.live_dep_id is not None:
                 dep = await session.get(Dependency, sd.live_dep_id)
                 if dep is not None:
-                    await session.delete(dep)
+                    await delete_planning_row(session, dep)
                     deleted += 1
             continue
         pred = remap.get(sd.predecessor_id)
@@ -252,7 +270,7 @@ async def apply_scenario(
             if sm.live_milestone_id is not None:
                 mile = await session.get(Milestone, sm.live_milestone_id)
                 if mile is not None:
-                    await session.delete(mile)
+                    await delete_planning_row(session, mile)
                     deleted += 1
             continue
         if sm.live_milestone_id is not None:
@@ -280,7 +298,7 @@ async def apply_scenario(
             if sa.live_allocation_id is not None:
                 alloc = await session.get(Allocation, sa.live_allocation_id)
                 if alloc is not None:
-                    await session.delete(alloc)
+                    await delete_planning_row(session, alloc)
                     deleted += 1
             continue
         task_live = remap.get(sa.task_id) if sa.task_id is not None else None
@@ -316,7 +334,7 @@ async def apply_scenario(
             if sav.live_availability_id is not None:
                 av = await session.get(EngineerAvailability, sav.live_availability_id)
                 if av is not None:
-                    await session.delete(av)
+                    await delete_planning_row(session, av)
                     deleted += 1
             continue
         if sav.live_availability_id is not None:

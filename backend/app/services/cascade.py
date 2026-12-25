@@ -1,4 +1,5 @@
-"""FK-safe cascading deletes for a Task or a Project.
+"""FK-safe cascading deletes: a task, a project, a feature, scenarios, an engineer, and the
+live planning rows a scenario copies.
 
 Postgres and MySQL **enforce** foreign keys; SQLite (dev/CI) does not by default. A bare
 ``session.delete(obj)`` therefore raises an ``IntegrityError`` (→ HTTP 500) in production for any
@@ -17,7 +18,7 @@ from typing import Any
 
 from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
+from sqlmodel import SQLModel, col, select
 
 from app.models.activity import ActivityEvent
 from app.models.architecture import (
@@ -68,7 +69,9 @@ from app.models.proposal import Proposal, ProposalItem
 from app.models.retro import Retrospective, RetrospectiveComment
 from app.models.risk_register import RiskItem
 from app.models.scenario import (
+    Scenario,
     ScenarioAllocation,
+    ScenarioAvailability,
     ScenarioDependency,
     ScenarioMilestone,
     ScenarioProject,
@@ -76,10 +79,104 @@ from app.models.scenario import (
 )
 from app.models.spec import CriterionEvent, Spec, SpecCriterion, SpecStory
 from app.models.sprint import TaskSprintHistory
-from app.models.team import Allocation
+from app.models.team import Allocation, Engineer, EngineerAvailability
 from app.models.work import TaskArtifact, WorkClaim, WorkEvent
 from app.models.workflow import Workflow, WorkflowStatus
-from app.services import client_refs, design_docs, knowledge_index
+from app.services import client_refs, design_docs, knowledge_index, policy_store
+
+#: The live planning rows a scenario copies (§T): the copy's table and its column naming the live
+#: row. The column is a foreign key, so it is cleared before the live row goes.
+_SCENARIO_COPIES: dict[type[SQLModel], tuple[type[SQLModel], str]] = {
+    Task: (ScenarioTask, "live_task_id"),
+    Dependency: (ScenarioDependency, "live_dep_id"),
+    Milestone: (ScenarioMilestone, "live_milestone_id"),
+    Allocation: (ScenarioAllocation, "live_allocation_id"),
+    EngineerAvailability: (ScenarioAvailability, "live_availability_id"),
+}
+
+
+async def promote_children(session: AsyncSession, model: Any, node: Any) -> None:
+    """`node` (a task, scenario task or draft task) is going: its children move up to its
+    parent. Nothing stops a parent loop, so no child is made its own parent (and `node`, if it
+    is its own, lets go): MySQL and MariaDB refuse to delete a row that names itself."""
+    up = node.parent_id if node.parent_id != node.id else None
+    children = col(model.parent_id) == node.id
+    if up is not None:
+        await session.execute(
+            update(model).where(children, col(model.id) == up).values(parent_id=None)
+        )
+    await session.execute(update(model).where(children).values(parent_id=up))
+
+
+async def detach_children(session: AsyncSession, model: Any, parent_ids: Any) -> None:
+    """Rows whose parent is one of `parent_ids` (a subquery) are about to lose it. Call once the
+    doomed rows' own parents are cleared: what is left is a stray from another project,
+    scenario or plan. Read first, then updated by id: MySQL refuses an update that reads the
+    table it changes (1093), and a list of every doomed id could pass PostgreSQL's limit on
+    parameters."""
+    strays = (await session.execute(
+        select(col(model.id)).where(col(model.parent_id).in_(parent_ids))
+    )).scalars().all()
+    if strays:
+        await session.execute(
+            update(model).where(col(model.id).in_(strays)).values(parent_id=None)
+        )
+
+
+async def drop_scenario_copies(
+    session: AsyncSession, live_model: type[SQLModel], live_ids: Any
+) -> None:
+    """Live rows about to be deleted (a list of ids or a subquery): every scenario copy of one
+    forgets it **and is marked removed**, so no apply creates it again (a copy with no live id
+    that is not removed reads as added in the scenario) and no scenario view or compare shows
+    it. A task copy also leaves its scenario's plan as a removed task does
+    (`leave_scenario_plan`)."""
+    copy, link = _SCENARIO_COPIES[live_model]
+    named = getattr(copy, link).in_(live_ids)
+    if live_model is Task:
+        rows = (await session.execute(select(ScenarioTask).where(named))).scalars().all()
+        for row in rows:
+            await leave_scenario_plan(session, row, gone=True)
+            row.live_task_id, row.removed = None, True
+        await session.flush()
+        return
+    await session.execute(update(copy).where(named).values({link: None, "removed": True}))
+
+
+async def leave_scenario_plan(
+    session: AsyncSession, task: ScenarioTask, *, gone: bool
+) -> None:
+    """A scenario task stops being part of its scenario's plan: its subtasks move up to its
+    parent, as a live delete moves them. When the row is `gone` (hard-deleted, or its live task
+    was deleted), the dependencies and allocations that name it let go of it too; a task only
+    marked removed keeps them, as apply ignores them. The caller deletes or marks the row."""
+    await promote_children(session, ScenarioTask, task)
+    if not gone:
+        return
+    await session.execute(
+        delete(ScenarioDependency).where(
+            or_(col(ScenarioDependency.predecessor_id) == task.id,
+                col(ScenarioDependency.successor_id) == task.id)
+        )
+    )
+    await session.execute(
+        update(ScenarioAllocation)
+        .where(col(ScenarioAllocation.task_id) == task.id)
+        .values(task_id=None)
+    )
+
+
+async def delete_planning_row(
+    session: AsyncSession, row: Dependency | Milestone | Allocation | EngineerAvailability
+) -> None:
+    """Delete one live dependency, milestone, allocation or time off; the caller commits. Its
+    scenario copies are marked removed (`drop_scenario_copies`), a milestone's document links
+    go."""
+    assert row.id is not None
+    await drop_scenario_copies(session, type(row), [row.id])
+    if isinstance(row, Milestone):
+        await design_docs.drop_links_to(session, DocLinkEntity.milestone, [row.id])
+    await session.delete(row)
 
 
 async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
@@ -90,17 +187,10 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     if task is None:
         return
     # Promote children to the deleted node's parent (never leave a dangling parent_id).
-    await session.execute(
-        update(Task).where(col(Task.parent_id) == task_id).values(parent_id=task.parent_id)
-    )
+    await promote_children(session, Task, task)
     # Nullable references from rows that outlive the task → SET NULL (keep the referrer).
     await session.execute(
         update(PullRequest).where(col(PullRequest.task_id) == task_id).values(task_id=None)
-    )
-    await session.execute(
-        update(ScenarioTask)
-        .where(col(ScenarioTask.live_task_id) == task_id)
-        .values(live_task_id=None)
     )
     await session.execute(
         update(Blocker)
@@ -123,15 +213,12 @@ async def delete_task_cascade(session: AsyncSession, task_id: int) -> None:
     await session.execute(
         update(DraftTask).where(col(DraftTask.task_id) == task_id).values(task_id=None)
     )
-    # A scenario's copy of a dependency outlives the live one (as in the project cascade).
+    # Scenario copies of the task and its dependencies are marked removed (never re-created).
     dep_ids = select(col(Dependency.id)).where(
         or_(col(Dependency.predecessor_id) == task_id, col(Dependency.successor_id) == task_id)
     )
-    await session.execute(
-        update(ScenarioDependency)
-        .where(col(ScenarioDependency.live_dep_id).in_(dep_ids))
-        .values(live_dep_id=None)
-    )
+    await drop_scenario_copies(session, Dependency, dep_ids)
+    await drop_scenario_copies(session, Task, [task_id])
     # Rows that only exist because of this task → delete. Agent work first: a gate references
     # the claim that asked and the artifact it judges; an artifact references its claim.
     await session.execute(delete(Gate).where(col(Gate.task_id) == task_id))
@@ -181,6 +268,7 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     risk/doc/outcome/proposal rows scoped to it). The caller commits."""
     pid = project_id
     # Scoping subqueries (evaluated by the DB inside each statement — no id materialization).
+    # One is never used to change the table it reads: MySQL refuses that (error 1093).
     task_ids = select(col(Task.id)).where(col(Task.project_id) == pid)
     comp_ids = select(col(ArchitectureComponent.id)).where(
         col(ArchitectureComponent.project_id) == pid
@@ -241,15 +329,20 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     await session.execute(
         update(Task).where(col(Task.project_id) == pid).values(parent_id=None)
     )
+    await detach_children(session, Task, task_ids)
     await session.execute(
         update(ScenarioTask).where(col(ScenarioTask.project_id) == pid).values(parent_id=None)
     )
+    await detach_children(session, ScenarioTask, stask_ids)
     await session.execute(
         update(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)).values(parent_id=None)
     )
+    await detach_children(session, DraftTask, draft_ids)
+    # The ids, read first: this update changes the table they come from.
+    decisions = [i for i in (await session.execute(adr_ids)).scalars().all() if i is not None]
     await session.execute(
         update(ArchitectureDecision)
-        .where(col(ArchitectureDecision.supersedes_id).in_(adr_ids))
+        .where(col(ArchitectureDecision.supersedes_id).in_(decisions))
         .values(supersedes_id=None)
     )
     # Stories and draft tasks (C3) forget this project's tasks, and draft tasks its stories, so
@@ -266,6 +359,13 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
     # References from rows in *other* projects/scenarios → SET NULL (keep those referrers).
     await session.execute(
         update(PullRequest).where(col(PullRequest.task_id).in_(task_ids)).values(task_id=None)
+    )
+    # Another project's allocation on one of these tasks keeps its record and loses the task,
+    # as a task delete leaves it.
+    await session.execute(
+        update(Allocation)
+        .where(col(Allocation.task_id).in_(task_ids), col(Allocation.project_id) != pid)
+        .values(task_id=None)
     )
     await session.execute(
         update(Blocker)
@@ -288,31 +388,33 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         .where(col(ActivityEvent.component_id).in_(comp_ids))
         .values(component_id=None)
     )
+    # Scenario rows that snapshot this project go first. A row of another project that names
+    # one of them lets go of it; then every copy left of one of this project's live rows is
+    # marked removed, so no apply creates it again.
     await session.execute(
-        update(ScenarioTask)
-        .where(col(ScenarioTask.live_task_id).in_(task_ids))
-        .values(live_task_id=None)
+        update(ScenarioAllocation)
+        .where(col(ScenarioAllocation.task_id).in_(stask_ids))
+        .values(task_id=None)
     )
     await session.execute(
-        update(ScenarioDependency)
-        .where(col(ScenarioDependency.live_dep_id).in_(dep_ids))
-        .values(live_dep_id=None)
+        delete(ScenarioDependency).where(
+            or_(
+                col(ScenarioDependency.predecessor_id).in_(stask_ids),
+                col(ScenarioDependency.successor_id).in_(stask_ids),
+            )
+        )
     )
-    await session.execute(
-        update(ScenarioMilestone)
-        .where(col(ScenarioMilestone.live_milestone_id).in_(mile_ids))
-        .values(live_milestone_id=None)
-    )
+    for copy in (ScenarioAllocation, ScenarioMilestone, ScenarioTask, ScenarioProject):
+        await session.execute(delete(copy).where(col(copy.project_id) == pid))
+    for live_model, live_ids in (
+        (Task, task_ids), (Dependency, dep_ids), (Milestone, mile_ids), (Allocation, alloc_ids),
+    ):
+        await drop_scenario_copies(session, live_model, live_ids)
     await session.execute(
         delete(LeadershipNote).where(
             col(LeadershipNote.scope_level) == LeadershipScope.project,
             col(LeadershipNote.scope_id) == pid,
         )
-    )
-    await session.execute(
-        update(ScenarioAllocation)
-        .where(col(ScenarioAllocation.live_allocation_id).in_(alloc_ids))
-        .values(live_allocation_id=None)
     )
 
     # Design docs (polymorphic links, no FK): drop links to everything this project deletes,
@@ -356,8 +458,20 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         # architecture sub-tables
         delete(ADRComment).where(col(ADRComment.adr_id).in_(adr_ids)),
         delete(ADRStakeholder).where(col(ADRStakeholder.adr_id).in_(adr_ids)),
-        delete(ADRComponentLink).where(col(ADRComponentLink.adr_id).in_(adr_ids)),
-        delete(ADRFitnessFunction).where(col(ADRFitnessFunction.adr_id).in_(adr_ids)),
+        # (by component too: another project's decision may name one of these)
+        delete(ADRComponentLink).where(
+            or_(
+                col(ADRComponentLink.adr_id).in_(adr_ids),
+                col(ADRComponentLink.component_id).in_(comp_ids),
+            )
+        ),
+        delete(ADRFitnessFunction).where(
+            or_(
+                col(ADRFitnessFunction.adr_id).in_(adr_ids),
+                col(ADRFitnessFunction.source_component_id).in_(comp_ids),
+                col(ADRFitnessFunction.target_component_id).in_(comp_ids),
+            )
+        ),
         delete(ComponentLink).where(
             or_(
                 col(ComponentLink.source_id).in_(comp_ids),
@@ -376,17 +490,6 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
         delete(ProposalItem).where(col(ProposalItem.proposal_id).in_(prop_ids)),
         delete(DraftDependency).where(col(DraftDependency.plan_id).in_(plan_ids)),
         delete(DraftTask).where(col(DraftTask.plan_id).in_(plan_ids)),
-        # scenario rows that snapshot this (now-deleted) live project
-        delete(ScenarioDependency).where(
-            or_(
-                col(ScenarioDependency.predecessor_id).in_(stask_ids),
-                col(ScenarioDependency.successor_id).in_(stask_ids),
-            )
-        ),
-        delete(ScenarioAllocation).where(col(ScenarioAllocation.project_id) == pid),
-        delete(ScenarioMilestone).where(col(ScenarioMilestone.project_id) == pid),
-        delete(ScenarioTask).where(col(ScenarioTask.project_id) == pid),
-        delete(ScenarioProject).where(col(ScenarioProject.project_id) == pid),
         # the project's own board workflow (override): its stage policies and columns first
         delete(StagePolicy).where(
             col(StagePolicy.owner_type) == "workflow", col(StagePolicy.owner_id).in_(workflow_ids)
@@ -469,7 +572,9 @@ async def delete_project_cascade(session: AsyncSession, project_id: int) -> None
                 & col(DevProfile.scope_id).in_(task_ids),
             )
         ),
-        delete(Proposal).where(col(Proposal.id).in_(prop_ids)),
+        delete(Proposal).where(
+            col(Proposal.scope_level) == ProposalScope.project, col(Proposal.scope_id) == pid
+        ),
         # project-direct children
         delete(RiskMitigation).where(col(RiskMitigation.project_id) == pid),
         delete(RiskSnapshot).where(col(RiskSnapshot.project_id) == pid),
@@ -534,3 +639,74 @@ async def delete_feature_cascade(session: AsyncSession, feature_id: int) -> None
     await design_docs.drop_links_to(session, DocLinkEntity.feature, [feature_id])
     await client_refs.forget(session, ClientRefEntity.feature, [feature_id])
     await session.execute(delete(ProductFeature).where(col(ProductFeature.id) == feature_id))
+
+
+async def delete_scenarios(session: AsyncSession, scenario_ids: list[int]) -> None:
+    """Delete scenarios and their rows; the caller commits. A scenario's dependencies and
+    allocations name its tasks, and its tasks name their parents, so those go first; a row of
+    another scenario naming one of these tasks lets go of it."""
+    if not scenario_ids:
+        return
+    owned = col(ScenarioTask.scenario_id).in_(scenario_ids)
+    # A subquery, never a list: there may be more tasks than PostgreSQL takes parameters.
+    task_ids = select(col(ScenarioTask.id)).where(owned)
+    await session.execute(
+        delete(ScenarioDependency).where(
+            or_(col(ScenarioDependency.predecessor_id).in_(task_ids),
+                col(ScenarioDependency.successor_id).in_(task_ids))
+        )
+    )
+    await session.execute(
+        update(ScenarioAllocation)
+        .where(col(ScenarioAllocation.task_id).in_(task_ids))
+        .values(task_id=None)
+    )
+    for model in (
+        ScenarioAllocation,
+        ScenarioDependency,
+        ScenarioMilestone,
+        ScenarioAvailability,
+        ScenarioProject,
+    ):
+        await session.execute(delete(model).where(col(model.scenario_id).in_(scenario_ids)))
+    await session.execute(update(ScenarioTask).where(owned).values(parent_id=None))
+    await detach_children(session, ScenarioTask, task_ids)
+    await session.execute(delete(ScenarioTask).where(owned))
+    await session.execute(delete(Scenario).where(col(Scenario.id).in_(scenario_ids)))
+
+
+async def delete_engineer_cascade(session: AsyncSession, engineer: Engineer) -> None:
+    """Delete an engineer; the caller commits. A row that may be without them stays and forgets
+    them (their task is unassigned, their project has no owner); one that cannot goes with them
+    (an allocation, time off, a seat, a tracker account)."""
+    assert engineer.id is not None
+    # What they wrote still says who wrote it.
+    for comment in (ADRComment, RetrospectiveComment):
+        await session.execute(
+            update(comment)
+            .where(col(comment.engineer_id) == engineer.id, col(comment.author_name).is_(None))
+            .values(author_name=engineer.name)
+        )
+    # A scenario may have given a copy of their allocation or time off to somebody else: the
+    # live row goes, so that copy is marked removed with it.
+    allocations = select(col(Allocation.id)).where(col(Allocation.engineer_id) == engineer.id)
+    await drop_scenario_copies(session, Allocation, allocations)
+    time_off = select(col(EngineerAvailability.id)).where(
+        col(EngineerAvailability.engineer_id) == engineer.id
+    )
+    await drop_scenario_copies(session, EngineerAvailability, time_off)
+    # Every foreign key to an engineer, children first.
+    for table in reversed(SQLModel.metadata.sorted_tables):
+        for fk in table.foreign_keys:
+            if fk.column.table.name != Engineer.__tablename__:
+                continue
+            named = fk.parent == engineer.id
+            if fk.parent.nullable:
+                await session.execute(
+                    update(table).where(named).values({fk.parent.name: None})
+                )
+            else:
+                await session.execute(delete(table).where(named))
+    # And they are named by no board column any more (ids held as JSON, no foreign key).
+    await policy_store.forget_engineer(session, engineer.id)
+    await session.delete(engineer)

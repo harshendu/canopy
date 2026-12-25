@@ -18,7 +18,8 @@ sessions the moment work is ready. Every recipe uses the same contract — the
 
 **Before any runner:** a person delegates tasks (task panel → *Delegate to agents*) and switches
 the project's intake on (project → Execution → Agents). Mint an agent token on **Agent Setup**,
-scoped to the role (and project) the runner works; one token per concurrent session.
+scoped to the role (and project) the runner works; one token per concurrent session. A session
+claims only what its token's owner may (§5 says who that is for a reviewer).
 
 ## 1. Interactive
 
@@ -62,9 +63,24 @@ run at most hourly — for faster pickup, use a push start (recipe 7).
 
 ## 5. A reviewer on pull-request events
 
+**Who the token's owner must be.** A claim of an assigned task is refused unless
+the owner of the reviewer's token is its **assignee** or a **planner** who may edit the project —
+or is a contributor with an engineer record whom the review column's **Who may claim** setting
+admits (project → Execution → Agents → Pipeline → Edit; never a viewer). An unassigned task any
+contributor with an engineer record may claim. So give the reviewer runner a token of someone the
+column admits, and set the column up first. A next-ready claim does not tell a runner on any other
+token that it is shut out: it finds nothing ready (`claim` null, `reasons: {"not_permitted": n}`).
+`claim_work` with that `task_id` answers `409 not_ready` with a message naming who can claim and,
+for a column nobody widened, who can widen it. A person lets the runner in; it cannot do that
+itself. The same holds for a QA runner.
+
 A GitHub workflow that starts a reviewer session when a PR opens or changes. The reviewer claims
 the task in *In Review* (canopy refuses if the same session implemented it), reviews against the
 brief, and submits a verdict; it has no edit tools, so it can't be talked into changing the code.
+The verdict carries one entry per acceptance criterion of the task — its story's and the
+feature-wide ones, not the other stories' the brief also lists (`submit_review`'s `criteria`) —
+and `head_sha`, the commit it reviewed. A claim let in by *Who may claim* cannot
+replace the builder's plan or move the card past the next column.
 
 ```yaml
 name: canopy reviewer
@@ -102,8 +118,9 @@ Nothing from the pull request (its title, branch or body) goes into the script o
 those are attacker-controlled text, and interpolating `${{ github.event.* }}` into a `run:`
 block is a script-injection hole. canopy's queue already knows which tasks wait in review for
 this repository. The token is a reviewer-scoped agent token: it can't approve, merge, or decide
-anything — sign-off stays with a person (or a PR approval from someone other than the
-requester, decision D3).
+anything: that stays with people. Separation of duties (`USER_FLOWS.md` §AE4) keeps those who handed
+off work on the task from signing it off, in canopy or by a PR approval, while someone else can; a
+merge still counts where the column accepts it (decision D3).
 
 ## 6. The reference SDK daemon
 

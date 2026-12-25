@@ -5,9 +5,11 @@ import {
   countsText,
   draftFromSuggestion,
   groupByKind,
+  linkHost,
   recipesFor,
   ruleListEmpty,
   scopeText,
+  shareChip,
   splitSuggestions,
   stateBadge,
   suggestionBody,
@@ -38,6 +40,8 @@ function entry(over: Partial<KnowledgeEntry>): KnowledgeEntry {
     component_ids: [],
     targets: [],
     pushed_at: null,
+    shared_by: null,
+    yours: false,
     ...over,
   };
 }
@@ -119,9 +123,65 @@ describe("scopeText", () => {
   it("says where an entry's scope is", () => {
     expect(scopeText(entry({}))).toBe("workspace");
     expect(scopeText(entry({ scope_label: "Payments guild" }))).toBe("workspace · Payments guild");
+    // who sees it is the row's chip, not part of where it is
     expect(scopeText(entry({ scope_level: "project", scope_id: 4, scope_label: "acme/pay", personal: true }))).toBe(
-      "project · acme/pay · personal",
+      "project · acme/pay",
     );
+    expect(scopeText(entry({ personal: true }))).toBe("workspace");
+  });
+});
+
+describe("shareChip", () => {
+  const link = "https://docs.google.com/spreadsheets/d/abc/edit#gid=0";
+
+  it("says only you for an entry nothing shares", () => {
+    expect(shareChip(entry({ personal: true, yours: true, home_url: link }))).toMatchObject({
+      label: "only you",
+      title: "Only you see this entry.",
+    });
+  });
+
+  it("says who shares it, and where its link goes", () => {
+    expect(shareChip(entry({ shared_by: "Leo Martins", home_url: link }))).toMatchObject({
+      label: "shared by Leo Martins",
+      title: "Shared by its owner; the link goes to docs.google.com.",
+    });
+  });
+
+  it("says shared by you for your own shared entry, even while its home is not shared", () => {
+    expect(shareChip(entry({ personal: true, yours: true, shared_by: "Rahul Iyer", home_url: link }))).toMatchObject({
+      label: "shared by you",
+      title: "Shared by its owner; the link goes to docs.google.com.",
+    });
+  });
+
+  it("names no destination for a shared entry without a link a browser follows", () => {
+    for (const home_url of [null, "javascript:alert(1)"]) {
+      expect(shareChip(entry({ shared_by: "Leo Martins", home_url }))?.title).toBe("Shared by its owner.");
+    }
+  });
+
+  it("has no chip for a payload that carries no share at all", () => {
+    expect(shareChip({ personal: false, yours: false, home_url: link } as never)).toBeNull();
+  });
+
+  it("has no chip for an entry seen through its shared home document", () => {
+    expect(shareChip(entry({ personal: false, yours: true, home_url: link }))).toBeNull();
+  });
+});
+
+describe("linkHost", () => {
+  it("is the host a browser would go to, not what the address looks like", () => {
+    expect(linkHost("https://docs.google.com/spreadsheets/d/abc")).toBe("docs.google.com");
+    expect(linkHost("https://docs.google.com@evil.example.com/x")).toBe("evil.example.com");
+    expect(linkHost("https://docs.gооgle.com/x")).toMatch(/^docs\.xn--/); // look-alike letters show as punycode
+    expect(linkHost("http://sheet.example.com:8080/x")).toBe("sheet.example.com:8080");
+  });
+
+  it("is empty for no address or one that is not a web address", () => {
+    expect(linkHost(null)).toBe("");
+    expect(linkHost("javascript:alert(1)")).toBe("");
+    expect(linkHost("not a url")).toBe("");
   });
 });
 

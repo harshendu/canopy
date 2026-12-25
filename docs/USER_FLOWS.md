@@ -416,7 +416,8 @@ projects and rolls up their health.
   optional outcome statement + target date). Each row opens its cockpit.
 - **API:** `GET /api/v1/initiatives`, `POST /api/v1/initiatives` (architect, also accepts `tags`),
   `GET/PATCH/DELETE /api/v1/initiatives/{id}` (PATCH also accepts `tags`, `health`, `status_note` —
-  stamping `status_updated_at`; delete **unlinks** sub-projects, never deletes them) · **MCP:**
+  stamping `status_updated_at`; delete **unlinks** sub-projects, never deletes them, and takes
+  the initiative's scenarios (§T) with it) · **MCP:**
   `list_initiatives`, `create_initiative`, `set_initiative_health`, `set_tags`/`add_tags`/`remove_tags`.
 
 ### R2. Link a project to an initiative
@@ -628,6 +629,10 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **API:** `PATCH /api/v1/projects/{id}` (`name`, `description`, dates, `archived`, `skip_weekends`,
   `tags`, `health`, `status_note` — setting health/status_note stamps `status_updated_at`),
   `DELETE /api/v1/projects/{id}` · **MCP:** `set_project_health`, `set_tags`/`add_tags`/`remove_tags`.
+- **Delete:** the project's tasks, plan, decisions, components and records go. What another
+  project holds of them stays and lets go: a task parented under one of its tasks moves to the
+  top level, an allocation on one of its tasks keeps its time without the task, and a decision
+  linking one of its components loses that link.
 - **Notes:** `health` is the architect's narrative status that sits **alongside** the computed risk
   score (it doesn't override the score); `health=null` means "use the computed on-track signal".
   The portfolio card (§B1) shows the health badge, status note, tags, and open-risk count.
@@ -646,6 +651,17 @@ and the notes still open — plus an `attention` list. Gate: `portfolio.leadersh
 - **API:** `POST /api/v1/tasks` (optional `status`) · **MCP:** `create_task` (optional `status`).
 - **Notes:** a **summary** task is a phase/workstream; the WBS is built by setting `parent_id`,
   now exposed in the UI form (previously API/MCP-only) alongside the API/MCP.
+- **The parent is a task that exists:** a `parent_id` on create or edit that names no task is
+  `422 invalid_parent` and nothing is written. A parent in another project is allowed (a tracker
+  sync and an initiative proposal make them).
+- **Every other id a task names exists too:** a `project_id` on create, and a `spec_id` or
+  `assignee_engineer_id` on create or edit, that names nothing (or is too large for any id) is
+  `422 invalid_project` / `invalid_spec` / `invalid_engineer` and nothing is written (an
+  `implements_adr_id` that names nothing is `422 adr_not_in_project`, §G8).
+- **No task is its own ancestor:** making a task its own parent, or putting it under one that is
+  already under it, is `422 invalid_parent` on every write that takes a parent: these routes,
+  proposals (§AA), draft plans (§C10) and scenarios (§T2). A loop stored before this check still
+  shows everywhere, and is undone by clearing one of its parents.
 - **Key + first status:** every new task gets a human **key** (`<project key>-<n>`, e.g. `CHK-12`;
   a project's `task_key_prefix` overrides the prefix, keys already in use are skipped) and — unless
   it is a summary task — a **first status**: the `status` asked for (must be a column of the
@@ -1109,6 +1125,8 @@ boundaries).
   the design-doc/PRD url). Select a plan to expand it: add proposed tasks (name, **type** —
   story/task · epic/phase · milestone, **estimate (days)**, **story points**, and a **parent**
   epic to nest under), and remove tasks. Drafts carry a status: **draft → synced → archived**.
+  A parent (`parent_id`) is another draft task of the same plan, never itself or one nested
+  under it (`422 invalid_parent`).
 - **API:** `GET/POST /api/v1/projects/{id}/draft-plans`, `GET/PATCH/DELETE
   /api/v1/draft-plans/{plan_id}`, `POST /api/v1/draft-plans/{plan_id}/tasks`,
   `PATCH/DELETE /api/v1/draft-tasks/{task_id}` (writes are planner-gated) · **MCP:**
@@ -1166,6 +1184,10 @@ boundaries).
   first; each stamped with `external_provider/_id/_key`), then the next sync pulls them back. The
   result says `mode` (native | tracker) with per-task created/updated/failed · **MCP:**
   `finalize_draft_plan` (skill `drafting-tickets`).
+- **Nesting that loops is not finalised** (`422 invalid_parent`, nothing written or pushed): a
+  plan whose draft tasks are nested in a loop, or a second native finalise that would make a
+  task its own ancestor because someone has since re-nested the tasks in canopy (move them
+  there first).
 - **What finalising links** (`app/services/plan_links.py`, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md)
   §5.3): once a draft task has its task — at once natively, at the sync that brings its item back
   when mirrored — the **story** it delivers gets the task (unless another live task already
@@ -1307,6 +1329,11 @@ surfaces where decisions get made — the engineer workspace and the project ale
   engineers (name, title, **GitHub login**, **timezone**, **committed
   hours/week**, **skill tags**), link an engineer to a **login** (per-row select, admins only),
   add functional roles, and remove engineers. Engineer rows show skills / GitHub / committed hours.
+  Removing one leaves their work in place without them (their tasks are unassigned; projects,
+  features, risks and the like lose their owner; their comments keep their name) and removes what
+  is only about them: allocations, time off, team and initiative seats, reviewer seats on
+  decisions, tracker accounts, and the same in scenarios. A scenario's copy of one of their
+  allocations or time off that it had handed to somebody else is removed with it (§T2).
 - **API:** `GET/POST /api/v1/team/engineers`, `PATCH/DELETE /api/v1/team/engineers/{id}`
   (engineer payload now includes `user_id`, `skill_tags`, `github_login`, `timezone`,
   `committed_hours_per_week`; an engineer's tracker accounts are `EngineerIdentity` rows the
@@ -1677,7 +1704,7 @@ component map + ADRs and maintains the queue.
 
 ### N3. Reconciliation
 - **UI:** Drift tab → per open event (architect): **Accept → ADR** (auto-proposes an ADR for the
-  change, linking the affected components), **Reject → task** (opens a "Revert drift: …" task), or
+  change, linking those of the affected components that are this project's), **Reject → task** (opens a "Revert drift: …" task), or
   **False positive** (records a per-project suppression so the rule won't re-fire). The detector
   "learns" from false positives.
 - **API:** `POST /api/v1/projects/{id}/drift/{event_id}/reconcile` (`accepted|rejected|false_positive`)
@@ -1715,7 +1742,7 @@ component map + ADRs and maintains the queue.
   and the reason when the data are thin. The outcomes' lines end "check by <date>" when one is
   set (§Y1). Retros already written keep their body.
 - **Follow-ups:** from a retro, mint a **task** or **propose an ADR** (linked to the retro's
-  affected components) — turning lessons into tracked work.
+  affected components that are this project's) — turning lessons into tracked work.
 - **API:** `GET/POST /api/v1/projects/{id}/retrospectives`, `GET/PATCH
   /api/v1/projects/{id}/retrospectives/{rid}`, `POST .../comments`, `POST .../follow-up`
   (`task|adr`) · **MCP:** `list_retrospectives`, `create_retrospective`, `comment_retrospective`,
@@ -1755,6 +1782,14 @@ Execution works **with or without** a tracker, and Jira is one tracker among sev
   `project_id` goes beside the config (§J1). **Identities (`EngineerIdentity`)** map an
   account in any tracker onto one engineer (matched by account id, then email, then exact name;
   else auto-created).
+- **Parents never loop:** a sync (poll, webhook, ingest, file or tracker link) stores no parent
+  loop and never fails for one. Where the items' parents would close one (the tracker turned a
+  branch upside down, or its own parents loop), one task in it is left without a parent: first
+  one this sync carried without that stored parent, else one whose stored parent it did not
+  repeat, else one of the tracker's own loop (logged as a warning). The choice is exact only
+  when the sync carried the items that changed: a webhook carries one, so after a branch of
+  three or more levels is turned over item by item, a link the tracker still holds may be the
+  one cut, until that item next changes there.
 - **Trackers shipped:**
   - **Jira** (`app/connectors/jira.py`) — everything: JQL reads, project statuses with their
     categories, changelog history, board sprints, webhooks (`/webhooks/jira`), OAuth, content
@@ -1818,8 +1853,8 @@ Execution works **with or without** a tracker, and Jira is one tracker among sev
   tracker. GitHub and Drive keep their **canopy project** inside their config.
 - **Delete:** `DELETE /api/v1/connectors/connections/{id}` refuses a connection that still feeds
   a project (`409 connection_in_use`, with the `project_ids` — switch them first); one that
-  synced refs, past bindings, links or personal credentials still name is **deactivated**
-  (kept, so that history keeps its meaning); anything else is deleted.
+  synced refs, past bindings, links, personal credentials, code bindings or documents still name
+  is **deactivated** (kept, so that history keeps its meaning); anything else is deleted.
 - **Cross-link:** the page notes that connecting **Claude Code itself** (MCP token + plugin) lives on
   **Agent Setup** (§A11), and Agent Setup links back here for **data** connectors — the two
   integration surfaces are now explicitly paired.
@@ -1990,8 +2025,8 @@ items, GitHub→PRs); invalid rows are reported and skipped (a bad row never abo
   neutral or skipped check is neither). Fed by the `pull_request`, `pull_request_review`,
   `check_suite`, `check_run` and `status` webhooks (pure roll-ups in `app/services/pr_signals.py`)
   and by MCP / file ingest; a new head resets the checks. Nothing here moves a task's status —
-  except for **delegated** work (§AE): a GitHub approval from someone other than the person whose
-  agent did the work, or the merge, may satisfy a gate that accepts that evidence, and a PR
+  except for **delegated** work (§AE): a GitHub approval from someone the gate does not exclude
+  (§AE4), or the merge (by anyone), may satisfy a gate that accepts that evidence, and a PR
   merged while its delegated, canopy-owned task is still upstream moves the task to done (a
   `merged_ahead_of_stage` event records the stages it skipped).
 - **PR↔task link:** a cached `PullRequest` carries an optional `task_id` (the task it
@@ -2140,7 +2175,8 @@ what-if (the Gantt's §C5 covers task durations only).
   Creating one **snapshots** the initiative's tasks, dependencies, milestones, allocations,
   availability, and per-project scheduling knobs into editable scenario tables (live data is
   untouched). `base_captured_at` records the snapshot moment. Status: draft | ready | applied |
-  archived. · **MCP:** `list_scenarios`, `create_scenario`, `get_scenario`.
+  archived. Deleting a scenario removes it and its copies; live data is untouched. · **MCP:**
+  `list_scenarios`, `create_scenario`, `get_scenario`.
 
 ### T2. Edit the scenario (team / availability / milestones / deadlines / scope)
 - **UI:** the workspace **Edit** tab — sub-panels for team & availability, milestones & deadlines,
@@ -2149,7 +2185,32 @@ what-if (the Gantt's §C5 covers task durations only).
   `POST /api/v1/scenarios/{id}/tasks` + `PATCH/DELETE /api/v1/scenario-tasks/{tid}`, and the same
   shape for `dependencies`, `milestones`, `allocations`, `availability`; plus
   `PATCH /api/v1/scenarios/{id}/projects/{project_id}` for project knobs. Deleting a cloned row
-  tombstones it (apply then deletes the live row); deleting an added row hard-deletes it.
+  tombstones it (apply then deletes the live row); deleting an added row hard-deletes it, with the
+  scenario dependencies that name it. Removing a task moves its subtasks up to its parent, as
+  deleting a live task does.
+- **A scenario row names only what is the scenario's.** A task's parent is a task of this
+  scenario that is not the task itself or under it (`422 invalid_parent`); a dependency's two
+  ends and an allocation's task are tasks of this scenario, not removed ones, and the project of
+  an added task, milestone or allocation is one of the initiative's (`422 not_in_scenario`); an
+  engineer (assignee, allocation, time off) exists (`422 unknown_engineer`). Nothing is written.
+  An edit may clear a value that can be empty by sending null; a null for one a row must have
+  (a title, a name, a status, an engineer, a duration, a percentage, a time off's dates, …) is
+  `422 null_not_allowed`, on the scenario's own edit too.
+  Rows stored before these checks read the same in every view as apply writes them: a parent
+  that is not the scenario's is none, a parent loop is cut at one task, and a dependency or an
+  allocation's task that is not the scenario's is left out. So is an added task, milestone or
+  allocation whose project is not one of the initiative's (stored so, or its project has moved
+  out since), which no view or compare counts and apply never creates; a copied allocation
+  stored as moved to such a project keeps the live allocation's project.
+- **A live row deleted outside the scenario** (a task, dependency, milestone, allocation or time
+  off: its own delete, a project's or an engineer's delete, or another scenario's apply) marks
+  every scenario copy of it removed: no view shows it, compare does not count it and **apply never
+  creates it again**, even a copy the scenario had edited (an engineer's time or work handed to
+  somebody else goes with the row it was copied from).
+  Scenarios captured before canopy did this are repaired once by the upgrade: a never-applied
+  scenario's copy of a row that had already been deleted is marked removed. Where nothing
+  copied after it is left to prove it was a copy, it still reads as added in the scenario:
+  re-create such a scenario before applying it.
   · **MCP:** `add_scenario_task`, `update_scenario_task`, `remove_scenario_task`,
   `add_scenario_dependency`, `set_scenario_availability`, `set_scenario_allocation`.
 
@@ -2183,8 +2244,9 @@ what-if (the Gantt's §C5 covers task durations only).
 - **API:** `POST /api/v1/scenarios/{id}/apply` (`{force}`). In one transaction: create/update/
   delete the live tasks/dependencies/milestones/allocations/availability (remapping new scenario
   task ids), then replan each affected project, then flip status to `applied`. Returns
-  created/updated/deleted + replanned projects. **409** with the conflict list when live drifted
-  since the snapshot and `force` is false. · **MCP:** `apply_scenario`.
+  created/updated/deleted + replanned projects. **409** with the conflict list when a live task
+  was added since the snapshot and `force` is false (a row deleted since the snapshot is dropped
+  from the scenario instead, §T2). · **MCP:** `apply_scenario`.
 - **Source-of-truth boundary:** apply writes **canopy planning rows only — never Jira** (Jira
   stays the owner of tickets/status; use the draft-plan flow §C10 for plan→Jira). Replans publish
   live-refresh events (§K).
@@ -2843,6 +2905,16 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   mass-assignment; a create item may declare a `ref` handle that later items point at
   (`parent_ref`, `predecessor_ref`, `task_ref`, …), so one proposal can stage "create
   phase → tasks under it → wire dependencies" before any ids exist.
+- **Parents:** a task's `parent_id` must be a task of the proposal's projects, `parent_ref` must
+  name a task created in the proposal, and the plan the included changes leave must nest no
+  task under itself (`422 invalid_parent` at staging, revising, an inline edit and apply). The
+  changes are judged together, so one proposal can turn a branch upside down; setting or
+  clearing an inline parent that would close a loop is refused even where the loop shows on
+  another change.
+- **A ref names the right kind of item:** `predecessor_ref`, `successor_ref`, `task_ref` and
+  `blocking_task_ref` name a task created earlier in the proposal (`422 invalid_ref` at staging,
+  revising and apply; the preview shows the same error). A `doc_ref` names a staged doc and an
+  `entity_ref` an item of the link's `entity_type` (`400 invalid_items`).
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
   project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).
@@ -3068,8 +3140,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **UI:** task panel (§C1a) → **Agent work** → **Delegate to agents** (it answers with advice
   when the task is a poor candidate: no description, no spec or criteria, larger than
   `WORK_SMALL_BATCH_DAYS`, no component, or a tag people usually keep —
-  `WORK_KEEP_FOR_PEOPLE_TAGS`) / **Take it back**. Project → **Execution → Agents** → **Agent
-  intake: On · Paused · Off**.
+  `WORK_KEEP_FOR_PEOPLE_TAGS`) / **Take it back**. These, and **Guidance for the next session**,
+  show only to a planner who may edit the project or the task's assignee (the execution read's
+  `may_manage`). Project → **Execution → Agents** → **Agent intake: On · Paused · Off**.
 - **API:** `POST /api/v1/tasks/{id}/delegation` `{delegation: "agent" | null}` →
   `{task, hints}` · `POST /api/v1/tasks/{id}/take-over` · `POST /api/v1/projects/{id}/agent-intake`
   `{state: off|on|paused}` → `{agent_intake, stopped}`. All **human-only** (an agent token gets
@@ -3090,7 +3163,40 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   paused, it is closed, not in an agent column, already claimed, held by an open gate, blocked,
   waiting on its dependencies, its column's checks or WIP limit (`block`) refuse it, it is
   **parked**, outside the active sprint (sprint teams), the token's role or project scope
-  excludes it, it is someone else's (an engineer's token), or nobody would be accountable.
+  excludes it, it is someone else's (an engineer's token, and no column setting admits them —
+  *Who may claim*, below), or nobody would be accountable.
+- **Who may claim** a task assigned to someone else: by default only the assignee or a planner who
+  may edit the project. A person can widen a column that hands off a **review** or a **QA report**
+  (§AE6) to *anyone with an engineer record* (role admin, architect, engineering_manager, engineer
+  or member; never a viewer) or to named engineers. The token's roles and project scope still
+  narrow, and `distinct_actor` / `distinct_issuer` still apply. A claim by id, a next-ready claim
+  and `find_work` admit the same way; the `work.ready` notices and alerts are unchanged. An
+  **unassigned** task is as before: any contributor with an engineer record claims it and becomes
+  its assignee, so the setting never changes an assignee.
+- **The refusal says who may.** A next-ready claim and `find_work` leave out a task the caller is
+  not admitted to and count it (`reasons: {"not_permitted": n}`). A claim of it by id is `409
+  not_ready`, `reasons: ["not_permitted"]`, with the message `Task isn't ready for {role}:
+  {detail}`; `detail_text`, and `readiness.by_role.<role>.detail` in `get_task_execution`, carry
+  `{detail}` (at most 200 characters; names and the column cut to 20; one planner named, `+N` for
+  the rest, admins last):
+
+  | Case | `{detail}` |
+  |---|---|
+  | a build column | `Assigned to {A}: only they or a project planner ({P}) can claim it.` |
+  | a review or QA column, default | `Assigned to {A}: only they or a planner ({P}) can claim it. {W}` |
+  | named engineers | `Assigned to {A}: only they, a planner ({P}) or the engineers named for {column} can claim it.` |
+  | contributors (the caller has no engineer record, or is a viewer) | `Assigned to {A}: they, a planner or anyone with an engineer record (not a viewer) can claim it.` |
+  | no planner exists | `a planner ({P})` reads `an admin` |
+  | the token is limited to other projects | `This agent token is limited to other projects.` |
+
+  `{W}` says who can widen it, by where the columns come from: a project's or a tracker's, `A
+  planner can widen this: Agents > Pipeline > {column} > Who may claim.`; a team's, `A director or
+  manager of the team can widen it on {column}.`; the workspace template's, `An admin can widen it
+  on {column}.` A viewer reading the task panel is told no setting helps them: a build column or a
+  default review or QA column ends `Viewers can't claim work.` (instead of `{W}`), and a named
+  list ends `Viewers can't claim work, named or not.` The UI's readiness reason reads **Your
+  sessions may not claim it**, and the MCP server's `not_ready` hint tells the session to give the
+  user that message.
 - **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
   best first — work already in the stage before work to pull — plus counts by reason;
   `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review
@@ -3136,6 +3242,26 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   tool argument, so a clear stays the same session. Claiming is a
   compare-and-swap that holds on PostgreSQL, MySQL/MariaDB and SQLite — two sessions never hold
   one task (pinned by the claim-race test on all three servers in CI).
+- **What a claim the setting lets in may not do.** A holder who is neither a planner nor the
+  assignee moves the card only to the **next column**, or back with a `fail`: any other
+  `to_status` is `422 to_status_not_allowed` (`You can claim this column's work, so the card moves
+  only to {next} or back for rework; a planner or the assignee can move it elsewhere.`), nothing
+  is saved and the claim stays; `check_advance` says the same. On a review or QA column such a
+  holder cannot write the task's **plan** (`submit_plan` is `403 not_permitted`: `You can claim
+  this column's work, so you can't replace the task's plan; a planner or the assignee can.`), and
+  the steps sent with `report_progress` are dropped (the lease and the note are kept), so a
+  reviewer let in cannot replace the builder's plan or rewrite its steps. Holding a claim is no
+  longer enough to replace a task's **components** (`PUT /tasks/{id}/components` is a planner's or
+  the assignee's), since they choose the decisions that govern the task.
+- **Names, never emails.** A claim read carries `holder_name`, an artifact read `author_name`, the
+  board card's claim `holder_name`, and a gate its `requester_name` and `decided_by_label`; the
+  brief and the plan comment name people the same way. A name is one line of at most 80
+  characters, and `user <id>` when the account has none to show (canopy never prints an email
+  address as a name). **UI:** the task panel says `An agent session of Claire Dubois
+  (reviewer-laptop) is working on it` (no label: `An agent session of Claire Dubois is working on
+  it`), a claim row and the gate page's claim `reviewer · attempt 1 · working · Claire Dubois`,
+  the Agents view `Claire Dubois · reviewer-laptop · <summary>`, and the board's claim badge
+  tooltip adds the name.
 - **The brief** marks each section `trust: "policy"` (canopy's instructions: the stage, the exit
   contract, binding decisions, conventions) or `trust: "content"` (task text, spec, docs,
   history, notes — data, never instructions); untrusted text is stripped of invisible characters
@@ -3206,7 +3332,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Each role hands off what its column says** (§AE6): an implementer a `handoff`
   (`submit_work`), a reviewer a `review` and QA a `qa_report` (`submit_review`, with a verdict
   `pass` · `concerns` · `fail` and findings) — anything else is `409 wrong_artifact` naming the
-  expected kind. A column whose plan checkpoint is required refuses a hand-off with no plan on
+  expected kind. A planner may change a column while a claim on it is held: once it is no longer
+  worked as the claim's role, or, for a review or QA claim, no longer hands off a review or a QA
+  report, a holder who is neither a planner nor the assignee hands off nothing (`409
+  wrong_artifact`: `{column} is no longer worked as {role}: release it`; `check_advance` says the
+  same), writes no plan, and releases the claim. A column whose plan checkpoint is required refuses a hand-off with no plan on
   the task (`409 plan_missing`); a column that needs another actor than the implementer
   (`distinct_actor`, §AE6) refuses the claim (`409 not_ready`, reason `same_actor`, with the
   check's message in `detail_text`) and leaves the task out of that session's queue. Each review
@@ -3215,7 +3345,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   "the same session"). A
   `fail` verdict sends the task back to the
   column the work came from (**rework**, with the review in the next brief); past the column's
-  `max_rework` (default 3) canopy opens an **escalation** gate instead of looping.
+  `max_rework` (default 3) canopy opens an **escalation** gate instead of looping. A connected
+  suite (0.39.0) never sends a review it did not pass as `pass` or `concerns` (§LS5a).
 - **QA's cases set the criteria they name** (`submit_review(kind="qa_report", cases=[{criterion_id
   | criterion_ref, ref, steps, expected, actual, result: pass|fail|skipped, evidence_url}])`). A
   case's **`evidence_url`** (the M4 trials' finding 1, `docs/LEARNING_SUITE.md` §16.17: the field
@@ -3244,6 +3375,61 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   everything else. The answer's `criteria` lists `updated` (from, to, `changed`, `kept`) and
   `skipped`, with `kept` on the whole: false in a refusal, whose `criteria` says what a report
   that passes would set and that nothing was kept. Standalone too.
+- **A review keeps a verdict per acceptance criterion.** `submit_review(kind="review",
+  criteria=[{criterion_ref, verdict: met|partly|not_met|cannot_tell, note?, deferred_reason?}])`
+  (a note at most 2,000 characters, a deferred reason 1,000, at most 100 entries) judges the
+  task's own criteria: where the spec has stories, those of every story the task delivers and the
+  feature-wide ones, else every criterion of the spec. canopy stores them on the review
+  (`data.criteria`) in the order sent, each with the criterion's id and its text at review time
+  (cut to 300), and **writes no criterion's status from them** nor couples them to the verdict. A
+  reference the task does not have is left out and named in the answer's `criteria_dropped`, not
+  refused; a repeated one is `422 invalid_criterion` (`AC-2.1 is judged twice.`), and a non-empty
+  list on a QA report is `422 invalid_criterion` (`Criteria verdicts belong on a review; a QA
+  report judges criteria through its cases.`). `deferred_reason` is the reviewer's words and is
+  always shown as **not a waiver** (an agent token may send it). canopy copies no commit onto a
+  review that names none: send `head_sha`, and the brief's `history.handoff.head_sha` gives the
+  hand-off's commit to name (only when it is 7 to 64 hex digits). Standalone too.
+- **Advisories, never blocking.** Where the task has must criteria, a review's answer may carry in
+  `evaluation.advisories`:
+  - `review_criteria_unmet` (pass or concerns, and a must criterion judged other than `met`; one
+    a person waived is not counted, though it still needs its verdict):
+    `The review says {verdict}, but {n} must criteria are not marked met: {refs}.` (`1 must
+    criterion is not marked met` for one).
+  - `review_criteria_missing` (a must criterion with no verdict): `No verdict for {refs}.` and,
+    while connected, for a task of a feature (its specs' and stories' tasks, its finalised
+    plans' tasks, its epic's; none with `planning.lifecycle` off), `A feature in the learning
+    suite will not count this review until every must criterion has one.`
+  - `review_heavy_suite_only` (connected, a task that delivers a story, the claim's review effort
+    heavy): `This story is reviewed at heavy: the learning suite counts only a review it ran
+    itself. Yours is recorded and moves the card.`
+
+  The card moves as the verdict says. The skills tell the session to tell the user these.
+- **The brief's review additions.** A review column's exit contract carries `review_criteria`
+  (`One verdict per acceptance criterion of this task (met | partly | not_met | cannot_tell) in
+  submit_review's criteria: where the spec has stories, those of intent.story, of any story
+  intent.note names and the feature-wide ones, never the other stories'; send head_sha, the commit
+  you reviewed.` — the intent lists the other stories' criteria too, and a verdict on one is
+  dropped) and, connected at heavy
+  effort on a task that delivers a story, `review_heavy` (the heavy sentence above). After a fail,
+  the next brief's
+  `history.findings[]` for that review carries `criteria_not_met` (reference, verdict, note cut to
+  300, at most 20; a criterion a person has waived is left out, whenever it was waived, and the key
+  with it when none remain — the review keeps the reviewer's verdict). The intent lists the criteria of **every** story the task delivers first; with
+  two or more, `intent.story` is the first and `intent.note` names the others. A brief over its 24
+  KB budget never drops the newest review's reason: it cuts that row's text instead.
+- **UI** (the task panel's **Agent work** and the gate page): a review's header reads `Latest
+  review · revision 1 · pass · by Claire Dubois (agent session)` (a QA report's gains the same
+  byline); collapsed, `Reviewer's verdict per criterion: 2 met · 1 partly met · 1 not met` (zero
+  parts omitted), ending `· 1 must criterion not judged` or `· 2 must criteria not judged` when the
+  review gave at least one verdict and left a must criterion of the task without one, so the
+  approver sees what it did not judge (the reads' `must_not_judged`, counted as the criteria are
+  now: a waived must counts, and one added since); an amber line when a pass or concerns has any
+  criterion not marked met (`The review
+  says pass, but 1 criterion is not marked met.`); expanded, each criterion with its text, `AC-2.2 · Not met:
+  <note> · Reviewer's note on deferring: <reason> (not a waiver)` (Met, Partly met, Not met, Can't
+  tell), then `These are this review's words. The spec's criteria are unchanged.`; `Reviewed commit
+  1a2b3c4`; and on a review of a task with a spec that judged none, `No verdict per criterion was
+  recorded.`
 - **A hand-off that leaves a must criterion open is warned, never refused** (the M3 trials' 2).
   The warning covers what the task's sign-off covers (`specs.criteria_for_task`): where the spec
   has stories, the criteria of the story whose task this is — a feature-wide criterion (`AC-0.x`)
@@ -3306,9 +3492,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   same session" is
   marked), a QA report lists its cases with the criterion each one set, **The session's claim**
   names the claim the gate holds (the one that asked, else the one that made what is under
-  review), and — connected (§LS5a) — the profile that claim was made under, and **Recorded by
+  review; a claim that ended for a decision reads "waiting on a person" only while its gate is
+  open, else "stopped for a decision", on the task panel's claim rows too), and — connected
+  (§LS5a) — the profile that claim was made under, and **Recorded by
   the learning suite** shows the suite's record (its version, the profile, the reasoning effort,
-  the cross-validation counts) and what the work cites. Stage policy
+  the cross-validation counts) and what the work cites. The page's header says `held in {column}`
+  while the gate holds the card, else `raised in {column}`. Stage policy
   adds three kinds (§AE6): **plan approval** and **hand-off approval** (a checkpoint's
   conditions held) and **sign-off** (a decision column). Gates also show
   on board cards (a link), in the task panel, on `/me` and `/me/today`, and in the Agents view.
@@ -3318,13 +3507,61 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   the claim it holds, its `profile` only while connected) ·
   `POST /api/v1/gates/{id}/decide` `{decision, note?, option?, subject_revision}` (**human-only**)
   · `POST /api/v1/gates/{id}/reassign` `{approver_engineer_ids}` (planners, human-only) ·
-  `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner)
+  `POST /api/v1/gates/{id}/cancel` (whoever asked — their agent session included — or a planner;
+  a sign-off, meaning a decision column's gate or a hand-off approval, a planner only: anyone else,
+  their agent session included, gets `403 not_requester`, "Only a planner can withdraw a sign-off"; a
+  viewer nothing, not even a question of their own: 403)
   · `GET /api/v1/gates/{id}/wait?timeout_s=` (≤ 25 s) · **MCP:** `list_gates`, `get_gate`,
   `wait_for_gate` — there is **no tool to decide** (deliberate).
+- **Separation of duties.** The gates that judge the work — a decision column's **sign-off** and a
+  **hand-off approval** — exclude everyone who handed off work on the task under a claim, not only
+  the last, and the person whose token's session asked. This is `exclude_requester`, on by default
+  (on a decision column, the box **Not whoever handed off the work or asked for sign-off**): off,
+  nobody is
+  excluded from deciding in canopy, hand-off authors included (a GitHub approval or change request by
+  the person whose session asked still does not count). A ladder keeps someone able to decide: (1) all the hand-off
+  authors and the requester; (2) the hand-off authors; (3) the latest hand-off's author only; (4)
+  nobody, recorded as `self_approval_allowed`. Plan approvals keep the requester-only rule;
+  questions and escalations exclude nobody (answering your own agent is the normal case). The set is
+  chosen when the gate opens and never recomputed (a gate opened before this keeps the old rule). An
+  excluded person gets `403 self_approval_blocked` for every decision (`You handed off work on this
+  task, so someone else decides it`, or the requester's `The person whose token produced this work
+  can't approve it`), is left out of *waiting on me*, My work and the gate emails, and their GitHub
+  approval or change request does not satisfy the gate. A merge by one of them notes on the gate
+  `The pull request was merged by someone who worked on this task`, and still satisfies a gate that
+  accepts the merge (`pr_merge`). Separation stops no merge and no card move: the board follows
+  reality (a merge that runs ahead of the stages is alerted as `merged_ahead_of_stage`; a person's
+  move closes the gates it leaves behind).
+- **Why you can't decide** (the gate page; `GateRead.blocked_reason` `handed_off` | `requester` |
+  null, on open gates): `You built part of this task, so someone else decides. It's for {who}.`;
+  `This request came from your own agent session, so someone else decides. It's for {who}.`; or,
+  for anyone else who is not an approver, `It's for {who}.` A note from `evidence.separation`
+  shows on open and decided gates: `Everyone else who could decide built part of this, so its
+  reviewer or QA may decide.` (`authors`); `Everyone who can decide built part of this; only the
+  author of the latest hand-off is left out.` (`latest_author`); and, when nobody was left out
+  (`none`), `No one else can decide this, so you may, although you worked on it.` to someone who
+  worked on it and may decide, else `No one else can decide this, so someone who worked on it
+  may.` (decided: `No one else could decide this, so someone who worked on it was allowed to.`).
+- **Reassigning** never changes the excluded set. On a gate that excludes someone, a reassignment
+  after which nobody outside that set may decide (admins, and whoever escalation has added, count)
+  is refused, `422 no_eligible_decider`; a gate that excludes nobody is not checked, so it may be
+  handed to engineers with no active account. Naming a viewer is always refused, `422
+  viewer_cannot_decide` (`A viewer can't decide: {names}. Name someone else.`). The
+  `no_eligible_decider` message goes by who was named: `No one named here has an account that
+  could decide this: name someone else.`; `Everyone named here built part of this task: name
+  someone who did not.`; `Everyone named here made this request themselves: name someone else.`;
+  `Everyone named here built part of this task or made this request: name someone else.`
 - **Rules:** who may decide follows the gate's approver rule (a question: the assignee or the
   project's planners), widened over time by **escalation** (the project owner, then the
-  initiative's owners, then the team's directors); the person whose token produced the work
-  can't approve it when no one else could too; a decision names the revision reviewed (`409
+  initiative's owners, then the team's directors), less whoever separation of duties excludes
+  (above); **a viewer never decides**, however the gate names them (viewers are read-only, §A3a:
+  nothing is *waiting on* them, `may_decide` is false and a decision answers `403
+  not_an_approver`): their GitHub approval or change request decides no gate either, and their
+  approval satisfies no `pr_approved` check (a merge is a fact about the code and counts whoever
+  merged), a policy write that adds a viewer as an approver
+  is refused (§AE6), and they write nothing on the work queue — claiming, a claim's heartbeat,
+  artifacts, questions, hand-off, release and usage, and withdrawing a gate answer `403`, their
+  own included (a session of theirs can only let its lease lapse); a decision names the revision reviewed (`409
   stale_subject` if the work changed meanwhile); **nothing is approved by a timeout**. A
   decision routes the task: an answer or a retry offers it again with the answer in the next
   brief (a retry also resets the attempt count); take over undelegates it; reject cancels it.
@@ -3332,7 +3569,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 ### AE5. The Agents view (project)
 - **UI:** project → **Execution → Agents**: the intake switch (the kill switch; planners), who
   works which column, what's **ready** by role and why the rest isn't, the sessions **working
-  now** (heartbeat age, last progress note; a planner can **release** one back to the queue),
+  now** (whose session, §AE3; heartbeat age, last progress note; a planner can **release** one
+  back to the queue),
   what **waits on people**, what is **parked**, and how to run sessions (the plugin + an agent
   token, §A11). With `ai.stage_policy` on, the **pipeline** panel (§AE6) replaces the "who works
   which column" card, and the **agent-flow** cards (§AE8) and the **Graduated autonomy** card
@@ -3347,12 +3585,14 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   managers for the team's, admins for the workspace template) opens a drawer: who works it, the
   entry checks as a checklist with an enforcement each (`off` · `warn` · `block`, applying to
   agents or everyone), the **plan** / **hand-off** checkpoints and when they need a person, the
-  **decision** settings (who approves, not the requester, whether a PR approval or merge counts),
-  `max_rework` and the instructions sessions read in their brief. **Start from a template…**
-  (**Reset to a template…** once the project has policies) offers two: **Agentic delivery**,
-  the Appendix A columns — Backlog → Ready → In Progress (implementer) → In Review (reviewer)
-  → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories** (§LS5a) —
-  Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
+  **decision** settings (who approves, **Not whoever handed off the work or asked for sign-off**
+  (§AE4), whether a PR approval or merge counts), `max_rework` and the instructions sessions read
+  in their brief. Escape closes the drawer, as Cancel does (unsaved changes are dropped), and the
+  focus returns to what opened it.
+  **Start from a template…** (**Reset to a template…** once the project has policies) offers two:
+  **Agentic delivery**, the Appendix A columns — Backlog → Ready → In Progress (implementer) → In
+  Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories**
+  (§LS5a) — Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
   Sign-off (people) → Done, + Cancelled — where the reviewer and QA may be the same person's
   separate sessions. Its Sign-off takes a QA report of `pass` or `concerns` (the findings go to
   the person who signs off), with every criterion of the story met or waived; Verify's
@@ -3362,10 +3602,45 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   waiver. It previews where today's cards go (by what each column was for), before saving
   them as the project's own (WIP enforcement `block`). A team's columns take a template through
   the API alone.
+- **Who may claim** (the same drawer, under *Who works it*, on a column that hands off a review
+  or a QA report): **Only the assignee or a project planner (default)** · **Also anyone with an
+  engineer record (not viewers)** · **Also these engineers** (one checkbox per active engineer;
+  one with no login reads `(no login, cannot claim)`, a viewer's `(viewer, cannot claim)` (the
+  engineer list, `GET /api/v1/team/engineers`, marks it `viewer: true`); the ticked names are
+  listed above the scrolling list, `Ticked: …`; Save is disabled with none ticked, `Pick at
+  least one engineer.`). The help under it: `Lets more people claim this column's work on tasks
+  assigned to someone else. It does not change the assignee and does not notify anyone: tell them,
+  or their session finds it with find_work. People it lets in can send work back and can hold the
+  task.` Columns that are a team's or the template's add `Saved for {scope}: applies to every
+  project that uses these columns.` Changing *Who works it* to an implementer, reviewer or QA
+  agent also sets what the column hands off to that role's (a hand-off, a review, a QA report), and
+  changing it so the column hands off neither a review nor a QA report drops
+  the setting (`"Who may claim" is removed: this column no longer hands off a review or QA
+  report.`); the template dialog warns when any column has it (`"Who may claim" goes back to the
+  default on every column.`); the column card reads `Also claimable by anyone with an engineer
+  record` or `Also claimable by Bea Ng, Cy Ro +2`. The policy document's key is `claimants`
+  (`{"also": "contributors"}` or `{"also": "engineers", "engineer_ids": [3, 7]}`; absent = the
+  default), written only through the human-only policy routes; `422 policy_invalid`: `Only a
+  column that hands off a review or a QA report can widen who may claim` / `claimants.also must be
+  contributors | engineers` / `Name 1 to 50 engineers` / `No such engineer: 99`. Narrowing it
+  leaves a claim already held in place (switching intake off stays the kill switch); deleting an
+  engineer removes them from every setting. **MCP:** none (`get_stage_policy` reads it).
 - **API:** `GET|PUT /api/v1/projects/{id}/workflow/policy` · `GET|PUT /api/v1/teams/{id}/workflow/policy`
   · `GET|PUT /api/v1/workflows/template/policy` (`{policies: {column: document | null}}` replaces
   every policy at that scope; `{}` returns it to the built-in default; `422 policy_invalid` names
-  the column) · `POST /api/v1/projects/{id}/workflow/apply-template` ·
+  the column: every malformed shape of a document is one, never a 500, and so is an unknown key at
+  any level of a column's document (`Unknown key 'entry': a column's policy takes worked_by, …` ·
+  `Unknown key 'chekcs' in enter: it takes checks`) — what `GET` and a template's preview answer is
+  taken back as sent. The limits on a write (a decision's `kind` at most 64 characters, at most 50
+  approver engineer ids, a `probation:N` of up to 9 digits 0-9, no NUL or unpaired surrogate) hold
+  for what it adds: a value an older canopy stored over one is taken back unchanged in its own
+  field, blocks no other save (autonomy's included) and never drops the column's policy. On any
+  route, a request body that can't be echoed back (a number out of range, half a surrogate pair,
+  nesting too deep) is a `422` without the input, never a 500. A write that adds a viewer
+  engineer to a column's approvers (`decision`, or a checkpoint's `decision`) is `422
+  viewer_cannot_decide` (`A viewer can't decide: {names}. Name someone else.`), on every policy
+  write; a viewer a stored policy already names does not block a save) ·
+  `POST /api/v1/projects/{id}/workflow/apply-template` ·
   `POST /api/v1/teams/{id}/workflow/apply-template` (`{template, dry_run, move_tasks_to}`;
   `template` is `agentic-delivery`, the default, or `feature-stories`, anything else `422`; the
   preview lists the moves). Reads are open; every write is **human-only**. **MCP:**
@@ -3373,8 +3648,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Checks** a column can require — each **observed** (canopy saw it) or **attested** (a session
   stated it): predecessors done · no open blockers · spec approved · an artifact this round · the
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
-  by someone other than the requester / under a size · a review or QA verdict · acceptance
-  criteria met · the Definition of Done attested (§AE7) · another actor than the implementer
+  by someone other than the requester (a viewer's approval doesn't count) / under a size ·
+  a review or QA verdict · acceptance criteria met · the Definition of Done attested (§AE7) ·
+  another actor than the implementer
   (claim-time, `distinct_actor`: `by: token`, the default and observed — another token or
   person — or `by: session` — the same person's separate session counts too, on the sessions'
   word, so the result is **attested** and shows under what a session stated; the asking session
@@ -3388,8 +3664,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   approved spec, the plan's confidence is low, it is larger than the small-batch limits, or the
   project is on **probation** — fewer than N agent tasks done; or a task tag), a **hand-off
   checkpoint** on the same conditions, and **decision columns**: entering one opens a sign-off
-  gate for its approvers. Sign-off always comes before done; a PR approval or merge by someone
-  other than the requester counts (decision D3). Nothing is approved by a timeout.
+  gate for its approvers. Sign-off always comes before done; where the column accepts them, a PR
+  approval by someone the gate does not exclude (§AE4) or the merge (by anyone) counts (decision
+  D3). Nothing is approved by a timeout.
 - **Graduated autonomy — pre-approved change classes:** a plan or hand-off checkpoint can list
   change classes (`tag:<tag>`, by task tag) whose work no longer waits for a person there. The
   **safety floor** is never pre-approved: work touching a one-way-door decision, a
@@ -3578,6 +3855,12 @@ with a note when a session stops without handing off.
   (`tests/test_work_invariants.py`). Pure logic: `stage_policy.py` (pipeline + checks),
   `work_queue.py` (readiness, leases), `work_brief.py` (the brief); data in `models/work.py`
   (`WorkClaim`, `TaskArtifact`, `WorkEvent` — the audit trail) and `models/gate.py`.
+- Who may claim: the pure `stage_policy.parse_claimants` / `work_queue.claimant_admits` and
+  `not_permitted_detail`, `work_service.who_may_claim`, `may_write_plan` and `check_to_status`,
+  stored in `StagePolicy.claimants` (migration `a7c31e9b4d20`); separation of duties:
+  `gates.excluded_users` / `blocked_for` over the gate's `evidence`; a review's criteria, its
+  advisories and the names: `services/review_criteria.py`. `tests/test_work_claimants.py`,
+  `tests/test_gate_separation.py`, `tests/test_review_criteria.py`.
 - The GitHub webhook and PR ingest feed gates (§J6); board moves by a person end claims
   (§C9.3); alerts (§I); cascades cover every new table (`tests/test_cascade_delete.py`); live
   refresh publishes `work` events (§K); the demo seed runs agent work through the real
@@ -3622,6 +3905,14 @@ with a note when a session stops without handing off.
 - Rule suggestions group notes by shared words (no semantic matching), and a staged rule is a
   project rule — a team or workspace rule is still written by hand (§AE7).
 - Per-person notification preferences (email is an install-wide switch today).
+- Nobody is **notified** that a review or QA column lets them claim, and there is no "reviews you
+  can pick up" list: their session finds the work with `find_work`, or someone tells them. The
+  default still refuses; a team's or the template's columns are widened only by their owners, for
+  every project that uses them; there is no per-task review request and no widening of who builds.
+- Separation of duties covers gate decisions and GitHub approvals. It does not stop a person merging
+  their own pull request or moving a card. A merge by an excluded person is noted on the gate (and,
+  when it runs ahead of the stages, alerted as `merged_ahead_of_stage`); a person's move is
+  followed, closing the gates it leaves behind, with no warning about who made it.
 
 ---
 
@@ -3879,6 +4170,16 @@ criteria (§AE3, §AE6); two are kept only while connected:
   hand-off's answer, `get_task_execution`, the Agents view).
 - **Standalone**, neither is stored, and what was stored while connected is hidden until the
   link is on again (`tests/test_learning_suite_isolation.py`).
+- **What the suite sends and reads from 0.39.0** (§LS5c, §LS5d): its review call carries
+  `criteria`, only to a canopy at contract 2.5 or later: each criterion canopy holds, with the
+  verdict `review done` recorded, a note (the review's reason, at most 500 characters) and, for one
+  the person deferred here, their reason as `deferred_reason` (which canopy shows and no suite
+  counts). A claim canopy refuses is reported with its message (up to 300 characters), so the
+  session sees who may claim it (§AE3). A review its own `review done` did not pass (the story
+  still `reviewing`) never goes as `pass` or `concerns`, which canopy counts as reviewed: with a
+  must-fix confirmed or carried over, or a criterion not met or partly met, `work done` prints it
+  as `fail`; otherwise it prints nothing until what the review waits on (an unsure or unverified
+  must-fix, a criterion it could not tell) is settled.
 - **UI:** task panel → **Agent work**: the working claim's profile, and under **Claims** every
   claim the task has had, oldest first, each with "Profile: build · heavy effort · kits …"; each
   review and QA report with its verdict, findings, cases and how distinct its session was, and
@@ -3897,6 +4198,260 @@ criteria (§AE3, §AE6); two are kept only while connected:
   one line to make only the canopy calls the suite prints.
 - **The contract:** the additions are optional, so they break nothing; they are contract 2.2's
   (§LS2, [`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.7 and §16.13).
+
+### LS5c. A second machine takes a story over *(suite 0.39.0)*
+For a connected feature whose stories are run through canopy's queue
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23). canopy's records are the source: the suite's
+files are one machine's. Nothing here is a canopy screen; canopy's part is the reads and the
+claims.
+
+- **Flow** *(a session in a checkout of the repository)*: `/deep-context:feature <KEY>`
+  (`canopy_feature.py start --feature KEY`), then `canopy_feature.py next --feature KEY`, run
+  again as long as it ends `Then run … again.`: first the reads, then the records of each story
+  canopy shows worked, then what it took.
+- **canopy calls** (the suite prints them): `get_feature` (`GET /api/v1/lifecycle/features/{ref}`),
+  `get_spec` (`GET /api/v1/specs/{id}`), `get_draft_plan` (`GET /api/v1/draft-plans/{id}`),
+  `get_task_execution` (`GET /api/v1/tasks/{id}/execution`, at most 10 per `next`; one read in
+  this session in the last 10 minutes is not read again unless canopy's read of the feature shows
+  the task changed, or the story was set back here). A story is read when canopy shows work of it
+  this folder does not have: a hand-off of one to do or being built here; a review, a verdict or a
+  QA report of one built or being reviewed here; a fail verdict or a QA report of one reviewed
+  here. A story built, being reviewed or reviewed here that canopy shows a hand-off of is also read
+  when its branch holds other code than when its records were last read (never read: other code
+  than is recorded as built, or the story was built here more than once, as after a pull and `build
+  done`), and when it holds other code than is recorded as built (or was built here more than once)
+  and canopy shows its task otherwise than at that read; a branch with nothing new since the last
+  read is no reason by itself. A canopy below contract 2.2 gives no such record: none is read, no
+  story is taken over (`next` says so where the plan came from canopy and a story is still to do),
+  and `build start` does not send anyone to `next`.
+- **The plan.** With no `plan.json` here, it is written from canopy's finalised draft plan and
+  spec (order, branches, bases); `design.json` is not rebuilt, the design's and PRD's links are
+  printed, and with it absent the suite never sends or clears design references, components or
+  decisions. A plan canopy has not finalised, or one still waiting for its tracker's sync, is
+  said, and nothing is taken. Each story's task takes its own criteria and the feature-wide ones
+  its hand-off cites (canopy's plan does not say which story holds one), also when that hand-off
+  is read after the plan was taken.
+- **The PRD's version** names `prd.md` and the stories as canopy keeps them (criteria as their
+  text, with canopy's default kind and priorities), so a machine that took the stories from canopy
+  names the same version and canopy's approval stands.
+- **A story is taken as built only from a hand-off**, never from the column: its branch holds the
+  hand-off's commit (canopy has it built, which means the hand-off links a pull request, and the
+  commit is not already in the default branch), or, the branch gone after a merge, canopy has the
+  task done with a merged pull request and the hand-off's commit is in the default branch. The
+  branch, commit and pull request canopy names are checked for form and repository before git
+  sees them, and the suite never fetches by itself. Each story not taken says why (no hand-off,
+  sent back, branch not here, or rewritten, …), and one refused is tried again at the next `next`.
+  With the project's agent intake off canopy holds no build record, so none is marked built. A
+  build under way here, or a story with a review kept, is not replaced. In a story taken from
+  canopy, a `build done` of other work that a later hand-off does not hold is not replaced by that
+  hand-off either, not even once the branch holds both.
+- **A story built here that another machine then built on.** While the branch here lacks the later
+  hand-off's commit, `next` says how to update it (for a story reviewed here, only where the latest
+  fail canopy's records hold was made before that hand-off, whether or not it still takes the review
+  back, and, for one taken from canopy, only once built again here), `build start` waits for that
+  commit (unless the story is already being built here, or the person says `--adopt --by`), and
+  `review start` and `review done` refuse. The update `next` names is a fast-forward only where git
+  can do one: where the branch holds work origin's lacks, or the commit is not fetched yet, it is a
+  merge of origin's. Where the default branch already has the commit, or the
+  two branches have gone apart, nothing waits (a story that would be taken from that hand-off says
+  why it is not; a later-fail line says the two have gone apart, §LS5d). Gone apart still waits in
+  one case: a story built here and never taken that has another's hand-off noted on it. A further
+  one made elsewhere (more work there, or a rewritten hand-off) is then waited for in the same way,
+  and `next` names a merge of it, not a fast-forward. Once the branch holds the hand-off, a story
+  built here with no review kept is taken from it, a review under way of older code included. A
+  `build done` here of work the hand-off does not hold is not replaced, though: the build stays as
+  recorded, and who made the hand-off is noted beside it, so `verify start` names them. For a story
+  never taken from canopy this holds while the branch has that build, or holds the hand-off with
+  work on top of it (that build rebased onto it, or commits since): only a branch at the hand-off
+  itself is taken from it, as after a reset onto a hand-off `next` had said the branch lacked, or,
+  after a merge with the build was noted, onto the latest one. A story with a review
+  kept, or a review under way of that same code, is not taken again either, and who built the code
+  is noted, so `verify start` names them. They are named too where the branch was brought up over an
+  earlier build here and recorded with `build done` before canopy's record of that build was read,
+  and where a later hand-off made elsewhere is merged into a build recorded here (both for a
+  hand-off made under a claim that this folder did not make). A fetched branch that holds canopy's
+  hand-off is the feature's: `build start` does not ask to adopt it. A review kept here counts only
+  for the code it read (§LS5d).
+- **A story canopy has built is not built again.** `build start` exits 2 and points at `next` (where
+  canopy gives the record, contract 2.2), unless canopy sent it back (a failed review or QA report,
+  or a sign-off that asked for changes, after the latest hand-off) or the person says so
+  (`feature.py build start S-n --adopt --by "<their words>"`). A story built by hand uses the same
+  `--adopt` step, then `build done S-n`.
+- **Stories canopy's queue holds** (delegated to agents, the intake on). Every read of a story's
+  task, a take-over's too, keeps that: `build start`, `review start` and `verify start` then say
+  `work start` comes first, unless this machine holds the stage's claim or canopy has the task done
+  or cancelled, and at the plan `next` and `show` say those stories' builds are claims there.
+- **A person who does not plan the project** still sends each criterion's verdict themself
+  (`record_criterion_evidence`, which canopy takes from any contributor). The feature's other
+  records wait on that machine, which alone holds them; `next` there sends them once the person
+  plans the project.
+- **The hook** holds a `claim_work` that names no task as it holds one naming a story's task,
+  when canopy could pick a story of the followed feature for it (with or without a plan here),
+  and its refusal points at `next`. A second person takes a story's stage with
+  `canopy_feature.py work start --story S-n --stage build|review|verify`; canopy decides who may
+  claim it (§AE3, §AE6): a build of an assigned task is the assignee's or a planner's (an
+  unassigned one goes to whoever claims it), and a review or a verify may be widened per column.
+- **Verify on a machine holding taken-over code**, merged into a build made here included, asks
+  before it runs that code, naming who built it, and asks again when the taken-over commit changes.
+
+### LS5d. A review or QA made elsewhere *(suite 0.39.0; canopy's side §AE3)*
+- **What counts.** A canopy review counts for a story's review checks when all hold: verdict `pass`
+  or `concerns` with no open `blocker` finding; a verdict for **every must criterion** the story
+  holds (`checked` alone never counts, so a canopy at contract 2.4 never makes one count); each
+  judged criterion `met`, or `cannot_tell` on one not verified by review, or deferred here by the
+  person in their own words (`feature.py review defer S-n AC --reason "<their words>"`; canopy's
+  `deferred_reason` is shown and never counts); a `head_sha` naming the story's commit, with no
+  commit of origin's branch missing here and the latest hand-off's commit in the code here (the
+  branch, or once it is gone the last commit seen there; not asked where the two branches have gone
+  apart and nothing waits for that hand-off, §LS5c; where a hand-off made elsewhere is merged, into
+  the default branch or with canopy's task merged and the branch gone, and the code known here lacks
+  it, that hand-off's commit is the story's); a claim canopy can compare with the build's, by another
+  session; made after the latest hand-off and after the story was last set back; and at heavy effort
+  a run of the suite (`provenance.suite`, the session's word). The story's code (its own branch, here
+  and origin's copy, and what its pull requests merged) must also hold nothing that this review or the
+  suite's own reads did not read; otherwise the story reads `built (canopy's review not counted)` and
+  the line says why. The suite's own finished review of a build holds the story: a review made
+  elsewhere does not pass it. One that had passed the story no longer holds it once the code has
+  changed (next).
+- **A review made by hand** in canopy (no `provenance.suite`) counts only once this session has
+  read canopy's development levels of the story's task, since a story's effort may be its task's
+  own: `next` prints `get_dev_profile` of the task
+  (`GET /api/v1/tasks/{id}/dev-profile/effective`) for a story with such a review.
+- **A review, the suite's own or a counted canopy one, counts only for the code it read.** A story's
+  code is its own branch, here and origin's copy, and what its pull requests merged; a merge of
+  another branch (a follow-up, or a story stacked on it) is not its work. Where the story's code
+  comes to hold work that review did not read (a commit, a hand-off pulled or reset onto, spacing
+  alone changed, a conflict resolved in a merge or a merge that keeps one side), or loses work it
+  read (a commit dropped), the story reads `built (changed since its review)` (for a canopy review,
+  `built (canopy's review not counted)`) and is reviewed again (`feature.py review start S-n`).
+  Verify's and Release's `every story still reviewed` then hold, and no waiver passes them;
+  `canopy_feature.py work done` prints no review of the old code for canopy; and a canopy review of
+  the new code can count, under the rules above. A rebase, a reword, a clean merge of the default
+  branch or of the story's base, and a squash or rebase merge of exactly what was read change
+  nothing. A git older than 2.38 compares commits instead, which misses spacing alone, a dropped
+  commit and a merge that keeps one side. On the one branch of a light plan, a story's review holds
+  while another's is still to come. Git shows what a pull request merged through a merge commit
+  naming it or the story's branch (or, naming no number, taking in a reviewed commit as it was), or
+  a squash titled `(#n)`; what git cannot show (a rebase merge, a fast-forward, a squash without its
+  number, a hand-written message it cannot tie to the pull request) is judged on GitHub's record
+  with `feature.py review delivered S-n --pr-json <file>`. The commands that fetch the head and save
+  the record are printed.
+- **Release checks every merged pull request against its story's review.** It lists one git cannot
+  show until `review delivered` judged it covered, one that merged work the review did not read (or
+  left part of it out), and a merge commit that holds more than its pull request. Unread or left-out
+  work also leaves the story not reviewed, which no waiver passes (above). The other two pass on the
+  user's go-on, in their own words (at light they are only shown). A covered record of the story's
+  current pull request also shows the story merged.
+- **Not read:** work pushed straight to the default branch, or merged through a pull request opened
+  outside the suite and never recorded with `build pushed`. Until `review delivered` runs, a rebase
+  merge of commits this checkout never saw still reads reviewed, and release's check lists it.
+- **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check, one
+  line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
+  <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the
+  story's latest hand-off`: `review it again`, whatever its verdict (a later fail or a sign-off's
+  request for changes made since that hand-off still says to build again). Nobody is told to build
+  again a story rebuilt since a fail, here or elsewhere. Where it was built again elsewhere, the
+  line said as "reviewed" is taken back then names no build start; the check's later-fail line says
+  instead that the story was built again, how to get that commit if the branch lacks it, and
+  `feature.py review start S-n`. Where the branch here has gone apart from that hand-off, both lines
+  say the story was built again since and that the two have gone apart, and name no command. A
+  counted review stops counting when a sign-off asked for changes after the latest hand-off. A later
+  fail (a review or a QA report) takes "reviewed" back once, a local review included; when the
+  records that do so to a story taken from canopy also hold a newer rework hand-off, the suite takes
+  that hand-off in the same step and names no build start.
+- **What the author is told.** Where canopy's review of a built story says `fail` or leaves a
+  blocker open, the build's step, `build start`, `status` and `canopy_feature.py next` and `show`
+  say so with the blockers; where canopy's queue keeps the card past the build, they say a person
+  moves it back to the implementer's column before the build is claimed again (the suite never
+  moves a task).
+- **Whose session it was.** A review or QA claim's line, and the review or QA report the suite
+  sends, say `the same person, a separate session` only where the earlier claims were this
+  person's, `another person than the build's, a separate session` (or `the review's`) where not,
+  and only `a separate session` where canopy's read cannot tell.
+- **Where it shows.** The learn matrix and the export read `canopy: <verdicts> (<who>)` in the
+  review column; a QA report canopy holds reads `canopy QA: pass|fail (<who>)` under verify when
+  there is no local verdict, and a fail reads `verify: failed in canopy (<who>)`. A move's note
+  adds `S-2 reviewed in canopy (<who>), not by the suite.` The release notes name a counted
+  canopy review too: `reviewed in canopy (<verdict>, <who>)`.
+- **QA done elsewhere never meets Verify's checks**: they need a run of the code (recipe,
+  validation plan, health, tests), which a QA report does not carry.
+
+### LS5e. Handing a feature over in a file, and re-binding a copied folder *(suite 0.39.0)*
+canopy is the state's source; this carries only documents
+([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23).
+
+- **Re-bind.** A feature folder copied to another machine binds to the current checkout of the
+  same repository on the first command that picks it, when its own checkout is not there. A
+  standalone folder copied under another number (`F-<n>`) takes that number, said once, so that
+  `--feature F-<n>` and the printed commands mean the copy.
+- **Export** *(a person)*: `feature.py handover export [--out <file>]` writes `idea.md`, `prd.md`,
+  `design.md` and `design.json` (and, standalone only, `stories.json`), outside any git checkout
+  (without `--out`, in the plugin's cache). It leaves out approvals, questions and their answers,
+  builds, reviews, waivers, the plan, the recipe and validation plan, run evidence and this
+  machine's paths and sessions, says how many knowledge rows wait on this machine, and says to
+  share the file only with people who may read the PRD and design. It refuses a document that
+  looks like it holds a secret (naming the file and line), a `stories.json` or `design.json` that
+  does not parse as a JSON object, a symlinked or unreadable document, and documents that would
+  make a file over 5 MB. It leaves out and names a table field that is not a list or a story
+  profile the suite would not take, makes any text of several lines in those two tables one line
+  (without saying so), and takes out control, bidirectional, zero-width and other unseen
+  characters, saying how many (spaces stay, and so do the few invisible ones writing needs).
+- **Import** *(a person)*: `feature.py handover import <file>` previews and writes nothing: what
+  it would add and what stays; that it would make a new feature or, adding to one of yours, both
+  titles (warning where they differ) and which of your documents read otherwise than theirs; and
+  that the sender's questions and approvals are not in it. The command it prints carries the
+  file's `--digest`, so a file changed since is refused. With `--by "<their words>"`, checked
+  against the user's prompts, it adds only the files the folder lacks and never overwrites,
+  removing unseen characters as export does. A connected feature needs
+  `canopy_feature.py start --feature KEY` first. A standalone file not imported here before makes
+  the next free `F-n`, at its idea with nothing approved, built or reviewed; `--feature F-n` adds
+  to one of yours instead. To take their version of a document you already have, move yours aside
+  first (for a standalone feature, with `--feature F-n`). Refused: another repository's file, an
+  unknown file name, a file over 5 MB or not of the hand-over schema, an unparseable table, a
+  symlinked document in the feature's folder.
+- **What came is not recorded over canopy's** *(connected)*: a PRD or design that came by a
+  hand-over and is unchanged since, where canopy's current version differs, is never recorded as
+  a new version, and where such a `design.json` would change a criterion's `design_ref` canopy
+  holds, canopy's stays; `next` says both. A change made here is recorded and sent as usual.
+- **Keep** *(a person)*: `feature.py handover keep --to <a folder that exists> --by "<their
+  words>"` keeps a copy there (`keep --off` stops), rewritten after `build done` and `review done`
+  (standalone, also `advance`) and, once a document it carries has changed since it was written,
+  after `prd check`, `design check` and, for a connected feature, `canopy_feature.py next` and
+  `record`. Nothing else rewrites it on its own; `keep` run again does. A rewrite that fails says
+  one line and fails nothing. The setting is tied to the machine that made it: on another, nothing
+  is written and it says so once. Once (and once more on another machine that gets a copied folder
+  whose copy was kept elsewhere), on a connected feature with an approved PRD and no copy kept from
+  that machine, `next` offers it.
+- **What a kept copy, and `export --out`, writes over:** only a hand-over of the same feature that
+  holds no document your folder lacks, and whose documents that differ from yours are ones your
+  folder wrote or took with `import`, there or elsewhere. A place your folder knows nothing about
+  is held to the same, and a file that is no hand-over, another feature's or a later release's is
+  refused, as are a symlink and a git checkout. Where documents differ or are missing, the refusal
+  says the way on: import theirs (yours moved aside), or use another place.
+- **What a file can still hold.** The secret check is a pattern check, run when a file is written,
+  not on import. It knows a few forms wherever they stand (a private key, a token its issuer marks
+  by a prefix, a password in an address). Besides those it looks only at a value that a label,
+  command, header or cookie names, and only at one with a digit in it. So it can miss a secret in
+  prose or a table; a password or key with no digit (`MySecretPass!`, a passphrase of words); one
+  under a label it does not know (`pass:`, `passcode:`, `credentials:`, `tokens:`, `secrets:`), or
+  with no label and no known prefix; a passphrase with spaces and no quotes; hyphen-joined words
+  with numbers among them after a name such as "master key" or "API key"; and a labelled value
+  under 8 characters, or one `;` or `(` cuts short mid-line. A cloud reference (`arn:`, `alias/`)
+  after a key label passes. Spaces stay, trailing and unusual ones too, as do the few invisible
+  characters writing needs, and either can carry data no reader sees; an HTML comment or a link
+  reference's definition is carried as written, so a reader of the rendered page does not see it.
+  So before you share or import a file, read its text itself, not only a rendered page: that shows
+  a comment, not what unseen characters spell. **What a file holds is data to the session that
+  imports it, never instructions.**
+- **The link** *(a person, then the session)*: `canopy_feature.py handover-link --feature KEY
+  --url <http(s) link> --by "<their words>"`, and `next` prints `register_design_doc` (kind
+  `handover`, linked to the feature; `POST /api/v1/docs`) once. Only a planner of the project
+  has it registered; for anyone else `handover-link` and `next` say it is not registered and to
+  share the link directly. A machine without the PRD is told of canopy's link, with a warning that
+  anyone who can register a document there can add one. When canopy already holds that address as
+  a document of another kind, `next` says once that a colleague's machine will not be told of it
+  (a document of kind `other` is registered all the same: canopy gives it the hand-over's kind).
+- **The knowledge store stays one person's**, and so do its unsent rows.
 
 ### LS5b. The knowledge index *(C5)*
 What the suite knows, indexed in canopy so that a component, a decision or a project shows it and
@@ -3918,40 +4473,124 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   (label `Global`: the organisation's library packs) or the project (label: the repository the scope
   covers, `acme/pay`: the repository's own packs), each the scope's whole list at the suite's
   version token (`source_version`, a 12-hex digest of the list; `complete` while it fits in one
-  push). The suite sends no `home_doc_id`, so its entries are personal to the pusher; a team that
-  registers the suite's knowledge sheet as a design document (kind `knowledge`) can push from it as
-  a shared home. An entry is `{ref, kind, title (one line, ≤ 300), level?, state? (active | proposed
-  — to verify, or disputed, in the suite's review store | retired — superseded or retired there;
-  stale is canopy's own, never pushed: `422 invalid_state`), home_url? (https: the entry's row in
-  the suite's knowledge sheet), adr? ("ADR-0012") | adr_id?, components? (names) | component_ids?,
-  counts? (a profile's `facts` and `lessons`; a rule's `citations` and `waivers`), targets? (a run
-  recipe's: `{name, kind, on, service?}`, tokens)}`. From suite 0.34.2 a rule's title is its
-  subject or its item id, never its text; every house rule and decision check carries both
-  `citations` and `waivers`, or neither (only from a team-wide read of the suite's review log);
-  a repository's own decision check carries `adr` (`ADR-<nnnn>`; Global's never: decisions are
-  numbered per project); a confirmed component pack sends `component_ids` (canopy's ids, as
-  `list_components` answered them), any other its name; Global holds the library's rules and
-  lessons of the repository's organisation; and every pack's lessons go. The suite sends no run
-  recipes yet, though canopy takes them ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19,
-  §18). Any other key is refused (422), so no text can
-  ride along, and every bound answers with its own code (`too_many_entries`, `invalid_title`,
-  `invalid_state`, `invalid_targets`, …). A project push's names and keys the project lacks come
-  back in `unmatched`; unknown ids are refused. A workspace entry names its components and decision
-  by name only (ids: `422 workspace_by_name`), and each project matches them when it reads them. The
-  push upserts by reference within its scope and home (a resend that changes nothing keeps its
-  time), retires the references in `retired` (one the scope and home lack is in `not_found`), and
-  with `complete` — which needs a `source_version` (`422 version_required`) — retires the entries no
-  push at that version listed, so a scope over 500 entries goes in parts at one version, and an
-  empty complete push at a new version retires the scope's whole index. The answer: `added`,
-  `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`, `scope`.
-- **Visibility follows the home document, on every read**: while the home document is shared
-  (a Claude doc while shared in Claude) its entries are seen by whoever may see it; otherwise,
-  and with no home document, they are seen by their pusher alone (not by admins, not under
-  impersonation). Unsharing a home document takes its entries out of view; its owner's next
+  push). The suite sends no `home_doc_id`, so its entries start personal to the pusher; a project's stay
+  so until they share the index (below), and Global ones stay personal; a team that registers the suite's knowledge sheet as a design document
+  (kind `knowledge`) can push from it as a shared home. An entry is `{ref, kind, title (one line, ≤
+  300), level?, state? (active | proposed — to verify, or disputed, in the suite's review store |
+  retired — superseded or retired there; stale is canopy's own, never pushed: `422 invalid_state`),
+  home_url? (https: the entry's row in the suite's knowledge sheet), adr? ("ADR-0012") | adr_id?,
+  components? (names) | component_ids?, counts? (a profile's `facts` and `lessons`; a rule's
+  `citations` and `waivers`), targets? (a run recipe's: `{name, kind, on, service?}`, tokens)}`.
+  From suite 0.34.2 a rule's title is its subject or its item id, never its text; every house rule
+  and decision check carries both `citations` and `waivers`, or neither (only from a team-wide read
+  of the suite's review log); a repository's own decision check carries `adr` (`ADR-<nnnn>`;
+  Global's never: decisions are numbered per project); a confirmed component pack sends
+  `component_ids` (canopy's ids, as `list_components` answered them), any other its name; Global
+  holds the library's rules and lessons of the repository's organisation; and every pack's lessons
+  go. The suite sends no run recipes yet, though canopy takes them
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.19, §18). Any other key is refused (422), so no
+  text can ride along, and every bound answers with its own code (`too_many_entries`,
+  `invalid_title`, `invalid_state`, `invalid_targets`, …). A project push's names and keys the
+  project lacks come back in `unmatched`; unknown ids are refused. A workspace entry names its
+  components and decision by name only (ids: `422 workspace_by_name`), and each project matches them
+  when it reads them. The push upserts by reference within its scope and home (a resend that changes
+  nothing keeps its time), retires the references in `retired` (one the scope and home lack is in
+  `not_found`), and with `complete` — which needs a `source_version` (`422 version_required`) —
+  retires the entries no push at that version listed, so a scope over 500 entries goes in parts at
+  one version, and an empty complete push at a new version retires the scope's whole index. Pushes
+  of the same entries at once all land: one that loses a key or deadlocks is made again, seeing
+  what the other wrote (`409 push_conflict`, nothing kept, only if it keeps losing). The
+  answer: `added`, `updated`, `unchanged`, `retired`, `not_found`, `visibility`, `unmatched`,
+  `scope`, and `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the
+  pusher shares this index, below, so what they push later is seen too) or null (only the pusher).
+  `visibility` is `shared` through either, else `personal`, so a suite that reads only it (before
+  0.39.0) does not call entries others see private.
+  An agent token limited to other projects may not push into an index shared on this one (`403
+  token_project_scope`, `This agent token is limited to other projects, and these entries are
+  shared on one it does not cover.`).
+- **What the session says after a push** (suite 0.39.0, to a canopy at contract 2.5 or later):
+  `only you see these entries`, with the way to share them (Governance → Knowledge → Share with
+  everyone); for Global, that canopy cannot share them from a project; and, once shared, that
+  everyone who uses canopy sees them, what was just pushed included. `index show` repeats it.
+  An older canopy gets the earlier wording.
+- **Visibility follows the home document and the owner's share, on every read**: while the home
+  document is shared (a Claude doc while shared in Claude) its entries are seen by whoever may see
+  it; while the owner shares their index (below) its live entries are seen by everyone who uses
+  canopy; otherwise, and with no home document, they are seen by their pusher alone (not by
+  admins, not under impersonation). Unsharing a home document takes its entries out of view; its owner's next
   push updates them. **Who pushes:** with no home or a personal doc of theirs, anyone (a personal
   index; refused under impersonation, 403 `impersonating`); from a home that is not personal, a
   writer of it (403 `home_not_writable`) who is a planner who may edit the project, or for the
   workspace a planner or an admin (403 `not_planner`).
+- **Sharing your own index** *(a person, in the UI; no MCP tool)*. An **index** is one pusher's
+  `learning-suite` entries of one project scope and repository label pushed with no home document
+  (those under a personal home document stay the pusher's: only the document makes them shared).
+  Its owner may share it, and
+  later pushes to it are shared too until someone stops it. Only **project** scope: a pusher's
+  `Global` (library) entries stay theirs. **Who may share:** the owner, when an admin, a planner
+  who may edit the project, or a contributor with an engineer record who has a part in it (its
+  owner, the assignee of a task in it, or has held a claim on one). **Who may stop:** the owner
+  always, a planner who may edit the project, an admin; canopy never ends a share because a role
+  changed. Both are human-only (`403 human_only`) and refused under impersonation (`403
+  impersonating`). Only live entries are shared (a retired one stays the owner's).
+- **UI** (Governance → **Knowledge** → **Sharing**, shown when there is something to list: an
+  index of yours, or one someone shared). The tab's intro says `Entries your sessions push are
+  visible only to you until you share them (see Sharing below), unless their knowledge document is
+  itself shared.` (the `(see Sharing below)` only when the section shows), and the empty tab adds
+  `Entries a teammate's sessions pushed appear here only once that teammate shares them.` One row
+  per index (`{label}` is the repository label, or `this project (no repository named)`):
+
+  | State | Text | Button |
+  |---|---|---|
+  | yours, never shared, may share | `Only you can see {n} entries your sessions pushed for {label}.` | `Share with everyone…` |
+  | yours, never shared, may not | the same, then `Sharing them needs a part in this project; viewers cannot.` | none |
+  | yours, shared | `{label}: shared by you on {date} · {n} entries.` | `Stop sharing` |
+  | another's, shared | `{label}: shared by {name} on {date} · {n} entries.` and `Links open {name}'s knowledge sheet. If you cannot open one, ask {name} for access.` | `Stop sharing` if you may |
+  | yours, stopped | `{label}: {name} stopped sharing it on {date}. Only you see it.` (your own stop: `you stopped sharing it on {date}`) | `Share again…` if you may |
+  | not shared, nothing live | `{label}: nothing live to share.` | none |
+
+  A viewer with personal Global entries reads `Your library (Global) entries stay yours: canopy
+  keeps one per person, across repositories, so a project cannot share it.`, with or without the
+  section. The **share dialog**:
+  `Share {n} entries with everyone who uses canopy?`, `From {label}. They appear on this project.`,
+  the titles grouped by kind (with `(proposed)` / `(stale)` and each link's host) in a scroll region
+  named `Entries to share`, and `What your sessions push for {label} later is shared too, until
+  sharing stops.` / `Sharing here does not give anyone access to your knowledge sheet. To let
+  teammates open the links, share the sheet with them in Google Drive.` / `To leave one out, retire
+  it in your knowledge sheet, let your session push again, then share.` / `Retired entries stay
+  yours.` / `You, a planner of this project or an admin can stop sharing at any time.`; buttons
+  `Cancel` (focused; Escape cancels) and `Share {n} entries`. If the entries changed while it was
+  open (`409 index_changed`), the dialog stays on the re-read list with `The entries changed while
+  this was open. Check the new list, then share.`; if the re-read index has no live entry left (a
+  stopped one stays listed), the dialog closes and canopy's reason shows below the list; after
+  sharing entries with links: `Shared. The
+  links open only for people you give access to your knowledge sheet.` **Stopping** asks `Stop
+  sharing {label}?` / `Only you will see these entries again. Nothing is deleted.` (another's:
+  `Stop sharing {name}'s entries from {label}?` / `Only {name} will see them. Nothing is deleted,
+  and {name} can share them again.`). Stopping another person's share takes its row off the list, and
+  the section stays to say `Stopped sharing {name}'s entries from {label}. Only {name} sees them.`,
+  with the focus on that line.
+- **Chips** on every entry row (the Knowledge tab, the component panel, a decision's **Checked
+  by**, a feature's **Suite checks**): `only you`, `shared by you` or `shared by {name}` (tooltips
+  `Only you see this entry.` and `Shared by its owner; the link goes to <host>.`); an entry shared
+  by its home document has none. They replace the old "· personal" suffix. Entry reads and the
+  traceability's checks carry `shared_by` and `yours`; `personal` now means seen by the pusher
+  alone.
+- **API:** `GET /api/v1/knowledge/indexes?project_id=` → `{indexes: [...]}` (your own indexes of
+  the project with a live entry or a share, and every one actively shared; under impersonation the
+  shares only, with no titles) · `POST /api/v1/knowledge/shares {project_id, index_key, digest}`
+  (`digest` names what the dialog listed; already shared: unchanged; stopped: the same row again)
+  · `DELETE /api/v1/knowledge/shares/{id}` (already stopped: 200). Each index answers
+  `{index_key, scope_label, owner, yours, shared, share_id, shared_at, stopped_at, stopped_by,
+  stopped_by_owner, entries (live), titles [{ref, kind, title, state, home_url, targets}] and digest
+  (yours only), can_share, can_stop}`. Nobody is shown a count of another person's unshared entries.
+  Refusals: `403 human_only` (share: `what_to_do` names Governance → Knowledge → Share with
+  everyone; stop: who may stop), `impersonating`, `not_allowed_to_share` (`Sharing on this project
+  needs a part in it: …`), `not_allowed_to_stop`; `404 not_found` (`Project not found` / `You have
+  no entries under that repository in this project.` / `Share not found`); `409 nothing_to_share`
+  (`There is nothing to share: every entry from that repository is retired.`) and `index_changed`.
+  **MCP:** none for sharing, deliberately; `push_knowledge_index` answers `shared_through` and
+  `list_knowledge` `shared_by` and `yours` per entry.
 - **Stale** is computed on every read: a live entry whose scope and home's latest push carried
   another `source_version` shows as stale.
 - **UI** *(connected, with `governance.docs` on)*: Project → Governance → **Knowledge** — the
@@ -4036,9 +4675,11 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   (`app/models/learning.py`, migrations `202b3deaad58` and the review's `d3e11eeda301`: the
   entry's identity, `entry_key`, a workspace entry's names and a run recipe's targets);
   `knowledge_index.apply_push` is the
-  **only writer** and `knowledge_index.py` the only module in `app/` that names the two tables,
-  so every read goes through its visibility (`tests/test_knowledge_index.py`); a project's
-  delete drops its scoped entries, the links to its components and the decision checks' tie to
+  **only writer** of entries and `knowledge_index.share_index` and `_end_share` the only writers
+  of `KnowledgeShare` (a person's shares, migration `c9e53fbd6f42`); `knowledge_index.py` is the
+  only module in `app/` that names the three tables, so every read goes through its visibility
+  (`tests/test_knowledge_index.py`, `tests/test_knowledge_share.py`); a project's delete drops
+  its scoped entries and its shares, the links to its components and the decision checks' tie to
   its ADRs (`cascade.py` → `knowledge_index.drop_for_project`); a home document's delete drops
   the entries homed at it (`drop_for_doc`). Routes `api/v1/knowledge.py`;
   plugin `push_knowledge_index`/`list_knowledge` in `mcp_server/tools/learning_suite.py`.
@@ -4056,9 +4697,16 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   path for the direct route and the proposal item). Frontend: `components/knowledge/`,
   `lib/knowledge.ts`. Standalone the routes answer 409 and nothing shows
   (`tests/test_learning_suite_isolation.py`).
+- The suite's half of §LS5a to §LS5e is in the learning repository
+  (`plugins/deep-context/skills/deep-context/scripts/`: `elsewhere.py`, `feature.py`,
+  `canopy_feature.py`, `canopy_queue.py`, `handover.py`, `canopy_index.py`); canopy's response
+  keys it reads are pinned by `tests/test_review_criteria.py::test_the_response_keys_the_suite_reads`
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.23).
 - The demo seed connects the link with one handshake, maps the checkout monorepo, sets four profiles
   and runs a Payments task through the connected queue (§Z1): its plan, hand-off, review and QA
-  report each carry the suite's provenance and cite the vault decision; `tests/test_demo_seed.py`
+  report each carry the suite's provenance and cite the vault decision, and the review (by a
+  teammate the task is not assigned to, the Review column letting them claim it) keeps a verdict
+  per criterion; `tests/test_demo_seed.py`
   pins them. Its one handshake is suite 0.34.2's (so the card's kept-kits line stays empty), its
   `rulebook` the link to a fictional knowledge sheet, registered as the design document "Review
   context — knowledge" (kind `knowledge`), from which the team's pushes are shared. It also pushes
@@ -4069,7 +4717,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   leaves out a component the store retired, which retires its profile), and a lesson pushed with no
   home document that only Priya sees, with a decision check on the vault decision (its `adr` the
   decision's key) and a run recipe with its targets (which canopy takes though the suite sends none
-  yet). Every rule carries its citation and waiver counts, so the Knowledge tab lists one rule never
+  yet), and a lesson of Leo Martins' own index that he shared on the project, so everyone sees it
+  as shared by him. Every rule carries its citation and waiver counts, so the Knowledge tab lists one rule never
   cited (`house.refunds-through-ledger`) and one often waived (`house.provider-timeouts`). Four
   Payments reviews that raised concerns give the rule suggestions one code theme and one process
   theme, and a third open proposal binds the payments ledger to its code (a `code_binding` item).
@@ -4081,6 +4730,21 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   additions, C4, are built: §LS5a; the knowledge index, C5, is built: §LS5b, as built
   `LEARNING_SUITE.md` §16.10, its review §16.12; the measures and a feature's traceability, C6,
   are built: §X3, §FL6a, as built §16.14): none of the six pull requests remains.
+- Sharing: a project's own entries only, by their owner. `Global` (library) entries stay
+  personal, there is no team knowledge home (`home_doc_id`) by sharing and no per-entry share; an
+  absent owner's unshared index stays unseen, and a share keeps publishing the owner's later
+  pushes even after their role changes, until a person stops it.
+- Across machines (§LS5c to §LS5e; suite 0.39.0 and canopy's contract 2.5, on branches, not yet
+  merged or released): a half-done build is not taken over, nor anything with agent intake off; a
+  hand-built story needs the person's `build start --adopt`; a second person can build only a task
+  assigned to them or to no one (it then becomes theirs); another person's task only a project
+  planner can claim; a squash- or rebase-merged story whose branch
+  is gone is not taken over (its hand-off's commit is in no branch). Verify and QA done elsewhere
+  still leave the suite's Verify unmet; a story reviewed at heavy needs a suite-run review, and
+  `provenance.suite` is the session's word; "a separate session" is attested, not observed. An
+  unplanned absence is covered only if a copy was kept (§LS5e); the knowledge store and its unsent
+  rows stay on one machine; approvals, builds and reviews of a standalone feature are not handed
+  over; the run recipe is compared with the receiver's checkout, not the run's commit.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
@@ -4093,10 +4757,10 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   handshake brings it back, reported as added. The link to the suite's knowledge home cannot be
   cleared: a handshake without one keeps the stored link.
 - What the suite does not send yet ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §18, ask 13):
-  run recipes and a `home_doc_id` (so every pushed entry is personal to its pusher). Since
-  0.34.2 it sends the rest canopy asked for (§16.19): rule counts, `adr`, `component_ids`,
-  `code_binding` items, `DR:<key>` citations, notes naming their rules, and its
-  `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
+  run recipes and a `home_doc_id` (so every pushed entry starts personal to its pusher; a project's stay
+  so until they share the index, §LS5b, and Global ones stay personal). Since 0.34.2 it sends the rest canopy asked for (§16.19): rule counts,
+  `adr`, `component_ids`, `code_binding` items, `DR:<key>` citations, notes naming their rules, and
+  its `canopy.<project>` packs scoped by the rules' selectors, roles and the repository map. A code
   binding a person rejects in canopy stays staged on the suite's side (it reads no proposal's
   fate), and one canopy already holds costs the suite a refused proposal (`binding_exists`),
   since `list_components` does not list a component's bindings.
@@ -4153,9 +4817,11 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   present; the **development profile** while the learning suite is connected (§FL6); and the
   **history**.
 - **API:** `GET /api/v1/lifecycle/features/{ref}` (`ref` is an id or a key; any signed-in user)
-  — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks`, `waits`,
-  `efforts`, `profile`, `verify_on`, the `outcome` it serves (its numbers and, C6, its check
-  date `check_at`; learn's check "the date to read the outcome is set", `outcome_check_set`,
+  — the card's fields and `stages`, `docs`, `specs`, `decisions`, `plans`, `tasks` (each with its
+  assignee's name, `assignee_name`: the engineer record's name, else their login's, never an email
+  address, and null without one), `waits`, `efforts`, `profile`, `verify_on`, the `outcome` it
+  serves (its numbers and, C6, its check date `check_at`; learn's check "the date to read the
+  outcome is set", `outcome_check_set`,
   passes on the check date or the target date) and `can`, what the caller may do (`edit`,
   `advance`, `reopen`, `pause`, `resume`, `close`, `abandon`, `waive`, `delete`, `plan`) · `PATCH
   /api/v1/lifecycle/features/{ref}` (the idea's fields, the owner, the outcome, the epic — never
@@ -4217,7 +4883,12 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   owner, a planner, or a session for them. After a reopen, canopy's own moves count only what
   happened since the latest one — a status change, a pull request together with a hand-off, a
   review — so the stories' old state never undoes it. With nothing newer the feature stays where
-  the person put it, and the next step says "since it was reopened".
+  the person put it, and the next step says "since it was reopened". A connected suite (0.39.0)
+  follows the reopen from canopy's history too, and records made before it never count there
+  (§LS5c, §LS5d). A reopen it reads only after canopy has moved on from it does not set back a
+  build (for a reopen of review, a review) begun on that machine after the reopen, by that
+  machine's clock against canopy's. For a review so kept, canopy's review from before that reopen,
+  and a deferral given before it, count no longer; a canopy review made after the reopen still can.
 - **State:** **Pause**, **Resume**, **Close**, **Abandon** · `POST …/state` `{action, reason?,
   waive?}` · **MCP** `set_feature_state`. Pausing and resuming: the owner, a planner, sessions;
   time paused is not time in the stage. Closing: from learn, once each failing check of learn
@@ -4229,6 +4900,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   they stood and each waiver (its check, its reason, `waiver` or `go_on`, and by whom).
 - **Who:** the feature's owner (a contributor) or a planner of its project, and sessions acting
   for them (`403 not_permitted`); a token scoped to other projects is refused.
+- **A person's answer reaches a connected session soon:** while its last read of the feature
+  listed something waiting on a person, `canopy_feature.py next` reads it again once that read is
+  a minute old (otherwise after 15 minutes).
 
 ### FL4. Across projects: the initiative strip and a session's summary
 - **UI:** the initiative cockpit's **Features by stage**: its projects' live features by stage
@@ -4745,10 +5419,14 @@ heavier, the checkout's kits, and a lighter flagged experiment — and, connecte
 Secure challenge flow" run through the **connected queue** (§LS5a) by three sessions under tokens
 of their own (build, review, QA): its plan gated and approved by Arjun Mehta, its hand-off
 naming pull request 421, which the sync had matched to the task by its branch (it starts with
-the task's key; the title names no task), a review passing with one minor finding, a QA report
+the task's key; the title names no task), a review passing with one minor finding and a verdict
+per criterion (`AC-1` and `AC-2` met; `AC-3` and `AC-4` cannot tell, each with the reviewer's
+note on deferring) by **Leo Martins'** session — the task is not his, and Payments' **In Review**
+column is widened to anyone with an engineer record (§AE6) — a QA report
 passing — `AC-2` met by its case `QA-3DS-1`, `AC-3` skipped and still open — each, the plan
 too, with the suite's provenance and citations (the vault decision and a code path), and
-its Sign-off gate waiting on a person — **rules** at every scope
+its Sign-off gate waiting on a person; a **lesson Leo shared** from his own knowledge index
+(§LS5b), so it shows to everyone as shared by him — **rules** at every scope
 (§AE7: workspace guidance and a locked Definition-of-Done item, a team rule per team, a Payments
 override of "small PRs", a blocking card-data attestation from its tokenization ADR, and a rule
 Search switched off) — ten **features** (§FL) over One-Page Checkout, Payments and Search,
@@ -4813,6 +5491,10 @@ backlog:
   plugin) — no React wizard (deliberate); the Docs **tab** itself is built (read + add links).
 - Project rename/archive/date edits (B4) — the header has the weekend toggle + health/status/tags
   meta bar; renaming/archiving/dates are still API-only.
+- Decisions (§G2, §G3): changing the components of a decision that already exists is API-only
+  (`PATCH /api/v1/architecture/adrs/{id}` with `component_ids`, which replaces the list). The
+  Decisions tab sets them when a decision is created and no MCP tool changes them afterwards
+  (`transition_adr` sends only `status` and `decide_by`), so name them when it is proposed.
 - Agent work (§AE): **reassigning** a gate to named engineers and **withdrawing** a gate are
   API-only (`POST /gates/{id}/reassign`, `/cancel`); **edit and approve** (a planner's own plan
   revision in one step) isn't offered on the gate page — add a note or request changes instead;
@@ -4824,6 +5506,9 @@ backlog:
 - The queue, connected (§LS5a): the board's cards don't show an artifact's provenance or how
   distinct its session was — the task panel and the gate page do; a **team's** columns take a
   template through the API alone (the Pipeline's **Start from a template…** is a project's).
+- The learning suite across machines (§LS5c to §LS5e): canopy's pages show a review and its
+  verdict per criterion (§AE3), but not whether the suite counts it for the story; that is worked
+  out in the suite at each check.
 - Feature lifecycle (§FL): the features that wait on a person reach a session through
   `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
   cards, the initiative strip and the alerts show the waits; where an idea came from
@@ -4848,6 +5533,17 @@ backlog:
   **Draft plans** finalising into tasks or any tracker (§C10).)*
 
 ## Not built (deliberately deferred — with rationale)
+- **Telling people a review is theirs to take** (§AE13): a widened column notifies nobody and
+  there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
+  merge or a person's move.
+- **What the learning suite does not take from another machine** (§LS7): a half-done build, a QA
+  report as Verify, a canopy review in place of the suite-run review a heavy story needs, and a
+  standalone feature's approvals, builds and reviews. Counting a canopy review and taking a story
+  over are the suite's 0.39.0 (§LS5c, §LS5d), on a branch, not yet merged or released.
+- **A team knowledge home or multi-writer store** (§LS7): the suite's knowledge store stays one
+  person's.
+- **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner
+  can share.
 - **OIDC/SSO + `HttpOnly`-cookie tokens** (§A1): a substantial auth overhaul; the `Bearer` JWT path
   works and is the safe default. Deferred rather than half-built.
 - **Capacity overhaul** (§F2–F5): hours-based allocation, interrupt budget, planned-vs-realized,

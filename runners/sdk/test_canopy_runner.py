@@ -204,3 +204,16 @@ def test_session_results_from_the_sdk_message() -> None:
         "output_tokens": 5, "cache_read_input_tokens": 7, "model": "claude-opus-5-5",
         "outcome": "error_max_budget_usd"}
     assert cr.SessionResult.from_message(None).subtype == "no_result"
+
+
+def test_the_reviewers_prompt_sends_criteria_and_the_commit() -> None:
+    """A headless reviewer follows the printed call: without a verdict per criterion and the
+    commit it read, the learning suite never counts its review."""
+    claim = {"id": 7, "task_id": 42, "stage": "Review"}
+    prompt = cr.build_prompt("reviewer", claim, {"task": {"key": "PAY-3"}})
+    assert ('submit_review(claim_id=7, kind="review", verdict=…, findings=[…], '
+            "criteria=[{criterion_ref, verdict}], head_sha=…)") in prompt
+    for words in ("one verdict per criterion of this task", "`intent.story.ref`",
+                  "`intent.note`", "feature-wide", "no verdict", "the commit you reviewed",
+                  "evaluation.advisories"):
+        assert words in prompt, words

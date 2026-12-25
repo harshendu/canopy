@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, GateHuman, SessionDep
+from app.api.deps import ContributorWriter, CurrentUser, GateHuman, SessionDep
 from app.api.v1.work import (
     CallerDep,
     artifact_read,
@@ -179,8 +179,11 @@ async def reassign_gate(
 
 
 @router.post("/gates/{gate_id}/cancel", response_model=GateRead)
-async def cancel_gate(session: SessionDep, caller: CallerDep, gate_id: int) -> GateRead:
-    """Withdraw an open gate: whoever asked (their own agent session included), or a planner."""
+async def cancel_gate(
+    session: SessionDep, caller: CallerDep, _writer: ContributorWriter, gate_id: int
+) -> GateRead:
+    """Withdraw an open gate: whoever asked (their own agent session included), or a planner —
+    a sign-off (a decision column's gate, a hand-off approval) a planner only. Never a viewer."""
     gate = await _gate(session, gate_id)
     as_planner = not caller.is_agent and await _is_planner(session, caller.user, gate)
     try:
@@ -207,4 +210,6 @@ async def wait_for_gate(
         # REPEATABLE READ would otherwise keep showing the first snapshot).
         await session.rollback()
         gate = await _gate(session, gate_id)
+        # The rollback expired the caller's row too, and `gate_read` reads it.
+        await session.refresh(caller.user)
     return await gate_read(session, gate, caller)

@@ -11,6 +11,7 @@ from sqlmodel import col, select
 from app.api.deps import ArchitectWriter, CurrentUser, SessionDep
 from app.connectors.tracker import is_tracker, tracker_class, tracker_enabled, tracker_label
 from app.core.crypto import encrypt_token
+from app.models.architecture import ComponentCodeBinding
 from app.models.base import (
     Provider,
     ReadStrategy,
@@ -19,6 +20,7 @@ from app.models.base import (
     WriteStrategy,
     utcnow,
 )
+from app.models.doc import DocReference
 from app.models.integration import (
     Connection,
     ExternalRef,
@@ -182,8 +184,9 @@ async def create_connection(
 async def delete_connection(session: SessionDep, _: ArchitectWriter, connection_id: int) -> None:
     """Remove a connection. One that still feeds a project is refused (409
     `connection_in_use` — switch those projects to native or another tracker first). One that
-    other records still name (synced refs, past bindings, links, personal credentials) is
-    deactivated rather than deleted, so that history keeps its meaning; else it is deleted."""
+    other records still name (synced refs, past bindings, links, personal credentials, code
+    bindings, documents) is deactivated rather than deleted, so that history keeps its meaning;
+    else it is deleted."""
     connection = await session.get(Connection, connection_id)
     if connection is None:
         return
@@ -212,6 +215,8 @@ async def delete_connection(session: SessionDep, _: ArchitectWriter, connection_
         (TrackerBinding, TrackerBinding.connection_id),
         (ExternalRef, ExternalRef.connection_id),
         (UserConnection, UserConnection.connection_id),
+        (ComponentCodeBinding, ComponentCodeBinding.connection_id),
+        (DocReference, DocReference.connection_id),
     ):
         if (await session.execute(select(model).where(column == connection_id))).first():
             referenced = True

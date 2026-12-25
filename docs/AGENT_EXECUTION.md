@@ -487,8 +487,21 @@ hold (pure, in `work_queue.py`):
 6. it is not parked — failed, released and expired attempts in this stage are below `max_attempts`;
 7. for a team that runs sprints (§C11): it is in the active sprint;
 8. the caller may work it — the token's issuer is a planner who may edit the project, or is the
-   task's assignee, or the task is unassigned — and the token's scope admits R and the project
-   (§18.2).
+   task's assignee, or the task is unassigned (any contributor with an engineer record, who
+   becomes its assignee), or the column's `claimants` setting admits them — and the token's scope
+   admits R and the project (§18.2).
+
+`claimants` is a key of a column's policy (absent = the default above), allowed only on a column
+that hands off a `review` or a `qa_report`, and written only through the human-only policy routes:
+`{"also": "contributors"}` (anyone of role admin, architect, engineering_manager, engineer or
+member with an engineer record; never a viewer) or `{"also": "engineers", "engineer_ids": [...]}`
+(1 to 50). The token's scope still narrows and `distinct_actor` / `distinct_issuer` still apply.
+A claim admitted **only** by the setting moves the card only to the next column or back for
+rework (`422 to_status_not_allowed`), and on a review or QA column it cannot write the task's plan
+(`403 not_permitted`) or rewrite its steps through a heartbeat (the lease and note are kept). A
+person rule 8 does not admit is refused a claim by id, `409 not_ready` with `reasons:
+["not_permitted"]` and a message saying who may claim (and, for a review or QA column nobody
+widened, who can widen it); a next-ready claim skips the task.
 
 **Order.** Tasks already in R's column come first — finish before starting. Then feeder tasks in
 **board rank** order. The board's order is the team's priority; there is no hidden score. Rule 5
@@ -622,7 +635,7 @@ Appendix B shows a complete brief.
 |---|---|---|
 | `plan` | implementer (or a `planner` role) | `approach`, `steps` (`[{content, status}]`), `affected_paths`, `affected_component_ids`, `change_classes` (`schema_migration`, `public_api`, `security_boundary`, `data_deletion`, `infrastructure`, `dependency_upgrade`), `risks`, `test_plan`, `out_of_scope`, `open_questions`, `confidence` (`high` / `medium` / `low`), `criteria_map` (criterion → how it will be met) |
 | `handoff` | implementer | `summary`, `pr_url`, `branch`, `verification` (commands and results), `attestations` (`[{rule_key, status, evidence}]`), `criteria_audit`, `known_gaps`, `follow_ups` |
-| `review` | reviewer | `verdict` (`pass` / `concerns` / `fail`), `findings` (`[{severity, path, line, note}]`), `checked` (decisions and rules reviewed against), `head_sha` |
+| `review` | reviewer | `verdict` (`pass` / `concerns` / `fail`), `findings` (`[{severity, path, line, note}]`), `checked` (decisions and rules reviewed against), `criteria` (`[{criterion_ref, criterion_id, verdict, note?, deferred_reason?, text}]`, below), `head_sha` |
 | `qa_report` | qa | `verdict`, `cases` (`[{criterion_id, steps, expected, actual, result}]`), `evidence`, `head_sha` |
 | `note` | anyone | — (progress, an assumption worth flagging, a person's guidance) |
 
@@ -707,7 +720,7 @@ alternative G).
 | `gate_approved` (`kind`) | a gate of that kind was approved since the last rework | observed |
 | `pr_linked` (`state`) | a PR is linked to the task (optionally: open / merged) | observed (GitHub) |
 | `pr_checks` (`state`) | the PR's checks are passing at its current head | observed (GitHub) |
-| `pr_approved` | a person other than the requester approved the PR at its current head | observed (GitHub) |
+| `pr_approved` | a person other than the requester approved the PR at its current head; a viewer's approval does not count | observed (GitHub) |
 | `pr_size` (`max_changed_lines`) | the PR is within the team's small-batch limit | observed (GitHub) |
 | `verdict` (`kind`, `in`) | the latest review / QA verdict is in the allowed set and not stale | attested by another role |
 | `criteria_met` | every acceptance criterion of the linked spec is met or waived | attested by another role |
@@ -842,10 +855,21 @@ resolved when it opened, so a later policy edit does not re-route work already w
 - **Who may decide** — `approvers`: `project_planners` (default: planners who may edit the project,
   §R6), `project_owner`, `assignee`, `initiative_leads`, `team_directors`, or named engineers.
   Questions default to the assignee plus project planners.
-- **Separation of duties** — with `exclude_requester`, the person whose token the producing agent
-  ran under cannot approve (`403 self_approval_blocked`). It defaults to on for approvals when the
-  project has more than one eligible approver, and is always off for questions: answering your own
-  agent is the normal case.
+- **Separation of duties** — the gates that judge work (column gates and `handoff_approval`)
+  exclude, with `exclude_requester`, everyone who handed off work on the task under a claim and the
+  person whose token the asking session ran under (`403 self_approval_blocked` for every
+  decision). The set is chosen when the gate opens, never recomputed, by the first rung that
+  leaves someone able to decide: (1) the hand-off authors and the requester; (2) the hand-off
+  authors; (3) the latest hand-off's author; (4) nobody (`evidence.separation` records which, and
+  `self_approval_allowed`). Plan approvals keep the requester-only rule; questions and escalations
+  exclude nobody (answering your own agent is the normal case). Gates already open keep the rule
+  they opened with. Excluded people are left out of *waiting on me*, My work and the gate emails;
+  their GitHub review does not satisfy the gate, and a merge by one notes it on the gate
+  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card.
+  `GateRead.blocked_reason` (`requester` | `handed_off` | null) tells the caller why. A reassignment
+  never changes the excluded set, and on a gate that excludes someone, one after which nobody
+  outside that set may decide (admins, and whoever escalation has added, count) is `422
+  no_eligible_decider`.
 - **Human-only** — `POST /gates/{id}/decide` rejects agent tokens (`HumanOnly`, §A6). There is
   deliberately no MCP tool for it (P5), as there is none for applying a proposal.
 - **Never auto-approved.** An open gate is reminded on after 4 hours and escalated after 24 — to
@@ -853,8 +877,8 @@ resolved when it opened, so a later policy edit does not re-route work already w
   Nothing expires into approval.
 - **Bound to its subject.** A decision names the subject revision the approver was looking at;
   if the subject has changed the answer is `409 stale_subject`.
-- **Satisfied by evidence.** A gate that lists `pr_approval` is approved when a person other than
-  the requester approves the PR at its current head; one that lists `pr_merge` when the PR is
+- **Satisfied by evidence.** A gate that lists `pr_approval` is approved when a person the gate
+  does not exclude approves the PR at its current head; one that lists `pr_merge` when the PR is
   merged. A "changes requested" review routes as request-changes, with the review body as the
   note. The decision is recorded with `decided_via: "pr_review"` and the GitHub login, mapped to a
   canopy user through `Engineer.github_login`. For teams whose branch protection already requires
@@ -878,6 +902,16 @@ brief carries the decision in `history`. A session that would rather wait calls 
   their reason. **`fail`** routes the task to the column's `on_changes` target — by default the
   nearest earlier column worked by another agent role, which is the implementer's — with the
   findings in the brief.
+- **A review's verdict per criterion.** `submit_review(kind="review", criteria=[...])` records
+  `met` | `partly` | `not_met` | `cannot_tell` per acceptance criterion of the task's stories (or
+  spec), with an optional note and deferred reason (the reviewer's words, not a waiver). canopy
+  writes no criterion status from them and does not couple them to the verdict; an unknown
+  reference is dropped and named (`criteria_dropped`), a repeated one is `422 invalid_criterion`,
+  and a list on a QA report is refused (QA judges criteria through its cases). The review's answer
+  carries advisories in `evaluation.advisories`, never blocking: `review_criteria_unmet`,
+  `review_criteria_missing`, and, connected, on a task that delivers a story reviewed at heavy,
+  `review_heavy_suite_only`. A failed
+  review's next brief carries `history.findings[].criteria_not_met`, without the criteria a person has waived.
 - **The loop is bounded.** Every fail or request-changes adds one to the task's rework count for
   the stage it returns to (derived from work events, not stored). At `max_rework` (default 3)
   canopy opens an escalation gate — "this review loop is not converging" — with the findings of
@@ -1133,7 +1167,7 @@ All under `/api/v1`. "Agent" in the last column means an `agent`-scope token is 
 | `GET /tasks/{id}/execution` | the task's timeline: claims, artifacts, gates, events | any |
 | `GET /tasks/{id}/artifacts` · `GET /artifacts/{id}` · `POST /tasks/{id}/artifacts` | read; a person adds a `note` or a new `plan` revision | any · contributor (a `plan` revision here is **human-only**) |
 | `POST /tasks/{id}/delegation` `{delegation: "agent" \| null}` | delegate or take back; returns readiness warnings | planner who may edit, or the assignee · **human-only** |
-| `PUT /tasks/{id}/components` `{component_ids}` | declare the components a task touches | planner · agent |
+| `PUT /tasks/{id}/components` `{component_ids}` | declare the components a task touches (they choose the decisions that govern it, so holding a claim is not enough) | planner, or the assignee · agent |
 | `POST /projects/{id}/agent-intake` `{state}` | `off` / `on` / `paused` | planner who may edit · **human-only** |
 
 **Gates** — feature gate `ai.work_queue` (agents can ask from Phase 1 on; policy-raised gates
@@ -1143,8 +1177,8 @@ arrive with `ai.stage_policy`).
 |---|---|---|
 | `GET /gates?status=&mine=&project_id=&kind=` · `GET /gates/{id}` | the inbox; one gate with its evidence bundle, the subject artifact, the diff from the previous revision and the trail | any |
 | `POST /gates/{id}/decide` `{decision, note?, option?, plan?, subject_revision}` | respond; `plan` carries the approver's revision for *edit and approve* | an eligible approver · **human-only** |
-| `POST /gates/{id}/reassign` `{approver_engineer_ids}` | hand the decision to someone else | planner · **human-only** |
-| `POST /gates/{id}/cancel` | withdraw (the asking session, or a planner) | claim holder · planner · agent |
+| `POST /gates/{id}/reassign` `{approver_engineer_ids}` | hand the decision to someone else; `422 no_eligible_decider` when the gate excludes someone and nobody outside that set could decide afterwards (admins count) | planner · **human-only** |
+| `POST /gates/{id}/cancel` | withdraw (the asking session, or a planner; a column's gate or a hand-off approval: a planner only) | claim holder (not a sign-off) · planner · agent (not a sign-off) |
 | `GET /gates/{id}/wait?timeout_s=` | long poll until decided (≤ 25 s per call) | any · agent |
 
 **Policy and rules** — feature gate `ai.stage_policy`; every write is human-only.
@@ -1171,7 +1205,8 @@ arrive with `ai.stage_policy`).
 **Refusal codes.** `not_delegated` · `intake_off` · `not_ready` (with `reasons`) ·
 `already_claimed` · `no_accountable_owner` · `claim_lost` · `role_not_allowed` (token scope) · `checks_failed` (with the
 failed checks; the claim stays active) · `plan_missing` · `use_work_claim` · `not_an_approver` ·
-`self_approval_blocked` · `stale_subject` · `gate_closed` · `policy_invalid`.
+`self_approval_blocked` · `stale_subject` · `gate_closed` · `policy_invalid` · `not_permitted` ·
+`to_status_not_allowed` · `invalid_criterion` · `no_eligible_decider`.
 
 **Events.** Claim, gate and artifact changes publish SSE `work` and `gate` events, which the
 board, the task panel, the Agents view and the inbox use to refetch.
@@ -1449,7 +1484,7 @@ and bounds what a turned session can do.
 | # | Threat | Controls |
 |---|---|---|
 | T1 | **Prompt injection** through ticket text, synced comments, document titles, PR discussion | The brief labels content apart from policy and strips hidden characters (§7). Instructions come only from stage policy and rules, which only people with planning rights can write. Reviewer sessions run without edit tools. A turned session still cannot approve, delegate, loosen policy or mint a token (T2–T4). Code reaches the main branch only through GitHub's own review rules |
-| T2 | **Self-approval** — an agent, or agents sharing one person's token, approving their own work | Gate decisions are human-only, with no MCP tool (P5). `exclude_requester` on approvals. `distinct_actor` on review stages |
+| T2 | **Self-approval** — an agent, or agents sharing one person's token, approving their own work | Gate decisions are human-only, with no MCP tool (P5). `exclude_requester` on approvals, with sign-off and hand-off gates excluding everyone who handed off work. `distinct_actor` on review stages |
 | T3 | **Policy tampering** — an agent loosening its own guardrails | Policy, rule, delegation and intake writes are human-only and limited to the people who own that scope; every change is a `policy_changed` work event |
 | T4 | **Over-broad or stolen tokens** | Role and project scope on agent tokens; expiry and revocation as today; `last_used_at`; one active claim per token; the project intake switch |
 | T5 | **Runaway cost or loops** | WIP limits bound concurrency; `max_attempts` and `max_rework` bound retries and review loops; `paused` / `off` intake; runner-side turn and budget caps (§15) |
@@ -1559,7 +1594,7 @@ intake on: the per-project switch is the real opt-in. Routers are gated at inclu
 | Read the queue, briefs, artifacts, gates, policy, rules | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Switch a project's intake | ✓ | ✓ | – | – | ✗ human-only |
 | Delegate a task / take it back | ✓ | ✓ | own tasks | – | ✗ human-only (may propose) |
-| Claim, heartbeat, add artifacts, ask, submit, release | ✓ | ✓ | own or unassigned tasks | – | ✓ within the token's scope |
+| Claim, heartbeat, add artifacts, ask, submit, release | ✓ | ✓ | own or unassigned tasks, and review or QA columns whose `claimants` admit them | – | ✓ within the token's scope |
 | Decide a gate | by the gate's approver rule | ✓ by default | questions on own tasks | – | ✗ human-only |
 | Take over, release another's claim, add guidance | ✓ | ✓ | own tasks | – | ✗ |
 | Edit stage policy | as the workflow at that scope (§C9.1) | project scope | – | – | ✗ human-only |
@@ -1733,7 +1768,7 @@ concurrency and protects its review capacity — and the template sets WIP enfor
 | In Progress | in_progress | `implementer` | `dependencies_done` · `no_open_blockers` (both block) | **plan** checkpoint: required; approval when `one_way_door`, `unsettled_decision`, `no_spec`, `low_confidence`, `probation:5` |
 | In Review | in_progress | `reviewer` | `artifact: handoff` · `pr_linked: open` · `pr_checks: passing` · `plan_approved` · `distinct_actor: implementer` (block); `attestations_complete` · `pr_size: 400` (warn) | — |
 | QA | in_progress | `qa` | `verdict: review ∈ {pass, concerns}` · `distinct_actor: implementer` (block) | — |
-| Sign-off | in_progress | people | `verdict: qa_report ∈ {pass, concerns}` (block); `criteria_met` (warn) | **decision** `signoff`: always; approvers: project planners, requester excluded; satisfied by a decision in canopy, a PR approval, or a merge; approve → Done · changes → In Progress · reject → Cancelled |
+| Sign-off | in_progress | people | `verdict: qa_report ∈ {pass, concerns}` (block); `criteria_met` (warn) | **decision** `signoff`: always; approvers: project planners; the requester and everyone who handed off work excluded (§9.4); satisfied by a decision in canopy, a PR approval, or a merge; approve → Done · changes → In Progress · reject → Cancelled |
 | Done | done | — | `pr_linked: merged` (block) | — |
 | Cancelled | cancelled | — | — | — |
 

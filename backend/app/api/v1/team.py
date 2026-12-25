@@ -1,14 +1,15 @@
+from collections.abc import Sequence
 from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.api.deps import CurrentUser, FeatureGate, PlannerWriter, SessionDep
-from app.models.integration import EngineerIdentity
-from app.models.lifecycle import ProductFeature
+from app.models.base import UserRole
 from app.models.project import Project
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
+from app.models.user import User
 from app.schemas.entities import (
     AllocationCreate,
     AllocationRead,
@@ -30,6 +31,7 @@ from app.services.capacity import (
     weekly_availability,
     weekly_capacity,
 )
+from app.services.cascade import delete_engineer_cascade, delete_planning_row
 
 router = APIRouter()
 
@@ -49,27 +51,36 @@ async def create_role(session: SessionDep, _: PlannerWriter, payload: RoleCreate
     return role
 
 
+async def _engineer_reads(
+    session: AsyncSession, engineers: Sequence[Engineer]
+) -> list[EngineerRead]:
+    viewers = set((await session.execute(
+        select(User.id).where(User.role == UserRole.viewer))).scalars().all())
+    return [EngineerRead.model_validate(e).model_copy(update={"viewer": e.user_id in viewers})
+            for e in engineers]
+
+
 @router.get("/engineers", response_model=list[EngineerRead])
-async def list_engineers(session: SessionDep, _: CurrentUser) -> list[Engineer]:
+async def list_engineers(session: SessionDep, _: CurrentUser) -> list[EngineerRead]:
     result = await session.execute(select(Engineer).order_by(Engineer.name))
-    return list(result.scalars().all())
+    return await _engineer_reads(session, result.scalars().all())
 
 
 @router.post("/engineers", response_model=EngineerRead, status_code=status.HTTP_201_CREATED)
 async def create_engineer(
     session: SessionDep, _: PlannerWriter, payload: EngineerCreate
-) -> Engineer:
+) -> EngineerRead:
     engineer = Engineer(**payload.model_dump())
     session.add(engineer)
     await session.commit()
     await session.refresh(engineer)
-    return engineer
+    return (await _engineer_reads(session, [engineer]))[0]
 
 
 @router.patch("/engineers/{engineer_id}", response_model=EngineerRead)
 async def update_engineer(
     session: SessionDep, _: PlannerWriter, engineer_id: int, payload: EngineerUpdate
-) -> Engineer:
+) -> EngineerRead:
     engineer = await session.get(Engineer, engineer_id)
     if engineer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
@@ -77,24 +88,14 @@ async def update_engineer(
         setattr(engineer, field, value)
     await session.commit()
     await session.refresh(engineer)
-    return engineer
+    return (await _engineer_reads(session, [engineer]))[0]
 
 
 @router.delete("/engineers/{engineer_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_engineer(session: SessionDep, _: PlannerWriter, engineer_id: int) -> None:
     engineer = await session.get(Engineer, engineer_id)
     if engineer is not None:
-        # Their tracker accounts go with them (a bare delete trips the FK on Postgres/MySQL).
-        await session.execute(
-            delete(EngineerIdentity).where(col(EngineerIdentity.engineer_id) == engineer_id)
-        )
-        # The features they owned lose their owner (the idea's check asks for one again).
-        await session.execute(
-            update(ProductFeature)
-            .where(col(ProductFeature.owner_engineer_id) == engineer_id)
-            .values(owner_engineer_id=None)
-        )
-        await session.delete(engineer)
+        await delete_engineer_cascade(session, engineer)
         await session.commit()
 
 
@@ -102,7 +103,7 @@ async def delete_engineer(session: SessionDep, _: PlannerWriter, engineer_id: in
 async def delete_allocation(session: SessionDep, _: PlannerWriter, allocation_id: int) -> None:
     allocation = await session.get(Allocation, allocation_id)
     if allocation is not None:
-        await session.delete(allocation)
+        await delete_planning_row(session, allocation)
         await session.commit()
 
 
@@ -255,5 +256,5 @@ async def delete_availability(
 ) -> None:
     availability = await session.get(EngineerAvailability, availability_id)
     if availability is not None:
-        await session.delete(availability)
+        await delete_planning_row(session, availability)
         await session.commit()

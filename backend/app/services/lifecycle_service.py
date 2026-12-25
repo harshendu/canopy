@@ -84,7 +84,9 @@ from app.services import (
     doc_kinds,
     learning_suite,
     lifecycle,
+    review_criteria,
     stage_policy,
+    work_queue,
 )
 from app.services.alerts import AlertFeature, feature_alerts
 from app.services.features import feature_enabled
@@ -1556,6 +1558,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
             "kinds_expected": sorted(set(expected) | set(named), key=(expected + named).index),
             "kinds_present": sorted({d["kind"] for d in docs if d["stage"] == doc_stage}),
         })
+    assignees = await _assignee_names(session, loaded.tasks)
     view = card(loaded)
     view.update({
         "idea": feature.idea, "for_whom": feature.for_whom, "why_now": feature.why_now,
@@ -1581,8 +1584,11 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
             for d in loaded.decisions
         ],
         "plans": [{"id": p.id, "title": p.title, "status": p.status} for p in loaded.plans],
-        "tasks": [_task_view(t, s, loaded.prs.get(int(t.id or 0), []))
-                  for t, s in zip(loaded.tasks, inputs.stories, strict=True)],
+        "tasks": [
+            _task_view(t, s, loaded.prs.get(int(t.id or 0), []),
+                       assignees.get(t.assignee_engineer_id or -1))
+            for t, s in zip(loaded.tasks, inputs.stories, strict=True)
+        ],
         "waits": [{"check": w.check, "what": w.what, "since": w.since,
                    "hours": _hours(w.since, utcnow())}
                   for w in lifecycle.waits(inputs)],
@@ -1633,8 +1639,30 @@ def result_view(result: lifecycle.CheckResult) -> dict[str, Any]:
     }
 
 
-def _task_view(task: Task, story: lifecycle.StoryInput, prs: list[PullRequest]) -> dict[str, Any]:
+async def _assignee_names(session: AsyncSession, tasks: Sequence[Task]) -> dict[int, str]:
+    """Engineer id → the name of each task's assignee, as the queue names an engineer (the
+    record's, else their login's; never an email address). One with neither is left out."""
+    ids = {t.assignee_engineer_id for t in tasks if t.assignee_engineer_id is not None}
+    if not ids:
+        return {}
+    rows = (await session.execute(
+        sa_select(col(Engineer.id), col(Engineer.name), col(User.full_name))
+        .outerjoin(User, col(User.id) == col(Engineer.user_id))
+        .where(col(Engineer.id).in_(sorted(ids)))
+    )).all()
+    out: dict[int, str] = {}
+    for engineer_id, name, full_name in rows:
+        found = work_queue.person_name(name, full_name)
+        if found:
+            out[int(engineer_id)] = work_queue.one_line(found, review_criteria.NAME_LIMIT)
+    return out
+
+
+def _task_view(
+    task: Task, story: lifecycle.StoryInput, prs: list[PullRequest], assignee_name: str | None
+) -> dict[str, Any]:
     return {
+        "assignee_name": assignee_name,
         "id": task.id, "key": task.key, "name": task.name, "status": task.status,
         "category": story.category, "built": story.built, "reviewed": story.reviewed,
         "has_handoff": story.has_handoff, "review_verdict": story.review_verdict,

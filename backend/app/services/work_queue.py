@@ -12,13 +12,14 @@ The database side (`app/services/work_service.py`) gathers the facts.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from app.models.base import AgentIntake, ClaimOutcome, ClaimState
 from app.services import flow
-from app.services.stage_policy import Pipeline, StageDef
+from app.services.stage_policy import CLAIMANT_ARTIFACTS, Claimants, Pipeline, StageDef
 
 # Why delegated work is not ready (the counts `GET /work/queue` reports).
 REASON_INTAKE_OFF = "intake_off"
@@ -84,13 +85,16 @@ class TaskFacts:
 
 @dataclass
 class CallerFacts:
-    """Who is asking: may they plan the project, which engineer they are, and the token's
-    narrowing (empty lists = whatever the issuer may do)."""
+    """Who is asking: may they plan the project, which engineer they are (all their records in
+    `engineer_ids`), whether they contribute (not a viewer), and the token's narrowing (empty
+    lists = whatever the issuer may do)."""
 
     may_plan: bool = False
     engineer_id: int | None = None
     roles_allowed: Sequence[str] = ()
     project_ids_allowed: Sequence[int] = ()
+    contributor: bool = False
+    engineer_ids: Collection[int] = ()
 
 
 @dataclass
@@ -114,6 +118,75 @@ def claim_is_live(claim: ClaimFact | None, now: datetime) -> bool:
         and claim.state == ClaimState.active.value
         and claim.lease_expires_at > now
     )
+
+
+# The longest a refusal's detail runs, and each name or column in it (spec 2.3).
+DETAIL_LIMIT = 200
+NAME_LIMIT = 20
+OTHER_PROJECTS_ONLY = "This agent token is limited to other projects."
+
+
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def one_line(text: str, limit: int) -> str:
+    """A name as canopy prints it in a sentence: one line of printable characters, at most
+    `limit` of them (an ellipsis marks a cut)."""
+    line = " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "\u2026"
+
+
+def person_name(*candidates: str | None) -> str | None:
+    """The first of `candidates` that can be shown as a person's name: not blank, and no email
+    address (a record a tracker made from an address alone is named by it)."""
+    for text in candidates:
+        if text and one_line(text, NAME_LIMIT) and not _EMAIL.search(text):
+            return text
+    return None
+
+
+def not_permitted_detail(
+    *, assignee: str, planner: str | None, others: int, column: str, hands_off: str,
+    claimants: Claimants | None, columns_from: str, viewer: bool = False,
+) -> str:
+    """Who may claim another person's task (spec 2.3): the assignee by name, one planner with
+    `+N` for the rest (none: an admin), and — for a review or QA column nobody widened — who can
+    widen it, by where the columns come from (`columns_from`: project | tracker | team |
+    template). A `viewer` reading it is told instead that no setting lets a viewer claim."""
+    a, c = one_line(assignee, NAME_LIMIT), one_line(column, NAME_LIMIT)
+    p = f"({one_line(planner, NAME_LIMIT)}{f' +{others}' if others else ''})" if planner else ""
+    someone = f"a planner {p}" if planner else "an admin"
+    if hands_off not in CLAIMANT_ARTIFACTS:
+        owner = f"a project planner {p}" if planner else "an admin"
+        text = f"Assigned to {a}: only they or {owner} can claim it."
+        if viewer:
+            text += " Viewers can't claim work."
+    elif claimants is None:
+        widen = "Viewers can't claim work." if viewer else {
+            "team": f"A director or manager of the team can widen it on {c}.",
+            "template": f"An admin can widen it on {c}.",
+        }.get(columns_from,
+              f"A planner can widen this: Agents > Pipeline > {c} > Who may claim.")
+        text = f"Assigned to {a}: only they or {someone} can claim it. {widen}"
+    elif claimants.also == "engineers":
+        text = (f"Assigned to {a}: only they, {someone} or the engineers named for {c} can "
+                "claim it.")
+        if viewer:
+            text += " Viewers can't claim work, named or not."
+    else:
+        text = (f"Assigned to {a}: they, a planner or anyone with an engineer record (not a "
+                "viewer) can claim it.")
+    return one_line(text, DETAIL_LIMIT)
+
+
+def claimant_admits(claimants: Claimants | None, caller: CallerFacts) -> bool:
+    """A column's claimants setting lets this caller claim another person's task: a contributor
+    with an engineer record — any such, or one of the engineers named."""
+    if claimants is None or not caller.contributor or not caller.engineer_ids:
+        return False
+    if claimants.also == "contributors":
+        return True
+    return not set(claimants.engineer_ids).isdisjoint(caller.engineer_ids)
 
 
 def locate(task: TaskFacts, pipeline: Pipeline, role: str) -> tuple[StageDef | None, bool]:
@@ -183,7 +256,8 @@ def readiness(
         return Readiness.no(REASON_NOT_PERMITTED, stage=name)
     if not caller.may_plan:
         mine = caller.engineer_id is not None and task.assignee_engineer_id == caller.engineer_id
-        if task.assignee_engineer_id is not None and not mine:
+        if (task.assignee_engineer_id is not None and not mine
+                and not claimant_admits(stage.claimants, caller)):
             return Readiness.no(REASON_NOT_PERMITTED, stage=name)
     if task.assignee_engineer_id is None and caller.engineer_id is None:
         return Readiness.no(REASON_NO_OWNER, stage=name)

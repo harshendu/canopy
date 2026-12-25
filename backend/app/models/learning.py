@@ -153,7 +153,8 @@ class KnowledgeEntry(TimestampMixin, table=True):
     knowledge sheet, registered) or `user:<pusher's id>` (a personal index). `entry_key`
     is the SHA-256 of the four, so the unique compares bytes on every dialect, whatever its
     collation (MariaDB's ignore case and accents). Visibility is not stored: a read works it
-    out from the home document (`knowledge_index.visible_clause`).
+    out from the home document and, for a personal index, its owner's share
+    (`KnowledgeShare`; `knowledge_index.visible_clause`).
 
     A workspace entry links nothing: it keeps its components' names and its decision's key in
     `targets`, which each project matches at read. A project entry links its components
@@ -191,6 +192,28 @@ class KnowledgeEntry(TimestampMixin, table=True):
     counts: dict = Field(default_factory=dict, sa_column=Column(JSON))
     pushed_at: datetime | None = None
     pushed_by_user_id: int | None = None
+    # One value for one pusher's index of one scope (`knowledge_index.index_key_for`), set only
+    # for a personal (`user:`) home: what a person's share names
+    index_key: str | None = Field(default=None, max_length=64, index=True)
+
+
+class KnowledgeShare(TimestampMixin, table=True):
+    """A person's share of their own index of a project (USER_FLOWS §LS5b): while it is not
+    stopped, the live entries of `index_key` are seen by everyone who uses canopy. Written only by
+    `knowledge_index.share_index` and `_end_share`, and deleted only with its project
+    (`drop_for_project`); stopped, never deleted otherwise. `scope_id` (the project) and the
+    user ids are plain ids, as the index's are."""
+
+    __table_args__ = (UniqueConstraint("index_key", name="uq_knowledgeshare_index"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    index_key: str = Field(max_length=64)
+    scope_id: int = Field(index=True)
+    scope_label: str | None = Field(default=None, max_length=200)  # as the index's entries say
+    owner_user_id: int
+    shared_at: datetime
+    stopped_at: datetime | None = None
+    stopped_by_user_id: int | None = None
 
 
 class KnowledgeComponentLink(TimestampMixin, table=True):

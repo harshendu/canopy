@@ -9,7 +9,9 @@ upsert-only (never deletes), so a partial push can't shrink canopy's state.
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -25,11 +27,13 @@ from app.models.integration import Connection, EngineerIdentity, ExternalRef, Pu
 from app.models.project import Task
 from app.models.team import Engineer
 from app.schemas.entities import IngestIssue, IngestPullRequest
-from app.services import lifecycle, mapping, pr_signals, workflow
+from app.services import lifecycle, mapping, pr_signals, wbs, workflow
 from app.services.stage_policy import LINK_KEYS, LINK_NAMED
 
 if TYPE_CHECKING:
     from app.services.tracker_types import WorkItem
+
+logger = logging.getLogger(__name__)
 
 _EPIC_TYPES = {"Epic"}
 
@@ -234,18 +238,41 @@ async def wire_parents(
     provider: Provider,
     parent_links: list[tuple[str, str]],
     connection_id: int | None = None,
+    carried: Collection[int] = (),
 ) -> None:
     """Second pass: set `Task.parent_id` once every parent has an `ExternalRef` (shared by the
-    tracker sync engine and ingest)."""
+    tracker sync engine and ingest).
+
+    No loop is stored, and a sync never fails for one. Where these links would close one —
+    with each other (the tracker's own parents loop), or with a parent stored before (the
+    tracker has since turned the branch upside down) — it is cut: first at the stored link of
+    a task this sync carried (`carried`, task ids) without that parent, then at any stored
+    link it did not repeat (an item the sync left out keeps its link while another can go),
+    else at one of the tracker's. The task cut has no parent."""
+    links: dict[int, int] = {}
     for child_ext_id, parent_ext_id in parent_links:
         child_ref = await mapping.get_ref(session, provider, child_ext_id, "task", connection_id)
         parent_ref = await mapping.get_ref(session, provider, parent_ext_id, "task", connection_id)
-        if child_ref and parent_ref:
-            child = await session.get(Task, child_ref.entity_id)
-            if child and child.parent_id != parent_ref.entity_id:
-                child.parent_id = parent_ref.entity_id
-                # Under a feature's epic now (or no longer): its feature may move.
-                lifecycle.queue_story_event(session.info, child.id)
+        if (child_ref and parent_ref
+                and await session.get(Task, child_ref.entity_id) is not None
+                and await session.get(Task, parent_ref.entity_id) is not None):
+            links[child_ref.entity_id] = parent_ref.entity_id
+    stored = await wbs.parents_above(session, links)
+    forest = wbs.without_loops(stored, asserted=links, unsaid=set(carried) - set(links))
+    for child_id, told in links.items():
+        if forest[child_id] != told:
+            logger.warning("Task %s under %s would loop; it is left without a parent",
+                           child_id, told)
+    for task_id, parent_id in forest.items():
+        # Only what a link names, or what a cut loop changes, is written.
+        if task_id not in links and parent_id == stored[task_id]:
+            continue
+        task = await session.get(Task, task_id)
+        if task is None or task.parent_id == parent_id:
+            continue
+        task.parent_id = parent_id
+        # Under a feature's epic now (or no longer): its feature may move.
+        lifecycle.queue_story_event(session.info, task.id)
     # The end of a sync's pass: the features whose stories moved follow them (§4.4).
     from app.services import lifecycle_service
 

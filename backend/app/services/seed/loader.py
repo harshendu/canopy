@@ -243,13 +243,11 @@ def _lifecycle(status: str, entered_days_ago: int) -> tuple[int, list[tuple[str 
 async def clear_all_data(session: AsyncSession, keep_user_ids: set[int]) -> None:
     """Wipe every domain table. Users are removed too (full reset) except `keep_user_ids`
     (the acting admin + the configured superuser) so the operator stays logged in."""
-    for stmt in (
-        update(Task).values(parent_id=None),
-        update(DraftTask).values(parent_id=None),
-        update(ArchitectureDecision).values(supersedes_id=None),
-        update(ScenarioTask).values(parent_id=None),
-    ):
-        await session.execute(stmt)
+    # Self-references first: MySQL and MariaDB check a table's own foreign keys row by row.
+    for table in SQLModel.metadata.sorted_tables:
+        for fk in table.foreign_keys:
+            if fk.column.table is table:
+                await session.execute(update(table).values({fk.parent.name: None}))
     await session.flush()
 
     for table in reversed(SQLModel.metadata.sorted_tables):
@@ -1340,22 +1338,26 @@ async def _build_proposals(session: AsyncSession, refs: _Refs) -> None:
         await _build_one_proposal(session, refs, spec)
 
 
+_Tokens = dict[tuple[int, str], AgentTokenRecord]  # (issuer's user id, label)
+
+
 async def _agent_caller(
-    session: AsyncSession, owner: User, label: str, tokens: dict[str, AgentTokenRecord]
+    session: AsyncSession, owner: User, label: str, tokens: _Tokens
 ) -> work_service.Caller:
-    """The agent session `label` runs as: a token the owner issued (one per label)."""
-    token = tokens.get(label)
+    """The agent session `label` runs as: a token the owner issued (one per owner and label)."""
+    key = (_req(owner.id), label)
+    token = tokens.get(key)
     if token is None:
         token = await _add(session, AgentTokenRecord(
-            user_id=_req(owner.id), jti=f"demo-agent-{label}", label=label,
+            user_id=key[0], jti=f"demo-agent-{key[0]}-{label}", label=label,
             expires_at=utcnow() + timedelta(days=30), max_active_claims=5))
-        tokens[label] = token
+        tokens[key] = token
     return await work_service.caller_for(session, owner, token, is_agent=True)
 
 
 async def _build_one_agent_work(
     session: AsyncSession, refs: _Refs, spec: ProjectSpec, work: catalog.AgentWorkSpec,
-    person: work_service.Caller, tokens: dict[str, AgentTokenRecord],
+    person: work_service.Caller, tokens: _Tokens,
 ) -> None:
     task = refs.tasks.get(spec.key, {}).get(work.task)
     project = refs.projects.get(spec.key)
@@ -1420,7 +1422,7 @@ async def _build_agent_work(session: AsyncSession, refs: _Refs) -> None:
     if owner is None:
         return
     person = await work_service.caller_for(session, owner, None, is_agent=False)
-    tokens: dict[str, AgentTokenRecord] = {}
+    tokens: _Tokens = {}
     for spec in refs.ds.projects:
         project = refs.projects.get(spec.key)
         if project is None or (not spec.agent_work and spec.agent_intake == "off"):
@@ -1438,7 +1440,8 @@ async def _build_agent_work(session: AsyncSession, refs: _Refs) -> None:
 async def _build_stage_policies(session: AsyncSession, refs: _Refs) -> None:
     """Projects that adopted the agentic-delivery template (Appendix A): its columns and
     policies become the project's own, through the same service the policy API uses — applied
-    after the agent work, like a team adopting it mid-flight."""
+    after the agent work, like a team adopting it mid-flight. A project's ``open_columns``
+    then let anyone with an engineer record claim their reviews."""
     from app.services import policy_template
 
     owner = refs.users.get(refs.ds.agent_owner_email or "")
@@ -1450,9 +1453,15 @@ async def _build_stage_policies(session: AsyncSession, refs: _Refs) -> None:
             continue
         if not await project_can_edit(session, owner, project):
             continue
-        await policy_template.apply_template(
+        view, pipeline = await policy_template.apply_template(
             session, owner, actor=owner.full_name or owner.email, team_id=None,
             project_id=project.id)
+        if spec.open_columns:
+            policies = {s.status_name: s.policy_doc() for s in pipeline.stages if s.has_policy}
+            for column in spec.open_columns:
+                policies[column]["claimants"] = {"also": "contributors"}
+            await policy_template.save_policies(
+                session, owner, view, policies, team_id=None, project_id=project.id)
         await session.flush()
 
 
@@ -1600,6 +1609,28 @@ async def _build_knowledge(session: AsyncSession, refs: _Refs) -> None:
             continue
 
 
+async def _share_knowledge(session: AsyncSession, refs: _Refs) -> None:
+    """The pushes marked ``share``: their pusher shares that index on the project, as a person
+    does in the UI (`knowledge_index.share_index`, over the list they were shown). After the
+    suite runs, whose review claim can be what gives the pusher a part in the project."""
+    from app.services import knowledge_index
+
+    for spec in refs.ds.knowledge:
+        project = refs.projects.get(spec.project_key)
+        user = refs.users.get(spec.by)
+        if not spec.share or project is None or project.id is None or user is None:
+            continue
+        for view in await knowledge_index.list_indexes(session, user, None, project.id):
+            if not (view.yours and view.digest and view.scope_label == spec.scope_label):
+                continue
+            try:
+                await knowledge_index.share_index(
+                    session, user=user, impersonator=None, project_id=project.id,
+                    index_key=view.index_key, digest=view.digest)
+            except knowledge_index.KnowledgeError:
+                continue  # tests/test_demo_seed.py pins that the share is made
+
+
 async def _user_of(session: AsyncSession, refs: _Refs, name: str) -> User | None:
     """The user an engineer's name signs in as."""
     engineer_id = refs.eng(name)
@@ -1631,7 +1662,7 @@ def _suite_provenance(
 
 async def _build_one_suite_run(
     session: AsyncSession, refs: _Refs, spec: ProjectSpec, run: catalog.SuiteRunSpec,
-    person: work_service.Caller, tokens: dict[str, AgentTokenRecord], link: SuiteLink,
+    person: work_service.Caller, tokens: _Tokens, link: SuiteLink,
 ) -> None:
     from app.services import gates, ingest
 
@@ -1709,7 +1740,8 @@ async def _build_one_suite_run(
     if handed.moved_to is None:
         return
 
-    review = await _agent_caller(session, person.user, run.reviewer, tokens)
+    reviewer = refs.users.get(run.reviewer_by or "", person.user)
+    review = await _agent_caller(session, reviewer, run.reviewer, tokens)
     claim = await work_service.claim_work(session, review, "reviewer", task_id=task.id,
                                           agent=info(run.reviewer))
     if claim is None:
@@ -1718,6 +1750,9 @@ async def _build_one_suite_run(
         session, claim, review, kind=ArtifactKind.review, body=run.review, verdict="pass",
         data={
             "kind": "review", "verdict": "pass", "body": run.review,
+            "criteria": [
+                {"criterion_ref": v.criterion, "verdict": v.verdict, "note": v.note,
+                 "deferred_reason": v.deferred_reason} for v in run.verdicts],
             "findings": [{"severity": severity, "path": path, "note": note}
                          for severity, path, note in run.findings],
             "checked": list(run.affected_paths), "head_sha": head,
@@ -1813,10 +1848,9 @@ async def _build_suite_runs(session: AsyncSession, refs: _Refs) -> None:
     if owner is None or link is None or not await learning_suite.is_connected(session):
         return
     person = await work_service.caller_for(session, owner, None, is_agent=False)
-    tokens = {
-        t.label: t for t in (await session.execute(
-            select(AgentTokenRecord).where(AgentTokenRecord.user_id == owner.id)
-        )).scalars().all() if t.label
+    tokens = {  # the sessions the agent work already runs as
+        (t.user_id, t.label): t
+        for t in (await session.execute(select(AgentTokenRecord))).scalars().all()
     }
     for spec in refs.ds.projects:
         for run in spec.suite_runs:
@@ -2025,6 +2059,7 @@ async def load_seed_data(
     await _build_learning_suite(session, refs)
     await _build_knowledge(session, refs)
     await _build_suite_runs(session, refs)
+    await _share_knowledge(session, refs)
     await _build_review_notes(session, refs)
     await _build_features(session, refs)
     await session.commit()

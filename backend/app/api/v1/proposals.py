@@ -46,7 +46,7 @@ from app.schemas.proposal import (
     ProposalReviseRequest,
     ProposalSourceDoc,
 )
-from app.services import access
+from app.services import access, wbs
 from app.services import proposals as svc
 from app.services.proposal_preview import build_proposal_preview
 from app.services.scheduling import CycleError
@@ -322,15 +322,18 @@ async def revise_proposal(
     try:
         await svc.revise_proposal(session, proposal, payload)
     except svc.RevisionRejectedError as exc:
+        errors = [
+            {"item_id": i.item_id, "add_index": i.add_index, "error": i.error}
+            for i in exc.issues
+        ]
+        coded = next((i for i in exc.issues
+                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF)), None)
+        if coded is not None:  # as staging and applying answer it
+            raise HTTPException(status_code=422, detail={
+                "code": coded.code, "message": coded.error, "errors": errors}) from exc
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "invalid_items",
-                "errors": [
-                    {"item_id": i.item_id, "add_index": i.add_index, "error": i.error}
-                    for i in exc.issues
-                ],
-            },
+            detail={"code": "invalid_items", "errors": errors},
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -364,6 +367,26 @@ async def review_items_bulk(
     return await _detail(session, proposal)
 
 
+async def _parent_issues(session: SessionDep, proposal: Proposal) -> dict[int | None, str]:
+    """Each item whose parent the proposal cannot have, as its items now stand."""
+    items = await svc.load_items(session, proposal)
+    with session.no_autoflush:
+        issues = await svc.check_items(session, proposal.scope_level, proposal.scope_id, items)
+    return {i.item_id: i.error for i in issues if i.code == wbs.INVALID_PARENT}
+
+
+async def _refuse_bad_parent(
+    session: SessionDep, proposal: Proposal, known: dict[int | None, str]
+) -> None:
+    """422 `invalid_parent` (nothing kept) when an inline edit of a parent makes a problem
+    that was not there, on whichever item it shows: a loop may close through another change."""
+    for item_id, error in (await _parent_issues(session, proposal)).items():
+        if known.get(item_id) != error:
+            await session.rollback()
+            raise HTTPException(status_code=422,
+                                detail={"code": wbs.INVALID_PARENT, "message": error})
+
+
 @router.patch("/{proposal_id}/items/{item_id}", response_model=ProposalItemRead)
 async def review_item(
     session: SessionDep,
@@ -386,6 +409,10 @@ async def review_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
     fields_set = payload.model_fields_set
+    # An edit that sets or clears a parent is judged against what was wrong before it.
+    parent_edit = "overrides" in fields_set and (
+        "parent_id" in (payload.overrides or {}) or "parent_id" in (item.overrides or {}))
+    known = await _parent_issues(session, proposal) if parent_edit else {}
     if "excluded" in fields_set and payload.excluded is not None:
         item.excluded = payload.excluded
 
@@ -425,6 +452,9 @@ async def review_item(
             item.overrides = None
             item.overridden_by_user_id = None
             item.overridden_at = None
+
+    if parent_edit:
+        await _refuse_bad_parent(session, proposal, known)
 
     await session.commit()
     await session.refresh(item)

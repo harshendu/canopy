@@ -7,12 +7,15 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
 from app.services import alerts, stage_policy, work_brief, work_queue
 from app.services.flow import ColumnDef
 from app.services.stage_policy import (
     ActorFact,
     ArtifactFact,
     CheckSpec,
+    Claimants,
     EvalContext,
     PullRequestFact,
 )
@@ -78,6 +81,130 @@ def test_a_workflow_without_an_in_progress_column_has_no_agent_stage() -> None:
     pipeline = stage_policy.default_pipeline([ColumnDef("Open", "todo", 0),
                                               ColumnDef("Closed", "done", 1)])
     assert pipeline.roles() == []
+
+
+# --------------------------------------------------------------------------- #
+# Who may claim (claimants)
+# --------------------------------------------------------------------------- #
+
+NAMES = [c.name for c in COLUMNS]
+
+
+def _parsed(column: str, **doc: object) -> stage_policy.StageDef:
+    """The stage `apply_policy_doc` makes of one column's document."""
+    stage = next(s for s in stage_policy.bare_stages(COLUMNS) if s.status_name == column)
+    stage_policy.apply_policy_doc(stage, doc, NAMES)
+    return stage
+
+
+def test_claimants_parse_and_round_trip() -> None:
+    review = {"worked_by": "reviewer"}
+    everyone = _parsed("In Review", **review, claimants={"also": "contributors"})
+    assert everyone.claimants == Claimants("contributors")
+    assert everyone.policy_doc()["claimants"] == {"also": "contributors"}
+    named = _parsed("In Review", **review,
+                    claimants={"also": "engineers", "engineer_ids": [7, 3, 7]})
+    assert named.claimants == Claimants("engineers", (7, 3))
+    assert named.policy_doc()["claimants"] == {"also": "engineers", "engineer_ids": [7, 3]}
+    # A QA column, and a custom role whose artifact is a review, hand off one too.
+    assert _parsed("In Review", worked_by="qa", claimants={"also": "contributors"}).claimants
+    custom = _parsed("In Review", worked_by="security", artifact="review",
+                     claimants={"also": "contributors"})
+    assert custom.claimants == Claimants("contributors")
+    # The default: nothing, `{}` or a null `also` — and the document leaves the key out.
+    for unset in (None, {}, {"also": None}, {"also": None, "engineer_ids": [1]}):
+        stage = _parsed("In Review", **review, claimants=unset)
+        assert stage.claimants is None and "claimants" not in stage.policy_doc(), unset
+    assert "claimants" not in _parsed("In Review", **review).policy_doc()
+    # Re-reading the stored form keeps it.
+    assert _parsed("In Review", **named.policy_doc()).claimants == named.claimants
+
+    # Only a column that hands off a review or a QA report can widen it: a hand-off column, a
+    # decision column, a queue column, and a reviewer role that hands off a hand-off.
+    refused = "Only a column that hands off a review or a QA report can widen who may claim"
+    for column, doc in (("In Progress", {"worked_by": "implementer"}),
+                        ("In Review", {"worked_by": "human"}),
+                        ("To Do", {"worked_by": None}),
+                        ("In Review", {"worked_by": "reviewer", "artifact": "handoff"}),
+                        ("In Review", {"worked_by": "security"})):
+        with pytest.raises(stage_policy.PolicyError, match=refused) as err:
+            _parsed(column, **doc, claimants={"also": "contributors"})
+        assert err.value.column == column
+
+    also = r"claimants\.also must be contributors \| engineers"
+    for bad in ({"also": "everyone"}, {"also": 1}, "contributors", ["contributors"]):
+        with pytest.raises(stage_policy.PolicyError, match=also):
+            _parsed("In Review", **review, claimants=bad)
+    for ids in (None, [], "3", 3, ["3"], [True], list(range(1, 52))):
+        doc = {"also": "engineers", **({"engineer_ids": ids} if ids is not None else {})}
+        with pytest.raises(stage_policy.PolicyError, match="Name 1 to 50 engineers"):
+            _parsed("In Review", **review, claimants=doc)
+    assert len(_parsed("In Review", **review, claimants={
+        "also": "engineers", "engineer_ids": list(range(1, 51))}).claimants.engineer_ids) == 50
+    # An id no database holds is refused by name, not sent to the database.
+    for unknown in (0, -4, 2**31):
+        with pytest.raises(stage_policy.PolicyError, match=f"No such engineer: {unknown}"):
+            _parsed("In Review", **review,
+                    claimants={"also": "engineers", "engineer_ids": [unknown]})
+
+
+REVIEWED = stage_policy.pipeline_from_policies(COLUMNS, {
+    "In Progress": {"worked_by": "implementer", "pulls_from": ["To Do"]},
+    "In Review": {"worked_by": "reviewer"},
+})
+
+
+def _review_ready(claimants: Claimants | None, caller: CallerFacts,
+                  **task: object) -> work_queue.Readiness:
+    """A review of a task assigned to engineer 8, in the review column."""
+    pipeline = stage_policy.pipeline_from_policies(COLUMNS, {
+        "In Progress": {"worked_by": "implementer"},
+        "In Review": {"worked_by": "reviewer",
+                      **({"claimants": claimants.to_doc()} if claimants else {})},
+    })
+    fields: dict[str, object] = {"assignee_engineer_id": 8, **task}
+    return work_queue.readiness(_task("In Review", **fields), pipeline, "reviewer", intake="on",
+                                caller=caller, now=NOW)
+
+
+def _engineer(*ids: int, **kw: object) -> CallerFacts:
+    """A caller who may not plan, with these engineer records (none: no record at all)."""
+    args: dict[str, object] = {"may_plan": False, "engineer_id": ids[0] if ids else None,
+                               "engineer_ids": set(ids), "contributor": True, **kw}
+    return CallerFacts(**args)  # type: ignore[arg-type]
+
+
+def test_claimants_admit_only_on_an_assigned_task() -> None:
+    contributors = Claimants("contributors")
+    named = Claimants("engineers", (5,))
+    # By default only the assignee and the planners.
+    assert _review_ready(None, _engineer(5)).reason == "not_permitted"
+    assert _review_ready(None, _engineer(8)).ready
+    assert _review_ready(None, CallerFacts(may_plan=True, engineer_id=1)).ready
+    # Widened: a contributor with an engineer record, or a named engineer (by any record).
+    assert _review_ready(contributors, _engineer(5)).ready
+    assert _review_ready(named, _engineer(5)).ready
+    assert _review_ready(named, _engineer(6, 5)).ready
+    assert _review_ready(named, _engineer(6)).reason == "not_permitted"
+    for claimants in (contributors, named):
+        # A viewer and a user with no engineer record are never admitted.
+        assert _review_ready(claimants, _engineer(5, contributor=False)).reason == "not_permitted"
+        assert _review_ready(claimants, _engineer()).reason == "not_permitted"
+        # A token's role and project limits still narrow.
+        narrowed = _engineer(5, roles_allowed=["implementer"])
+        assert _review_ready(claimants, narrowed).reason == "role_not_allowed"
+        elsewhere = _engineer(5, project_ids_allowed=[99])
+        assert _review_ready(claimants, elsewhere).reason == "not_permitted"
+    # An unassigned task is as before: a record claims it (and becomes its owner), none cannot.
+    for claimants in (None, contributors, named):
+        assert _review_ready(claimants, _engineer(6), assignee_engineer_id=None).ready
+        assert _review_ready(claimants, _engineer(contributor=False),
+                             assignee_engineer_id=None).reason == "no_accountable_owner"
+    # The claim-time checks come after being admitted.
+    verdict = work_queue.readiness(
+        _task("In Review", assignee_engineer_id=8), REVIEWED, "reviewer", intake="on",
+        caller=_engineer(5), now=NOW, claim_failures=["distinct_actor"])
+    assert verdict.reason == "not_permitted"
 
 
 # --------------------------------------------------------------------------- #
@@ -529,3 +656,52 @@ def test_recurring_review_notes_become_rule_suggestions() -> None:
     # Already a rule that says it: nothing to suggest.
     assert rs.suggest(notes, [("migration-tests", "Migrations come with a test",
                                "Every schema change has a migration test")]) == []
+
+
+def test_a_probation_count_stored_before_the_bound_still_asks() -> None:
+    facts = stage_policy.ConditionFacts(agent_done_count=10**6)
+    assert stage_policy.matched_conditions(["probation:1000000000"], facts) == [
+        "Fewer than 1000000000 agent-worked tasks have reached done in this project"]
+    # A count `int()` can't read (a superscript, thousands of digits) is one no project reaches:
+    # the person still looks.
+    for unread in ("probation:\u00b2", "probation:" + "9" * 5000):
+        assert stage_policy.matched_conditions([unread], facts), unread[:20]
+    # One the project has passed asks nothing, as ever.
+    assert stage_policy.matched_conditions(
+        ["probation:5"], stage_policy.ConditionFacts(agent_done_count=5)) == []
+
+
+def test_a_viewers_approval_is_no_pr_approval() -> None:
+    target = stage_policy.StageDef(
+        status_name="Done", category="done", position=4,
+        enter_checks=[CheckSpec("pr_approved", {}, "block")])
+
+    def approved(*logins: str) -> stage_policy.Evaluation:
+        pr = PullRequestFact(state="open", approved_by=list(logins))
+        return stage_policy.evaluate(target, EvalContext(
+            actor="system", pull_request=pr, requester_logins=frozenset({"bea-gh"}),
+            viewer_logins=frozenset({"sam-gh"})))
+
+    [refused] = approved("SAM-GH", "bea-gh").failures
+    assert refused.message == ("No approval from someone other than the requester "
+                               "(a viewer's doesn't count)")
+    [refused] = approved("bea-gh").failures
+    assert refused.message == "No approval from someone other than the requester"
+    assert approved("Sam-gh", "tess-gh").results[0].message == "Approved by tess-gh"
+
+
+
+def test_the_requesters_own_approval_never_counts_whatever_the_capitals() -> None:
+    """GitHub logins are case-insensitive: "Bea-GH" is the requester "bea-gh"."""
+    target = stage_policy.StageDef(
+        status_name="Done", category="done", position=4,
+        enter_checks=[CheckSpec("pr_approved", {}, "block")])
+
+    def approved(*logins: str) -> stage_policy.Evaluation:
+        pr = PullRequestFact(state="open", approved_by=list(logins))
+        return stage_policy.evaluate(target, EvalContext(
+            actor="system", pull_request=pr, requester_logins=frozenset({"Bea-gh"})))
+
+    [refused] = approved("BEA-GH", " bea-gh ").failures
+    assert refused.message == "No approval from someone other than the requester"
+    assert approved("bEa-Gh", "tess-gh").results[0].message == "Approved by tess-gh"

@@ -31,6 +31,7 @@ from app.models.project import (
     Task,
 )
 from app.models.risk_register import RiskItem
+from app.models.scenario import Scenario
 from app.models.team import Allocation, Engineer, EngineerAvailability
 from app.schemas.entities import (
     CriticalPathHandoff,
@@ -56,6 +57,7 @@ from app.services.access import (
 )
 from app.services.board import completion_dates, history_points, leaves_of
 from app.services.capacity import AvailabilitySpan
+from app.services.cascade import delete_scenarios
 from app.services.cross_project import CPDep, CPTask, cross_project_critical_path
 from app.services.drift import level as drift_level
 from app.services.forecast import monte_carlo_forecast, weekly_throughput
@@ -233,6 +235,11 @@ async def delete_initiative(
         )
     ).scalars().all():
         await session.delete(lead)
+    # Its what-if scenarios are simulations of it alone: they go with it.
+    scenarios = await session.execute(
+        select(col(Scenario.id)).where(col(Scenario.initiative_id) == initiative_id)
+    )
+    await delete_scenarios(session, [i for i in scenarios.scalars().all() if i is not None])
     # Unlink sub-projects rather than cascade-deleting them (projects outlive initiatives).
     projects = (
         await session.execute(select(Project).where(Project.initiative_id == initiative_id))

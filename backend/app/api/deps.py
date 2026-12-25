@@ -193,6 +193,18 @@ DocApprovalHuman = Annotated[None, Depends(human_only(
     DOC_APPROVAL_WHAT_TO_DO, "A document's approval is a person's."))]
 
 
+KNOWLEDGE_SHARE_WHAT_TO_DO = (
+    "Sharing knowledge is a person's choice: they do it in canopy, on the project's Governance "
+    "-> Knowledge tab (Share with everyone). Tell the user; the entries stay theirs until then."
+)
+ShareHuman = Annotated[None, Depends(human_only(KNOWLEDGE_SHARE_WHAT_TO_DO))]
+KNOWLEDGE_STOP_WHAT_TO_DO = (
+    "Stopping a share is a person's act: the person who shared, a planner of the project or an "
+    "admin does it in canopy, on Governance -> Knowledge."
+)
+StopHuman = Annotated[None, Depends(human_only(KNOWLEDGE_STOP_WHAT_TO_DO))]
+
+
 async def require_admin(user: CurrentUser) -> User:
     if user.role != UserRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")

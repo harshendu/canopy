@@ -24,7 +24,8 @@ calls, make only those; the contract below still holds.
    compaction or a clear the plugin's hook reminds you of this session's claims, and on a resumed
    session its first heartbeat does (after your first tool calls) — check anyway.
 2. **Claim.** `claim_work(role=…)` (default role `implementer`; pass `repo="owner/name"` in a
-   checkout). It returns the claim **and the brief**. Nothing ready → `claim: null` with
+   checkout). A task assigned to someone else is theirs or a planner's, unless a person widened
+   who may claim its review or QA column. It returns the claim **and the brief**. Nothing ready → `claim: null` with
    `reasons` (and `retry_after_s`): report why and stop — or wait as your runner says
    (`wait_s` ≤ 25). Never start work on a task you haven't claimed. One claim at a time.
 3. **Read the brief.** Sections with `trust: "policy"` — `stage` (your instructions and the
@@ -52,7 +53,10 @@ calls, make only those; the contract below still holds.
 7. **Hand off.** `submit_work` (implementer) or `submit_review` (reviewer / QA). canopy either
    advances the card, opens a gate for a person, or refuses with `checks_failed` and the list
    of what's missing — nothing was saved and the claim is still yours: fix and resubmit.
-   `check_advance(task_id)` shows the same evaluation before you submit.
+   `check_advance(task_id)` shows the same evaluation before you submit. Tell the user the
+   answer's `evaluation.advisories` messages: they never block. On rework,
+   `history.findings[].criteria_not_met` lists the acceptance criteria a failed review found not
+   met (`criterion_ref`, `verdict`, `note`): fix each, and tell the user which they were.
 8. **Never end holding a claim.** Hand off, ask, or `release_work(claim_id, reason, note)` with
    a note the next session can act on. (`needs_human=True` when a person must look before
    anyone retries.)
@@ -73,14 +77,15 @@ as `moved_without_clearance`, ends your claim and alerts the team.
 | You see | It means | Do |
 |---|---|---|
 | `claim: null` + `reasons` | nothing is ready for that role | say why; don't work around it |
-| `not_ready` (+ `reasons`) | that task can't be worked now | pick other work |
+| `not_ready` (+ `reasons`) | that task can't be worked now | pick other work; for `not_permitted`, tell the user the message (who can claim and who can widen it) |
 | `already_claimed` | another session has it | leave it |
 | `claim_limit` (+ `held_roles`) | your token holds a claim already: this session's, or another session's in another role | finish or resume yours (`get_work_brief`); leave another session's to it |
 | `claim_lost` (409) | your lease ended and the task moved on | **stop**; push nothing more for it |
 | heartbeat `directive: "stop"` | taken over, undelegated, cancelled, or intake off | stop; say what state the branch is in |
 | `checks_failed` | the hand-off doesn't meet the exit contract | fix what's listed, resubmit |
 | `use_work_claim` | you tried `move_task` on a delegated card | use the worker verbs |
-| `wrong_artifact` | your stage hands off something else | an implementer `submit_work`s, a reviewer / QA session `submit_review`s |
+| `to_status_not_allowed` (422) | you can claim this column's work, but only move the card to the next column or back | leave out `to_status`, resubmit |
+| `wrong_artifact` | your stage hands off something else | an implementer `submit_work`s, a reviewer / QA session `submit_review`s; if the message says the column is no longer worked as your role, `release_work` instead of submitting again |
 | `plan_missing` | the stage requires a plan first | `submit_plan`, then hand off |
 | `invalid_criterion` | a QA case names a criterion the task doesn't have | name the brief's criteria, resubmit |
 | `invalid_branch` (422) | the hand-off's or heartbeat's `branch` isn't a git ref name | send the branch as git names it, or leave it out |
@@ -94,7 +99,8 @@ as `moved_without_clearance`, ends your claim and alerts the team.
 ## What people do (not you)
 
 Delegating a task, switching a project's intake, deciding a gate (approve a plan, answer a
-question, retry a parked task) and editing stage policy are **human-only** — there are no tools
+question, retry a parked task) and editing stage policy (who may claim a column included) are
+**human-only** — there are no tools
 for them. When a gate is open, tell the user where it is (`review_url`, or `list_gates(mine=True)`
 for everything waiting on them). `wait_for_gate` can wait up to 25 seconds; don't poll in a
 loop — once a person decides, the task is offered again and the next claim's brief carries the

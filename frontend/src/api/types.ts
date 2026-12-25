@@ -210,6 +210,8 @@ export interface Task {
   story_points: number | null;
   deadline: string | null;
   assignee_engineer_id: number | null;
+  /** The spec the task implements, if any. */
+  spec_id?: number | null;
   tags: string[];
   estimate_optimistic: number | null;
   estimate_likely: number | null;
@@ -680,6 +682,8 @@ export interface Engineer {
   github_login: string | null;
   timezone: string | null;
   committed_hours_per_week: number | null;
+  /** The linked account is a viewer (read-only): it can claim no work. */
+  viewer?: boolean;
 }
 
 export type UserRole =
@@ -921,6 +925,8 @@ export interface BoardClaim {
   label: string | null;
   since: string;
   heartbeat_age_s: number;
+  /** Whose session it is: the account's name, `user <id>` when it has none. */
+  holder_name?: string | null;
 }
 
 /** The open gate holding a card for a person. */
@@ -2599,6 +2605,8 @@ export interface WorkClaim {
   pr_url: string | null;
   usage: Record<string, unknown> | null;
   profile?: ClaimProfile | null;
+  /** Whose session it is: the account's name, `user <id>` when it has none. */
+  holder_name?: string | null;
 }
 
 export interface TaskArtifact {
@@ -2617,6 +2625,24 @@ export interface TaskArtifact {
   created_at: string;
   /** A review or a QA report: how distinct its session was from the hand-off's. */
   distinct?: Distinctness | null;
+  /** Who recorded it: the account's name, `user <id>` when it has none. */
+  author_name?: string | null;
+  /** A review with a verdict per criterion: the task's must criteria it gave none. */
+  must_not_judged?: number | null;
+}
+
+/** A reviewer's verdict on one acceptance criterion, as a review keeps it in
+ *  `data.criteria`. It never changes the spec's criterion. */
+export type CriterionVerdictValue = "met" | "partly" | "not_met" | "cannot_tell";
+
+export interface CriterionVerdict {
+  criterion_ref: string;
+  criterion_id?: number | null;
+  verdict: CriterionVerdictValue;
+  note?: string | null;
+  deferred_reason?: string | null;
+  /** The criterion's text when it was reviewed. */
+  text?: string | null;
 }
 
 export interface GateOption {
@@ -2666,6 +2692,8 @@ export interface Gate {
   may_decide: boolean;
   /** Approved, but the next column's checks aren't met yet (e.g. the PR isn't merged). */
   waiting_for_evidence: boolean;
+  /** Why the caller may not decide this open gate, when separation of duties is why. */
+  blocked_reason?: "requester" | "handed_off" | null;
   tracker_transition?: TrackerTransition | null;
   /** The task's latest review and QA report, each with how distinct its session was. */
   distinct?: Distinctness[];
@@ -2725,6 +2753,8 @@ export interface TaskExecution {
   exit_contract: Record<string, unknown> | null;
   readiness: { intake: AgentIntake; by_role: Record<string, RoleReadiness> } | null;
   tracker_transition?: TrackerTransition | null;
+  /** The viewer may delegate, take back and add guidance (a planner, or the assignee). */
+  may_manage?: boolean;
 }
 
 /** A move canopy cleared on a mirrored ticket but may not make itself (§17): someone makes it
@@ -2827,8 +2857,17 @@ export interface CheckpointDoc {
   decision?: DecisionDoc;
 }
 
+/** Who, besides the assignee and the project's planners, may claim a review or QA column's
+ *  work on a task assigned to someone else. Absent = no one else. */
+export interface ClaimantsDoc {
+  also: "contributors" | "engineers";
+  /** `engineers` only: who may (1 to 50). */
+  engineer_ids?: number[];
+}
+
 export interface StagePolicyDoc {
   worked_by: string | null;
+  claimants?: ClaimantsDoc | null;
   artifact?: "handoff" | "review" | "qa_report" | null;
   instructions?: string;
   pulls_from?: string[] | null;
@@ -3350,6 +3389,8 @@ export interface FeatureTask {
   review_verdict: string | null;
   has_qa_report: boolean;
   merged_at: string | null;
+  /** the assignee engineer's name, never an email address; null with no assignee or no usable name */
+  assignee_name: string | null;
   pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
 }
 
@@ -3494,6 +3535,10 @@ export interface KnowledgeEntry {
   /** a run recipe's targets; empty for any other kind */
   targets: RunTarget[];
   pushed_at: string | null;
+  /** whose share of their own index shows the entry; null when nothing shares it that way */
+  shared_by: string | null;
+  /** the caller pushed it */
+  yours: boolean;
 }
 
 /** Where a run recipe's verify can run (§7.6: configuration, tokens only). */
@@ -3539,6 +3584,46 @@ export interface KnowledgeSummary {
 export interface KnowledgeList {
   entries: KnowledgeEntry[];
   summary: KnowledgeSummary | null;
+}
+
+// --- Sharing your own index (GET /knowledge/indexes, /knowledge/shares) ---
+
+/** One entry of your own index, as the share dialog lists it. */
+export interface KnowledgeIndexTitle {
+  ref: string;
+  kind: KnowledgeKind;
+  title: string;
+  state: KnowledgeState;
+  home_url: string | null;
+  targets: RunTarget[];
+}
+
+/** One pusher's index on a project: the unit that is shared. */
+export interface KnowledgeIndex {
+  index_key: string;
+  scope_label: string | null;
+  /** the pusher's name */
+  owner: string;
+  yours: boolean;
+  shared: boolean;
+  share_id: number | null;
+  shared_at: string | null;
+  stopped_at: string | null;
+  stopped_by: string | null;
+  /** the person who stopped it is its owner */
+  stopped_by_owner: boolean;
+  /** live entries */
+  entries: number;
+  /** yours only */
+  titles: KnowledgeIndexTitle[];
+  /** yours only: names what was listed, so a share covers exactly that */
+  digest: string | null;
+  can_share: boolean;
+  can_stop: boolean;
+}
+
+export interface KnowledgeIndexList {
+  indexes: KnowledgeIndex[];
 }
 
 export interface ComponentKnowledge {
@@ -3716,6 +3801,8 @@ export interface TraceDecision {
     shown_state: string;
     home_url: string | null;
     personal: boolean;
+    shared_by: string | null;
+    yours: boolean;
   }[] | null;
 }
 

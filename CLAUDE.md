@@ -229,6 +229,24 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   never overturns another task's failed verdict), with the first deciding case's
   `evidence_url` (checked by `specs.check_evidence_url`, as the evidence route checks it). Both happen before the checks, are undone by
   a refusal (`kept` false), and work standalone too.
+  **Who may claim** (`StagePolicy.claimants`, migration `a7c31e9b4d20`, only on a column handing
+  off `review`|`qa_report`, human-only; default: the assignee or a planner): contributors or named
+  engineers with an engineer record may claim a task assigned to someone else
+  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it). A
+  claim only the setting admits moves the card to the next column or back (422
+  `to_status_not_allowed`) and, on those columns, can neither write the plan nor rewrite its steps
+  (`work_service.may_write_plan`); replacing a task's components is a planner's or the
+  assignee's. **Separation:** column gates and `handoff_approval` exclude everyone who handed off
+  work on the task (`gates.excluded_users`, a ladder that keeps someone able to decide, set when the
+  gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded from
+  deciding in canopy, though a GitHub approval by whoever's session asked still does not count; on a
+  gate that excludes someone, a reassign that leaves nobody outside the set able to decide is 422
+  `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
+  `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
+  are advisories only. Claim, artifact and gate reads carry display names, never emails.
+  The suite (0.39.0, its own repository) sends those verdicts, counts a canopy review for a story's
+  review checks and takes a story built elsewhere from canopy's hand-off, so canopy's records are
+  the state it reads (`docs/LEARNING_SUITE.md` §16.23).
   **Rules** (`DeliveryRule`, pure `rules.py` merge: workspace → team → project, nearest wins
   unless locked, stricter attestation wins) are guidance in the brief or Definition-of-Done
   attestations a hand-off must carry. `agent_flow.py` (pure) + `agent_flow_service.py` compute the
@@ -311,12 +329,16 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `claim_read`). **The knowledge index** (C5, USER_FLOWS §LS5b, as built §16.10, reviewed
   §16.12): what the suite knows as titles and links, never content — `KnowledgeEntry` (house
   rules, decision checks, component profiles, lessons, run recipes with their targets) and
-  `KnowledgeComponentLink`; an index belongs to its scope and its home, so an entry is one per
+  `KnowledgeComponentLink`, and a person's `KnowledgeShare`; an index belongs to its scope and its home, so an entry is one per
   (source, scope, home, reference), the reference case-folded (`entry_key`, a SHA-256, unique);
-  `knowledge_index.apply_push` is the only writer and `knowledge_index.py` the only module in
-  `app/` naming the two tables (pinned in `tests/test_knowledge_index.py`); visibility is
-  worked out on each read from the home document (shared while it is, else personal to the
-  pusher, never under impersonation), and pushing from a shared home needs a writer of it and a
+  `knowledge_index.apply_push` is the only writer of entries, `share_index` and `_end_share` the
+  only writers of `KnowledgeShare` (migration `c9e53fbd6f42`, after `a7c31e9b4d20`, with
+  `KnowledgeEntry.index_key`), and `knowledge_index.py` the only module in `app/` naming the three
+  tables (pinned in `tests/test_knowledge_index.py`); visibility is worked out on each read from
+  the home document and the owner's share (shared while either is, else personal to the pusher,
+  never under impersonation). Sharing is the owner's act, of a project scope only, human-only, by
+  `POST /knowledge/shares` with the digest of what was listed; no MCP tool; a push answers
+  `shared_through`. Pushing from a shared home needs a writer of it and a
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
   `source_version` and retires only what no push at it listed; every bound answers with its
   own code; stale is computed per read; the summary's `rule_counts_sent` says whether any live
@@ -339,10 +361,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   the suite reads `list_rules` as its pack `canopy.<project>`); a `code_binding` proposal item
   brings learned paths (`services/code_bindings.py`, shared with the direct route: compared in
   Python, a GitHub connection or a repository, 409 `binding_exists`); applying any proposal is a
-  planning write on its scope. canopy speaks contract 2.4 (`suite_vocabulary.CONTRACT_VERSION`;
-  a suite at 2.0, 2.1, 2.2 or 2.3 still connects): `plugin/mcp_server/tests/test_contract_pin.py`
-  pins all 61 calls of 2.4 (the same as 2.3's: it adds no call) against the tools beside 2.3's 61,
-  2.2's 58 and 2.1's 48
+  planning write on its scope. canopy speaks contract 2.5 (`suite_vocabulary.CONTRACT_VERSION`;
+  a suite at 2.0, 2.1, 2.2, 2.3 or 2.4 still connects): `plugin/mcp_server/tests/test_contract_pin.py`
+  pins all 61 calls of 2.5 (2.4's and 2.3's calls; 2.5 adds one argument, a review's `criteria`)
+  against the tools beside 2.4's 61, 2.3's 61, 2.2's 58 and 2.1's 48
   (`tests/data/contract-<v>-calls.json`, from the suite's `tools/canopy/contract.json`), and
   `backend/tests/test_learning_suite_contract.py` holds the version equal to the newest pin, the
   profile cases' major, the handshake tool and this line — raising it means a new pin and each
@@ -355,8 +377,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   and to follow its 0.34.2, which answers canopy's asks 1 to 12 still at 2.3 (the knowledge
   sheet's link, rule counts, `DR:<key>` citations, profiles by pack id, a theme's paths), is
   §16.19, with the asks of the suite in §18; what 2.4 adds, the suite's run ledger's `run`, `packs`
-  and `items` in an artifact's provenance, is §16.20. Features are C2 (below); stories are C3; the
-  measures and a feature's traceability are C6 (as built §16.14).
+  and `items` in an artifact's provenance, is §16.20; canopy's half of the five high gaps, which
+  raised the contract to 2.5, is §16.22, and the suite's half (a second machine taking a story over,
+  a canopy review counting, a hand-over file; suite 0.39.0) is §16.23. Features are C2 (below);
+  stories are C3; the measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a
   project and its tasks: nine stages (idea, requirements, design, plan, build, review, verify,
@@ -736,6 +760,19 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
     `delete_project_cascade`), which clears FK-referencing rows in child→parent order — a bare
     `session.delete()` 500s on PG/MySQL and silently orphans on SQLite. `tests/test_cascade_delete.py`
     verifies it under `PRAGMA foreign_keys=ON` over the full demo graph, so a missed table fails CI.
+    A live dependency, milestone, allocation or time off is deleted through
+    `cascade.delete_planning_row` (it marks the scenario copies removed, so a scenario apply never
+    brings it back), and a new DELETE route or foreign key must be covered by
+    `test_every_delete_route_answers_and_leaves_no_reference` (`tests/test_delete_portability.py`).
+  - **No `UPDATE` or `DELETE` whose subquery reads the table it changes:** MySQL refuses it (error
+    1093) though SQLite, PostgreSQL and MariaDB accept it. Read the ids first or filter directly
+    (`tests/test_delete_portability.py`).
+  - **A loop that rolls back its session** (a long poll, a retry) refreshes `caller.user` and
+    `caller.token` before reading them again: the rollback expires them.
+  - **MariaDB 11.6.2+** turns `innodb_snapshot_isolation` on, so a locking read or update of a row
+    committed since the transaction's snapshot fails (1020) where MySQL reads it: every engine goes
+    through `app/core/db.configure`, which turns it off on each connection (`tests/test_db_engine.py`;
+    CI runs the concurrent claims and shares on 11.8).
 - MCP tools (`plugin/mcp_server/tools/`) are curated — one per architect intent, not a 1:1 mirror of
   REST routes (~200 across projects/planning/proposals/work queue/connectors/tracking/team/architecture/
   scenarios/specs/docs/delivery/outcomes/sprints/learning suite/lifecycle; tracker tools are neutral — `sync_tracker`,
