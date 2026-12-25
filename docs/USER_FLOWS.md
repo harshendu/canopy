@@ -5406,7 +5406,7 @@ team member via `Engineer.user_id` (§A5).
   approver its gate does not exclude); moving on is the feature's owner's too. Plan, build and
   review pass by themselves (§FL3), so they are never "ready". A row opens the feature; five
   rows, then **Show all**. **API:** `GET /api/v1/me/features`; a session reads the same list as
-  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N sign-offs wait for you" under it
+  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N decisions wait for you" under it
   counts the open gates you may decide and links to **Reviews → Decisions** (§AE4).
 - **UI:** `/me` (also "My work" at the top of the sidebar) → the user's profile (role + linked
   engineer's GitHub / timezone / committed hours / skill tags), what waits for them (above), the

@@ -60,7 +60,7 @@ export function SignoffsWaiting({ count }: { count: number }) {
   return (
     <p className="text-sm">
       <Link to="/reviews?tab=decisions" className="font-medium text-canopy-700 hover:underline">
-        {count === 1 ? "1 sign-off waits for you" : `${count} sign-offs wait for you`}
+        {count === 1 ? "1 decision waits for you" : `${count} decisions wait for you`}
       </Link>
     </p>
   );

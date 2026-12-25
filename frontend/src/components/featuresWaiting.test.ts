@@ -50,9 +50,9 @@ describe("Features waiting for you", () => {
 describe("the sign-offs line", () => {
   it("counts them and links to where they are decided", () => {
     expect(render(createElement(SignoffsWaiting, { count: 0 }))).toBe("");
-    expect(render(createElement(SignoffsWaiting, { count: 1 }))).toContain("1 sign-off waits for you");
+    expect(render(createElement(SignoffsWaiting, { count: 1 }))).toContain("1 decision waits for you");
     const html = render(createElement(SignoffsWaiting, { count: 3 }));
-    expect(html).toContain("3 sign-offs wait for you");
+    expect(html).toContain("3 decisions wait for you");
     expect(html).toContain('href="/reviews?tab=decisions"');
   });
 });
