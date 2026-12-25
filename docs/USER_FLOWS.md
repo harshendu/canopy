@@ -1510,7 +1510,9 @@ review it, alternatives, reversibility, and a discussion thread.
 ### G8. Traceability ledger — what implemented a decision, and is it still honored **[new — v2 §T]**
 - **What:** each decision joined to the work that **implements** it (`Task.implements_adr_id`)
   or **touches what it governs** (tasks tied to its components — a session's plan resolves the
-  components its paths touch, §AE3), the **pull requests** behind that work, the **reviews** that
+  components its paths touch, §AE3) or **delivers a story of the feature it was made for** (read
+  from the feature each time, no link written; not an abandoned feature's, and none with
+  `planning.lifecycle` off), the **pull requests** behind that work, the **reviews** that
   checked the work against it (a review whose `checked` list names it, e.g. `ADR-0001` or
   `ADR-1` — the number padded or not, at most nine digits, and `ADR-120` is never `ADR-12`;
   while canopy is connected to the learning suite, a review whose citations name it too, §LS5a),
@@ -1520,13 +1522,15 @@ review it, alternatives, reversibility, and a discussion thread.
   from those facts, never stored — the first that holds, worst first: **violated** (a fitness rule
   is broken in the code), **unimplemented** (the scan finds no code implementing it), **at risk**
   (open drift on its components, or the reviews that checked it failed), **in progress** (its
-  implementing work is still open), **no linked work**, **not binding yet** (not accepted),
+  implementing work is still open: the tasks linked as implementing it, else its feature's
+  stories, one without a task included), **no linked work**, **not binding yet** (not accepted),
   **honored**, **retired** (superseded, deprecated or rejected).
 - **UI:** project → **Architecture → Decisions** → the **Traceability ledger** panel: one row per
   decision, worst first, with the reason and the counts (tasks done, PRs merged, rules broken,
   reviews that checked it, artifacts that cite it — connected only —, open drift); a row opens
   the decision. Expand a decision → **Traceability**: the verdict and why, what it governs, the
-  tasks that implement it and those that touch what it governs, their PRs (merged / open /
+  tasks that implement it, those that touch what it governs and the stories of its
+  feature, their PRs (merged / open /
   closed, checks), the reviews that checked it, **Cited by the learning suite in** (each task's
   plan, hand-off, review or QA report that cites it; connected only), each fitness rule
   (**Broken** / **No open violation**) and the open drift. Planners **link**
@@ -1548,7 +1552,8 @@ review it, alternatives, reversibility, and a discussion thread.
 - **Where:** pure `app/services/traceability.py` (facts → verdict, ledger row) +
   `traceability_service.py` (loads the facts; the ledger reads the project's plans, open drift
   and whether the suite is connected once; no stored text can make it fail);
-  `tests/test_traceability.py`, `tests/test_c4_review.py` §5. The demo links implementing tasks and seeds drift with the
+  `tests/test_traceability.py`, `tests/test_feature_reach.py`, `tests/test_c4_review.py` §5.
+  The demo links implementing tasks and seeds drift with the
   scan's own keys, so the decisions show each verdict (`tests/test_demo_seed.py`).
 
 ---
@@ -3222,7 +3227,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **API:** `POST /api/v1/work/claims` (honours `Idempotency-Key`) · `GET /api/v1/work/claims?
   mine=&state=&task_id=&project_id=` · `POST /api/v1/work/claims/{id}/heartbeat` →
   `{directive: continue|stop, reason}` · `…/artifacts` (`plan` → the governing decisions and
-  their fitness rules, unsettled ones, whether a person must approve) · `…/gates` (ask a person)
+  their fitness rules, unsettled ones, whether a person must approve; those of the task's feature
+  are among them, accepted ones binding and proposed ones unsettled, with the reason "a decision
+  of its feature") · `…/gates` (ask a person)
   · `…/submit` (`{handoff}` or `{review}`) · `…/release` · `GET /api/v1/tasks/{id}/brief?role=` ·
   `GET|POST /api/v1/tasks/{id}/artifacts` (a person adds a **note** for the next session; a
   plan outside a claim is human-only) · `GET /api/v1/artifacts/{id}` ·
@@ -3667,6 +3674,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   gate for its approvers. Sign-off always comes before done; where the column accepts them, a PR
   approval by someone the gate does not exclude (§AE4) or the merge (by anyone) counts (decision
   D3). Nothing is approved by a timeout.
+  A decision that reaches the task **only through its feature** (§AE3) informs the brief and the
+  review, and by itself asks nobody at a checkpoint: once accepted, a person already decided it
+  for the whole feature, and a reversible one still proposed holds no story. A feature's
+  proposed decision that is a one-way door, or not classified, counts as unsettled: the plan
+  asks a person, pre-approved class or not. A decision the task implements, its spec's, or one on
+  a component it touches counts as before. An unsettled decision never holds a claim.
 - **Graduated autonomy — pre-approved change classes:** a plan or hand-off checkpoint can list
   change classes (`tag:<tag>`, by task tag) whose work no longer waits for a person there. The
   **safety floor** is never pre-approved: work touching a one-way-door decision, a

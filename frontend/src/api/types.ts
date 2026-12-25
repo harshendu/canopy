@@ -448,6 +448,8 @@ export interface TracedTask {
   done: boolean;
   implements: boolean;
   governed: boolean;
+  /** It delivers a story of the decision's feature. */
+  feature?: boolean;
 }
 
 export interface TracedPullRequest {

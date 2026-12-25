@@ -1292,6 +1292,12 @@ class GoverningDecision:
     decision: str | None
     why: str
     fitness: list[dict[str, Any]]
+    # Known through the task's feature alone: nothing says the task touches what it governs.
+    # The checkpoints read this (`gates.checkpoint_decision`).
+    feature_only: bool = False
+
+
+FEATURE_DECISION = "a decision of its feature"
 
 
 async def components_for_paths(
@@ -1345,9 +1351,11 @@ async def decisions_for(
     session: AsyncSession, task: Task, component_ids: Sequence[int]
 ) -> tuple[list[GoverningDecision], list[GoverningDecision]]:
     """(binding, unsettled): accepted decisions that govern this work, and proposed /
-    under-discussion ones on the same components. Superseded decisions give way to their
-    successor."""
+    under-discussion ones: those the task implements, its spec's, those on the components, and
+    last those of its feature (computed here, no link is written). Superseded decisions give way
+    to their successor."""
     from app.models.spec import Spec
+    from app.services import lifecycle_service
 
     reasons: dict[int, str] = {}
     if task.implements_adr_id is not None:
@@ -1376,11 +1384,20 @@ async def decisions_for(
         }
         for link in links:
             reasons.setdefault(link.adr_id, f"governs component {names.get(link.component_id)}")
+    for adr_id in await lifecycle_service.decision_ids_for(session, task):
+        reasons.setdefault(adr_id, FEATURE_DECISION)
+    named = {
+        a.id: a for a in (
+            await session.execute(
+                select(ArchitectureDecision).where(col(ArchitectureDecision.id).in_(list(reasons)))
+            )
+        ).scalars().all()
+    } if reasons else {}
     binding: list[GoverningDecision] = []
     unsettled: list[GoverningDecision] = []
     seen: set[int] = set()
     for adr_id, why in reasons.items():
-        adr = await session.get(ArchitectureDecision, adr_id)
+        adr = named.get(adr_id)
         hops = 0
         while adr is not None and _status(adr) == "superseded" and hops < 10:
             successor = (
@@ -1397,24 +1414,27 @@ async def decisions_for(
             continue
         seen.add(adr.id)
         status = _status(adr)
-        fitness = [
-            {"kind": f.kind, "source_component_id": f.source_component_id,
-             "target_component_id": f.target_component_id, "description": f.description}
-            for f in (
-                await session.execute(
-                    select(ADRFitnessFunction).where(ADRFitnessFunction.adr_id == adr.id)
-                )
-            ).scalars().all()
-        ]
         item = GoverningDecision(
             adr_id=adr.id, number=adr.number, title=adr.title, status=status,
             reversibility=(adr.reversibility.value if adr.reversibility is not None else None),
-            decision=(adr.decision or "")[:600] or None, why=why, fitness=fitness,
+            decision=(adr.decision or "")[:600] or None, why=why, fitness=[],
+            feature_only=why == FEATURE_DECISION,
         )
         if status == "accepted":
             binding.append(item)
         elif status in ("proposed", "under_discussion"):
             unsettled.append(item)
+    items = {d.adr_id: d for d in (*binding, *unsettled)}
+    if items:
+        for f in (
+            await session.execute(
+                select(ADRFitnessFunction).where(col(ADRFitnessFunction.adr_id).in_(list(items)))
+                .order_by(col(ADRFitnessFunction.id))
+            )
+        ).scalars().all():
+            items[f.adr_id].fitness.append({
+                "kind": f.kind, "source_component_id": f.source_component_id,
+                "target_component_id": f.target_component_id, "description": f.description})
     return binding, unsettled
 
 
@@ -2260,8 +2280,8 @@ async def readiness_hints(session: AsyncSession, task: Task) -> list[str]:
             "small-batch threshold; consider splitting it."
         )
     if not await task_component_ids(session, task.id):
-        hints.append("It names no architecture component, so the brief can't find the "
-                     "decisions that govern it.")
+        hints.append("It names no architecture component, so the brief finds only the "
+                     "decisions the task, its spec or its feature names.")
     flagged = sorted({t.lower() for t in (task.tags or [])} & keep_for_people_tags())
     if flagged:
         hints.append(f"It is tagged {', '.join(flagged)} — work a person usually keeps.")

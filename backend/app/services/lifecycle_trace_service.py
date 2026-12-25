@@ -122,7 +122,8 @@ async def trace_for(
     checks = await _checks(session, user, impersonator, feature.project_id)
     decisions: list[lifecycle_trace.TraceDecision] = []
     if loaded.decisions:
-        ctx = await traceability_service.project_context(session, feature.project_id)
+        ctx = await traceability_service.project_context(
+            session, feature.project_id, loaded=[loaded])
         for adr in loaded.decisions:
             facts = await traceability_service.decision_facts(session, adr, ctx)
             decisions.append(lifecycle_trace.TraceDecision(

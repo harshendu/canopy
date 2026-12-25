@@ -1,11 +1,13 @@
 """The traceability ledger, database side: gather what the pure `traceability.py` judges for one
-decision — the tasks that implement it or touch its components, their PRs and reviews, its
+decision — the tasks that implement it or touch its components, those that deliver the stories
+of its feature (`lifecycle.FeatureInputs.live_stories`), their PRs and reviews, its
 fitness functions and the open drift that concerns it."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +21,12 @@ from app.models.architecture import (
     DriftEvent,
     TaskComponentLink,
 )
-from app.models.base import ArtifactKind, TaskType
+from app.models.base import ArtifactKind, FeatureState, TaskType
 from app.models.integration import PullRequest
+from app.models.lifecycle import ProductFeature
 from app.models.project import Task
 from app.models.work import TaskArtifact
-from app.services import flow, traceability
+from app.services import flow, lifecycle_service, traceability
 from app.services.workflow import category_of_task
 
 
@@ -73,6 +76,15 @@ _CITING = (ArtifactKind.plan.value, ArtifactKind.handoff.value, ArtifactKind.rev
 
 
 @dataclass
+class FeatureWork:
+    """The stories of one feature, as its checks count them: their tasks, and how many have no
+    task yet."""
+
+    tasks: dict[int, Task] = field(default_factory=dict)
+    without_task: int = 0
+
+
+@dataclass
 class ProjectContext:
     """What every decision of one project reads alike — loaded once for the whole ledger."""
 
@@ -81,9 +93,55 @@ class ProjectContext:
     # The learning suite is connected: the ledger reads the artifacts' citations too. Standalone
     # it reads `checked` alone, so nothing of the suite's shows or counts (§6.3).
     connected: bool = False
+    # Feature id -> its stories: the linked work of the decisions made for it.
+    features: dict[int, FeatureWork] = field(default_factory=dict)
 
 
-async def project_context(session: AsyncSession, project_id: int) -> ProjectContext:
+def feature_work(loaded: Sequence[lifecycle_service.Loaded]) -> dict[int, FeatureWork]:
+    """Each feature's stories, an abandoned one's left out (as `decision_ids_for` leaves its
+    decisions out of a brief)."""
+    out: dict[int, FeatureWork] = {}
+    for one in loaded:
+        if one.feature.id is None or one.feature.state == FeatureState.abandoned.value:
+            continue
+        ids = [s.id for s in one.inputs.live_stories if s.has_task]
+        tasks = {int(t.id or 0): t for t in one.tasks}
+        out[one.feature.id] = FeatureWork(
+            tasks={i: tasks[i] for i in ids if i in tasks},
+            without_task=sum(1 for s in one.inputs.live_stories if not s.has_task))
+    return out
+
+
+async def _features_deciding(
+    session: AsyncSession, project_id: int, adr: ArchitectureDecision | None
+) -> list[lifecycle_service.Loaded]:
+    """The features the project's decisions were made for (one decision's alone, given it), in a
+    fixed number of queries; none with the lifecycle's gate off."""
+    if adr is not None and adr.feature_id is None:
+        return []
+    if not await lifecycle_service.gate_on(session):
+        return []
+    ids = [adr.feature_id] if adr is not None else sorted({
+        int(i) for i in (await session.execute(
+            select(ArchitectureDecision.feature_id).where(
+                ArchitectureDecision.project_id == project_id,
+                col(ArchitectureDecision.feature_id).is_not(None))
+        )).scalars().all() if i is not None
+    })
+    if not ids:
+        return []
+    features = (await session.execute(
+        select(ProductFeature).where(col(ProductFeature.id).in_(ids))
+    )).scalars().all()
+    return await lifecycle_service.load_many(session, features, with_profiles=False)
+
+
+async def project_context(
+    session: AsyncSession, project_id: int, *, adr: ArchitectureDecision | None = None,
+    loaded: Sequence[lifecycle_service.Loaded] | None = None,
+) -> ProjectContext:
+    """What every decision of the project reads alike. `adr` narrows the features to one
+    decision's; `loaded` gives features already read."""
     plan_components: dict[int, set[int]] = {}
     for plan in (await session.execute(
         select(TaskArtifact).join(Task, col(Task.id) == col(TaskArtifact.task_id)).where(
@@ -99,7 +157,10 @@ async def project_context(session: AsyncSession, project_id: int) -> ProjectCont
     from app.services import learning_suite
 
     return ProjectContext(plan_components=plan_components, open_drift=open_drift,
-                          connected=await learning_suite.is_connected(session))
+                          connected=await learning_suite.is_connected(session),
+                          features=feature_work(
+                              loaded if loaded is not None
+                              else await _features_deciding(session, project_id, adr)))
 
 
 async def decision_facts(
@@ -107,7 +168,7 @@ async def decision_facts(
 ) -> traceability.DecisionFacts:
     assert adr.id is not None
     if ctx is None:
-        ctx = await project_context(session, adr.project_id)
+        ctx = await project_context(session, adr.project_id, adr=adr)
     comp_ids = sorted({
         int(c) for c in (await session.execute(
             select(ADRComponentLink.component_id).where(ADRComponentLink.adr_id == adr.id)
@@ -133,7 +194,8 @@ async def decision_facts(
             select(Task).where(col(Task.id).in_(sorted(governed_ids) or [-1]))
         )).scalars().all() if t.id is not None and t.type != TaskType.summary
     }
-    tasks = {**governed, **implementing}
+    stories = ctx.features.get(adr.feature_id or -1, FeatureWork())
+    tasks = {**stories.tasks, **governed, **implementing}
     task_ids = sorted(tasks)
     prs = (await session.execute(
         select(PullRequest).where(col(PullRequest.task_id).in_(task_ids or [-1]))
@@ -172,8 +234,10 @@ async def decision_facts(
         components=[names[c] for c in comp_ids if c in names],
         tasks=[traceability.TaskFact(
             t.id, t.key, t.name, t.status, category_of_task(t) == flow.DONE,
-            implements=t.id in implementing, governed=t.id in governed)
+            implements=t.id in implementing, governed=t.id in governed,
+            feature=t.id in stories.tasks)
             for t in sorted(tasks.values(), key=lambda t: t.id or 0) if t.id is not None],
+        stories_without_task=stories.without_task,
         prs=[traceability.PrFact(p.task_id, p.repo, p.number, p.url, p.state, bool(p.merged),
                                  p.checks_state, p.review_decision) for p in prs],
         reviews=[traceability.ReviewFact(

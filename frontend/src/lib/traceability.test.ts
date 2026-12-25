@@ -89,11 +89,13 @@ describe("traceability", () => {
       tasks: [
         { task_id: 1, key: "PAY-1", name: "a", status: null, done: false, implements: true, governed: true },
         { task_id: 2, key: null, name: "b", status: null, done: true, implements: false, governed: true },
+        { task_id: 3, key: "PAY-3", name: "c", status: null, done: true, implements: false, governed: false, feature: true },
       ],
     } as DecisionTrace;
-    const { implementing, governed } = splitTasks(trace);
+    const { implementing, governed, stories } = splitTasks(trace);
     expect(implementing.map((t) => t.task_id)).toEqual([1]);
     expect(governed.map((t) => t.task_id)).toEqual([2]);
+    expect(stories.map((t) => t.task_id)).toEqual([3]);
   });
 
   it("links only plain http(s) URLs", () => {

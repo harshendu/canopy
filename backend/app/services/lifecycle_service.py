@@ -679,6 +679,22 @@ async def features_for_task(session: AsyncSession, task: Task) -> list[ProductFe
     return sorted(found.values(), key=lambda f: f.id or 0)
 
 
+async def decision_ids_for(session: AsyncSession, task: Task) -> list[int]:
+    """The decisions of the features a task belongs to, by number: what its brief shows as "a
+    decision of its feature" (`work_service.decisions_for`). None of an abandoned feature's, and
+    none with the gate off: a hidden feature's decisions reach a task by their own links."""
+    if not await gate_on(session):
+        return []
+    fids = [f.id for f in await features_for_task(session, task)
+            if f.state != FeatureState.abandoned.value]
+    if not fids:
+        return []
+    return [int(i) for i in (await session.execute(
+        select(ArchitectureDecision.id).where(col(ArchitectureDecision.feature_id).in_(fids))
+        .order_by(col(ArchitectureDecision.number), col(ArchitectureDecision.id))
+    )).scalars().all() if i is not None]
+
+
 async def feature_for_profile(session: AsyncSession, task: Task) -> ProductFeature | None:
     """The feature whose profile sits between a task's and its project's: the first live one
     the task belongs to (`dev_profile_service.layers_for`). None with the gate off: a hidden

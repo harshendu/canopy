@@ -321,11 +321,15 @@ async def checkpoint_decision(
         ) in ("approved", "in_progress", "verified")
         # The task's own criteria: its story's, on a spec with stories (C3).
         criteria = len(await criteria_for_task(session, task))
+    # A decision known through the feature alone says nothing about what this task touches, and a
+    # person accepted it for the whole feature: it informs the brief and the review, and asks
+    # nobody again for every story. An unsettled one still counts unless it is reversible: a door
+    # nobody took yet (or nobody classified) holds the work a reversible one does not.
     facts = ConditionFacts(
         governing=[DecisionFact(d.adr_id, d.number, d.title, d.status, d.reversibility)
-                   for d in binding],
+                   for d in binding if not d.feature_only],
         unsettled=[DecisionFact(d.adr_id, d.number, d.title, d.status, d.reversibility)
-                   for d in unsettled],
+                   for d in unsettled if not d.feature_only or d.reversibility != "two_way"],
         high_criticality=[c.name for c in comps if (c.criticality or "").lower() == "high"],
         spec_approved=spec_ok,
         criteria_count=criteria,
