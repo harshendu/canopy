@@ -2903,6 +2903,29 @@ export interface PipelineRead {
   can_edit: boolean;
 }
 
+/** A review or QA check on someone else's task that a column's "Who may claim" opens to the
+ *  signed-in person (GET /work/available). */
+export interface AvailableWorkItem {
+  task_id: number;
+  key: string | null;
+  name: string;
+  project_id: number;
+  project_key: string;
+  project_name: string;
+  status: string | null;
+  stage: string;
+  role: string;
+  hands_off: "review" | "qa_report";
+  built_by: string | null;
+  waiting_since: string | null;
+  named: boolean;
+}
+
+export interface AvailableWork {
+  total: number;
+  items: AvailableWorkItem[];
+}
+
 /** The stage-policy templates a planner may apply (docs/AGENT_EXECUTION.md Appendix A, and
  *  docs/LEARNING_SUITE.md §6.1's feature stories). */
 export type TemplateKey = "agentic-delivery" | "feature-stories";

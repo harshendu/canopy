@@ -429,6 +429,30 @@ async def who_may_claim(
     )
 
 
+def judge(
+    work: ProjectWork, task_id: int, role: str, caller: CallerFacts,
+    ctx: stage_policy.EvalContext | None, now: datetime,
+) -> Readiness:
+    """Is the task ready for `role` for this caller, given what the stage checks read of it
+    (`ctx`; None leaves the checks out)? Pure."""
+    facts = work.facts[task_id]
+    stage, pull = work_queue.locate(facts, work.pipeline, role)
+    entry_failures: list[str] = []
+    claim_failures: list[str] = []
+    if stage is not None and ctx is not None:
+        if pull:
+            entry_failures = [r.check for r in stage_policy.evaluate(stage, ctx).failures]
+        # Who may work it (a different session must review, …): the check's own words, so a
+        # refusal says why — by session or, with no reference to compare, by token.
+        claim_failures = [
+            r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
+        ]
+    return work_queue.readiness(
+        facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
+        entry_failures=entry_failures, claim_failures=claim_failures, wip_full=work.wip_full,
+    )
+
+
 async def readiness_of(
     session: AsyncSession,
     work: ProjectWork,
@@ -443,25 +467,11 @@ async def readiness_of(
     """`explain` fills a `not_permitted` verdict's detail with who may claim it (a few reads the
     queue's counts don't need)."""
     assert task.id is not None
-    facts = work.facts[task.id]
-    stage, pull = work_queue.locate(facts, work.pipeline, role)
-    entry_failures: list[str] = []
-    claim_failures: list[str] = []
-    if stage is not None:
-        ctx = await policy_service.evaluation_context(
-            session, task, work.pipeline, actor="agent", current=actor
-        )
-        if pull:
-            entry_failures = [r.check for r in stage_policy.evaluate(stage, ctx).failures]
-        # Who may work it (a different session must review, …): the check's own words, so a
-        # refusal says why — by session or, with no reference to compare, by token.
-        claim_failures = [
-            r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
-        ]
-    verdict = work_queue.readiness(
-        facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
-        entry_failures=entry_failures, claim_failures=claim_failures, wip_full=work.wip_full,
-    )
+    stage, _pull = work_queue.locate(work.facts[task.id], work.pipeline, role)
+    ctx = await policy_service.evaluation_context(
+        session, task, work.pipeline, actor="agent", current=actor
+    ) if stage is not None else None
+    verdict = judge(work, task.id, role, caller, ctx, now)
     if explain and verdict.reason == work_queue.REASON_NOT_PERMITTED:
         if caller.project_ids_allowed and task.project_id not in caller.project_ids_allowed:
             verdict.detail = work_queue.OTHER_PROJECTS_ONLY

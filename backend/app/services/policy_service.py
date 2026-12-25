@@ -9,7 +9,7 @@ none, the built-in default does (the first in-progress column is the implementer
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,21 +53,31 @@ def _started(task: Task) -> bool:
     return category_of_task(task) in (flow.IN_PROGRESS, flow.DONE)
 
 
-async def dependencies_done(session: AsyncSession, task: Task) -> bool:
-    """Finish-to-start predecessors are done; start-to-start ones have started."""
+async def waiting_on_predecessors(session: AsyncSession, task_ids: Sequence[int]) -> set[int]:
+    """Which of these tasks still wait: a finish-to-start predecessor isn't done, or a
+    start-to-start one hasn't started."""
     deps = (
-        await session.execute(select(Dependency).where(Dependency.successor_id == task.id))
+        await session.execute(
+            select(Dependency).where(col(Dependency.successor_id).in_(task_ids)))
     ).scalars().all()
+    if not deps:
+        return set()
+    before = {
+        t.id: t for t in (
+            await session.execute(
+                select(Task).where(col(Task.id).in_({d.predecessor_id for d in deps})))
+        ).scalars().all()
+    }
+    waiting: set[int] = set()
     for dep in deps:
-        pred = await session.get(Task, dep.predecessor_id)
+        pred = before.get(dep.predecessor_id)
         if pred is None:
             continue
         kind = str(dep.type.value if hasattr(dep.type, "value") else dep.type)
-        if kind == "FS" and category_of_task(pred) not in (flow.DONE, flow.CANCELLED):
-            return False
-        if kind == "SS" and not _started(pred):
-            return False
-    return True
+        if (kind == "FS" and category_of_task(pred) not in (flow.DONE, flow.CANCELLED)) or (
+                kind == "SS" and not _started(pred)):
+            waiting.add(dep.successor_id)
+    return waiting
 
 
 async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[PullRequest]:
@@ -108,6 +118,11 @@ async def latest_named_url(session: AsyncSession, task_id: int) -> str | None:
             .order_by(col(TaskArtifact.id).desc())
         )
     ).scalars().all()
+    return _named_url(handoffs)
+
+
+def _named_url(handoffs: Iterable[TaskArtifact]) -> str | None:
+    """The first pull request address among a task's hand-offs, the latest first. Pure."""
     for handoff in handoffs:
         url = str((handoff.data or {}).get("pr_url") or "").strip()
         if url:
@@ -136,6 +151,11 @@ async def checked_pull_request(
     the hand-off's word for which pull request it is."""
     rows = await linked_pull_requests(session, task_id)
     url = pr_url.strip() if pr_url and pr_url.strip() else await latest_named_url(session, task_id)
+    return _checked_row(rows, url)
+
+
+def _checked_row(rows: Sequence[PullRequest], url: str | None) -> PullRequest | None:
+    """`checked_pull_request` among a task's rows, given the address its hand-off named. Pure."""
     named = named_row(rows, url)
     if named is not None:
         return named
@@ -162,30 +182,12 @@ def pr_fact(pr: PullRequest | None, *, basis: str | None = None) -> PullRequestF
     )
 
 
-async def round_started_at(session: AsyncSession, task_id: int) -> Any:
-    """When the current round of work began: the last return for rework (None = the first)."""
-    return (
-        await session.execute(
-            select(WorkEvent.at)
-            .where(WorkEvent.task_id == task_id, WorkEvent.kind == WorkEventKind.returned.value)
-            .order_by(col(WorkEvent.at).desc())
-        )
-    ).scalars().first()
-
-
-async def stage_actors(
-    session: AsyncSession, task_id: int, pipeline: Pipeline
-) -> dict[str, ActorFact]:
-    """Per role, the session that last finished that role's work on this task — with every
-    session that worked any of that role's claims in the current round (one that released its
-    claim, or another session that was handed it), so `distinct_actor` by session counts each
-    of them as the role's (docs/LEARNING_SUITE.md §6.2)."""
-    claims = (
-        await session.execute(
-            select(WorkClaim).where(WorkClaim.task_id == task_id).order_by(col(WorkClaim.id))
-        )
-    ).scalars().all()
-    started = await round_started_at(session, task_id)
+def stage_actors(claims: Sequence[WorkClaim], started: Any) -> dict[str, ActorFact]:
+    """Per role, the session that last finished that role's work on a task, from its claims in id
+    order — with every session that worked any of that role's claims in the round that began at
+    `started` (one that released its claim, or another session that was handed it), so
+    `distinct_actor` by session counts each of them as the role's (docs/LEARNING_SUITE.md §6.2).
+    Pure."""
     out: dict[str, ActorFact] = {}
     for claim in claims:  # the last advanced claim of each role: its token and its person
         if claim.outcome == ClaimOutcome.advanced.value:
@@ -235,32 +237,125 @@ async def evaluation_context(
 ) -> EvalContext:
     """Everything `stage_policy.evaluate` reads about `task` right now."""
     assert task.id is not None
-    blockers = (
-        await session.execute(
-            select(Blocker.id).where(
-                Blocker.task_id == task.id, col(Blocker.resolved_at).is_(None)
-            )
-        )
-    ).scalars().all()
-    spec_status: str | None = None
-    criteria: list[str] = []
-    if task.spec_id is not None:
-        spec = await session.get(Spec, task.spec_id)
-        if spec is not None:
-            spec_status = str(spec.status.value if hasattr(spec.status, "value") else spec.status)
-            # A story's task reads its story's criteria; a spec without stories, every one
-            # (docs/LEARNING_SUITE.md §5.2).
-            criteria = [
+    found = await evaluation_contexts(session, [task], pipeline, actor=actor, current=current,
+                                      extra_rules=extra_rules)
+    return found[task.id]
+
+
+async def evaluation_contexts(
+    session: AsyncSession,
+    tasks: Sequence[Task],
+    pipeline: Pipeline,
+    *,
+    actor: str,
+    current: ActorFact | None = None,
+    extra_rules: tuple[list[str], dict[str, str], dict[str, str]] | None = None,
+) -> dict[int, EvalContext]:
+    """`evaluation_context` for many tasks at once, by task id, in a number of queries that does
+    not grow with them."""
+    ids = [t.id for t in tasks if t.id is not None]
+    if not ids:
+        return {}
+
+    async def rows_of(model: Any, *where: Any) -> dict[int, list[Any]]:
+        """The model's rows of these tasks, by task, in id order."""
+        rows = (
+            await session.execute(
+                select(model).where(col(model.task_id).in_(ids), *where).order_by(col(model.id)))
+        ).scalars().all()
+        out: dict[int, list[Any]] = {}
+        for row in rows:
+            out.setdefault(row.task_id, []).append(row)
+        return out
+
+    blockers = await rows_of(Blocker, col(Blocker.resolved_at).is_(None))
+    spec_ids = {t.spec_id for t in tasks if t.spec_id is not None}
+    spec_rows = {
+        s.id: s for s in (
+            await session.execute(select(Spec).where(col(Spec.id).in_(spec_ids)))
+        ).scalars().all()
+    } if spec_ids else {}
+    # A story's task reads its story's criteria; a spec without stories, every one
+    # (docs/LEARNING_SUITE.md §5.2).
+    criteria = await specs.criteria_for_tasks(session, tasks)
+    artifacts = await rows_of(TaskArtifact)
+    returns = await rows_of(WorkEvent, WorkEvent.kind == WorkEventKind.returned.value)
+    gates = await rows_of(Gate)
+    claims = await rows_of(WorkClaim)
+    pulls = await rows_of(PullRequest)
+    waiting = await waiting_on_predecessors(session, ids)
+    # When each task's current round of work began: its last return for rework.
+    started = {tid: max(e.at for e in rows) for tid, rows in returns.items()}
+    actors = {tid: stage_actors(claims.get(tid, []), started.get(tid)) for tid in ids}
+    people = {a.user_id for by_role in actors.values() for a in by_role.values()
+              if a.user_id is not None}
+    logins: dict[int, set[str]] = {}
+    if people:
+        for user_id, login in (
+            await session.execute(
+                select(Engineer.user_id, Engineer.github_login)
+                .where(col(Engineer.user_id).in_(people)))
+        ).all():
+            if user_id is not None and login:
+                logins.setdefault(user_id, set()).add(login)
+    reads_approvals = any(c.check == "pr_approved"
+                          for stage in pipeline.stages for c in stage.enter_checks)
+    viewers = await access.viewer_logins(session) if reads_approvals else frozenset()
+    rules_required, attested, rule_enforcement = (
+        extra_rules if extra_rules is not None else ([], {}, {})
+    )
+    out: dict[int, EvalContext] = {}
+    for task in tasks:
+        if task.id is None:
+            continue
+        mine = artifacts.get(task.id, [])
+        round_start = started.get(task.id)
+        spec = spec_rows.get(task.spec_id) if task.spec_id is not None else None
+        approved_plan, plan_needed, approved_kinds = _approvals(
+            mine, gates.get(task.id, []), round_start)
+        # The most recently changed first, as `linked_pull_requests` reads them.
+        linked = sorted(pulls.get(task.id, []), key=lambda p: (p.updated_at, p.id), reverse=True)
+        named = _named_url(a for a in reversed(mine) if a.kind == ArtifactKind.handoff.value)
+        out[task.id] = EvalContext(
+            actor=actor,
+            dependencies_done=task.id not in waiting,
+            open_blockers=len(blockers.get(task.id, [])),
+            spec_status=None if spec is None else str(
+                spec.status.value if hasattr(spec.status, "value") else spec.status),
+            criteria=[] if spec is None else [
                 str(c.status.value if hasattr(c.status, "value") else c.status)
-                for c in await specs.criteria_for_task(session, task)
-            ]
-    artifacts = (
-        await session.execute(select(TaskArtifact).where(TaskArtifact.task_id == task.id))
-    ).scalars().all()
-    started = await round_started_at(session, task.id)
-    gates = (
-        await session.execute(select(Gate).where(Gate.task_id == task.id))
-    ).scalars().all()
+                for c in criteria.get(task.id, [])
+            ],
+            artifacts=[
+                ArtifactFact(
+                    kind=a.kind, revision=a.revision, created_at=a.created_at, verdict=a.verdict,
+                    head_sha=a.head_sha, data=a.data or {},
+                )
+                for a in mine
+            ],
+            round_started_at=round_start,
+            approved_plan_revision=approved_plan,
+            plan_approval_required=plan_needed,
+            approved_gate_kinds=frozenset(approved_kinds),
+            pull_request=pr_fact(_checked_row(linked, named)),
+            requester_logins=frozenset(
+                login for a in actors[task.id].values() if a.user_id is not None
+                for login in logins.get(a.user_id, ())),
+            viewer_logins=viewers,
+            rules_required=rules_required,
+            attested=attested,
+            rule_enforcement=rule_enforcement,
+            current=current,
+            stage_actors=actors[task.id],
+        )
+    return out
+
+
+def _approvals(
+    artifacts: Sequence[TaskArtifact], gates: Sequence[Gate], started: Any
+) -> tuple[int | None, bool, set[str]]:
+    """Of one task's gates: the plan revision a person approved, whether its latest plan needs an
+    approval, and the kinds approved since the round began at `started`. Pure."""
     approved_plan: int | None = None
     plan_needed = False
     latest_plan = max(
@@ -282,36 +377,4 @@ async def evaluation_context(
                     approved_plan = subject.revision
     if latest_plan is not None and (latest_plan.data or {}).get("approval_required"):
         plan_needed = True
-    actors = await stage_actors(session, task.id, pipeline)
-    requester_ids = {a.user_id for a in actors.values() if a.user_id is not None}
-    reads_approvals = any(c.check == "pr_approved"
-                          for stage in pipeline.stages for c in stage.enter_checks)
-    rules_required, attested, rule_enforcement = (
-        extra_rules if extra_rules is not None else ([], {}, {})
-    )
-    return EvalContext(
-        actor=actor,
-        dependencies_done=await dependencies_done(session, task),
-        open_blockers=len(blockers),
-        spec_status=spec_status,
-        criteria=criteria,
-        artifacts=[
-            ArtifactFact(
-                kind=a.kind, revision=a.revision, created_at=a.created_at, verdict=a.verdict,
-                head_sha=a.head_sha, data=a.data or {},
-            )
-            for a in artifacts
-        ],
-        round_started_at=started,
-        approved_plan_revision=approved_plan,
-        plan_approval_required=plan_needed,
-        approved_gate_kinds=frozenset(approved_kinds),
-        pull_request=pr_fact(await checked_pull_request(session, task.id)),
-        requester_logins=await github_logins(session, requester_ids),
-        viewer_logins=await access.viewer_logins(session) if reads_approvals else frozenset(),
-        rules_required=rules_required,
-        attested=attested,
-        rule_enforcement=rule_enforcement,
-        current=current,
-        stage_actors=actors,
-    )
+    return approved_plan, plan_needed, approved_kinds
