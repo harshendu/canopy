@@ -4063,8 +4063,9 @@ automatically, canopy's CI included.
   or a person's move.
 - G-03: verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review, and
   `provenance.suite` is the session's word; "a separate session" is attested, not observed.
-- G-04: `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays unseen; a
-  share keeps publishing an owner's later pushes even after their role changes, until a person stops it.
+- G-04: `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays unseen. (A
+  share kept publishing after its owner's role changed; since 2026-12-25 it is paused while its owner could not make
+  it: USER_FLOWS §LS5b.)
 - G-05: an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on one
   machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with the
   receiver's checkout, not the run's commit.

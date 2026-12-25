@@ -336,7 +336,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `KnowledgeEntry.index_key`), and `knowledge_index.py` the only module in `app/` naming the three
   tables (pinned in `tests/test_knowledge_index.py`); visibility is worked out on each read from
   the home document and the owner's share (shared while either is, else personal to the pusher,
-  never under impersonation). Sharing is the owner's act, of a project scope only, human-only, by
+  never under impersonation), and a share shows only while its owner could still make it
+  (`_publishing`, the share route's rule in one batch; else **paused**, nothing written, the push
+  answering `share_paused`). Sharing is the owner's act, of a project scope only, human-only, by
   `POST /knowledge/shares` with the digest of what was listed; no MCP tool; a push answers
   `shared_through`. Pushing from a shared home needs a writer of it and a
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
@@ -789,7 +791,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`tracker-sync`, `gantt-planner`, `risk-analyst`, `drift-sentinel`, `scenario-architect`,
   `delivery-enricher`, `signal-harvester`, `doc-sentinel`, `task-implementer`, `change-reviewer`,
   `qa-verifier`). Add a tool when Claude needs a new verb; register it
-  in `mcp_server/server.py`.
+  in `mcp_server/server.py`, through `refusals.Answering`: a refusal a tool does not read itself is
+  answered as `{ok: false, status_code, error, what_to_do}`, and canopy not answering stays a tool
+  error in plain words (a write may have been made) — never a bare HTTP error
+  (`tests/test_refusals.py` calls every tool).
 - **Background schedules (arq worker):** `app/workers/worker.py` runs cron jobs — the agent work
   queue's reaper (`reap_work_claims`: lapsed claims expire, waiting gates escalate), the tracker
   reconciliation poll (`tracker_incremental_sync` over every enabled direct-read tracker), a

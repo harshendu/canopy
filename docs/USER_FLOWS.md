@@ -246,6 +246,14 @@ forbidden from **one-way-door / external-write** actions; **two-way-door** actio
   `specs.check_waived_edit`, `specs.check_delete`, `drafts.check_delete`); the scope rides in
   the JWT (`app/core/security.py`), and
   `GET /auth/session` reports it so a session can see its own limits.
+- **What a session reads when canopy says no** (any of the plugin's tools): `{ok: false,
+  status_code, error, what_to_do}`, `error` being the API's own detail (its code and message) and
+  `what_to_do` canopy's, the tool's own hint, or a general one for the status (401: mint a new
+  token in Agent Setup). Never the API's address: before, the tools without a form of their own
+  answered the bare HTTP error (`plugin/mcp_server/refusals.py`, `tests/test_refusals.py`). When
+  canopy **does not answer** (unreachable, timed out, the connection lost) the tool fails with a
+  plain sentence instead: it is no refusal, as a write may have been made, so the session reads
+  the record before it tries again.
 - **Not built:** auto-running the coherence guardrails (drift + PR-to-ADR + fitness) on an
   agent-authored PR via webhook — the server can't crawl code itself (§N4), so that scan stays
   agent-driven; the webhook→agent trigger is the remaining piece of roadmap gap #4.
@@ -3008,7 +3016,10 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
     right control for each: a date picker for dates, a number box with its unit, a dropdown
     for enums (severity, status, link type…), a people list for assignee/owner, text areas
     for long text. **+ Add a field…** adds a value the proposal left out (an assignee, a
-    deadline, a "start no earlier than" pin). **Save** applies the reviewer's values instead
+    deadline, a "start no earlier than" pin). A **proposed rule** says which work it is for in
+    its own editor's words (§AE7): **Only tasks tagged** ("any tag" when none), **Only paths**
+    and **Roles**, each a comma-separated list the reviewer may edit, clear or add; what is
+    saved is the selector the applied rule gets. **Save** applies the reviewer's values instead
     of the agent's; the agent's original stays as the record (shown struck next to the violet
     edit), the card carries an **"edited by …"** stamp, and **Reset to the proposed values**
     reverts. API: `PATCH …/items/{item_id}` with `{overrides: {field: value}}` (`{}` clears);
@@ -3074,6 +3085,8 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   task in the form (structure is the author's — ask Claude to revise it).
 - **Revision history is the last revision only** (`revision` counter + `revision_note`);
   items a revision removes are deleted, not kept as an audit trail.
+- **A proposed rule has no component selector**: a rule for some components is narrowed in the
+  rule's own editor (§AE7) once applied.
 - **No per-item partial apply** (apply is all-or-nothing over the included set); **no
   auto-expiry** of stale open proposals; **no engineer/assignee notification** when a
   proposal touches their work.
@@ -4504,7 +4517,9 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   `scope`, and `shared_through` — how everyone sees what was pushed: `home_document`, `share` (the
   pusher shares this index, below, so what they push later is seen too) or null (only the pusher).
   `visibility` is `shared` through either, else `personal`, so a suite that reads only it (before
-  0.39.0) does not call entries others see private.
+  0.39.0) does not call entries others see private. `share_paused` true: the pusher shares this
+  index but could no longer make that share (below), so only they see it, and the MCP tool adds a
+  `note` that says so for the user.
   An agent token limited to other projects may not push into an index shared on this one (`403
   token_project_scope`, `This agent token is limited to other projects, and these entries are
   shared on one it does not cover.`).
@@ -4530,8 +4545,11 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   `Global` (library) entries stay theirs. **Who may share:** the owner, when an admin, a planner
   who may edit the project, or a contributor with an engineer record who has a part in it (its
   owner, the assignee of a task in it, or has held a claim on one). **Who may stop:** the owner
-  always, a planner who may edit the project, an admin; canopy never ends a share because a role
-  changed. Both are human-only (`403 human_only`) and refused under impersonation (`403
+  always, a planner who may edit the project, an admin. **A share pauses, and is not ended, while
+  its owner could no longer make it** — the account switched off, a viewer's, or without a part in
+  the project: checked by the same rule at each push and each read, with nothing written. Paused,
+  only the owner sees the entries, later pushes included; they show to everyone again once the
+  owner may share there, unless the share was stopped meanwhile. Both are human-only (`403 human_only`) and refused under impersonation (`403
   impersonating`). Only live entries are shared (a retired one stays the owner's).
 - **UI** (Governance → **Knowledge** → **Sharing**, shown when there is something to list: an
   index of yours, or one someone shared). The tab's intro says `Entries your sessions push are
@@ -4546,6 +4564,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   | yours, never shared, may not | the same, then `Sharing them needs a part in this project; viewers cannot.` | none |
   | yours, shared | `{label}: shared by you on {date} · {n} entries.` | `Stop sharing` |
   | another's, shared | `{label}: shared by {name} on {date} · {n} entries.` and `Links open {name}'s knowledge sheet. If you cannot open one, ask {name} for access.` | `Stop sharing` if you may |
+  | yours, paused | `{label}: sharing is paused, as sharing needs a part in this project; viewers cannot. Only you see its {n} entries. They show to everyone again once you may share here.` | `Stop sharing` |
+  | another's, paused (listed only to who may stop it) | `{label}: {name}'s sharing is paused, as they may no longer share on this project. Only they see their entries, which show to everyone again once they may.` | `Stop sharing` |
   | yours, stopped | `{label}: {name} stopped sharing it on {date}. Only you see it.` (your own stop: `you stopped sharing it on {date}`) | `Share again…` if you may |
   | not shared, nothing live | `{label}: nothing live to share.` | none |
 
@@ -4583,7 +4603,7 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   · `DELETE /api/v1/knowledge/shares/{id}` (already stopped: 200). Each index answers
   `{index_key, scope_label, owner, yours, shared, share_id, shared_at, stopped_at, stopped_by,
   stopped_by_owner, entries (live), titles [{ref, kind, title, state, home_url, targets}] and digest
-  (yours only), can_share, can_stop}`. Nobody is shown a count of another person's unshared entries.
+  (yours only), can_share, can_stop, paused}`. Nobody is shown a count of another person's unshared entries.
   Refusals: `403 human_only` (share: `what_to_do` names Governance → Knowledge → Share with
   everyone; stop: who may stop), `impersonating`, `not_allowed_to_share` (`Sharing on this project
   needs a part in it: …`), `not_allowed_to_stop`; `404 not_found` (`Project not found` / `You have
@@ -4732,8 +4752,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   are built: §X3, §FL6a, as built §16.14): none of the six pull requests remains.
 - Sharing: a project's own entries only, by their owner. `Global` (library) entries stay
   personal, there is no team knowledge home (`home_doc_id`) by sharing and no per-entry share; an
-  absent owner's unshared index stays unseen, and a share keeps publishing the owner's later
-  pushes even after their role changes, until a person stops it.
+  absent owner's unshared index stays unseen, and a share shows to nobody else while its owner's
+  account is off or has no part in the project.
 - Across machines (§LS5c to §LS5e; suite 0.39.0 and canopy's contract 2.5, on branches, not yet
   merged or released): a half-done build is not taken over, nor anything with agent intake off; a
   hand-built story needs the person's `build start --adopt`; a second person can build only a task
