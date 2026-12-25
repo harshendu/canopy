@@ -12,6 +12,7 @@ import { featureOn, useFeatures } from "../lib/useFeatures";
 import { PageHeader } from "../components/PageHeader";
 import { PreviewLink } from "../components/PreviewLink";
 import { Icon } from "../components/icons";
+import AvailableWork from "../components/AvailableWork";
 import DocsToApprove from "../components/DocsToApprove";
 import MyDocs from "../components/MyDocs";
 
@@ -136,7 +137,7 @@ export default function MyWorkspace() {
   if (isLoading || !data) {
     return <p className="text-sm text-slate-500">Loading your workspace…</p>;
   }
-  const { user, engineer, assigned_tasks, blockers } = data;
+  const { user, engineer, assigned_tasks, blockers, gates = [] } = data;
   const taskName = (id: number) =>
     assigned_tasks.find((t) => t.id === id)?.name ?? `task #${id}`;
 
@@ -217,6 +218,18 @@ export default function MyWorkspace() {
           </ul>
         )}
       </div>
+
+      {gates.length > 0 && (
+        <p className="text-sm">
+          <Link to="/me/today" className="text-canopy-700 hover:underline">
+            {gates.length === 1
+              ? "1 decision on agent work waits for you"
+              : `${gates.length} decisions on agent work wait for you`}
+          </Link>
+        </p>
+      )}
+
+      {featureOn(features, "ai.work_queue") && <AvailableWork />}
 
       <div className="rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-2 font-semibold">

@@ -87,7 +87,10 @@ export default function ProjectView() {
   const [replanError, setReplanError] = useState<string | null>(null);
   const [baselining, setBaselining] = useState(false);
   const [baselineNote, setBaselineNote] = useState("");
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
+  // `?task=<id>` opens that task's panel: how My work links to one.
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(
+    () => Number(searchParams.get("task")) || null,
+  );
   const { data: me } = useCurrentUser();
   const features = useFeatures();
   // The Knowledge tab needs the learning suite connected (docs/LEARNING_SUITE.md §7).
@@ -901,7 +904,14 @@ export default function ProjectView() {
           projectId={id}
           mayPlan={mayPlan}
           mayContribute={mayContribute}
-          onClose={() => setSelectedTaskId(null)}
+          onClose={() => {
+            setSelectedTaskId(null);
+            if (searchParams.has("task")) {
+              const rest = new URLSearchParams(searchParams);
+              rest.delete("task");
+              setSearchParams(rest, { replace: true });
+            }
+          }}
           onStructuralChange={replanAfterEdit}
         />
       )}
