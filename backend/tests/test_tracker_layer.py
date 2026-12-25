@@ -663,7 +663,7 @@ async def test_move_rules_for_viewers_engineers_and_planners_outside_the_project
 
     assert (await viewer_of(viewer))["engineer_id"] is None  # viewers move nothing
     assert await viewer_of(manager) == {"can_plan": False, "engineer_id": eve,
-                                        "native_enabled": True}
+                                        "native_enabled": True, "can_edit_columns": False}
 
     async def move(headers: dict[str, str], task_id: int, **body: Any) -> Any:
         return await client.post(f"/api/v1/tasks/{task_id}/move", json=body, headers=headers)
