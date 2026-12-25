@@ -35,6 +35,7 @@ from app.models.project import (
     Milestone,
     Project,
     Task,
+    TaskStatusHistory,
 )
 from app.models.risk_register import RiskItem
 from app.models.sprint import Sprint
@@ -480,7 +481,8 @@ async def own_move_facts(
     since: datetime,
 ) -> list[tuple[int, str, list[str]]]:
     """Cards someone who handed off work on them moved past an undecided decision column, while
-    that still stands: the card is still past the column, and nobody has approved it since."""
+    that still stands: that is the card's latest way past the column (one moved back to it and on
+    again got there by the later move), it is still past it, and nobody has approved it since."""
     from app.services import gates
 
     passed: dict[int, list[str]] = {}
@@ -497,9 +499,14 @@ async def own_move_facts(
                 or now.category == StatusCategory.cancelled):
             continue
         approved = await gates.approved_stages(session, task.id, since=event.at)
+        since_then = (await session.execute(select(TaskStatusHistory.to_status).where(
+            TaskStatusHistory.task_id == task.id, col(TaskStatusHistory.changed_at) > event.at,
+        ))).scalars().all()
+        back_at = min((s.position for name in since_then
+                       if (s := pipeline.stage(name)) is not None), default=now.position)
         for name in (event.data or {}).get("stages") or []:
             stage = pipeline.stage(str(name))
-            if (stage is not None and stage.position < now.position
+            if (stage is not None and stage.position < min(now.position, back_at)
                     and stage.key not in approved
                     and stage.status_name not in passed.setdefault(task.id, [])):
                 passed[task.id].append(stage.status_name)

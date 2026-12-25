@@ -1640,8 +1640,8 @@ review it, alternatives, reversibility, and a discussion thread.
   ran, or past a blocking check of the done column: the alert names the stages that did not run and
   what each unmet check says, never a sign-off that was approved; last 14 days),
   **`moved_past_decision`** (someone who handed off work on a card moved it past a decision column
-  nobody had decided, §AE4; last 14 days, while the card is still past it and nobody has approved it
-  since) and **`rule_stale`** (a rule follows a decision that was superseded or
+  nobody had decided, §AE4; last 14 days, while the card is still past it by that move — not one
+  moved back and on again by someone else — and nobody has approved it since) and **`rule_stale`** (a rule follows a decision that was superseded or
   deprecated, §AE7). On mirrored projects (§AE9): **`moved_without_clearance`** (a ticket moved in
   its tracker without canopy clearing it) and **`clearance_waiting`** (a cleared move the tracker
   still doesn't show after `WORK_CLEARANCE_HOURS`).
@@ -3106,7 +3106,11 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
     nothing lands: `400 invalid_items`, or `422 {code, message, errors}` when a refused item
     carries a code — `binding_exists`, `duplicate_binding`, `not_a_code_connection` — the same
     shape staging answers; an item that passed the checks and still fails while
-    being written rolls everything back and answers `409 apply_failed`, naming it), **auto-replans**
+    being written rolls everything back and answers `409 apply_failed`, naming it). A card's status
+    change is handled as its reviewer's own move on the board: a delegated card's checks for
+    everyone hold (`409 apply_failed`; exclude it and move the card, with a reason to override), a
+    move past a decision nobody made is recorded and alerted (§AE4), and the claim and gates the
+    card leaves end. Apply then **auto-replans**
     the affected projects (a staged dependency cycle → 409), stamps reviewer + `applied_count`,
     and publishes SSE (§K) so every open view refreshes. Items record their
     `applied_entity_id`. `dev_profile` items are checked one after another, each against the
@@ -3638,7 +3642,7 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   reality (a merge that runs ahead of the stages or of the done column's checks is alerted as
   `merged_ahead_of_stage`; a person's move closes the gates it leaves behind).
 - **Moving your own work past a decision.** When someone who handed off work on a task moves its
-  card (`POST /tasks/{id}/move`) from before or in a decision column to a later one, that column has
+  card (`POST /tasks/{id}/move`, or a status change they apply from a proposal, §AA) from before or in a decision column to a later one, that column has
   not been approved in this round, and separation would have kept them from deciding it, the move
   stands and is recorded on the task's timeline (`moved_past_decision`: `Moved In Review → Done past
   Sign-off with no decision, by someone who handed off work on it`), answered in `warnings` (`You
@@ -4067,16 +4071,16 @@ with a note when a session stops without handing off.
 - Rule suggestions group notes by shared words (no semantic matching), and a staged rule is a
   project rule — a team or workspace rule is still written by hand (§AE7).
 - Per-person notification preferences (email is an install-wide switch today).
-- Nobody is **notified** that a review or QA column lets them claim, and there is no "reviews you
-  can pick up" list: their session finds the work with `find_work`, or someone tells them. The
+- Nobody is **notified** that a review or QA column lets them claim: My work lists what they can
+  take (§AE2), and their session finds it with `find_work`. The
   default still refuses; a team's or the template's columns are widened only by their owners, for
   every project that uses them; there is no per-task review request and no widening of who builds.
 - Separation of duties covers gate decisions and GitHub approvals. It does not stop a person merging
   their own pull request or moving a card. A merge by an excluded person is noted on the gate (and,
   when it runs ahead of the stages, alerted as `merged_ahead_of_stage`); a person's move is
   followed, closing the gates it leaves behind, and one past an undecided decision column by who
-  handed off the work is alerted (`moved_past_decision`, §AE4). A status change applied from a
-  proposal (§AA) and a ticket moved in its tracker (§AE9) are not checked for it.
+  handed off the work is alerted (`moved_past_decision`, §AE4). A ticket moved in its tracker (§AE9)
+  is not checked for it.
 
 ---
 

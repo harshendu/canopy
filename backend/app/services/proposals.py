@@ -52,6 +52,7 @@ from app.models.base import (
     CANOPY_OWNER,
     ActorKind,
     ADRStatus,
+    Delegation,
     DocLinkEntity,
     DocRelation,
     DocScope,
@@ -1418,7 +1419,7 @@ async def _apply_item(
         for key, value in fields.items():
             setattr(task, key, value)
         if staged_status is not None:
-            await _apply_status(session, task, str(staged_status), author)
+            await _apply_status(session, task, str(staged_status), author, reviewer_id)
         if staged_sprint is not _UNSET:
             sprint = await session.get(Sprint, int(staged_sprint)) if staged_sprint else None
             sprint_service.record_membership(
@@ -1631,8 +1632,15 @@ async def _apply_feature(
 _UNSET = object()
 
 
-async def _apply_status(session: AsyncSession, task: Task, status: str, author: str | None) -> None:
-    """Move a canopy-owned task to a workflow column through the one status write path."""
+async def _apply_status(
+    session: AsyncSession, task: Task, status: str, author: str | None, reviewer_id: int | None
+) -> None:
+    """Move a canopy-owned task to a workflow column through the one status write path. The move
+    is the person's who applies it, and is handled as their own on the board (`POST
+    /tasks/{id}/move`): a delegated card's checks that hold for everyone, their move past a
+    decision nobody made, and the claim and gates the card leaves behind."""
+    from app.services import gates, work_service
+
     if task.status_owner != CANOPY_OWNER:
         raise ValueError(f"task {task.id}'s status is owned by {task.status_owner}")
     project = await session.get(Project, task.project_id)
@@ -1641,14 +1649,32 @@ async def _apply_status(session: AsyncSession, task: Task, status: str, author: 
     column = (await workflow.resolve_workflow(session, project)).column(status)
     if column is None:
         raise ValueError(f"status {status!r} is not a column of this project's workflow")
-    workflow.record_transition(
+    reviewer = await session.get(User, reviewer_id) if reviewer_id is not None else None
+    caller = (await work_service.caller_for(session, reviewer, None, is_agent=False)
+              if reviewer is not None and await feature_enabled(session, "ai.work_queue")
+              else None)
+    delegated = caller is not None and task.delegation == Delegation.agent.value
+    if caller is not None and delegated:
+        try:
+            await work_service.check_person_move(session, task, caller, column.name)
+        except work_service.WorkError as exc:
+            raise ValueError(f"{exc}. Exclude this change and move the card on the board, where "
+                             "someone who plans the project may override with a reason") from exc
+    previous = task.status
+    moved = workflow.record_transition(
         session,
         task,
         column.name,
         category=column.category,
         source=StatusSource.canopy,
         author=author,
+        actor_kind=ActorKind.human.value if reviewer is not None else None,
     )
+    if moved is None or caller is None:
+        return
+    await gates.note_own_move(session, task, caller, previous)  # before its open gates close
+    if delegated:
+        await work_service.on_person_move(session, task, caller)
 
 
 def _risk_status_side_effects(risk: RiskItem) -> None:
@@ -1733,6 +1759,12 @@ async def apply_proposal(
     )
     for project_id in sorted(replan):
         await publish({"type": "replan", "project_id": project_id})
+    if any(i.entity_type == ProposalEntity.task and "status" in effective_payload(i)
+           for i in included):  # a moved card may have ended a claim or closed a gate
+        from app.services import work_service
+
+        for project_id in sorted(replan):
+            await work_service.notify(project_id)
 
     return ApplyOutcome(
         applied=len(included),
