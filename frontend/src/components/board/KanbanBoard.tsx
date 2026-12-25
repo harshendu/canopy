@@ -555,7 +555,7 @@ export default function KanbanBoard({
   const reducedMotion =
     typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const sprints = sprintList.data ?? [];
-  const mayEditColumns = canEditColumns ?? viewer?.can_plan ?? false;
+  const mayEditColumns = canEditColumns ?? viewer?.can_edit_columns ?? false;
 
   const quickAddDefaults = (swimlane: Swimlane): QuickAddDefaults => {
     if (swimlane.groupId === null) return {};

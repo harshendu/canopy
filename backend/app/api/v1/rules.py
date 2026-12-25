@@ -30,7 +30,7 @@ from app.schemas.policy import (
     RuleUpdate,
 )
 from app.services import rules as rules_service
-from app.services.access import project_can_edit, team_can_manage
+from app.services.access import project_can_govern, team_can_manage
 
 router = APIRouter()
 
@@ -42,11 +42,7 @@ async def may_edit(session: AsyncSession, user: User, level: str, scope_id: int)
         return await team_can_manage(session, user, scope_id)
     if level == RuleScope.project.value:
         project = await session.get(Project, scope_id)
-        return (
-            project is not None
-            and user.role in (UserRole.architect, UserRole.engineering_manager, UserRole.member)
-            and await project_can_edit(session, user, project)
-        )
+        return project is not None and await project_can_govern(session, user, project)
     return False  # the workspace's rules: admins only
 
 

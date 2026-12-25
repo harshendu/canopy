@@ -22,7 +22,8 @@ def register(mcp, client) -> None:
         """Add an engineer to the team.
 
         `skill_tags` feed skill-fit signals; `user_id` links this engineer to a login so
-        their /me workspace shows their assigned tasks and decisions.
+        their /me workspace shows their assigned tasks and decisions. Name it now if you know
+        it: only an admin, in canopy, links or changes the login of an existing engineer.
         """
         return await client.post(
             "/team/engineers",

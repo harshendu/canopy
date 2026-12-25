@@ -120,7 +120,9 @@ class DesignDocRead(DocReferenceRead):
 
 
 class DesignDocDetail(DesignDocRead):
-    """One doc with its version log, newest first."""
+    """One doc with its version log, newest first, and whether the reader may approve it."""
+
+    can_approve: bool = False
 
     revisions: list[DocRevisionRead] = Field(default_factory=list)
 

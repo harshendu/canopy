@@ -127,7 +127,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   project. Keep the scheduler/planner pure-ish and unit-tested.
 - **Draft plans (plan → tickets or tasks):** `DraftPlan`/`DraftTask` (`app/models/draft.py`) are a
   staging area the architect reviews **before** any real work exists — kept out of the live
-  Gantt/CPM/board. CRUD + finalise live in `app/api/v1/drafts.py` (planner-gated, finalise
+  Gantt/CPM/board. CRUD + finalise live in `app/api/v1/drafts.py` (who may plan the project; finalise
   human-only); the orchestration is `app/services/draft_sync.py`. `POST /draft-plans/{id}/finalize`
   follows the project's tracking mode: a **native** project gets canopy tasks (keys, first statuses,
   parents, replan — `materialize_native`); a **mirrored** one pushes epics before stories to its
@@ -172,7 +172,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   to one project/initiative, may reference each other via `ref`/`*_ref` handles, and carry
   provenance (`source_kind/label/url`) + a stage-time `before` snapshot. Apply is
   **all-or-nothing** + auto-replan (`app/services/proposals.py`); staging/withdraw/**revise**
-  are open to agent tokens, review/apply/reject are planner + `HumanOnly`
+  are open to agent tokens, review/apply/reject are by who may plan the scope + `HumanOnly`
   (`app/api/v1/proposals.py`, gate `ai.proposals`). The review is **plan-first**:
   `GET /proposals/{id}/preview` returns the plan as a whole, current vs proposed —
   `app/services/proposal_preview.py` replays the included items (reviewer overrides applied)
@@ -670,12 +670,27 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   belongs to a team and has **one or more owners** (`InitiativeLead`: technical / product /
   design / manager; one person may own several); every **project has exactly one owner**
   (`Project.owner_engineer_id`) and a pod; an initiative spans its projects' pods (derived).
-  Ownership scopes *planning writes* for planner roles — initiative owners plan the initiative,
-  team directors plan their team's initiatives, a project owner plans their project; everyone
-  else reads; admins exempt; no owners + no team = plain role rules — enforced centrally in
-  `app/services/access.py` (`ensure_initiative_editable` / `ensure_project_editable`, called from
-  the initiative/project/task/milestone/dependency/ADR/draft/scenario writes; 403
-  `{code:"not_initiative_lead"}`). `GET /teams`, `/initiatives/access`, `/projects/{id}/access`,
+  Ownership scopes *planning writes* — initiative owners plan the initiative, team directors plan
+  their team's initiatives, a project owner plans their project; everyone else reads; admins
+  exempt; no owners + no team = plain role rules — enforced centrally in
+  `app/services/access.py`; 403 `{code:"not_initiative_lead"}`. Initiative seats need a planner's
+  role; **a project's owner plans it as an engineer too** (never a viewer): tasks, board,
+  milestones, dependencies (both ends), replan, baseline, specs, drafts and finalise, delegation,
+  intake, gate decisions, profiles and floors, features, the project's proposals and docs. Such a
+  route takes `ContributorWriter` + **`ensure_project_planner`**/`ensure_task_planner`;
+  `ensure_project_editable` passes an engineer through, so it stands only behind `PlannerWriter`.
+  **`project_can_govern`** (a planner's role as well) guards what controls the owner's own work:
+  stage policies, pre-approvals, workflow, rules, reassigning a gate; tracking, connectors, ADR
+  status moves, the project's own PATCH/DELETE and initiative/team/sprint/scenario/risk/outcome
+  writes stay on their role gates, and a proposal's `rule` or sprint items need a planner to
+  apply. `project_can_edit`, `plannable_project_ids` and `planners_of` must agree, and every
+  route opened or withheld is in `tests/test_project_owner_plans.py`: add a new one there.
+  **Nobody makes themselves an owner:** changing a project's owner or initiative needs the right
+  to plan it as it is now, and changing its owner a person (an agent token gets `human_only`);
+  changing an engineer record's login is an admin's, in person (`admin_only`/`human_only`);
+  creating a record with a login stays a planner's.
+  `GET /teams`, `/initiatives/access`, `/projects/{id}/access` (`can_edit`, `can_govern`, and who
+  may plan with the reason, by display name, never an email),
   rollup `can_edit`/`leads`/`team_name`/`pods`. **Leadership notes** (`LeadershipNote`,
   polymorphic initiative|project scope + optional decision/risk/outcome/milestone target, kind
   watch|priority|feedback) are leadership's one write (`function=leadership`, team directors, or

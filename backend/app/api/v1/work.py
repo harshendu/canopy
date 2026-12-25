@@ -23,7 +23,6 @@ from app.api.deps import (
     ContributorWriter,
     CurrentUser,
     HumanOnly,
-    PlannerWriter,
     SessionDep,
     TokenScopeDep,
     is_contributor,
@@ -91,7 +90,7 @@ from app.services import (
     work_queue,
     work_service,
 )
-from app.services.access import ensure_project_editable, project_can_edit
+from app.services.access import ensure_project_planner, project_can_edit
 from app.services.work_service import Caller, GoverningDecision, WorkError
 
 router = APIRouter()
@@ -871,13 +870,13 @@ async def put_components(
 
 @router.post("/projects/{project_id}/agent-intake", response_model=IntakeResponse)
 async def set_intake(
-    session: SessionDep, caller: CallerDep, user: PlannerWriter, _human: HumanOnly,
+    session: SessionDep, caller: CallerDep, user: ContributorWriter, _human: HumanOnly,
     project_id: int, payload: IntakeRequest,
 ) -> IntakeResponse:
-    """Switch agent intake off / on / paused (human-only, planners who may edit the project).
+    """Switch agent intake off / on / paused (human-only, who may plan the project).
     `off` is the kill switch: every active claim is stopped at its next heartbeat."""
     project = await _project(session, project_id)
-    await ensure_project_editable(session, user, project_id)
+    await ensure_project_planner(session, user, project_id)
     try:
         stopped = await work_service.set_intake(session, project, caller, payload.state)
     except WorkError as exc:

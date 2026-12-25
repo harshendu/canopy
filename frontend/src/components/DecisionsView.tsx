@@ -17,6 +17,7 @@ import type {
 import { STATUS_LABELS, groupQueue, legalNextStatuses } from "../lib/decisions";
 import { TraceabilityLedger, TraceabilityPanel } from "./Traceability";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useProjectAccess } from "../lib/useProjectAccess";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 import { useLearningSuite } from "../lib/useLearningSuite";
 import AdrCheckedBy from "./knowledge/AdrCheckedBy";
@@ -313,7 +314,8 @@ function AdrDetailPanel({
 }) {
   const qc = useQueryClient();
   const { data: me } = useCurrentUser();
-  const mayPlan = isPlanner(me?.role);
+  const mayMove = isPlanner(me?.role); // a decision's status takes a planner's role
+  const { mayPlan } = useProjectAccess(projectId);
   const mayContribute = canContribute(me?.role);
   // The learning suite's decision checks (docs/LEARNING_SUITE.md §7), while connected.
   const { connected } = useLearningSuite();
@@ -436,8 +438,8 @@ function AdrDetailPanel({
         defaultRelation="basis"
       />
 
-      {/* Lifecycle control — planners only */}
-      {mayPlan && (
+      {/* Lifecycle control — a planner's role only (a project's owner may not have it) */}
+      {mayMove && (
       <div className="flex flex-wrap items-center gap-2 rounded bg-slate-50 px-2 py-2">
         <span className="text-xs text-slate-400">Move to</span>
         <select

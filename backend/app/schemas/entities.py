@@ -984,7 +984,9 @@ class BoardLaneRead(BaseModel):
 class BoardViewer(BaseModel):
     """What the caller may do, so the client can tell which cards it can move."""
 
-    can_plan: bool = False  # may move any canopy-owned card and edit the workflow
+    can_plan: bool = False  # may move any canopy-owned card
+    # may edit the project's workflow: planning it with a planner's role (§R6)
+    can_edit_columns: bool = False
     engineer_id: int | None = None  # may move cards assigned to this engineer (or pull one)
     native_enabled: bool = True  # feature `tracking.native`
 

@@ -8,7 +8,6 @@ from app.api.deps import (
     ContributorWriter,
     CurrentUser,
     Impersonator,
-    PlannerWriter,
     SessionDep,
     TokenScopeDep,
     current_engineer,
@@ -35,11 +34,9 @@ from app.services import gates as gate_service
 from app.services import work_service
 from app.services.access import (
     ensure_project_editable,
-    ensure_task_editable,
+    ensure_project_planner,
+    ensure_task_planner,
     project_can_edit,
-)
-from app.services.access import (
-    ensure_project_editable as ensure_initiative_editable_for_project,
 )
 from app.services.cascade import delete_task_cascade
 from app.services.features import feature_enabled
@@ -115,15 +112,30 @@ async def _check_named(
             raise _missing(code, what, value, field)
 
 
+async def _check_reach(
+    session: SessionDep, user: User, data: Mapping[str, Any], project_id: int
+) -> None:
+    """A project's owner without a planner's role plans that project alone: a parent or a spec
+    of another project takes the right to plan that one too."""
+    if is_planner(user):
+        return
+    parent = await session.get(Task, data["parent_id"]) if data.get("parent_id") else None
+    spec = await session.get(Spec, data["spec_id"]) if data.get("spec_id") else None
+    for named in (parent, spec):
+        if named is not None and named.project_id != project_id:
+            await ensure_project_planner(session, user, named.project_id)
+
+
 @router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
-async def create_task(session: SessionDep, user: PlannerWriter, payload: TaskCreate) -> Task:
+async def create_task(session: SessionDep, user: ContributorWriter, payload: TaskCreate) -> Task:
     if await get_named(session, Project, payload.project_id) is None:
         raise _missing("invalid_project", "Project", payload.project_id, "project_id")
-    await ensure_project_editable(session, user, payload.project_id)
+    await ensure_project_planner(session, user, payload.project_id)
     if payload.parent_id is not None:
         await _check_parent(session, payload.parent_id)
     data = payload.model_dump(exclude={"status"})
     await _check_named(session, data)
+    await _check_reach(session, user, data, payload.project_id)
     data["tags"] = normalize_tags(data.get("tags") or [])
     task = Task(**data)
     session.add(task)
@@ -187,9 +199,11 @@ async def update_task(
     task = await session.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    # Planners edit tasks inside the initiatives they lead; an engineer only their own tasks.
-    await ensure_initiative_editable_for_project(session, user, task.project_id)
-    if not is_planner(user):
+    # Who may plan the project edits its tasks; an engineer who may not, only their own.
+    await ensure_project_editable(session, user, task.project_id)
+    project = await session.get(Project, task.project_id)
+    planner = project is not None and await project_can_edit(session, user, project)
+    if not planner:
         engineer = await current_engineer(session, user)
         if engineer is None or task.assignee_engineer_id != engineer.id:
             raise HTTPException(
@@ -212,6 +226,10 @@ async def update_task(
     if parent_id is not None and parent_id != task.parent_id:
         await _check_parent(session, parent_id, task_id)
     await _check_named(session, data, task)
+    if planner:
+        await _check_reach(
+            session, user,
+            {k: v for k, v in data.items() if v != getattr(task, k)}, task.project_id)
     for field, value in data.items():
         setattr(task, field, value)
     await session.commit()
@@ -261,7 +279,7 @@ async def move_task(
     """Move a card on the board: change its status (canopy-owned tasks only — a mirrored task's
     status belongs to its tracker: 409 `status_externally_owned`) and/or its place in the
     column. The one status write path for people and agents: every change is recorded in the
-    task's history. Planners move any card in projects they may edit; an engineer moves their
+    task's history. Who may plan the project moves any card in it; an engineer moves their
     own cards, or pulls an unassigned one (which assigns it to them). WIP limits warn or block
     per the workflow's enforcement."""
     task = await session.get(Task, task_id)
@@ -274,9 +292,7 @@ async def move_task(
         )
     pull_for: int | None = None
     project = await session.get(Project, task.project_id)
-    planner_ok = (
-        is_planner(user) and project is not None and await project_can_edit(session, user, project)
-    )
+    planner_ok = project is not None and await project_can_edit(session, user, project)
     # Agent work (docs/AGENT_EXECUTION.md §9.2): a delegated card's status moves through the
     # queue for agents, and a person's move is checked (warnings) and ends any running claim.
     status_change = payload.to_status is not None and (
@@ -362,8 +378,8 @@ async def move_task(
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_task(session: SessionDep, user: PlannerWriter, task_id: int) -> None:
-    await ensure_task_editable(session, user, task_id)
+async def delete_task(session: SessionDep, user: ContributorWriter, task_id: int) -> None:
+    await ensure_task_planner(session, user, task_id)
     # Clear FK-referencing rows first (deps, history, blockers, allocations, PR/scenario refs)
     # and promote children — a bare delete 500s on Postgres/MySQL for any linked task.
     await delete_task_cascade(session, task_id)
