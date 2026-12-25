@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import type { ADR, DraftPlan, FeatureCockpit, FeatureCriterion, Spec } from "../../api/types";
+import { waitLine } from "../../lib/drafts";
 import { lifecycleRefusal } from "../../lib/lifecycle";
 import { groupCriteria, groupHeading } from "../../lib/specs";
 
@@ -146,7 +147,7 @@ export default function FeatureWork({ feature, mayPlan }: { feature: FeatureCock
         )}
       </Section>
 
-      <Section title="Delivery" hint="its stories: built, reviewed, QA's report, pull requests">
+      <Section title="Delivery" hint="its stories: what a delegated one still waits for, built, reviewed, QA's report, pull requests">
         {feature.tasks.length === 0 ? (
           <Empty>No stories yet: they come from the plan, under the epic or the spec.</Empty>
         ) : (
@@ -155,7 +156,16 @@ export default function FeatureWork({ feature, mayPlan }: { feature: FeatureCock
               {feature.tasks.map((t) => (
                 <tr key={t.id} className="border-t border-slate-100 align-top">
                   <td className="py-1 pr-2 font-mono text-xs text-slate-500">{t.key ?? `#${t.id}`}</td>
-                  <td className="py-1 pr-2 text-slate-700">{t.name}</td>
+                  <td className="py-1 pr-2 text-slate-700">
+                    {t.name}
+                    {(t.waits ?? []).length > 0 && (
+                      <ul aria-label="Before a session can claim it" className="text-xs text-amber-800">
+                        {(t.waits ?? []).map((w) => (
+                          <li key={w.code}>{waitLine(w)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </td>
                   <td className="py-1 pr-2 text-xs text-slate-500">{t.status ?? "—"}</td>
                   <td className="py-1 text-xs">
                     <span className="flex flex-wrap gap-1">

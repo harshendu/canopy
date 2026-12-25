@@ -1575,6 +1575,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
             "kinds_present": sorted({d["kind"] for d in docs if d["stage"] == doc_stage}),
         })
     assignees = await _assignee_names(session, loaded.tasks)
+    waits = await _card_waits(session, loaded)
     view = card(loaded)
     view.update({
         "idea": feature.idea, "for_whom": feature.for_whom, "why_now": feature.why_now,
@@ -1602,7 +1603,8 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         "plans": [{"id": p.id, "title": p.title, "status": p.status} for p in loaded.plans],
         "tasks": [
             _task_view(t, s, loaded.prs.get(int(t.id or 0), []),
-                       assignees.get(t.assignee_engineer_id or -1))
+                       assignees.get(t.assignee_engineer_id or -1),
+                       waits.get(int(t.id or 0), []))
             for t, s in zip(loaded.tasks, inputs.stories, strict=True)
         ],
         "waits": [{"check": w.check, "what": w.what, "since": w.since,
@@ -1674,11 +1676,25 @@ async def _assignee_names(session: AsyncSession, tasks: Sequence[Task]) -> dict[
     return out
 
 
+async def _card_waits(
+    session: AsyncSession, loaded: Loaded
+) -> dict[int, list[work_queue.CardWait]]:
+    """What each delegated card of an active feature waits for before a session can claim it."""
+    if loaded.feature.state != FeatureState.active.value:
+        return {}
+    from app.services import work_service
+
+    ids = [int(t.id or 0) for t in loaded.tasks
+           if t.delegation is not None and t.project_id == loaded.project.id]
+    return await work_service.card_waits(session, loaded.project, ids)
+
+
 def _task_view(
-    task: Task, story: lifecycle.StoryInput, prs: list[PullRequest], assignee_name: str | None
+    task: Task, story: lifecycle.StoryInput, prs: list[PullRequest], assignee_name: str | None,
+    waits: Sequence[work_queue.CardWait] = (),
 ) -> dict[str, Any]:
     return {
-        "assignee_name": assignee_name,
+        "assignee_name": assignee_name, "waits": [vars(w) for w in waits],
         "id": task.id, "key": task.key, "name": task.name, "status": task.status,
         "category": story.category, "built": story.built, "reviewed": story.reviewed,
         "has_handoff": story.has_handoff, "review_verdict": story.review_verdict,

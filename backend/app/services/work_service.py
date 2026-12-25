@@ -305,6 +305,7 @@ class ProjectWork:
     facts: dict[int, TaskFacts]
     claims: dict[int, list[ClaimFact]]
     wip_full: set[str]
+    sprint_names: list[str] = field(default_factory=list)  # the team's active sprints
 
 
 async def load_project_work(
@@ -348,10 +349,12 @@ async def load_project_work(
             blockers_open[blocker.task_id] = blockers_open.get(blocker.task_id, 0) + 1
     resets = await attempt_resets(session, ids)
     sprint_ids: set[int] | None = None
+    sprint_names: list[str] = []
     delivery = await project_delivery(session, project)
     if delivery.uses_sprints:
-        sprint_ids = {s.id for s in await active_sprints(session, delivery.team_id)
-                      if s.id is not None}
+        sprints = await active_sprints(session, delivery.team_id)
+        sprint_ids = {s.id for s in sprints if s.id is not None}
+        sprint_names = [s.name for s in sprints]
     facts: dict[int, TaskFacts] = {}
     for task in tasks:
         assert task.id is not None
@@ -383,7 +386,45 @@ async def load_project_work(
             ):
                 wip_full.add(column.name.casefold())
     return ProjectWork(project=project, pipeline=pipeline, tasks=tasks, facts=facts,
-                       claims=claims_by_task, wip_full=wip_full)
+                       claims=claims_by_task, wip_full=wip_full, sprint_names=sprint_names)
+
+
+async def card_waits(
+    session: AsyncSession, project: Project, task_ids: Sequence[int]
+) -> dict[int, list[work_queue.CardWait]]:
+    """What each delegated card among `task_ids` still waits for before a session can claim it,
+    and who does it (`work_queue.card_waits`), in a fixed number of queries. A card that waits
+    for nothing has no entry; empty with `ai.work_queue` off."""
+    from app.services.features import feature_enabled
+    from app.services.sprint_service import tracker_syncing_sprints
+
+    if not task_ids or not await feature_enabled(session, "ai.work_queue"):
+        return {}
+    work = await load_project_work(session, project, task_ids=task_ids)
+    if not work.tasks:
+        return {}
+    stages = {tid: work_queue.next_agent_stage(facts, work.pipeline)[0]
+              for tid, facts in work.facts.items()}
+    held = [tid for tid, stage in stages.items() if stage is not None and any(
+        c.check == "dependencies_done" and c.enforcement == "block" for c in stage.enter_checks)]
+    depends = await policy_service.unfinished_predecessors(session, held)
+    sprint_tracker = (await tracker_syncing_sprints(session, project.id or 0)
+                      if any(is_mirrored(t) for t in work.tasks) else None)
+    now = utcnow()
+    out: dict[int, list[work_queue.CardWait]] = {}
+    for task in work.tasks:
+        assert task.id is not None
+        mirrored = is_mirrored(task)
+        found = work_queue.card_waits(
+            work.facts[task.id], work.pipeline, intake=project.agent_intake, now=now,
+            tracker=str(task.status_owner) if mirrored else None,
+            sprint=" or ".join(work.sprint_names) or None,
+            sprint_tracker=sprint_tracker if mirrored else None,
+            depends_on=[p.key or p.name for p in depends.get(task.id, [])],
+        )
+        if found:
+            out[task.id] = found
+    return out
 
 
 async def caller_facts(session: AsyncSession, caller: Caller, project: Project) -> CallerFacts:

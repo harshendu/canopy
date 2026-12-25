@@ -63,7 +63,9 @@ task and the task the story's spec, and one without a story implements the featu
    re-finalise updates what was created before instead of duplicating; `mode` in the result says
    native or tracker, and `links` what it linked (stories → tasks, dependencies, the profiles
    applied — `applied_profiles`, each task's key and profile — delegation), with a note for
-   anything it did not. Finalising records what the person
+   anything it did not. `links.waits` names what each delegated card still waits for before a
+   session can claim it (move it to Ready, add it to the sprint…) and who does it: tell the
+   person. Finalising records what the person
    approved, draft task by draft task: an edit, a dependency or a recorded item afterwards
    withdraws that draft task's approval, so its profile and delegation wait until a person
    finalises again. The delegation is made as the person who finalised, and only while the

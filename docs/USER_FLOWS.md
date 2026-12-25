@@ -1199,7 +1199,15 @@ boundaries).
   its task's development profile, written as the person who finalised with every check of
   `dev_profile_service.write`, while the learning suite is connected; the result lists each
   profile it wrote (`links.applied_profiles`: the task's id and key and the profile as written).
-  The feature's epic follows §FL6. A problem is a note in the result (`links.notes`), never a
+- **What each delegated card still waits for** (`links.waits`: the task, and per wait a `code`,
+  `what` to do and `who` does it, null when it clears by itself): every reason a session cannot
+  claim it yet, at once — the project's intake is off, its column is not one the next agent
+  pulls from ("Move it to Ready, where the implementer pulls from"), it is outside the team's
+  active sprint (or the team has none), an open blocker or gate, an unfinished predecessor where
+  the column blocks on it. The plan view's result says it a line per wait, naming the cards; the
+  feature's **Delivery** list says it on each card until a session can claim it (§FL2). Nothing
+  with `ai.work_queue` off. A mirrored plan's cards say it once the sync brings them back.
+- **Notes:** the feature's epic follows §FL6. A problem is a note in the result (`links.notes`), never a
   failed finalise, and the plan keeps the notes (`link_notes`: a finalise's replace the earlier
   ones, each reconciliation's follow).
 - **Finalise and delegate:** `{delegate?, open_intake?}` (gate `ai.work_queue`, `403
@@ -4824,7 +4832,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   the owner and the epic (edited in place by the owner or a planner); the **work** it rests on —
   its specs with their stories (each with its task's key, or "no task yet") and their criteria
   grouped under them (feature-wide last, each with its reference, kind, priority and design
-  reference), its decisions, its draft plans and its stories' tasks (built, reviewed, QA's
+  reference), its decisions, its draft plans and its stories' tasks (what a delegated one still
+  waits for before a session can claim it, and who does it, §C10.2; built, reviewed, QA's
   report, pull requests), where a planner links an existing spec, decision or plan of the
   project; its **traceability** (§FL6a); its **documents** (link or register one), with the kinds each stage expects and those
   present; the **development profile** while the learning suite is connected (§FL6); and the

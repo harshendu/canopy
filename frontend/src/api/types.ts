@@ -1394,6 +1394,14 @@ export interface DraftAppliedProfile {
   profile: Record<string, unknown>;
 }
 
+/** One thing a delegated card waits for before a session can claim it, and who does it (null:
+ *  it clears by itself). */
+export interface CardWait {
+  code: string;
+  what: string;
+  who: string | null;
+}
+
 export interface DraftLinkResult {
   /** "S-2 → PAY-41" */
   stories: string[];
@@ -1407,6 +1415,8 @@ export interface DraftLinkResult {
   /** The project's intake, when the finalise opened it. */
   intake: string | null;
   notes: string[];
+  /** The delegated cards a session cannot claim yet, and what each waits for. */
+  waits?: { task_id: number; task_key: string | null; waits: CardWait[] }[];
 }
 
 /** `POST /draft-plans/{id}/finalize`: canopy tasks (native) or the bound tracker's items. */
@@ -3394,6 +3404,8 @@ export interface FeatureTask {
   /** the assignee engineer's name, never an email address; null with no assignee or no usable name */
   assignee_name: string | null;
   pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
+  /** Delegated and not claimable yet: what it waits for, and who does it. */
+  waits?: CardWait[];
 }
 
 export interface FeatureProfile {
