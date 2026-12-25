@@ -865,7 +865,9 @@ resolved when it opened, so a later policy edit does not re-route work already w
   exclude nobody (answering your own agent is the normal case). Gates already open keep the rule
   they opened with. Excluded people are left out of *waiting on me*, My work and the gate emails;
   their GitHub review does not satisfy the gate, and a merge by one notes it on the gate
-  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card.
+  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card; a
+  move past an undecided decision column by who handed off the work is recorded and alerted
+  (`moved_past_decision`).
   `GateRead.blocked_reason` (`requester` | `handed_off` | null) tells the caller why. A reassignment
   never changes the excluded set, and on a gate that excludes someone, one after which nobody
   outside that set may decide (admins, and whoever escalation has added, count) is `422
@@ -887,7 +889,8 @@ resolved when it opened, so a later policy edit does not re-route work already w
   checks do not pass yet (sign-off given, PR not merged), the task waits in place marked "approved
   — waiting for merge", and moves when the evidence arrives. Conversely, when a PR is merged while
   its task — a delegated, canopy-owned one — is still upstream, canopy moves the task to done, closes its gates as satisfied by the
-  merge, stops any active claim, and records `merged_ahead_of_stage` naming the stages skipped —
+  merge, stops any active claim, and records `merged_ahead_of_stage` naming the stages skipped (never one whose
+  gate was approved this round) and the done column's blocking checks that were not met —
   the board follows reality, and the skipped stages show up in alerts rather than being hidden.
 
 **Resuming.** After an answer or an approval the task is simply ready again; the next claim's
@@ -1045,7 +1048,7 @@ keyword in PostgreSQL.
 **`workevent`** (`WorkEvent`) — append-only. `task_id`, `project_id`, `at` (all indexed), `kind` VARCHAR(32)
 (`delegated` · `intake_changed` · `claimed` · `claim_ended`, with the outcome · `artifact_added` ·
 `checks_evaluated` · `advanced` · `returned` · `gate_opened` · `gate_decided` · `override` ·
-`merged_ahead_of_stage` · `moved_without_clearance` · `policy_changed`), `actor_kind` (`human` · `agent` · `system`), `user_id`,
+`merged_ahead_of_stage` · `moved_past_decision` · `moved_without_clearance` · `policy_changed`), `actor_kind` (`human` · `agent` · `system`), `user_id`,
 `agent_token_id`, `work_claim_id`, `gate_id`, `artifact_id` (all null), `data` JSON.
 
 **`taskcomponentlink`** (`TaskComponentLink`) — (`task_id`, `component_id`), both primary key and FK, like
@@ -1565,7 +1568,8 @@ whatever delivery hook §I gets):
 | `work_unclaimed` | a task has been ready for more than 24 hours while intake is on — nobody is running workers for that role | warning |
 | `rework_loop` | a task is one round short of `max_rework` | warning |
 | `review_saturated` | a review or decision column is at its WIP limit while ready work waits upstream | warning |
-| `merged_ahead_of_stage` | a PR merged while its task was upstream of sign-off | warning |
+| `merged_ahead_of_stage` | a PR merged while its task was upstream of sign-off, or without what the done column blocks on | warning |
+| `moved_past_decision` | someone who handed off work on a card moved it past an undecided decision column | warning |
 | `rule_stale` | a rule's source decision was superseded or deprecated | warning |
 | `moved_without_clearance` | a mirrored ticket moved without canopy clearing it (§17) | warning |
 

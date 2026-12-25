@@ -241,7 +241,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded from
   deciding in canopy, though a GitHub approval by whoever's session asked still does not count; on a
   gate that excludes someone, a reassign that leaves nobody outside the set able to decide is 422
-  `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
+  `no_eligible_decider`). It blocks no merge and no move: a merge moves the card to done whatever
+  done asks (`merged_ahead_of_stage` keeps the skipped stages and the `unmet` checks), and an
+  excluded author's own move past an undecided decision column is recorded and alerted
+  (`gates.note_own_move`, `moved_past_decision`). A review may keep a verdict per criterion (`submit_review` `criteria`,
   `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
   are advisories only. Claim, artifact and gate reads carry display names, never emails.
   The suite (0.39.0, its own repository) sends those verdicts, counts a canopy review for a story's

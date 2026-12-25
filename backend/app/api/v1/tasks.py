@@ -31,6 +31,7 @@ from app.schemas.entities import (
     TaskStatusHistoryRead,
     TaskUpdate,
 )
+from app.services import gates as gate_service
 from app.services import work_service
 from app.services.access import (
     ensure_project_editable,
@@ -305,6 +306,7 @@ async def move_task(
             raise
     caller: work_service.Caller | None = None
     policy_warnings: list[str] = []
+    previous = task.status
     if agent_work and payload.to_status is not None:
         caller = await work_service.caller_for(session, user, None, is_agent=False)
         try:
@@ -336,6 +338,15 @@ async def move_task(
         raise _tracking_http_error(exc) from exc
     if pull_for is not None:
         task.assignee_engineer_id = pull_for
+    if outcome.changed and await feature_enabled(session, "ai.work_queue"):
+        noted = await gate_service.note_own_move(
+            session, task,
+            caller or await work_service.caller_for(
+                session, user, None, is_agent=scope == TokenScope.agent),
+            previous,
+        )
+        if noted is not None:
+            policy_warnings.append(noted)
     if caller is not None and outcome.changed:
         await work_service.on_person_move(session, task, caller)
     await session.commit()

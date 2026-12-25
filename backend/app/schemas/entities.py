@@ -916,6 +916,15 @@ class BoardGateRead(BaseModel):
     age_hours: float
 
 
+class BoardWaitingRead(BaseModel):
+    """An approved gate whose card stays until the next column's checks are met."""
+
+    gate_id: int
+    title: str
+    pull_request: bool  # one of the unmet checks reads the pull request
+    checks: list[str]  # what each unmet check says
+
+
 class BoardTaskRead(BaseModel):
     id: int
     name: str
@@ -946,6 +955,8 @@ class BoardTaskRead(BaseModel):
     delegation: str | None = None
     claim: BoardClaimRead | None = None
     gate: BoardGateRead | None = None
+    # No gate is open: the last one was approved, and the card waits for these checks.
+    waiting_for: BoardWaitingRead | None = None
     parked: bool = False
     # A mirrored card canopy cleared to move: the status its tracker should show next (§17).
     awaiting_move: str | None = None

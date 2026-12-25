@@ -545,13 +545,14 @@ def test_agent_flow_alerts() -> None:
         unclaimed_hours=24,
         rework=[(3, "PAY-3", "In Progress", 3, 3)],
         saturated=[("In Review", 2, 2, 4)],
-        merged_ahead=[(5, "PAY-5", ["QA", "Sign-off"])],
+        merged_ahead=[alerts.AlertMerge(5, "PAY-5", ["QA", "Sign-off"])],
         stale_rules=[("small-prs", "Small PRs", "ADR-0001 X is superseded")],
     )
     got = [(a.kind, a.entity_id) for a in alerts.agent_flow_alerts(facts)]
     assert got == [("work_unclaimed", 1), ("rework_loop", 3), ("review_saturated", None),
                    ("merged_ahead_of_stage", 5), ("rule_stale", None)]
-    merged = alerts.agent_flow_alerts(alerts.AgentWorkFacts(merged_ahead=[(5, "PAY-5", ["QA"])]))
+    merged = alerts.agent_flow_alerts(
+        alerts.AgentWorkFacts(merged_ahead=[alerts.AlertMerge(5, "PAY-5", ["QA"])]))
     assert merged[0].message == "'PAY-5' was merged before its QA stage ran"
 
 

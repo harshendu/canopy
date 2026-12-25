@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,6 +66,7 @@ from app.services.alerts import (
     AlertClaim,
     AlertDocFlag,
     AlertGate,
+    AlertMerge,
     AlertMilestone,
     AlertRiskItem,
     AlertSprintTask,
@@ -87,6 +88,7 @@ from app.services.forecast import monte_carlo_forecast, weekly_throughput
 from app.services.metadata import risk_exposure
 from app.services.planner import PlanOutcome, reschedule_project
 from app.services.scheduling import CycleError
+from app.services.stage_policy import Pipeline
 from app.services.workflow import category_of_task
 
 router = APIRouter()
@@ -427,9 +429,15 @@ async def agent_flow_alert_facts(
         )
     )).scalars().all():
         if event.task_id is not None:
-            skipped = [str(s) for s in (event.data or {}).get("skipped") or []]
-            facts.merged_ahead.append(
-                (event.task_id, task_names.get(event.task_id, f"#{event.task_id}"), skipped))
+            data = event.data or {}
+            facts.merged_ahead.append(AlertMerge(
+                task_id=event.task_id,
+                task_name=task_names.get(event.task_id, f"#{event.task_id}"),
+                skipped=[str(s) for s in data.get("skipped") or []],
+                column=str(data.get("column") or "Done"),
+                unmet=[str(u.get("message") or "") for u in data.get("unmet") or []],
+            ))
+    facts.own_moves = await own_move_facts(session, project_id, pipeline, task_names, recent)
     if await feature_enabled(session, "ai.stage_policy"):
         facts.stale_rules = [
             (e.key, e.rule.title, e.stale_reason or "")
@@ -459,6 +467,38 @@ async def agent_flow_alert_facts(
                 (now - task.clearance_at).total_seconds() / 3600,
             ))
     return facts
+
+
+async def own_move_facts(
+    session: AsyncSession, project_id: int, pipeline: Pipeline, task_names: dict[int, str],
+    since: datetime,
+) -> list[tuple[int, str, list[str]]]:
+    """Cards someone who handed off work on them moved past an undecided decision column, while
+    that still stands: the card is still past the column, and nobody has approved it since."""
+    from app.services import gates
+
+    passed: dict[int, list[str]] = {}
+    for event in (await session.execute(
+        select(WorkEvent).where(
+            WorkEvent.project_id == project_id,
+            WorkEvent.kind == WorkEventKind.moved_past_decision.value,
+            col(WorkEvent.at) >= since,
+        ).order_by(col(WorkEvent.at))
+    )).scalars().all():
+        task = await session.get(Task, event.task_id) if event.task_id is not None else None
+        now = pipeline.stage(task.status) if task is not None else None
+        if (task is None or task.id is None or now is None
+                or now.category == StatusCategory.cancelled):
+            continue
+        approved = await gates.approved_stages(session, task.id, since=event.at)
+        for name in (event.data or {}).get("stages") or []:
+            stage = pipeline.stage(str(name))
+            if (stage is not None and stage.position < now.position
+                    and stage.key not in approved
+                    and stage.status_name not in passed.setdefault(task.id, [])):
+                passed[task.id].append(stage.status_name)
+    return [(task_id, task_names.get(task_id, f"#{task_id}"), stages)
+            for task_id, stages in passed.items() if stages]
 
 
 def _escalate_after_hours(gate: Gate) -> float | None:
