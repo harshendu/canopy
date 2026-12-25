@@ -3,14 +3,16 @@ bound tracker — epics before stories, content only, and a re-push updates inst
 duplicating."""
 
 import pytest
+from sqlmodel import select
 
 from app.connectors.jira import JiraConnector
 from app.core.security import hash_password
-from app.models.base import TaskType, TrackingMode, UserRole
+from app.models.base import TaskType, TrackingMode, UserRole, utcnow
 from app.models.draft import DraftPlan, DraftTask
-from app.models.project import Project
+from app.models.integration import Connection, ExternalRef
+from app.models.project import Project, Task
 from app.models.user import User
-from app.schemas.entities import DraftFinalizeResult
+from app.schemas.entities import DraftFinalizeResult, DraftPushRecord
 from app.services import draft_sync
 from tests.helpers import bind_project, jira_connection
 
@@ -120,6 +122,7 @@ async def _seed_plan(session) -> tuple[DraftPlan, DraftTask, DraftTask]:
 
 def _fake_jira(monkeypatch, calls: list[dict]) -> None:
     counter = {"n": 0}
+    created: dict[str, str] = {}
 
     async def fake_create(
         self,
@@ -143,7 +146,14 @@ def _fake_jira(monkeypatch, calls: list[dict]) -> None:
                 "estimate_field": estimate_field,
             }
         )
+        created[f"100{n}"] = f"PLAT-{n}"
         return {"id": f"100{n}", "key": f"PLAT-{n}"}
+
+    async def fake_search(self, client, jql, fields=None, reconcile=None):
+        """The scope's search, over what this fake created in PLAT."""
+        issue_id = jql.rsplit("issue = ", 1)[-1]
+        key = created.get(issue_id) if 'project = "PLAT"' in jql else None
+        return [{"id": issue_id, "key": key, "fields": {}}] if key else []
 
     async def fake_update(
         self,
@@ -159,6 +169,7 @@ def _fake_jira(monkeypatch, calls: list[dict]) -> None:
     # Jira's REST writes (the connector's `create_item`/`update_item` call these).
     monkeypatch.setattr(JiraConnector, "_create_issue", fake_create)
     monkeypatch.setattr(JiraConnector, "_update_issue", fake_update)
+    monkeypatch.setattr(JiraConnector, "_search", fake_search)
 
 
 async def _finalize(session, plan_id: int) -> DraftFinalizeResult:
@@ -202,6 +213,107 @@ async def test_repush_updates_instead_of_duplicating(db_session, monkeypatch):
 
     assert (result.created, result.updated, result.failed) == (0, 2, 0)
     assert all("update" in c for c in calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external_id", ["99999", "OTHER-1", "1 OR project = OTHER"])
+async def test_a_recorded_id_outside_the_binding_is_never_written_to(
+    db_session, monkeypatch, external_id
+):
+    """The connection reaches more tickets than the project mirrors, and a session records any
+    id: one the tracker doesn't show in the binding's scope is refused, and named."""
+    plan, epic, _story = await _seed_plan(db_session)
+    calls: list[dict] = []
+    _fake_jira(monkeypatch, calls)
+    await draft_sync.record_external_push(db_session, plan.id, [
+        DraftPushRecord(draft_task_id=epic.id, external_id=external_id, external_key="PLAT-1")])
+
+    result = await _finalize(db_session, plan.id)
+
+    assert calls == []  # nor is the story filed under that ticket
+    assert (result.created, result.updated, result.failed) == (0, 0, 2)
+    refused, child = result.results
+    assert "was not updated: Jira doesn't show it in what this project mirrors" in refused.error
+    assert "its parent 'Auth epic'" in child.error
+
+
+@pytest.mark.asyncio
+async def test_a_recorded_item_of_the_binding_is_updated(db_session, monkeypatch):
+    """`record-push` then finalise stays a re-push; the key shown is the tracker's."""
+    plan, epic, _story = await _seed_plan(db_session)
+    calls: list[dict] = []
+    _fake_jira(monkeypatch, calls)
+    await _finalize(db_session, plan.id)
+    await draft_sync.record_external_push(db_session, plan.id, [
+        DraftPushRecord(draft_task_id=epic.id, external_id="1001", external_key="OTHER-1")])
+    calls.clear()
+    result = await _finalize(db_session, plan.id)
+    assert (result.updated, result.failed) == (2, 0)
+    assert [c["update"] for c in calls] == ["1001", "1002"]
+    await db_session.refresh(epic)
+    assert epic.external_key == "PLAT-1"
+
+
+@pytest.mark.asyncio
+async def test_a_tracker_that_cannot_answer_is_not_written_to(db_session, monkeypatch):
+    plan, _epic, _story = await _seed_plan(db_session)
+    calls: list[dict] = []
+    _fake_jira(monkeypatch, calls)
+    await _finalize(db_session, plan.id)
+    calls.clear()
+
+    async def down(self, *args, **kwargs):
+        raise RuntimeError("503")
+
+    monkeypatch.setattr(JiraConnector, "_search", down)
+    result = await _finalize(db_session, plan.id)
+    assert (result.updated, result.failed, calls) == (0, 2, [])
+    assert "could not confirm that it belongs to this project" in result.results[0].error
+
+
+@pytest.mark.asyncio
+async def test_another_projects_ticket_is_neither_recorded_nor_written_to(
+    db_session, monkeypatch
+):
+    """Two projects may share a tracker project: what canopy mirrors as another one's task is
+    that project's, by its id or its key."""
+    plan, epic, _story = await _seed_plan(db_session)
+    calls: list[dict] = []
+    _fake_jira(monkeypatch, calls)
+    await _finalize(db_session, plan.id)
+    calls.clear()
+    other = Project(key="OTHER", name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    theirs = Task(project_id=other.id, name="Theirs", status_owner="jira")
+    db_session.add(theirs)
+    await db_session.flush()
+    connection = (await db_session.execute(select(Connection))).scalars().one()
+    ref = ExternalRef(provider="jira", external_id="1001", external_key="PLAT-1",
+                      entity_type="task", entity_id=theirs.id, connection_id=connection.id)
+    db_session.add(ref)
+    await db_session.commit()
+    plan_id, epic_id, site = plan.id, epic.id, connection.id
+
+    for named in ({"external_id": "1001"}, {"external_id": "PLAT-1"},
+                  {"external_id": "1002", "external_key": "PLAT-1"}):
+        with pytest.raises(draft_sync.DraftPushError, match="another canopy project's ticket"):
+            await draft_sync.record_external_push(
+                db_session, plan_id, [DraftPushRecord(draft_task_id=epic_id, **named)])
+        await db_session.rollback()
+        await db_session.refresh(ref)
+    result = await _finalize(db_session, plan_id)
+    assert "another canopy project's ticket" in result.results[0].error
+    assert [c["update"] for c in calls] == ["1002"]  # the plan's own story still goes
+
+    # Another site's ticket may have the same id, and a detached link is only history.
+    for change in ({"connection_id": site + 1}, {"detached_at": utcnow()}):
+        for field, value in {"connection_id": site, "detached_at": None,
+                             **change}.items():
+            setattr(ref, field, value)
+        await db_session.commit()
+        await draft_sync.record_external_push(
+            db_session, plan_id, [DraftPushRecord(draft_task_id=epic_id, external_id="1001")])
 
 
 @pytest.mark.asyncio

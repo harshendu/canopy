@@ -37,9 +37,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.connectors import get_connector
-from app.connectors.tracker import WorkTracker, is_tracker
+from app.connectors.tracker import WorkTracker, is_tracker, tracker_label
 from app.core.events import publish
-from app.models.base import AgentIntake, DocLinkEntity, TaskType, TrackingMode, utcnow
+from app.models.base import (
+    AgentIntake,
+    DocLinkEntity,
+    Provider,
+    TaskType,
+    TrackingMode,
+    utcnow,
+)
 from app.models.doc import DocReference
 from app.models.draft import DraftPlan, DraftTask
 from app.models.integration import Connection, ExternalRef
@@ -130,6 +137,53 @@ def _existing_ref(task: DraftTask, provider: str) -> ItemRef | None:
     return ItemRef(external_id=task.external_id, key=task.external_key)
 
 
+async def _mapped_elsewhere(
+    session: AsyncSession, provider: str, connection_id: int | None, project_id: int,
+    external_id: str, key: str | None = None,
+) -> bool:
+    """Whether canopy already mirrors this item as a task of another project: it is that
+    project's ticket. Ids are a site's own, so another connection's link says nothing (a link
+    that names none might be this one's)."""
+    names = {external_id, key} - {None}
+    rows = (await session.execute(
+        select(Task.id).join(ExternalRef, col(ExternalRef.entity_id) == col(Task.id)).where(
+            ExternalRef.entity_type == "task",
+            ExternalRef.provider == Provider(provider),
+            col(ExternalRef.external_id).in_(names) | col(ExternalRef.external_key).in_(names),
+            col(ExternalRef.detached_at).is_(None),
+            Task.project_id != project_id,
+            *([col(ExternalRef.connection_id).is_(None)
+               | (col(ExternalRef.connection_id) == connection_id)]
+              if connection_id is not None else []),
+        ).limit(1)
+    )).first()
+    return rows is not None
+
+
+async def _own_item(
+    session: AsyncSession, tracker: WorkTracker, scope: Scope, connection: Connection,
+    project_id: int, ref: ItemRef,
+) -> ItemRef:
+    """The item a draft task names, as the tracker shows it, once it is shown to be this
+    project's to change: a recorded id can be any ticket the connection reaches. Fails closed."""
+    name, label = ref.key or ref.external_id, tracker_label(connection.provider)
+    try:
+        item = await tracker.find_in_scope(scope, ref.external_id)
+    except Exception as exc:
+        raise DraftPushError(
+            f"{name} was not updated: {label} could not confirm that it belongs to this "
+            f"project ({exc}). Finalise again to retry") from exc
+    if item is None:
+        raise DraftPushError(
+            f"{name} was not updated: {label} doesn't show it in what this project mirrors. "
+            "If the recorded id is wrong, record the right one (record-push)")
+    if await _mapped_elsewhere(session, connection.provider.value, connection.id, project_id,
+                               item.external_id, item.key):
+        raise DraftPushError(
+            f"{item.key or name} was not updated: it is another canopy project's ticket")
+    return ItemRef(external_id=item.external_id, key=item.key or ref.key)
+
+
 def cite_doc(description: str | None, doc: DocReference | None) -> str | None:
     """A ticket's description with the design doc it was planned from cited at the end (a
     content write — never status). Idempotent: a description that already carries the link is
@@ -178,12 +232,20 @@ async def push_plan_to_tracker(
     provider = str(connection.provider.value)
     results: list[DraftPushTaskResult] = []
     created = updated = failed = 0
+    refused: set[int | None] = set()  # draft tasks naming an item not shown to be the project's
     for task in tasks:
         assert task.id is not None
         parent = by_id.get(task.parent_id) if task.parent_id is not None else None
         try:
             ref = _existing_ref(task, provider)
             if ref is not None:
+                try:
+                    ref = await _own_item(
+                        session, tracker, scope, connection, plan.project_id, ref)
+                except DraftPushError:
+                    refused.add(task.id)
+                    raise
+                task.external_key = ref.key
                 await tracker.update_item(
                     scope,
                     ref,
@@ -196,6 +258,10 @@ async def push_plan_to_tracker(
                 updated += 1
                 action = "updated"
             else:
+                if parent is not None and parent.id in refused:
+                    raise DraftPushError(
+                        f"Not created: its parent '{parent.name}' names a ticket that was not "
+                        "confirmed as this project's")
                 ref = await tracker.create_item(
                     scope,
                     ItemDraft(
@@ -556,6 +622,13 @@ async def record_external_push(
             )
         if not is_tracker(provider):
             raise DraftPushError(f"{provider} is not a work tracker")
+        same = bound is not None and bound.provider.value == provider
+        if await _mapped_elsewhere(session, provider, bound.connection_id if same and bound
+                                   else None, plan.project_id, record.external_id,
+                                   record.external_key):
+            raise DraftPushError(
+                f"Draft task {record.draft_task_id}: {record.external_key or record.external_id} "
+                "is already another canopy project's ticket; record the item made for this plan")
         task.external_provider = provider
         task.external_id = record.external_id
         task.external_key = record.external_key

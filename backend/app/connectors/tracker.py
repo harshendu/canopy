@@ -76,6 +76,19 @@ class WorkTracker(Connector):
     async def fetch_item(self, scope: Scope, key: str) -> WorkItem | None:
         raise NotImplementedError
 
+    async def find_in_scope(self, scope: Scope, external_id: str) -> WorkItem | None:
+        """The item with this id (or key) as the tracker shows it **inside the scope**: None when
+        it is somewhere else, gone, or the tracker can't say. Asked before canopy writes to an
+        item it did not just create, so a tracker never answers with an item it could merely
+        reach. This reads the whole scope; override it with a direct lookup."""
+        if not self.capabilities.direct_read:
+            return None
+        wanted = external_id.casefold()
+        for item in (await self.fetch_items(scope, None)).items:
+            if wanted in (item.external_id.casefold(), (item.key or "").casefold()):
+                return item
+        return None
+
     async def fetch_subtree(self, scope: Scope, root_key: str) -> list[WorkItem]:
         """An item and every descendant (a subtree binding / link)."""
         raise NotImplementedError

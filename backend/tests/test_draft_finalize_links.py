@@ -282,6 +282,12 @@ def _fake_jira(monkeypatch: Any) -> None:
     async def fake_update(self: Any, issue_id_or_key: str, **_: Any) -> None:
         return None
 
+    async def fake_search(self: Any, client: Any, jql: str, *_: Any, **__: Any
+                          ) -> list[dict[str, Any]]:
+        n = jql.rsplit("issue = 100", 1)[-1]
+        return [{"id": f"100{n}", "key": f"PLAT-{n}", "fields": {}}] if n.isdigit() else []
+
+    monkeypatch.setattr(JiraConnector, "_search", fake_search)
     monkeypatch.setattr(JiraConnector, "_create_issue", fake_create)
     monkeypatch.setattr(JiraConnector, "_update_issue", fake_update)
 

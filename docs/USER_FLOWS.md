@@ -1279,7 +1279,13 @@ boundaries).
   tracker's `WorkTracker.create_item` / `update_item` — for Jira `POST/PUT /rest/api/3/issue`
   (description as ADF). Epics (summary tasks) are created before their stories so the parent link
   resolves; each pushed draft task is stamped with the item's `external_provider/_id/_key`, so a
-  **re-push updates** rather than duplicates. When the admin's integration policy routes the
+  **re-push updates** rather than duplicates. Before it updates an item canopy asks the tracker for
+  it **inside the binding's scope** (`WorkTracker.find_in_scope`): one shown elsewhere, not shown,
+  or that is another canopy project's ticket is not written to, and a tracker that can't answer is
+  not either; the draft task comes back `failed` with the reason (`PAY-9 was not updated: Jira
+  doesn't show it in what this project mirrors. …`), and so do new items under it. A Linear
+  binding with no team, project or label selects nothing to check against: set its team to push
+  again. When the admin's integration policy routes the
   tracker's writes via MCP (or disables them), finalise answers **`403`** with the reason; Claude
   then creates the items with its own tools and records them (`record-push`, §J8).
 - **Then sync back (mirrored):** canopy does **not** create local tasks on a tracker push — run a
@@ -2019,7 +2025,8 @@ and (issues) replans on new tasks; ingest does **not** advance the connection wa
 - **Draft push write-back (writes=`mcp`):** when finalising can't write to the tracker by policy,
   Claude creates the items itself then `POST /api/v1/draft-plans/{id}/record-push`
   (`{results:[{draft_task_id, provider?, external_id, external_key}]}` — `provider` defaults to
-  the tracker the project is bound to, and must name a work tracker) stamps each task and flips
+  the tracker the project is bound to, and must name a work tracker; an item canopy already mirrors
+  as another project's task is refused, `400`) stamps each task and flips
   the plan to `synced` (idempotent) · **MCP:** `record_draft_push`.
 - **Auth:** ingest + record-push are **planner-gated but not human-only** — internal, idempotent
   two-way-door writes, so a scheduled Claude job using an **agent-scope token** (§A6) may call them

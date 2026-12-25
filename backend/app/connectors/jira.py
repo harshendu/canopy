@@ -16,6 +16,7 @@ graph, not of work tracking, and stays here unchanged.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, ClassVar
@@ -51,6 +52,7 @@ __all__ = ["JiraConnector"]
 
 _FIELDS = ["summary", "status", "issuetype", "parent", "updated", "assignee"]
 _EPIC_TYPES = {"Epic"}
+_ISSUE_ID = re.compile(r"[0-9]+|[A-Za-z][A-Za-z0-9_]*-[0-9]+")  # an issue's id or key, for JQL
 _CHILD_BATCH = 50  # max parent keys per `parent in (...)` JQL page
 _CLOSED_SPRINTS_KEPT = 6  # completed sprints mirrored (velocity history)
 # Jira's status categories → canopy's. Jira has no "cancelled" category: a done-category status
@@ -209,12 +211,15 @@ class JiraConnector(WorkTracker):
     # --------------------------------------------------------------------- #
 
     async def _search(
-        self, client: httpx.AsyncClient, jql: str, fields: list[str] | None = None
+        self, client: httpx.AsyncClient, jql: str, fields: list[str] | None = None,
+        reconcile: list[int] | None = None,
     ) -> list[dict[str, Any]]:
         issues: list[dict[str, Any]] = []
         next_token: str | None = None
         while True:
             body: dict[str, Any] = {"jql": jql, "fields": fields or _FIELDS, "maxResults": 100}
+            if reconcile:
+                body["reconcileIssues"] = reconcile
             if next_token:
                 body["nextPageToken"] = next_token
             resp = await request_with_retry(client, "POST", "/rest/api/3/search/jql", json=body)
@@ -247,6 +252,26 @@ class JiraConnector(WorkTracker):
     async def fetch_item(self, scope: Scope, key: str) -> WorkItem | None:
         issue = await self.get_issue(key)
         return self.normalize(issue, scope) if issue is not None else None
+
+    async def find_in_scope(self, scope: Scope, external_id: str) -> WorkItem | None:
+        """Searched with the scope's own JQL. `reconcileIssues` makes an issue created a moment
+        ago findable (the search index lags behind writes)."""
+        key = scope.get("project_key") or self.jira_project_key
+        if not (scope.get("jql") or key) or not _ISSUE_ID.fullmatch(external_id):
+            return None
+        async with await self.open_client() as client:
+            try:
+                issues = await self._search(
+                    client, f"{self._scope_jql(scope)} AND issue = {external_id}",
+                    self._fields(scope),
+                    reconcile=[int(external_id)] if external_id.isdigit() else None)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == httpx.codes.BAD_REQUEST:
+                    return None  # how Jira's search answers for an issue that doesn't exist
+                raise
+        wanted = external_id.casefold()
+        return next((self.normalize(i, scope) for i in issues
+                     if wanted in (str(i.get("id")), str(i.get("key") or "").casefold())), None)
 
     async def fetch_subtree(self, scope: Scope, root_key: str) -> list[WorkItem]:
         return [self.normalize(i, scope) for i in await self.fetch_descendant_tree(root_key)]

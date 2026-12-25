@@ -132,7 +132,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   follows the project's tracking mode: a **native** project gets canopy tasks (keys, first statuses,
   parents, replan — `materialize_native`); a **mirrored** one pushes epics before stories to its
   bound tracker through `WorkTracker.create_item`/`update_item`, stamping each draft task with
-  `external_provider/_id/_key` so a re-push updates not duplicates — it writes **content only**
+  `external_provider/_id/_key` so a re-push updates not duplicates (only
+  an item `WorkTracker.find_in_scope` shows in the binding's scope, never another project's) — it writes **content only**
   (story points via the binding's estimate field, item types from its mapping); an integration
   policy that routes writes via MCP answers 403 and Claude records what it created
   (`record-push`). A draft task names the spec **story** it delivers (one per story in a plan) and

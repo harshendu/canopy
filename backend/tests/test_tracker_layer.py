@@ -65,6 +65,7 @@ def test_tracker_implements_what_it_declares(provider: Provider, cls: type[WorkT
         assert _overrides(cls, "create_item")
     if caps.update_items:
         assert _overrides(cls, "update_item")
+        assert caps.direct_read, "canopy confirms an item is in scope before it updates it"
     if caps.webhooks:
         assert cls.webhook_signature_header or _overrides(cls, "verify_webhook")
         assert _overrides(cls, "parse_webhook")
@@ -836,6 +837,10 @@ async def test_finalize_into_a_mirrored_project_pushes_content_to_its_tracker(
     result = done.json()
     assert (result["mode"], result["provider"], result["created"]) == ("tracker", "jira", 2)
     assert all(r["external_key"].startswith("SHOP-") for r in result["results"])
+    # Pushed again, the demo tracker shows what it created, and canopy updates it.
+    again = (await client.post(f"/api/v1/draft-plans/{plan}/finalize", json={}, headers=admin)
+             ).json()
+    assert (again["created"], again["updated"], again["failed"]) == (0, 2, 0), again
     # Content only: no canopy task is created on push (the next sync pulls them back).
     assert (
         await db_session.execute(select(Task).where(Task.project_id == project.id))

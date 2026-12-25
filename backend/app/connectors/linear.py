@@ -310,6 +310,18 @@ class LinearTracker(WorkTracker):
         issue = data.get("issue")
         return self.normalize(issue, scope) if issue else None
 
+    async def find_in_scope(self, scope: Scope, external_id: str) -> WorkItem | None:
+        """Read by its id, then asked for among the scope's issues. A scope that selects nothing
+        (no team, project or label) is the whole workspace: it shows no item as this project's."""
+        issue_filter = self._issue_filter(scope)
+        found = await self.fetch_item(scope, external_id) if issue_filter else None
+        if found is None:
+            return None
+        async with await self.open_client() as client:
+            issues = await self._issues(
+                client, {**issue_filter, "id": {"eq": found.external_id}})
+        return found if any(str(i["id"]) == found.external_id for i in issues) else None
+
     async def fetch_subtree(self, scope: Scope, root_key: str) -> list[WorkItem]:
         """The root issue and every sub-issue below it (breadth-first by parent)."""
         async with await self.open_client() as client:
