@@ -2240,6 +2240,13 @@ export interface ProposalItem {
   addable_fields?: string[];
 }
 
+/** An included change the caller may review but not apply, and what it writes ("a delivery rule"). */
+export interface HeldItem {
+  item_id: number;
+  title: string;
+  what: string;
+}
+
 export interface Proposal {
   id: number;
   scope_level: ProposalScopeLevel;
@@ -2293,6 +2300,8 @@ export type ProposalLookups = Partial<
 >;
 
 export interface ProposalDetail extends Proposal {
+  /** Until these are excluded, the caller's apply is refused. */
+  held_items?: HeldItem[];
   items: ProposalItem[];
   lookups: ProposalLookups;
 }
@@ -2474,6 +2483,8 @@ export interface ProjectAccess {
   any_planner: boolean;
   leads: InitiativeLead[];
   owner_name: string | null;
+  /** False: the owner has no account to sign in with, so they can't plan; null: no owner. */
+  owner_has_login?: boolean | null;
   pod_name: string | null;
   /** The initiative's team (who leads it). */
   team_name: string | null;
@@ -2999,6 +3010,8 @@ export interface TemplateStageMatch {
   status: string | null;
   matched_by: "name" | "category" | "person" | "none" | "unmatched";
   required: boolean;
+  /** With no status: its own entry checks, left out. */
+  left_out?: CheckDoc[];
 }
 
 export interface TrackerTemplate {

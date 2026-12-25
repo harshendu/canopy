@@ -375,6 +375,10 @@ async def project_access(session: SessionDep, user: CurrentUser, project_id: int
         if project.owner_engineer_id is not None
         else None
     )
+    account = (
+        await session.get(User, owner.user_id)
+        if owner is not None and owner.user_id is not None else None
+    )
     pod = await session.get(Pod, project.pod_id) if project.pod_id is not None else None
     team = (
         await session.get(Team, initiative.team_id)
@@ -398,6 +402,7 @@ async def project_access(session: SessionDep, user: CurrentUser, project_id: int
             for lead in await _lead_reads(session, project.initiative_id)
         ] if project.initiative_id else [],
         owner_name=_shown(owner.name, owner.id) if owner is not None else None,
+        owner_has_login=(account is not None and account.is_active) if owner is not None else None,
         pod_name=pod.name if pod is not None else None,
         team_name=team.name if team is not None else None,
         team_id=running,

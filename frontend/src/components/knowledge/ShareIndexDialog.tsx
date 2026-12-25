@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 
 import type { KnowledgeIndex } from "../../api/types";
-import { entryCount, groupByKind, indexLabel, linkHost, targetText, wrapFocus } from "../../lib/knowledge";
+import { entryCount, groupByKind, indexLabel, linkHost, targetText } from "../../lib/knowledge";
+import { useDialogFocus } from "../../lib/useDialogFocus";
 
 /**
  * Asks before an index is shared (USER_FLOWS §LS5b): every entry that would be published, with
@@ -27,31 +28,8 @@ export default function ShareIndexDialog({
   const count = entryCount(index.titles.length);
   const nothing = index.titles.length === 0 || !index.digest;
 
-  // Start on Cancel, and hand focus back to what opened the dialog.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cancelRef.current?.focus();
-    return () => opener?.focus();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        // a share already sent cannot be taken back by closing the dialog
-        if (!pending) onCancel();
-        return;
-      }
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const items = [...dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]')];
-      const to = wrapFocus(items.length, items.indexOf(document.activeElement as HTMLElement), e.shiftKey);
-      if (to === null) return;
-      e.preventDefault();
-      items[to].focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel, pending]);
+  // A share already sent cannot be taken back by closing the dialog.
+  useDialogFocus(dialogRef, () => { if (!pending) onCancel(); }, { start: cancelRef });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">

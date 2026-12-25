@@ -23,8 +23,8 @@ import {
   sharingRow,
   stopConfirm,
   stoppedNotice,
-  wrapFocus,
 } from "../../lib/knowledge";
+import { wrapFocus } from "../../lib/useDialogFocus";
 import FeatureTraceability from "../lifecycle/FeatureTraceability";
 import ComponentKnowledgePanel from "./ComponentKnowledgePanel";
 import KnowledgeSharing, { SharingSection } from "./KnowledgeSharing";
@@ -144,7 +144,7 @@ describe("a row of the Sharing section", () => {
     expect(sharingRow(index({ can_share: false }))).toEqual({
       text:
         "Only you can see 3 entries your sessions pushed for example-shop/checkout. " +
-        "Sharing them needs a part in this project; viewers cannot.",
+        "Sharing takes a part in this project, and a viewer can’t share.",
       button: null,
     });
   });
@@ -699,10 +699,11 @@ describe("a paused share", () => {
   it("tells its owner why nobody else sees it, and that it comes back", () => {
     expect(sharingRow(mine)).toEqual({
       text:
-        "example-shop/checkout: sharing is paused, as sharing needs a part in this project; viewers cannot. " +
-        "Only you see its 3 entries. They show to everyone again once you may share here.",
+        "example-shop/checkout: sharing is paused. Sharing takes a part in this project, and a viewer can’t " +
+        "share. Only you see its 3 entries, which show to everyone again once you may share here.",
       button: "Stop sharing",
     });
+    expect(sharingRow({ ...mine, entries: 1 }).text).toContain("its 1 entry, which shows to everyone again");
   });
 
   it("is listed to who may stop it, without a count", () => {

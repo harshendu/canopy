@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import { trackingFailure } from "../lib/board";
 import {
+  cardWaitLines,
   dependencyLabel,
   finalizeBlocker,
   finalizeConfirm,
@@ -708,6 +709,16 @@ function DraftPlanDetailPanel({
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
+              )}
+              {cardWaitLines(result.links?.waits).length > 0 && (
+                <div className="text-slate-600">
+                  <p>Before a session can claim them:</p>
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {cardWaitLines(result.links?.waits).map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {result.failed === 0 &&
                 (result.mode === "native" ? (

@@ -28,7 +28,6 @@ from app.api.deps import (
 from app.core.events import publish
 from app.models.base import (
     ProposalAction,
-    ProposalEntity,
     ProposalScope,
     ProposalStatus,
     utcnow,
@@ -38,6 +37,7 @@ from app.models.project import Initiative, Project
 from app.models.proposal import Proposal, ProposalItem
 from app.models.user import User
 from app.schemas.proposal import (
+    HeldItem,
     ProposalApplyResult,
     ProposalCreate,
     ProposalDetail,
@@ -103,24 +103,26 @@ async def _ensure_scope_editable(session: SessionDep, user: User, proposal: Prop
     await access.ensure_initiative_editable(session, user, proposal.scope_id)
 
 
+def _held_items(user: User, items: list[ProposalItem]) -> list[HeldItem]:
+    """The included items this user may review but not apply (`svc.planner_only`)."""
+    if is_planner(user):
+        return []
+    return [HeldItem(item_id=item.id or 0, title=svc.planner_only_title(item), what=what)
+            for item in items
+            if not item.excluded and (what := svc.planner_only(item)) is not None]
+
+
 async def _ensure_may_apply(session: SessionDep, user: User, proposal: Proposal) -> None:
     """An included item that writes what a project's owner may not without a planner's role — a
     delivery rule, a task's sprint — takes that role here too (403 `planner_role_needed`)."""
-    if is_planner(user):
-        return
-    held: list[str] = []
-    for index, item in enumerate(await svc.load_items(session, proposal), start=1):
-        if item.excluded:
-            continue
-        if item.entity_type == ProposalEntity.rule:
-            held.append(f"{index} (a delivery rule)")
-        elif "sprint_id" in svc.effective_payload(item):
-            held.append(f"{index} (a task's sprint)")
+    held = [f"“{h.title}” ({h.what})"
+            for h in _held_items(user, await svc.load_items(session, proposal))]
     if held:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
             "code": "planner_role_needed",
-            "message": f"An architect or engineering manager applies item {', '.join(held)}. "
-            "Skip it to apply the rest, or ask one of them to apply the plan.",
+            "message": "An architect or engineering manager who can plan this project must apply "
+            f"{', '.join(held)}. Exclude {'it' if len(held) == 1 else 'them'} to apply the rest, "
+            "or ask one of them to apply the plan.",
         })
 
 
@@ -197,11 +199,13 @@ async def _read(session: SessionDep, proposal: Proposal) -> ProposalRead:
 @router.get("", response_model=list[ProposalRead])
 async def list_proposals(
     session: SessionDep,
-    _: CurrentUser,
+    user: CurrentUser,
     scope_level: ProposalScope | None = None,
     scope_id: int | None = None,
     status: ProposalStatus | None = None,
+    mine: bool = False,
 ) -> list[ProposalRead]:
+    """Every proposal, newest first; `mine` keeps those the caller may review and apply."""
     stmt = select(Proposal)
     if scope_level is not None:
         stmt = stmt.where(Proposal.scope_level == scope_level)
@@ -209,8 +213,27 @@ async def list_proposals(
         stmt = stmt.where(Proposal.scope_id == scope_id)
     if status is not None:
         stmt = stmt.where(Proposal.status == status)
-    rows = await session.execute(stmt.order_by(col(Proposal.id).desc()))
-    return [await _read(session, p) for p in rows.scalars().all()]
+    rows = list((await session.execute(stmt.order_by(col(Proposal.id).desc()))).scalars().all())
+    if mine:
+        rows = await _reviewable(session, user, rows)
+    return [await _read(session, p) for p in rows]
+
+
+async def _reviewable(
+    session: SessionDep, user: User, proposals: list[Proposal]
+) -> list[Proposal]:
+    """Those `_ensure_scope_editable` lets this user review."""
+    ids = {level: {p.scope_id for p in proposals if p.scope_level == level}
+           for level in ProposalScope}
+    projects = (await session.execute(
+        select(Project).where(col(Project.id).in_(ids[ProposalScope.project])))).scalars().all()
+    may = {ProposalScope.project: await access.plannable_project_ids(
+        session, user, list(projects)), ProposalScope.initiative: set()}
+    if is_planner(user):
+        may[ProposalScope.initiative] = {
+            i for i in ids[ProposalScope.initiative]
+            if await access.initiative_can_edit(session, user, i)}
+    return [p for p in proposals if p.scope_id in may[p.scope_level]]
 
 
 @router.post("", response_model=ProposalDetail, status_code=status.HTTP_201_CREATED)
@@ -281,10 +304,10 @@ async def create_proposal(
             "scope_id": proposal.scope_id,
         }
     )
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
-async def _detail(session: SessionDep, proposal: Proposal) -> ProposalDetail:
+async def _detail(session: SessionDep, proposal: Proposal, user: User) -> ProposalDetail:
     items = await svc.load_items(session, proposal)
     detail_items: list[ProposalItemDetail] = []
     for item in items:
@@ -302,16 +325,19 @@ async def _detail(session: SessionDep, proposal: Proposal) -> ProposalDetail:
     return ProposalDetail(
         **header.model_dump(),
         items=detail_items,
+        held_items=(_held_items(user, items) if proposal.status == ProposalStatus.open else []),
         lookups=await svc.collect_lookups(session, items),
     )
 
 
 @router.get("/{proposal_id}", response_model=ProposalDetail)
-async def get_proposal(session: SessionDep, _: CurrentUser, proposal_id: int) -> ProposalDetail:
+async def get_proposal(
+    session: SessionDep, user: CurrentUser, proposal_id: int
+) -> ProposalDetail:
     """The full review view: items with payloads, provenance, the stage-time `before`
     snapshot, and (while open) the live `current` values + a `stale` flag."""
     proposal = await _get_proposal(session, proposal_id)
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 @router.get("/{proposal_id}/preview", response_model=ProposalPreview)
@@ -370,7 +396,7 @@ async def revise_proposal(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 @router.patch("/{proposal_id}/items", response_model=ProposalDetail)
@@ -398,7 +424,7 @@ async def review_items_bulk(
     for item in items:
         item.excluded = payload.excluded
     await session.commit()
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 async def _parent_issues(session: SessionDep, proposal: Proposal) -> dict[int | None, str]:

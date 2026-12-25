@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, ApiError } from "../api/client";
@@ -44,6 +44,7 @@ import {
   withWorkedBy,
   workedByText,
 } from "../lib/policy";
+import { useDialogFocus } from "../lib/useDialogFocus";
 import { TrackerTemplateDialog } from "./TrackerTemplateDialog";
 
 /**
@@ -78,13 +79,16 @@ export default function StagePolicyPanel({
   const [choosing, setChoosing] = useState(false);
   // On a mirrored project: the statuses the person picked for the template's stages.
   const [picked, setPicked] = useState<TemplateStatuses>({});
+  // The preview last asked for: an earlier answer, or one after the dialog closed, is dropped.
+  const asked = useRef<{ template: TemplateKey; statuses: TemplateStatuses } | null>(null);
+  const templateButton = useRef<HTMLButtonElement>(null);
   const applyUrl = `/projects/${projectId}/workflow/apply-template`;
   const previewTemplate = useMutation({
     mutationFn: (ask: { template: TemplateKey; statuses: TemplateStatuses }) =>
       api.post<TemplatePreview>(applyUrl, { ...ask, dry_run: true }),
     onSuccess: (data, ask) => {
+      if (asked.current !== ask) return; // picked again since, or closed
       setChoosing(false);
-      setPicked(ask.statuses);
       setPreview(data);
     },
   });
@@ -102,13 +106,23 @@ export default function StagePolicyPanel({
     onError: (error, shown) => {
       // The statuses changed since the preview: show the match as it is now, not yet applied.
       if (shown.tracker && error instanceof ApiError && error.status === 409) {
-        previewTemplate.mutate({ template: shown.template, statuses: picked });
+        ask(shown.template, picked);
       }
     },
   });
+  const ask = (template: TemplateKey, statuses: TemplateStatuses) => {
+    const next = { template, statuses };
+    asked.current = next;
+    setPicked(statuses); // at once, so a second pick builds on the first
+    previewTemplate.mutate(next);
+  };
   const askPreview = (template: TemplateKey, statuses: TemplateStatuses) => {
     applyTemplate.reset();
-    previewTemplate.mutate({ template, statuses });
+    ask(template, statuses);
+  };
+  const closePreview = () => {
+    asked.current = null;
+    setPreview(null);
   };
 
   if (pipeline.isLoading) return <p className="text-sm text-slate-400">Loading the pipeline…</p>;
@@ -133,6 +147,7 @@ export default function StagePolicyPanel({
         </div>
         {canApplyTemplate && (
           <button
+            ref={templateButton}
             type="button"
             onClick={() => setChoosing((v) => !v)}
             aria-expanded={choosing}
@@ -224,11 +239,13 @@ export default function StagePolicyPanel({
           preview={preview}
           tracker={preview.tracker}
           picked={picked}
-          busy={applyTemplate.isPending || previewTemplate.isPending}
+          checking={previewTemplate.isPending}
+          applying={applyTemplate.isPending}
           error={applyTemplate.error ?? previewTemplate.error}
           claimantsNotes={templateClaimantsNotes(preview, data.columns)}
+          returnTo={templateButton}
           onPick={(statuses) => askPreview(preview.template, statuses)}
-          onCancel={() => setPreview(null)}
+          onCancel={closePreview}
           onApply={() => applyTemplate.mutate(preview)}
         />
       )}
@@ -237,7 +254,8 @@ export default function StagePolicyPanel({
           preview={preview}
           busy={applyTemplate.isPending}
           claimantsNotes={templateClaimantsNotes(preview, data.columns)}
-          onCancel={() => setPreview(null)}
+          returnTo={templateButton}
+          onCancel={closePreview}
           onApply={() => applyTemplate.mutate(preview)}
         />
       )}
@@ -249,20 +267,35 @@ export function TemplateDialog({
   preview,
   busy,
   claimantsNotes,
+  returnTo,
   onCancel,
   onApply,
 }: {
   preview: TemplatePreview;
   busy: boolean;
   claimantsNotes: string[];
+  returnTo?: RefObject<HTMLElement | null>;
   onCancel: () => void;
   onApply: () => void;
 }) {
   const moving = preview.moves.filter((m) => m.tasks > 0);
   const name = templateLabel(preview.template);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // What was sent to be saved cannot be taken back by closing the dialog.
+  const close = () => {
+    if (!busy) onCancel();
+  };
+  useDialogFocus(dialogRef, close, { returnTo });
   return (
-    <div role="dialog" aria-modal aria-label={`Apply the template: ${name}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
-      <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-5 shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Apply the template: ${name}`}
+        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-5 shadow-xl focus:outline-none"
+      >
         <h2 className="text-lg font-semibold">The template: {name}</h2>
         <p className="mt-1 text-sm text-slate-500">
           Saves these columns and their stage policies as this project’s own, with WIP limits
@@ -302,14 +335,22 @@ export function TemplateDialog({
           </div>
         )}
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="rounded px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100">
+          <button
+            type="button"
+            onClick={close}
+            aria-disabled={busy}
+            className="rounded px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100 aria-disabled:opacity-50"
+          >
             Cancel
           </button>
           <button
             type="button"
-            onClick={onApply}
-            disabled={busy}
-            className="rounded bg-canopy-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-canopy-700 disabled:opacity-50"
+            // aria-disabled while busy keeps the focus here; `disabled` would drop it
+            onClick={() => {
+              if (!busy) onApply();
+            }}
+            aria-disabled={busy}
+            className="rounded bg-canopy-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-canopy-700 aria-disabled:opacity-50"
           >
             {busy ? "Applying…" : "Apply the template"}
           </button>

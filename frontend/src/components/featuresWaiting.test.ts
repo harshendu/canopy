@@ -38,7 +38,9 @@ describe("Features waiting for you", () => {
   it("shows five, then the rest on request", () => {
     const html = render(createElement(FeaturesWaiting), Array.from({ length: 9 }, (_, i) => feature(i + 1)));
     expect(html.match(/<li>/g)).toHaveLength(5);
-    expect(html).toContain("Show all (9)");
+    // It stays when opened, as "Show fewer", so the focus does; and a row wraps on a phone.
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>Show all \(9\)</);
+    expect(html.match(/class="flex flex-wrap /g)).toHaveLength(5);
   });
 
   it("is hidden while loading and when nothing waits", () => {
@@ -50,9 +52,9 @@ describe("Features waiting for you", () => {
 describe("the sign-offs line", () => {
   it("counts them and links to where they are decided", () => {
     expect(render(createElement(SignoffsWaiting, { count: 0 }))).toBe("");
-    expect(render(createElement(SignoffsWaiting, { count: 1 }))).toContain("1 decision waits for you");
+    expect(render(createElement(SignoffsWaiting, { count: 1 }))).toContain("1 decision on agent work waits for you");
     const html = render(createElement(SignoffsWaiting, { count: 3 }));
-    expect(html).toContain("3 decisions wait for you");
+    expect(html).toContain("3 decisions on agent work wait for you");
     expect(html).toContain('href="/reviews?tab=decisions"');
   });
 });

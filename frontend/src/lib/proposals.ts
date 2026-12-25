@@ -1,5 +1,6 @@
 import type {
   GanttResponse,
+  HeldItem,
   PreviewCounts,
   PreviewIssue,
   PreviewTaskKind,
@@ -9,7 +10,7 @@ import type {
   ProposalItem,
   ProposalLookups,
 } from "../api/types";
-import { parseList } from "./policy";
+import { listed, parseList } from "./policy";
 
 /**
  * Pure presentation helpers for the change-proposal review workspace.
@@ -802,12 +803,41 @@ export interface Attention {
   message: string;
 }
 
+const PLANNERS_APPLY = "an architect or engineering manager who can plan this project";
+
+/** What the server holds back from this reader, less what they just excluded. */
+export function stillHeld(held: HeldItem[] | undefined, items: ProposalItem[]): HeldItem[] {
+  return (held ?? []).filter((h) => items.some((i) => i.id === h.item_id && !i.excluded));
+}
+
+/** Who must apply the held changes, by title, and the way on. */
+export function heldText(
+  held: HeldItem[],
+  included: number
+): string {
+  const titles = held.slice(0, 3).map((h) => `“${h.title}”`);
+  if (held.length > 3) titles.push(`${held.length - 3} more`);
+  const it = held.length === 1 ? "it" : "them";
+  const skip = included > held.length ? `Exclude ${it} to apply the rest, or ask` : "Ask";
+  return `Only ${PLANNERS_APPLY} can apply ${listed(titles)}. ${skip} one of them to apply the plan.`;
+}
+
+/** The project page's line about its open proposals, beside their count: to someone who may apply
+ *  them, or to everyone else. */
+export function waitingProposals(count: number, mayApply: boolean): string {
+  const [noun, verb, them] = count === 1 ? ["proposal", "awaits", "it"] : ["proposals", "await", "them"];
+  return mayApply
+    ? `staged change ${noun} for this project ${verb} your review — nothing touches the plan until you apply ${them}.`
+    : `staged change ${noun} for this project ${verb} review — nothing touches the plan until someone who can plan it applies ${them}.`;
+}
+
 /** Why a change needs a look before applying: it would fail (error) or the plan moved
- *  under it since it was staged (warn). An excluded change needs nothing — it's out. */
+ *  under it since it was staged, or someone else must apply it (`held`, warn). An excluded change needs nothing — it's out. */
 export function itemAttention(
   item: ProposalItem,
   issues: PreviewIssue[] | undefined,
-  ctx: ItemContext = EMPTY_CONTEXT
+  ctx: ItemContext = EMPTY_CONTEXT,
+  held?: HeldItem
 ): Attention | null {
   if (item.excluded) return null;
   const issue = issues?.find((i) => i.item_id === item.id)?.error ?? item.error;
@@ -821,6 +851,12 @@ export function itemAttention(
       };
     }
     return { tone: "error", message: issue.charAt(0).toUpperCase() + issue.slice(1) };
+  }
+  if (held) {
+    return {
+      tone: "warn",
+      message: `Only ${PLANNERS_APPLY} can apply this (${held.what}). Exclude it, or ask one of them to apply the plan.`,
+    };
   }
   if (item.stale) {
     return {

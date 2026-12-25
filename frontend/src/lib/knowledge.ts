@@ -179,6 +179,8 @@ export function listedIndexes(indexes: KnowledgeIndex[] | undefined): KnowledgeI
   return (indexes ?? []).filter((i) => i.yours || i.shared || i.paused);
 }
 
+const WHO_SHARES = "Sharing takes a part in this project, and a viewer can’t share.";
+
 /** What the Sharing section says of one index, and its button (null: none). */
 export function sharingRow(index: KnowledgeIndex): { text: string; button: string | null } {
   const label = indexLabel(index);
@@ -193,8 +195,8 @@ export function sharingRow(index: KnowledgeIndex): { text: string; button: strin
   }
   if (index.paused) {
     const text = index.yours
-      ? `${label}: sharing is paused, as sharing needs a part in this project; viewers cannot. Only you see ` +
-        `its ${entryCount(index.entries)}. They show to everyone again once you may share here.`
+      ? `${label}: sharing is paused. ${WHO_SHARES} Only you see its ${entryCount(index.entries)}, which ` +
+        `${index.entries === 1 ? "shows" : "show"} to everyone again once you may share here.`
       : `${label}: ${index.owner}'s sharing is paused, as they may no longer share on this project. Only they ` +
         `see their entries, which show to everyone again once they may.`;
     return { text, button: index.can_stop ? "Stop sharing" : null };
@@ -211,7 +213,7 @@ export function sharingRow(index: KnowledgeIndex): { text: string; button: strin
   const only = `Only you can see ${entryCount(index.entries)} your sessions pushed for ${label}.`;
   return index.can_share
     ? { text: only, button: "Share with everyone…" }
-    : { text: `${only} Sharing them needs a part in this project; viewers cannot.`, button: null };
+    : { text: `${only} ${WHO_SHARES}`, button: null };
 }
 
 /** What a row's button does: open the share dialog, or stop the share once the person confirms. */
@@ -296,15 +298,6 @@ export function shareRefusalText(error: unknown): string {
     }
   }
   return refusalText(error);
-}
-
-/** Where Tab goes in a dialog of `count` focusable things with the focus on the `at`th (-1: outside
- *  it): the one to focus, or null to leave it to the browser. */
-export function wrapFocus(count: number, at: number, back: boolean): number | null {
-  if (count === 0) return null;
-  if (at < 0) return back ? count - 1 : 0;
-  if (back) return at === 0 ? count - 1 : null;
-  return at === count - 1 ? 0 : null;
 }
 
 /**

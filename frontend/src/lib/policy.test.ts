@@ -508,6 +508,9 @@ describe("a done column's blocking checks and the merge", () => {
     expect(said).toContain("“Someone other than the requester approved the PR” can’t hold a merged card");
     expect(said).not.toContain("A pull request is linked");
     expect(note([linked("open")])).toContain("A pull request is linked");
+    expect(note([approved, { check: "pr_checks", enforcement: "block" }])).toContain(
+      "“Someone other than the requester approved the PR” and “The PR's checks pass” can’t hold",
+    );
   });
 
   it("says nothing of the merge itself, a warning, or a column the merge does not move to", () => {

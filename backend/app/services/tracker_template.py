@@ -64,6 +64,8 @@ class StageMatch:
     # tracker has nothing it could be) | unmatched (a person must choose).
     matched_by: str = "unmatched"
     required: bool = False
+    # With no status: its own entry checks, which go with it.
+    left_out: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -244,7 +246,6 @@ def _document(
 
 
 def _notes(stages: Sequence[StageMatch], dropped: Sequence[DroppedCheck],
-           template: Mapping[str, Mapping[str, Any]],
            columns: Sequence[flow.ColumnDef]) -> list[str]:
     """What leaving each stage out means, in words."""
     by_slot = {s.slot: s for s in stages}
@@ -258,10 +259,8 @@ def _notes(stages: Sequence[StageMatch], dropped: Sequence[DroppedCheck],
                 said.append(f"{status} will not wait for {_WAITS_FOR[stage.slot]}.")
             if stage.slot == SIGNOFF:
                 said.append("No person signs the work off in canopy.")
-            own = [str(c["check"]).replace("_", " ") for c in (
-                (template.get(stage.name) or {}).get("enter") or {}).get("checks") or []]
-            if own:
-                said.append(f"{stage.name}'s own checks are left out: {', '.join(own)}.")
+            if stage.left_out:
+                said.append(f"{stage.name}'s own checks are left out.")
         elif stage.slot == READY:
             work = by_slot[WORK].status or by_slot[WORK].name
             said.append(f"Sessions take only work that is already in {work}.")
@@ -318,10 +317,12 @@ def plan(
                 result.policies[column.name] = doc
     for stage in stages:
         doc = documents.get(stage.name)
+        if stage.matched_by == "none" and doc is not None:
+            stage.left_out = [dict(c) for c in (doc.get("enter") or {}).get("checks") or []]
         if stage.status is not None and doc is not None:
             result.policies[stage.status] = _document(doc, names, gone, stage.status,
                                                       result.dropped)
-    result.notes = _notes(stages, result.dropped, documents, ordered) + _between(ordered, held)
+    result.notes = _notes(stages, result.dropped, ordered) + _between(ordered, held)
     result.digest = _digest(ordered, template.key, result, stored)
     return result
 

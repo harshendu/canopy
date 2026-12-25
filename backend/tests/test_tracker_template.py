@@ -116,7 +116,10 @@ def test_no_status_for_a_stage_leaves_out_what_waits_for_it_and_says_so() -> Non
     assert [(d.status, d.check, d.slot) for d in plan.dropped] == [
         ("Awaiting approval", "verdict", "qa")]
     assert any(n.startswith("No status for Verify. Awaiting approval will not wait for a QA "
-                            "report. Verify's own checks are left out") for n in plan.notes)
+                            "report. Verify's own checks are left out.") for n in plan.notes)
+    # Which ones, as the policy documents hold them: the dialog words them as the editor does.
+    left = {s.slot: [c["check"] for c in s.left_out] for s in plan.stages if s.left_out}
+    assert list(left) == ["qa"] and "distinct_actor" in left["qa"]
 
     no_review = _plan([r for r in FULL if r[0] != "Code Review"], {"review": None})
     assert _checks(no_review.policies["Testing"]) == ["distinct_actor"]

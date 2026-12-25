@@ -39,10 +39,11 @@ export default function Team() {
     queryKey: ["capacity", "org"],
     queryFn: () => api.get<CapacityResponse>("/team/capacity"),
   });
-  // Only admins can list users; fail quietly so the link control just hides for others.
+  // Only admins can list users; the link control is hidden for others.
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () => api.get<User[]>("/auth/users"),
+    enabled: me?.role === "admin",
     retry: false,
   });
   const overAllocated = countOverAllocatedWeeks(capacity.data);

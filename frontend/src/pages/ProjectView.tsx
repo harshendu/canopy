@@ -46,6 +46,7 @@ import { useProjectAccess } from "../lib/useProjectAccess";
 import { useProjectTeam } from "../lib/useProjectTeam";
 import { canContribute, canWriteProjects } from "../lib/permissions";
 import { fewPlannersWarning, plannedBy } from "../lib/planAccess";
+import { waitingProposals } from "../lib/proposals";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 import { useLearningSuite } from "../lib/useLearningSuite";
 
@@ -123,7 +124,7 @@ export default function ProjectView() {
   const projectTeam = useProjectTeam(id);
   const mayWriteProject = canWriteProjects(me?.role) && mayGovern;
   const mayContribute = canContribute(me?.role);
-  const fewPlanners = access.data ? fewPlannersWarning(access.data) : null;
+  const fewPlanners = access.data ? fewPlannersWarning(access.data, me?.role) : null;
 
   const project = useQuery({
     queryKey: ["project", id],
@@ -394,7 +395,7 @@ export default function ProjectView() {
       {access.isError && (
         <p className="text-sm text-slate-500">Couldn’t load who can plan.</p>
       )}
-      {access.data && showPlanners && <WhoCanPlan id="who-can-plan" access={access.data} />}
+      {access.data && showPlanners && <WhoCanPlan id="who-can-plan" access={access.data} role={me?.role} />}
 
       {access.data && !mayPlan && mayContribute && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-600">
@@ -410,7 +411,7 @@ export default function ProjectView() {
         </p>
       )}
 
-      {pendingReviews > 0 && (
+      {pendingReviews > 0 && !access.isPending && (
         <Link
           to="/reviews"
           className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 hover:bg-amber-100"
@@ -418,8 +419,7 @@ export default function ProjectView() {
           <span className="rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">
             {pendingReviews}
           </span>
-          staged change {pendingReviews === 1 ? "proposal" : "proposals"} for this project
-          await your review — nothing touches the plan until you apply them.
+          {waitingProposals(pendingReviews, mayPlan)}
         </Link>
       )}
 

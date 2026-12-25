@@ -523,6 +523,25 @@ def effective_payload(item: ProposalItem) -> dict[str, Any]:
     return {**(item.payload or {}), **(item.overrides or {})}
 
 
+def planner_only(item: ProposalItem) -> str | None:
+    """What an item writes that a project's owner may not without a planner's role (§R6): a
+    delivery rule, or a task's sprint. None for a change anyone who plans the project applies."""
+    if item.entity_type == ProposalEntity.rule:
+        return "a delivery rule"
+    return "a task's sprint" if "sprint_id" in effective_payload(item) else None
+
+
+def planner_only_title(item: ProposalItem) -> str:
+    """A `planner_only` item's name as its card shows it: what the thing is called now for an
+    update, the staged name for a create."""
+    values = [effective_payload(item), item.before or {}]
+    if item.action != ProposalAction.create:
+        values.reverse()
+    return next((str(v[field]) for v in values
+                 for field in ("title", "name", "statement", "path_glob") if v.get(field)),
+                f"#{item.entity_id}")
+
+
 def validate_effective(item: ProposalItem) -> None:
     """Shape/whitelist/coerce-check the effective (overridden) payload so a bad inline override is
     rejected at edit time, not deferred to apply. Raises ValueError on any problem."""

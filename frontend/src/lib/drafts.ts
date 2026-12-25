@@ -175,8 +175,8 @@ export function waitLine(w: CardWait): string {
   return w.who ? `${w.what} (${w.who})` : w.what;
 }
 
-/** What the delegated cards still wait for before a session can claim them: a line per wait,
- *  naming the cards that share it. */
+/** What the delegated cards still wait for, listed under "Before a session can claim them": a line
+ *  per wait, naming the cards that share it. */
 export function cardWaitLines(cards: DraftLinkResult["waits"]): string[] {
   const byWait = new Map<string, string[]>();
   for (const card of cards ?? []) {
@@ -187,7 +187,7 @@ export function cardWaitLines(cards: DraftLinkResult["waits"]): string[] {
   }
   return [...byWait].map(([line, keys]) => {
     const named = keys.length > 1 ? `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}` : keys[0];
-    return `Before a session can claim ${named}: ${line}`;
+    return `${named}: ${line}`;
   });
 }
 
@@ -213,7 +213,7 @@ export function linkLines(links: DraftLinkResult | null | undefined, delegateOnL
   }
   if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
   if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
-  return [...lines, ...cardWaitLines(links.waits), ...links.notes];
+  return [...lines, ...links.notes];
 }
 
 /** What linking a plan's tasks could not do, as the plan keeps it (newest first): the

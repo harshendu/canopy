@@ -84,6 +84,7 @@ class StageMatchRead(BaseModel):
     status: str | None = None
     matched_by: Literal["name", "category", "person", "none", "unmatched"]
     required: bool = False
+    left_out: list[dict[str, Any]] = []  # with no status: its own entry checks, left out
 
 
 class TemplateProblemRead(BaseModel):

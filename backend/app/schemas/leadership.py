@@ -108,6 +108,8 @@ class ProjectAccess(BaseModel):
     any_planner: bool = False
     leads: list[InitiativeLeadRead] = []  # the initiative's owners
     owner_name: str | None = None  # the project's single owner
+    # False: the owner has no account to sign in with, so they can't plan; None: no owner.
+    owner_has_login: bool | None = None
     pod_name: str | None = None
     team_name: str | None = None  # the initiative's team (who leads it)
     # The team that runs the project — its pod's team, else its initiative's — the one whose

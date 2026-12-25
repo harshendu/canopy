@@ -32,22 +32,23 @@ export default function FeaturesWaiting() {
           <li key={f.feature_id}>
             <Link
               to={`/projects/${f.project_id}/features/${f.key}`}
-              className="flex items-center gap-2 rounded px-2 py-1 hover:bg-slate-50"
+              className="flex flex-wrap items-center gap-x-2 rounded px-2 py-1 hover:bg-slate-50"
             >
               <span className="shrink-0 font-mono text-xs text-slate-400">{f.key}</span>
-              <span className="truncate">{f.title}</span>
-              <span className="ml-auto shrink-0 text-xs text-slate-600">{f.action}</span>
+              <span className="min-w-0 break-words">{f.title}</span>
+              <span className="ml-auto text-xs text-slate-600">{f.action}</span>
             </Link>
           </li>
         ))}
       </ul>
-      {!all && data.length > SHOWN && (
+      {data.length > SHOWN && (
         <button
           type="button"
-          onClick={() => setAll(true)}
-          className="mt-1 px-2 text-xs font-medium text-canopy-700 hover:underline"
+          onClick={() => setAll((v) => !v)}
+          aria-expanded={all}
+          className="mt-2 text-sm text-canopy-700 hover:underline"
         >
-          Show all ({data.length})
+          {all ? "Show fewer" : `Show all (${data.length})`}
         </button>
       )}
     </section>
@@ -60,7 +61,7 @@ export function SignoffsWaiting({ count }: { count: number }) {
   return (
     <p className="text-sm">
       <Link to="/reviews?tab=decisions" className="font-medium text-canopy-700 hover:underline">
-        {count === 1 ? "1 decision waits for you" : `${count} decisions wait for you`}
+        {count === 1 ? "1 decision on agent work waits for you" : `${count} decisions on agent work wait for you`}
       </Link>
     </p>
   );

@@ -46,7 +46,7 @@ export default function AvailableWork() {
               className="flex flex-wrap items-center gap-x-2 rounded px-2 py-1 hover:bg-slate-50"
             >
               {item.key && <span className="font-mono text-xs text-slate-400">{item.key}</span>}
-              <span className="truncate">{item.name}</span>
+              <span className="min-w-0 break-words">{item.name}</span>
               <span className="ml-auto text-xs text-slate-500">{availableDetail(item)}</span>
             </Link>
           </li>

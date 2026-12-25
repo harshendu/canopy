@@ -9,6 +9,7 @@ import {
   finalizeLabel,
   finalizeModeOf,
   finalizeSplit,
+  cardWaitLines,
   linkLines,
   linkNoteLines,
   profileLine,
@@ -191,24 +192,23 @@ describe("dependencies, links and stories", () => {
       "The tasks are delegated to agents when the sync brings them back.",
     ]);
     expect(linkLines(undefined)).toEqual([]);
-    // What the delegated cards still wait for, and who does it, the shared waits once.
+    // What the delegated cards still wait for, and who does it, the shared waits once: a list
+    // under one heading.
     const move = { code: "not_in_stage", what: "Move it to Ready", who: "a planner of the project" };
-    expect(
-      linkLines({
-        ...links,
-        waits: [
-          { task_id: 1, task_key: "PAY-1", waits: [move] },
-          {
-            task_id: 2,
-            task_key: "PAY-2",
-            waits: [move, { code: "waiting_on_dependencies", what: "Waits for PAY-1 first", who: null }],
-          },
-        ],
-      }).slice(6, 8),
-    ).toEqual([
-      "Before a session can claim PAY-1 and PAY-2: Move it to Ready (a planner of the project)",
-      "Before a session can claim PAY-2: Waits for PAY-1 first",
+    const waits = [
+      { task_id: 1, task_key: "PAY-1", waits: [move] },
+      {
+        task_id: 2,
+        task_key: "PAY-2",
+        waits: [move, { code: "waiting_on_dependencies", what: "Waits for PAY-1 first", who: null }],
+      },
+    ];
+    expect(cardWaitLines(waits)).toEqual([
+      "PAY-1 and PAY-2: Move it to Ready (a planner of the project)",
+      "PAY-2: Waits for PAY-1 first",
     ]);
+    expect(linkLines({ ...links, waits })).toEqual(linkLines(links));
+    expect(cardWaitLines(undefined)).toEqual([]);
     // Each profile written, with its task and floor, when canopy lists them.
     const listed = {
       ...links,

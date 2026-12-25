@@ -61,8 +61,8 @@ export default function Reviews() {
         subtitle={
           inbox === "changes" ? (
             <>
-              Changes staged by Claude (and teammates) that only land after <em>you</em> review
-              and apply them. Open one to see what it does to the plan as a whole, then go
+              Changes staged by Claude (and teammates) that only land after someone who
+              can plan the work reviews and applies them. Open one to see what it does to the plan as a whole, then go
               through the changes one by one.
             </>
           ) : (

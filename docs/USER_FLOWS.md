@@ -501,8 +501,9 @@ the project or its tasks (§V). **What still takes a planner's role** (`can_gove
 role): the columns' policies, pre-approvals and workflow, rules, webhooks, reassigning a gate;
 tracking, syncs and connectors; a decision's status; the project's settings, ownership and
 deletion; initiatives, teams, sprints and scenarios; components, risks, outcomes, retros and
-activity. A proposal's rule or sprint-membership items answer `403 planner_role_needed` at apply:
-exclude them or ask a planner.
+activity. The workspace's document kinds (§V) too. A proposal's rule or sprint-membership changes
+answer `403 planner_role_needed` at apply, naming each by its title; the review page says so before
+(§AA): exclude them or ask a planner.
 
 **Changing who owns it:** a project's owner or initiative is changed only by someone who may plan
 the project **as it is now**, and its owner only by a person (`403 human_only` for an agent
@@ -515,8 +516,10 @@ token). Changing an engineer's login is an admin's (§A5).
   header shows team · pod · initiative · project owner and a **Who can plan** link, which opens a
   short list: each person and why (project owner, initiative owner, team director), then "Admins
   can plan too." With nobody set it says "No owner is set, so any architect or engineering manager
-  can plan this project." When fewer than two people (admins aside) can plan, the list says so,
-  and a banner says it to those who can: whoever's session did the work may not approve it, so an
+  can plan this project." When the project's owner has no login, the list says so and that an admin
+  can link one. When fewer than two people (admins aside) can plan, the list says so,
+  and a banner says it to those who can ("Only you can plan this project…" to that one person):
+  whoever's session did the work may not approve it, so an
   admin may be the only one left. A **read-only banner** names who plans to everyone else who
   contributes, engineers too. Planning controls stay hidden while this loads and when it fails
   ("Couldn't load who can plan."), and follow `can_edit`; controls that take a planner's role
@@ -527,8 +530,8 @@ token). Changing an engineer's login is an admin's (§A5).
   `GET|PUT /initiatives/{id}/leads` (replace the owner seats; admin or a current owner) ·
   `GET /initiatives/{id}/rollup` carries `can_edit`, `leads`, `team_id`, `team_name`, `pods` ·
   `GET /projects/{id}/access` → `{can_edit, can_govern, planners: [{name, reasons}],
-  planner_count, any_planner, initiative_id, initiative_name, leads, owner_name, pod_name,
-  team_name}` (people by display name, never an email; admins not listed) · `team_id` on initiative create/update; `pod_id` + `owner_engineer_id`
+  planner_count, any_planner, initiative_id, initiative_name, leads, owner_name,
+  owner_has_login, pod_name, team_name}` (people by display name, never an email; admins not listed) · `team_id` on initiative create/update; `pod_id` + `owner_engineer_id`
   on project create/update; the portfolio / rollup project summaries carry `pod_name` +
   `owner_name`.
 - **Not built:** UI editors for teams, pods, team seats, initiative owners and project
@@ -2417,7 +2420,8 @@ row per *document*, however many places use it:
   `entity_type`+`entity_id`, `kind`, `stage`, `provider`, `review_status` incl. `untracked`,
   `personal`) · `GET/PATCH/DELETE /api/v1/docs/{id}` · `POST /api/v1/docs` (the legacy add-link
   form: a plain link, deduped into a link) · `GET /api/v1/docs/kinds` · `PUT
-  /api/v1/docs/kinds/{key}` (planner) · `POST /api/v1/docs/kinds/{key}/merge` (admin). All gated
+  /api/v1/docs/kinds/{key}` (a planner's role; the **Kinds** button shows to no one else, and a
+  refused change says so above the table) · `POST /api/v1/docs/kinds/{key}/merge` (admin). All gated
   by `governance.docs`; SSE `docs` events refresh the views.
 - **MCP:** `register_design_doc` (hashes optional `content` locally), `get_design_doc`,
   `list_design_docs`, `list_doc_kinds`; `add_doc_reference` / `list_doc_references` stay one
@@ -3006,7 +3010,9 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   (`app/api/v1/proposals.py:_action_counts` / `_item_needs_attention`), so the list and the
   nav badge share one source of truth. Clicking a row opens its review workspace. The project
   cockpit (§B3) shows an amber **"staged change proposals await your review"** banner when
-  any target it.
+  any target it; whoever can't plan the project reads that they await review, and that nothing
+  changes until someone who can plan it applies them. `GET /api/v1/proposals?mine=true` lists only
+  those the caller may review.
 - **Review workspace — `/reviews/:id`** (the deep link the plugin hands the user;
   `frontend/src/pages/ReviewWorkspace.tsx`). Top to bottom:
   - **Header + "Why"** — title, status, scope (links to the project/initiative), who staged
@@ -3016,7 +3022,9 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
     path task count when it changes, plain-language chips for the proposal's shape ("3 new
     tasks", "6 tasks move as a result", "1 blocker raised"…), and **apply-readiness** —
     "✓ Ready to apply" or "N things to fix before this can apply" with a **Show me** jump,
-    known *before* clicking Apply.
+    known *before* clicking Apply. To a project's owner without a planner's role, changes only that
+    role may apply (§R6; `held_items` on the proposal, worked out for the caller) are named by title,
+    with who can apply them, and flagged on their cards; **Apply** stays off until they are excluded.
   - **Plan tab — the plan as a whole, current ⇄ proposed.** A segmented toggle
     **Current plan | With this proposal** over the project Gantt (project pills pick one for
     an initiative-wide proposal). Both sides share one time axis and row order and the chart
@@ -3693,7 +3701,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   was missing and raises an alert. To require it before the merge, protect the branch in GitHub.` It
   can still be saved (the check does hold a sign-off's move until it is met). A tracker's columns show
   no warning: canopy doesn't move those tickets.
-  **Start from a template…** (**Reset to a template…** once the project has policies) offers two:
+  **Start from a template…** (**Reset to a template…** once the project has policies; shown to who
+  can change the project's policies, `can_govern`, so not to an owner without a planner's role)
+  offers two:
   **Agentic delivery**, the Appendix A columns — Backlog → Ready → In Progress (implementer) → In
   Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories**
   (§LS5a) — Backlog → Ready → Build (implementer, a plan first) → Review (reviewer) → Verify (qa) →
@@ -3921,7 +3931,8 @@ advances.
   not), and by category alone only for Ready, Build, Done and Cancelled. canopy never guesses
   Review, Verify or Sign-off: you pick a status or choose **No status**, which leaves out the
   checks that need that stage, and the dialog says which (`No status for Verify. Awaiting approval
-  will not wait for a QA report. …`). Build always needs a status, and the stages must follow the
+  will not wait for a QA report. …`, and beside the stage its own checks in the policy editor's
+  words, `Left out: …`; the API's `left_out` holds them). Build always needs a status, and the stages must follow the
   tracker's order, since work is handed on in it. The dialog lists the statuses whose rules are
   replaced and those whose rules stay, and says where a status with no stage stands on the way.
   Applying writes policies on the tracker binding and nothing else: no column, no card, nothing
@@ -4692,10 +4703,10 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   | State | Text | Button |
   |---|---|---|
   | yours, never shared, may share | `Only you can see {n} entries your sessions pushed for {label}.` | `Share with everyone…` |
-  | yours, never shared, may not | the same, then `Sharing them needs a part in this project; viewers cannot.` | none |
+  | yours, never shared, may not | the same, then `Sharing takes a part in this project, and a viewer can’t share.` | none |
   | yours, shared | `{label}: shared by you on {date} · {n} entries.` | `Stop sharing` |
   | another's, shared | `{label}: shared by {name} on {date} · {n} entries.` and `Links open {name}'s knowledge sheet. If you cannot open one, ask {name} for access.` | `Stop sharing` if you may |
-  | yours, paused | `{label}: sharing is paused, as sharing needs a part in this project; viewers cannot. Only you see its {n} entries. They show to everyone again once you may share here.` | `Stop sharing` |
+  | yours, paused | `{label}: sharing is paused. Sharing takes a part in this project, and a viewer can’t share. Only you see its {n} entries, which show to everyone again once you may share here.` | `Stop sharing` |
   | another's, paused (listed only to who may stop it) | `{label}: {name}'s sharing is paused, as they may no longer share on this project. Only they see their entries, which show to everyone again once they may.` | `Stop sharing` |
   | yours, stopped | `{label}: {name} stopped sharing it on {date}. Only you see it.` (your own stop: `you stopped sharing it on {date}`) | `Share again…` if you may |
   | not shared, nothing live | `{label}: nothing live to share.` | none |
@@ -5487,8 +5498,8 @@ team member via `Engineer.user_id` (§A5).
   and plans are for whoever may take them in canopy (a planner of the project; for a sign-off, an
   approver its gate does not exclude); moving on is the feature's owner's too. Plan, build and
   review pass by themselves (§FL3), so they are never "ready". A row opens the feature; five
-  rows, then **Show all**. **API:** `GET /api/v1/me/features`; a session reads the same list as
-  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N decisions wait for you" under it
+  rows, then **Show all** / **Show fewer**. **API:** `GET /api/v1/me/features`; a session reads the same list as
+  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N decisions on agent work wait for you" under it
   counts the open gates you may decide and links to **Reviews → Decisions** (§AE4).
 - **UI:** `/me` (also "My work" at the top of the sidebar) → the user's profile (role + linked
   engineer's GitHub / timezone / committed hours / skill tags), what waits for them (above), the
@@ -5501,7 +5512,7 @@ team member via `Engineer.user_id` (§A5).
   **`blockers`** — open impediments on your tasks or raised by you (§D0), with flag/resolve in the UI
   — and **`my_sprints`** ("My sprint"): each active sprint you have work in, with just your tasks
   (§C11); **`gates`** — agent work waiting on a decision you may make (§AE4; empty with
-  `ai.work_queue` off), shown as one line, `3 decisions wait for you`, which opens
+  `ai.work_queue` off), shown as one line, `3 decisions on agent work wait for you`, which opens
   Reviews → Decisions; and **`docs_to_review`** — design docs in review that you approve (a
   planner on their home, §V8) — rendered as **Design docs to approve** (Approve in place).
   **My docs** lists your personal docs (§V6).
@@ -5510,13 +5521,14 @@ team member via `Engineer.user_id` (§A5).
 
 ### M2. Today (daily focus) **[updated]**
 - **UI:** `/me/today` (linked from `/me`) → today's focus, now covering the four time-sensitive
-  daily signals: an **"N staged changes await your review"** banner (→ `/reviews`, gated on
+  daily signals: an **"N staged change proposals await your review"** banner (those you may apply;
+  → `/reviews`, gated on
   `ai.proposals`), your **open blockers** (from the `/me/workspace` payload, with resolve),
   assigned open tasks that are **critical or due within 7 days**, and the decisions to push (owned
   ADRs in `proposed`/`under_discussion`) — plus **agent work waiting on your decision** (each
   gate links to its decision page, §AE4; `gates` in the `/me/today` payload).
 - **API:** `GET /api/v1/me/today` + `GET /api/v1/me/workspace` (blockers) +
-  `GET /api/v1/proposals?status=open` (review count) — the last two composed client-side.
+  `GET /api/v1/proposals?status=open&mine=true` (review count) — the last two composed client-side.
 - **Not built (v2 §M):** PRs awaiting the user's review (needs GitHub PR-metrics, §J6) and
   decision-queue items filtered to the user's components.
 

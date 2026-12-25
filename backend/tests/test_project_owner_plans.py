@@ -21,6 +21,8 @@ from app.models.base import (
     DocReviewStatus,
     DocScope,
     LeadRole,
+    ProposalAction,
+    ProposalEntity,
     ProposalScope,
     TeamRole,
     UserRole,
@@ -439,10 +441,54 @@ async def test_a_sprint_change_in_a_proposal_needs_the_role(client: Any, w: Worl
     url = f"{API}/proposals/{w['proposal']}"
     resp = await client.post(f"{url}/apply", headers=w.h("owner"))
     assert resp.status_code == 403
-    assert resp.json()["detail"]["code"] == "planner_role_needed"
+    detail = resp.json()["detail"]
+    assert detail["code"] == "planner_role_needed"
+    # by its title and in the page's own word, and the page can say so before the click
+    assert "“Staged” (a task's sprint). Exclude it to apply the rest" in detail["message"]
+    held = (await client.get(url, headers=w.h("owner"))).json()["held_items"]
+    assert held == [{"item_id": item.id, "title": "Staged", "what": "a task's sprint"}]
     # skipped, the rest is theirs to apply
     await client.patch(f"{url}/items", json={"excluded": True}, headers=w.h("owner"))
     assert (await client.post(f"{url}/apply", headers=w.h("owner"))).status_code != 403
+
+
+@pytest.mark.asyncio
+async def test_a_refused_apply_names_each_held_change(client: Any, w: World, db_session: Any
+                                                      ) -> None:
+    db_session.add_all([
+        ProposalItem(proposal_id=w["proposal"], sort_order=5, entity_type=ProposalEntity.rule,
+                     action=ProposalAction.create,
+                     payload={"title": "Tests first", "body": "Write the test first."}),
+        ProposalItem(proposal_id=w["proposal"], sort_order=6, entity_type=ProposalEntity.task,
+                     action=ProposalAction.update, entity_id=w["a"], before={"name": "Now"},
+                     payload={"name": "Later", "sprint_id": w["sprint"]}),
+    ])
+    await db_session.commit()
+    resp = await client.post(f"{API}/proposals/{w['proposal']}/apply", headers=w.h("owner"))
+    assert resp.status_code == 403
+    message = resp.json()["detail"]["message"]
+    assert "“Tests first” (a delivery rule), “Now” (a task's sprint). Exclude them" in message
+    for name, titles in (("owner", ["Tests first", "Now"]), ("lead", [])):
+        read = await client.get(f"{API}/proposals/{w['proposal']}", headers=w.h(name))
+        assert [h["title"] for h in read.json()["held_items"]] == titles
+
+
+@pytest.mark.asyncio
+async def test_my_proposals_are_those_i_may_review(client: Any, w: World, db_session: Any
+                                                   ) -> None:
+    """`mine` lists what the review routes let the caller act on: a project's by who plans it,
+    an initiative's by a planner who may edit it."""
+    above = Proposal(scope_level=ProposalScope.initiative, scope_id=w["initiative"], title="Up")
+    db_session.add(above)
+    await db_session.commit()
+    for name in PEOPLE:
+        rows = (await client.get(f"{API}/proposals?status=open&mine=true", headers=w.h(name))
+                ).json()
+        may = {r["id"] for r in rows}
+        assert (w["proposal"] in may) is (name in PLAN), name
+        assert (above.id in may) is (name in GOVERN), name
+        everyone = (await client.get(f"{API}/proposals", headers=w.h(name))).json()
+        assert {w["proposal"], above.id} <= {r["id"] for r in everyone}
 
 
 @pytest.mark.asyncio
@@ -555,7 +601,7 @@ async def test_a_new_engineer_may_be_made_with_their_login(client: Any, w: World
 
 
 @pytest.mark.asyncio
-async def test_access_names_who_may_plan(client: Any, w: World) -> None:
+async def test_access_names_who_may_plan(client: Any, w: World, db_session: Any) -> None:
     async def read(key: str, name: str = "engineer") -> dict[str, Any]:
         resp = await client.get(f"{API}/projects/{w[key]}/access", headers=w.h(name))
         assert resp.status_code == 200
@@ -577,6 +623,14 @@ async def test_access_names_who_may_plan(client: Any, w: World) -> None:
     assert (viewers["planners"], viewers["planner_count"]) == ([], 0)
     other = await read("ungoverned")
     assert (other["planners"], other["any_planner"], other["planner_count"]) == ([], True, 4)
+    # an owner with no account to sign in with is not among them, and the page says why
+    assert (mine["owner_has_login"], other["owner_has_login"]) == (True, None)
+    owner = await db_session.get(Engineer, w.engineer["owner"])
+    owner.user_id = None
+    await db_session.commit()
+    gone = await read("project")
+    assert (gone["owner_name"], gone["owner_has_login"]) == ("Owner", False)
+    assert [p["name"] for p in gone["planners"]] == ["Lead", "Director"]
 
 
 @pytest.mark.asyncio

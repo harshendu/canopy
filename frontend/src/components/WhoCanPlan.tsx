@@ -1,10 +1,20 @@
-import type { ProjectAccess } from "../api/types";
-import { ANY_PLANNER, fewPlannersWarning, planReasons } from "../lib/planAccess";
+import type { ProjectAccess, UserRole } from "../api/types";
+import { ANY_PLANNER, fewPlannersWarning, ownerNoLogin, planReasons } from "../lib/planAccess";
 
 /** The project page's "Who can plan" list: each person and why, and a word when they are too few
  *  (USER_FLOWS §R6). */
-export default function WhoCanPlan({ access, id }: { access: ProjectAccess; id: string }) {
-  const warning = fewPlannersWarning(access);
+export default function WhoCanPlan({
+  access,
+  id,
+  role,
+}: {
+  access: ProjectAccess;
+  id: string;
+  /** the reader's */
+  role: UserRole | undefined;
+}) {
+  const warning = fewPlannersWarning(access, role);
+  const noLogin = ownerNoLogin(access);
   return (
     <section
       id={id}
@@ -23,6 +33,7 @@ export default function WhoCanPlan({ access, id }: { access: ProjectAccess; id: 
           ))}
         </ul>
       )}
+      {noLogin && <p>{noLogin}</p>}
       {warning && <p className="text-amber-800">{warning}</p>}
       {access.planner_count > 0 && <p className="text-xs text-slate-500">Admins can plan too.</p>}
     </section>

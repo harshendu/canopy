@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { TemplatePreview, TrackerTemplate } from "../api/types";
-import { NO_STATUS, stageChoice, withStageChoice } from "../lib/policy";
+import { NO_STATUS, stageChoice, stageNote, withStageChoice } from "../lib/policy";
 import { TrackerTemplateDialog } from "./TrackerTemplateDialog";
 
 const TRACKER: TrackerTemplate = {
@@ -39,7 +39,8 @@ function dialog(tracker: TrackerTemplate, error: Error | null = null): string {
       preview: { ...PREVIEW, tracker },
       tracker,
       picked: {},
-      busy: false,
+      checking: false,
+      applying: false,
       error,
       claimantsNotes: ["Review will be open to anyone"],
       onPick: () => {},
@@ -72,6 +73,26 @@ describe("a template on a tracker's statuses", () => {
     expect(html).toContain("No status for Verify.");
     expect(html).toContain("Check the match again.");
     expect(html).not.toMatch(/<button[^>]*disabled=""/);
+  });
+
+  it("says who works a stage, or what goes with one that has no status", () => {
+    const [work, review, qa] = TRACKER.stages;
+    expect(stageNote(work, {})).toBe("worked by implementer · matched by its category: check it");
+    expect(stageNote({ ...work, slot: "ready", worked_by: null }, {})).toBe("matched by its category: check it");
+    expect(stageNote({ ...review, slot: "signoff", worked_by: "human" }, {})).toBe("a person signs off");
+    const none = {
+      ...qa,
+      matched_by: "none" as const,
+      left_out: [
+        { check: "artifact", enforcement: "block" as const, params: { kind: "review" } },
+        { check: "distinct_actor", enforcement: "block" as const, params: { role: "implementer" } },
+      ],
+    };
+    expect(stageNote(none, {})).toBe(
+      "Left out: An artifact was recorded this round (review); A different token than the role's (implementer)",
+    );
+    // picked just now, not checked yet: nobody works it already
+    expect(stageNote(review, { review: null })).toBe("");
   });
 
   it("reads and changes a pick", () => {
