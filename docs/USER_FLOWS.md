@@ -3657,7 +3657,10 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **Checks** a column can require — each **observed** (canopy saw it) or **attested** (a session
   stated it): predecessors done · no open blockers · spec approved · an artifact this round · the
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
-  by someone other than the requester (a viewer's approval doesn't count) / under a size ·
+  by someone other than the requester (neither a viewer's approval counts, nor that of anyone who
+  handed off work on the task, in any round, and the failed check names the login: `bea-gh handed off
+  work on this task, so that approval doesn't count`; it is about the pull request, so a decision
+  column's `exclude_requester` doesn't change it) / under a size ·
   a review or QA verdict · acceptance criteria met · the Definition of Done attested (§AE7) ·
   another actor than the implementer
   (claim-time, `distinct_actor`: `by: token`, the default and observed — another token or

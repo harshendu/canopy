@@ -236,15 +236,25 @@ def claim_actor(claim: WorkClaim) -> ActorFact:
                      session_ref=claim.session_ref, session_refs=claim_refs(claim))
 
 
-async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:
+async def logins_by_user(session: AsyncSession, user_ids: set[int]) -> dict[int, set[str]]:
+    """Each person's GitHub logins, as their engineer records name them."""
     if not user_ids:
-        return frozenset()
+        return {}
     rows = (
         await session.execute(
-            select(Engineer.github_login).where(col(Engineer.user_id).in_(user_ids))
+            select(Engineer.user_id, Engineer.github_login)
+            .where(col(Engineer.user_id).in_(user_ids))
         )
-    ).scalars().all()
-    return frozenset(r for r in rows if r)
+    ).all()
+    out: dict[int, set[str]] = {}
+    for user_id, login in rows:
+        if user_id is not None and login:
+            out.setdefault(user_id, set()).add(login)
+    return out
+
+
+async def github_logins(session: AsyncSession, user_ids: set[int]) -> frozenset[str]:
+    return frozenset().union(*(await logins_by_user(session, user_ids)).values())
 
 
 async def evaluation_context(
@@ -306,7 +316,11 @@ async def evaluation_context(
     if latest_plan is not None and (latest_plan.data or {}).get("approval_required"):
         plan_needed = True
     actors = await stage_actors(session, task.id, pipeline)
+    builders = await stage_builders(session, artifacts)
     requester_ids = {a.user_id for a in actors.values() if a.user_id is not None}
+    builder_ids = {a.user_id for role in builders.values() for a in role
+                   if a.user_id is not None}
+    logins = await logins_by_user(session, requester_ids | builder_ids)
     reads_approvals = any(c.check == "pr_approved"
                           for stage in pipeline.stages for c in stage.enter_checks)
     rules_required, attested, rule_enforcement = (
@@ -330,12 +344,13 @@ async def evaluation_context(
         plan_approval_required=plan_needed,
         approved_gate_kinds=frozenset(approved_kinds),
         pull_request=pr_fact(await checked_pull_request(session, task.id)),
-        requester_logins=await github_logins(session, requester_ids),
+        requester_logins=frozenset().union(*(logins.get(u, set()) for u in requester_ids)),
+        builder_logins=frozenset().union(*(logins.get(u, set()) for u in builder_ids)),
         viewer_logins=await access.viewer_logins(session) if reads_approvals else frozenset(),
         rules_required=rules_required,
         attested=attested,
         rule_enforcement=rule_enforcement,
         current=current,
         stage_actors=actors,
-        builders=await stage_builders(session, artifacts),
+        builders=builders,
     )
