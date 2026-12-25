@@ -16,6 +16,7 @@ import { ChangeList } from "../components/review/ChangeList";
 import { PlanCompare } from "../components/review/PlanCompare";
 import { PageHeader } from "../components/PageHeader";
 import { isPlanner } from "../lib/permissions";
+import { plannedBy } from "../lib/planAccess";
 import {
   buildContext,
   formatDay,
@@ -29,6 +30,7 @@ import {
 } from "../lib/proposals";
 import { deltaTone, formatDayDelta } from "../lib/scenarioDiff";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useProjectAccess } from "../lib/useProjectAccess";
 
 const STATUS_BADGE: Record<ProposalStatus, string> = {
   open: "bg-amber-100 text-amber-800",
@@ -67,7 +69,6 @@ export default function ReviewWorkspace() {
   const id = Number(proposalId);
   const qc = useQueryClient();
   const { data: me } = useCurrentUser();
-  const planner = isPlanner(me?.role);
 
   const [view, setView] = useState<View>("plan");
   const [focusIds, setFocusIds] = useState<number[]>([]);
@@ -96,6 +97,11 @@ export default function ReviewWorkspace() {
   });
   const proposal = detail.data;
   const isOpen = proposal?.status === "open";
+  // A project's changes are reviewed by who may plan it (its owner, whatever their role); an
+  // initiative's by a planner.
+  const onProject = proposal?.scope_level === "project";
+  const access = useProjectAccess(onProject ? (proposal?.scope_id ?? null) : null);
+  const planner = onProject ? access.mayPlan : isPlanner(me?.role);
   const preview = useQuery({
     queryKey: ["proposal", id, "preview"],
     queryFn: () => api.get<ProposalPreview>(`/proposals/${id}/preview`),
@@ -433,10 +439,13 @@ export default function ReviewWorkspace() {
         />
       )}
 
-      {isOpen && !planner && (
+      {isOpen && !planner && !(onProject && access.query.isPending) && (
         <p className="text-sm text-slate-400">
-          You can read this proposal; applying or rejecting it needs a planner (architect,
-          engineering manager or admin).
+          {access.query.isError
+            ? "Couldn’t load who can plan this project, so applying and rejecting are hidden."
+            : access.access
+              ? `You can read this proposal; who can plan the project applies or rejects it. ${plannedBy(access.access)}`
+              : "You can read this proposal; applying or rejecting it needs a planner (architect, engineering manager or admin)."}
         </p>
       )}
 

@@ -257,7 +257,7 @@ export default function Team() {
               <span className="text-xs text-slate-400">{e.committed_hours_per_week}h/wk</span>
             )}
             <div className="ml-auto flex items-center gap-2">
-              {userList.length > 0 && (
+              {userList.length > 0 && me?.role === "admin" && (
                 <select
                   value={e.user_id ?? ""}
                   onChange={(ev) =>

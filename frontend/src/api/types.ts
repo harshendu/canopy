@@ -962,8 +962,10 @@ export interface BoardLane {
 
 /** What the caller may do on the board. */
 export interface BoardViewer {
-  /** May move any canopy-owned card and edit the workflow. */
+  /** May move any canopy-owned card. */
   can_plan: boolean;
+  /** May edit the project's workflow (never set on a team board, whose settings say it). */
+  can_edit_columns?: boolean;
   /** May move cards assigned to this engineer, or pull an unassigned one. */
   engineer_id: number | null;
   /** Feature `tracking.native` (canopy-owned status) is on. */
@@ -1856,6 +1858,8 @@ export interface DesignDoc extends DocReference {
 }
 
 export interface DesignDocDetail extends DesignDoc {
+  /** The reader may approve a version of it (a planner on its home, a project's owner). */
+  can_approve: boolean;
   revisions: DocRevision[];
 }
 
@@ -2424,11 +2428,26 @@ export interface Team {
   estimate_unit?: EstimateUnit;
 }
 
+/** Someone who may plan a project: a display name and why (`project_owner`, …). */
+export interface ProjectPlanner {
+  name: string;
+  reasons: string[];
+}
+
 export interface ProjectAccess {
   project_id: number;
   initiative_id: number | null;
   initiative_name: string | null;
+  /** May plan the project, whatever their role. */
   can_edit: boolean;
+  /** May also change what controls its work: policies, workflow, rules, who decides a gate. */
+  can_govern: boolean;
+  /** Who may plan it, admins aside; empty while `any_planner`. */
+  planners: ProjectPlanner[];
+  /** How many people that is, admins aside, `any_planner` or not. */
+  planner_count: number;
+  /** Nobody governs the project, so every architect and engineering manager may plan it. */
+  any_planner: boolean;
   leads: InitiativeLead[];
   owner_name: string | null;
   pod_name: string | null;

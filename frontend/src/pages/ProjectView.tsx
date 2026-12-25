@@ -14,7 +14,6 @@ import type {
   ReplanResult,
   Task,
   TaskType,
-  ProjectAccess,
 } from "../api/types";
 import GanttChart from "../components/GanttChart";
 import WhatIfPanel from "../components/WhatIfPanel";
@@ -29,6 +28,7 @@ import ProjectOverview from "../components/ProjectOverview";
 import RiskRegister from "../components/RiskRegister";
 import TaskDetailPanel from "../components/TaskDetailPanel";
 import HolidaysEditor from "../components/HolidaysEditor";
+import WhoCanPlan from "../components/WhoCanPlan";
 import { PageHeader } from "../components/PageHeader";
 import { Icon } from "../components/icons";
 import {
@@ -42,9 +42,10 @@ import {
   type ProjectTab,
 } from "../lib/projectNav";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useProjectAccess } from "../lib/useProjectAccess";
 import { useProjectTeam } from "../lib/useProjectTeam";
-import { canContribute, canWriteProjects, isPlanner } from "../lib/permissions";
-import { leadTeamLabel } from "../lib/initiativeAccess";
+import { canContribute, canWriteProjects } from "../lib/permissions";
+import { fewPlannersWarning, plannedBy } from "../lib/planAccess";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 import { useLearningSuite } from "../lib/useLearningSuite";
 
@@ -112,17 +113,14 @@ export default function ProjectView() {
     if (def) goToTab(def);
   };
 
-  // Ownership (§R6): planning controls only inside the initiatives the user leads.
-  const access = useQuery({
-    queryKey: ["project-access", id],
-    queryFn: () => api.get<ProjectAccess>(`/projects/${id}/access`),
-  });
-  const canEdit = access.data?.can_edit ?? true;
-  const mayPlan = isPlanner(me?.role) && canEdit;
+  // Ownership (§R6): planning controls only where the user may plan, its owner included.
+  const { query: access, mayPlan, mayGovern } = useProjectAccess(id);
+  const [showPlanners, setShowPlanners] = useState(false);
   // The project's team (pod → team, else initiative → team): its page, and its sprints.
   const projectTeam = useProjectTeam(id);
-  const mayWriteProject = canWriteProjects(me?.role) && canEdit;
+  const mayWriteProject = canWriteProjects(me?.role) && mayGovern;
   const mayContribute = canContribute(me?.role);
+  const fewPlanners = access.data ? fewPlannersWarning(access.data) : null;
 
   const project = useQuery({
     queryKey: ["project", id],
@@ -287,7 +285,7 @@ export default function ProjectView() {
         ]}
         title={project.data ? project.data.name : "Project"}
         subtitle={
-          access.data && (access.data.owner_name || access.data.pod_name || projectTeam.team) ? (
+          access.data ? (
             <span className="text-xs">
               {projectTeam.team ? (
                 <>
@@ -309,9 +307,18 @@ export default function ProjectView() {
               {access.data.owner_name && (
                 <>
                   Project owner:{" "}
-                  <span className="font-medium text-slate-700">{access.data.owner_name}</span>
+                  <span className="font-medium text-slate-700">{access.data.owner_name}</span> ·{" "}
                 </>
               )}
+              <button
+                type="button"
+                aria-expanded={showPlanners}
+                aria-controls="who-can-plan"
+                onClick={() => setShowPlanners((v) => !v)}
+                className="font-medium text-canopy-700 hover:underline"
+              >
+                Who can plan
+              </button>
             </span>
           ) : undefined
         }
@@ -381,24 +388,23 @@ export default function ProjectView() {
         }
       />
 
-      {access.data && !access.data.can_edit && isPlanner(me?.role) && (
+      {access.isError && (
+        <p className="text-sm text-slate-500">Couldn’t load who can plan.</p>
+      )}
+      {access.data && showPlanners && <WhoCanPlan id="who-can-plan" access={access.data} />}
+
+      {access.data && !mayPlan && mayContribute && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-600">
           <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-700">
-            read-only
+            plan: read-only
           </span>
-          Planning changes here are made by
-          {access.data.owner_name && (
-            <>
-              {" "}its owner, <span className="font-medium text-slate-700">{access.data.owner_name}</span>,
-              {" "}and
-            </>
-          )}{" "}
-          the owners of{" "}
-          <span className="font-medium text-slate-700">
-            {access.data.initiative_name ?? "its initiative"}
-          </span>
-          {access.data.leads.length > 0 && <> — {leadTeamLabel(access.data.leads)}</>}.
+          {plannedBy(access.data)}
         </div>
+      )}
+      {fewPlanners && mayPlan && !showPlanners && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          {fewPlanners}
+        </p>
       )}
 
       {pendingReviews > 0 && (
@@ -511,8 +517,8 @@ export default function ProjectView() {
       {activeGroup === "overview" && (
         <ProjectOverview
           projectId={id}
-          mayPlan={mayPlan}
-          canRespond={canEdit}
+          mayGovern={mayGovern}
+          canRespond={mayGovern}
           isOn={isOn}
           onOpenTab={goToTab}
         />
@@ -647,7 +653,7 @@ export default function ProjectView() {
         </Suspense>
       )}
 
-      {activeTab === "roadmap" && <RoadmapView projectId={id} />}
+      {activeTab === "roadmap" && <RoadmapView projectId={id} mayPlan={mayPlan} />}
 
       {activeTab === "tracking" && (
         <Suspense fallback={<p className="text-sm text-slate-500">Loading tracking…</p>}>
@@ -669,7 +675,7 @@ export default function ProjectView() {
 
       {activeTab === "trackerlinks" && (
         <Suspense fallback={<p className="text-sm text-slate-500">Loading tracker links…</p>}>
-          <TrackerLinksPanel targetType="project" targetId={id} mayLink={mayPlan} />
+          <TrackerLinksPanel targetType="project" targetId={id} mayLink={mayGovern} />
         </Suspense>
       )}
 
@@ -691,7 +697,7 @@ export default function ProjectView() {
       )}
 
       {activeTab === "raid" && (
-        <RiskRegister scope="project" scopeId={id} mayWrite={mayPlan} />
+        <RiskRegister scope="project" scopeId={id} mayWrite={mayGovern} />
       )}
 
       {activeTab === "retros" && (
@@ -731,7 +737,7 @@ export default function ProjectView() {
       )}
 
       {/* The plan-editing forms live with the schedule they edit (the Gantt view), not on every
-          workspace. Planner-only. */}
+          workspace. For who may plan the project. */}
       {mayPlan && activeTab === "gantt" && (
       <div className="grid grid-cols-2 gap-6">
         <form
@@ -900,6 +906,7 @@ export default function ProjectView() {
           taskId={selectedTaskId}
           projectId={id}
           mayPlan={mayPlan}
+          mayGovern={mayGovern}
           mayContribute={mayContribute}
           onClose={() => setSelectedTaskId(null)}
           onStructuralChange={replanAfterEdit}
