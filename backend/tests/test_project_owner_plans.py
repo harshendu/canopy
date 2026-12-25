@@ -556,9 +556,22 @@ async def test_an_owner_is_changed_by_who_may_plan_the_project_now(client: Any, 
             ).status_code == 403
     assert (await client.patch(url, json={"initiative_id": w["initiative"]}, headers=w.h("lead"))
             ).status_code == 403
-    # what is not a seat is as it was, the owner sent back unchanged included
-    same = {"owner_engineer_id": w.engineer["director"], "status_note": "On track"}
-    assert (await client.patch(url, json=same, headers=w.h("architect"))).status_code == 200
+    # nor is anything else of a project someone else owns, in an initiative or not
+    for change in ({"name": "Mine now"}, {"archived": True}, {"pod_id": None},
+                   {"owner_engineer_id": w.engineer["director"], "status_note": "On track"}):
+        refused = await client.patch(url, json=change, headers=w.h("architect"))
+        assert refused.status_code == 403, change
+        assert refused.json()["detail"]["code"] == "not_initiative_lead"
+        assert (await client.patch(url, json=change, headers=w.h("admin"))).status_code == 200
+    # it is its owner's, and one nobody owns stays any architect's
+    own = Project(key="OWN", name="Own", owner_engineer_id=w.engineer["architect"])
+    db_session.add(own)
+    await db_session.commit()
+    assert (await client.patch(f"{API}/projects/{own.id}", json={"archived": True},
+                               headers=w.h("architect"))).status_code == 200
+    free = f"{API}/projects/{w['ungoverned']}"
+    assert (await client.patch(free, json={"name": "New"}, headers=w.h("architect"))
+            ).status_code == 200
     assert (await client.patch(url, json=theirs, headers=w.h("admin"))).status_code == 200
 
 

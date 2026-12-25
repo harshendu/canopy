@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 from sqlmodel import col, select
 
-from app.models.base import WorkEventKind
-from app.models.project import Task
+from app.models.base import ProposalAction, ProposalEntity, ProposalScope, WorkEventKind
+from app.models.project import Task, TaskStatusHistory
+from app.models.proposal import Proposal, ProposalItem
 from app.models.work import WorkEvent
 from app.services import alerts
 from tests.test_gate_separation import (
@@ -232,9 +233,16 @@ async def test_an_authors_move_past_an_undecided_signoff_is_recorded_and_alerted
     assert await _alerts(client, w, OWN_MOVE) == [
         "'Card vault' was moved past Sign-off with no decision, by someone who handed off work "
         "on it"]
-    # Moved back, it is no longer past the column.
+    # Moved back, it is no longer past the column; and moved on by someone else, it is past it by
+    # their move, not by this one.
     await _move(client, w, "tess", "In Review")
     assert await _alerts(client, w, OWN_MOVE) == []
+    await _move(client, w, "tess", "Done")
+    assert await _alerts(client, w, OWN_MOVE) == []
+    # The author's next one is another matter.
+    await _move(client, w, "tess", "Sign-off")
+    await _move(client, w, "bea", "Done")
+    assert len(await _alerts(client, w, OWN_MOVE)) == 1
 
 
 @pytest.mark.asyncio
@@ -305,3 +313,59 @@ async def test_an_author_nobody_else_could_stand_in_for_is_not_recorded(
     await _build(client, w, "bea")
     await _move(client, w, "bea", "Done")
     assert await _events(db_session, w, WorkEventKind.moved_past_decision) == []
+
+
+async def _apply_move(client: Any, db: Any, w: World, who: str, to_status: str) -> Any:
+    """The move staged as a proposal, and applied by `who`."""
+    proposal = Proposal(title="Tidy up", scope_level=ProposalScope.project,
+                        scope_id=w.project_id)
+    db.add(proposal)
+    await db.flush()
+    path = f"{API}/proposals/{proposal.id}/apply"
+    db.add(ProposalItem(proposal_id=proposal.id, entity_type=ProposalEntity.task,
+                        action=ProposalAction.update, entity_id=w.task_id,
+                        payload={"status": to_status}))
+    await db.commit()
+    return await client.post(path, headers=w.person[who])
+
+
+@pytest.mark.asyncio
+async def test_a_move_applied_from_a_proposal_is_its_reviewers_own(
+    client: Any, db_session: Any
+) -> None:
+    w, gate_id = await _signoff(client, db_session)
+    applied = await _apply_move(client, db_session, w, "bea", "Done")
+    assert applied.status_code == 200, applied.text
+    (event,) = await _events(db_session, w, WorkEventKind.moved_past_decision)
+    assert (event.user_id, event.actor_kind) == (w.user_id["bea"], "human")
+    assert event.data == {"from": "Sign-off", "to": "Done", "stages": ["Sign-off"]}
+    assert len(await _alerts(client, w, OWN_MOVE)) == 1
+    assert (await _gate(db_session, gate_id)).status != "open"  # it held a card that has left
+    row = (await db_session.execute(select(TaskStatusHistory).where(
+        TaskStatusHistory.task_id == w.task_id).order_by(col(TaskStatusHistory.id).desc())
+    )).scalars().first()
+    assert (row.to_status, row.actor_kind) == ("Done", "human")
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_applied_by_someone_who_built_none_of_it_is_not_recorded(
+    client: Any, db_session: Any
+) -> None:
+    w, _ = await _signoff(client, db_session)
+    assert (await _apply_move(client, db_session, w, "tess", "Done")).status_code == 200
+    assert await _events(db_session, w, WorkEventKind.moved_past_decision) == []
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_holds_for_everyone_holds_for_a_proposal(
+    client: Any, db_session: Any
+) -> None:
+    w, _ = await _signoff(client, db_session, {**MERGED, "applies_to": "everyone"})
+    board = await client.post(f"{API}/tasks/{w.task_id}/move", json={"to_status": "Done"},
+                              headers=w.person["tess"])
+    assert board.status_code == 409, board.text
+    applied = await _apply_move(client, db_session, w, "tess", "Done")
+    assert applied.status_code == 409, applied.text
+    assert applied.json()["detail"]["code"] == "apply_failed"
+    assert "Done requires checks" in applied.json()["detail"]["message"]
+    assert (await _card(client, w))["status"] == "Sign-off"

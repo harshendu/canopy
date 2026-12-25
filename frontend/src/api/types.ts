@@ -2979,6 +2979,8 @@ export interface AvailableWorkItem {
 export interface AvailableWork {
   total: number;
   items: AvailableWorkItem[];
+  /** There is some, but the caller holds as many claims as they may. */
+  at_claim_limit?: boolean;
 }
 
 /** The stage-policy templates a planner may apply (docs/AGENT_EXECUTION.md Appendix A, and
@@ -3020,6 +3022,8 @@ export interface TrackerTemplate {
   dropped: { status: string; check: string; slot: TemplateSlot }[];
   replaces: string[];
   keeps: string[];
+  /** Stored rules on statuses the tracker no longer has: applying removes them. */
+  removes?: string[];
   notes: string[];
   problems: { code: string; message: string; slot: TemplateSlot | null }[];
   digest: string;

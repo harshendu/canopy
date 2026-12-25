@@ -109,6 +109,7 @@ class TrackerTemplateRead(BaseModel):
     dropped: list[DroppedCheckRead] = []
     replaces: list[str] = []  # statuses whose stored rules the template replaces
     keeps: list[str] = []  # statuses whose stored rules stay
+    removes: list[str] = []  # stored rules on statuses the tracker no longer has: they go
     notes: list[str] = []
     problems: list[TemplateProblemRead] = []  # any: it can't be applied yet
     digest: str

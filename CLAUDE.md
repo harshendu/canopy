@@ -132,8 +132,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   follows the project's tracking mode: a **native** project gets canopy tasks (keys, first statuses,
   parents, replan — `materialize_native`); a **mirrored** one pushes epics before stories to its
   bound tracker through `WorkTracker.create_item`/`update_item`, stamping each draft task with
-  `external_provider/_id/_key` so a re-push updates not duplicates — it writes **content only**
-  (story points via the binding's estimate field, item types from its mapping); an integration
+  `external_provider/_id/_key` so a re-push updates not duplicates (only
+  an item `WorkTracker.find_in_scope` shows in the binding's scope, never another project's) — it
+  writes **content only** (story points via the binding's estimate field, item types from its mapping); an integration
   policy that routes writes via MCP answers 403 and Claude records what it created
   (`record-push`). A draft task names the spec **story** it delivers (one per story in a plan) and
   a **profile** (kept only while the learning suite is connected); `DraftDependency` joins draft
@@ -173,7 +174,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   provenance (`source_kind/label/url`) + a stage-time `before` snapshot. Apply is
   **all-or-nothing** + auto-replan (`app/services/proposals.py`); staging/withdraw/**revise**
   are open to agent tokens, review/apply/reject are by who may plan the scope + `HumanOnly`
-  (`app/api/v1/proposals.py`, gate `ai.proposals`). The review is **plan-first**:
+  (`app/api/v1/proposals.py`, gate `ai.proposals`). **Applying needs what each change's own route
+  needs** (`app/services/proposal_rights.py`: `NEEDS` per entity×action, `FIELD_NEEDS` per field;
+  a new one needs its entry and its row in `tests/test_proposal_rights.py`). The review is **plan-first**:
   `GET /proposals/{id}/preview` returns the plan as a whole, current vs proposed —
   `app/services/proposal_preview.py` replays the included items (reviewer overrides applied)
   onto an in-memory copy of the plan and runs the **same scheduler apply uses**
@@ -256,7 +259,8 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `no_eligible_decider`). It blocks no merge and no move: a merge moves the card to done whatever
   done asks (`merged_ahead_of_stage` keeps the skipped stages and the `unmet` checks), and an
   excluded author's own move past an undecided decision column is recorded and alerted
-  (`gates.note_own_move`, `moved_past_decision`). A review may keep a verdict per criterion (`submit_review` `criteria`,
+  (`gates.note_own_move`, `moved_past_decision`), on the board and through a proposal's status
+  change (its reviewer's own move). A review may keep a verdict per criterion (`submit_review` `criteria`,
   `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
   are advisories only. Claim, artifact and gate reads carry display names, never emails.
   The suite (0.39.0, its own repository) sends those verdicts, counts a canopy review for a story's
@@ -682,11 +686,11 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   **`project_can_govern`** (a planner's role as well) guards what controls the owner's own work:
   stage policies, pre-approvals, workflow, rules, reassigning a gate; tracking, connectors, ADR
   status moves, the project's own PATCH/DELETE and initiative/team/sprint/scenario/risk/outcome
-  writes stay on their role gates, and a proposal's `rule` or sprint items need a planner to
-  apply. `project_can_edit`, `plannable_project_ids` and `planners_of` must agree, and every
+  writes stay on their role gates, and so do the same changes in a proposal
+  (`proposals.planner_only`). `project_can_edit`, `plannable_project_ids` and `planners_of` must agree, and every
   route opened or withheld is in `tests/test_project_owner_plans.py`: add a new one there.
-  **Nobody makes themselves an owner:** changing a project's owner or initiative needs the right
-  to plan it as it is now, and changing its owner a person (an agent token gets `human_only`);
+  **Nobody makes themselves an owner:** a project's PATCH (its owner and initiative included) needs
+  the right to plan it as it is now, and changing its owner a person (an agent token gets `human_only`);
   changing an engineer record's login is an admin's, in person (`admin_only`/`human_only`);
   creating a record with a login stays a planner's.
   `GET /teams`, `/initiatives/access`, `/projects/{id}/access` (`can_edit`, `can_govern`, and who

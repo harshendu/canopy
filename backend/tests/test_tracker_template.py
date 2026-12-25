@@ -185,6 +185,16 @@ def test_rules_on_unmatched_statuses_stay_and_the_rest_are_replaced() -> None:
     assert plan.digest != _plan(rows).digest
 
 
+def test_rules_on_a_status_the_tracker_no_longer_has_are_said_to_go() -> None:
+    gone = {"Testing": {"worked_by": "qa"}, "Old review": {"worked_by": "reviewer"}}
+    plan = _plan([r for r in FULL if r[0] != "Testing"], {"qa": None},
+                 stored={**gone, "code review": {"worked_by": "reviewer"}})
+    assert plan.removes == ["Old review", "Testing"]
+    assert plan.replaces == ["Code Review"] and plan.keeps == []
+    assert not {"Testing", "Old review"} & set(plan.policies)
+    assert _plan(FULL).removes == []
+
+
 # --------------------------------------------------------------------------- #
 # The route
 # --------------------------------------------------------------------------- #
@@ -320,3 +330,26 @@ async def test_no_column_is_ever_written_for_a_mirrored_project(
     late = await client.post(url, json={"dry_run": False, "digest": "x"}, headers=arch)
     assert late.status_code == 409 and late.json()["detail"]["code"] == "preview_stale"
     assert (await db_session.execute(select(Workflow))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_the_preview_names_the_rules_applying_removes(client: Any, db_session: Any
+                                                            ) -> None:
+    arch, pid, _, _ = await _world(client, db_session)
+    await _map(db_session, pid, FULL)
+    url = f"{API}/projects/{pid}/workflow/apply-template"
+    body: dict[str, Any] = {"template": "feature-stories"}
+    for rows in (FULL, [r for r in FULL if r[0] != "Testing"]):
+        await _map(db_session, pid, rows)
+        if rows is not FULL:
+            body["statuses"] = {"qa": None}
+        shown = (await client.post(url, json=body, headers=arch)).json()["tracker"]
+        assert shown["removes"] == ([] if rows is FULL else ["Testing"])
+        applied = await client.post(url, headers=arch, json={
+            **body, "dry_run": False, "digest": shown["digest"]})
+        assert applied.status_code == 200, applied.text
+    db_session.expire_all()
+    left = (await db_session.execute(select(StagePolicy.status_name))).scalars().all()
+    assert "Testing" not in left
+    again = (await client.post(url, json=body, headers=arch)).json()["tracker"]
+    assert again["removes"] == []

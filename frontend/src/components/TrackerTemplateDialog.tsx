@@ -123,6 +123,12 @@ export function TrackerTemplateDialog({
             Keeps the rules on: {tracker.keeps.join(", ")}.
           </p>
         )}
+        {(tracker.removes ?? []).length > 0 && (
+          <p className="mt-1 text-sm text-slate-600">
+            Removes the rules on {tracker.removes?.join(", ")}: {tracker.tracker} no longer has{" "}
+            {tracker.removes?.length === 1 ? "that status" : "those statuses"}.
+          </p>
+        )}
         {error && (
           <p role="alert" className="mt-2 text-sm text-red-700">
             {refusalText(error)}

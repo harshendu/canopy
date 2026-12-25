@@ -346,7 +346,8 @@ async def _apply_to_tracker(
         wip_enforcement=view.wip_enforcement,
         tracker=TrackerTemplateRead(
             tracker=label, dropped=plan.dropped, stages=plan.stages, replaces=plan.replaces,
-            keeps=plan.keeps, notes=plan.notes, problems=plan.problems, digest=plan.digest),
+            keeps=plan.keeps, removes=plan.removes, notes=plan.notes,
+            problems=plan.problems, digest=plan.digest),
     )
     if payload.dry_run:
         return preview

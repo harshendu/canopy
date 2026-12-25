@@ -276,8 +276,12 @@ async def get_available(
     session: SessionDep, caller: CallerDep, limit: Annotated[int, Query(ge=1, le=200)] = 200,
 ) -> AvailableWorkResponse:
     """The reviews and checks the caller can take on tasks assigned to someone else: ready now,
-    opened to them by a column's "Who may claim", and nothing they handed off themselves."""
+    opened to them by a column's "Who may claim", and nothing they handed off themselves. While
+    they hold as many claims as they may, a claim of any of it is refused: nothing is listed, and
+    `at_claim_limit` says why."""
     found = await available_work.available(session, caller)
+    if found and await available_work.at_claim_limit(session, caller):
+        return AvailableWorkResponse(total=0, at_claim_limit=True)
     return AvailableWorkResponse(
         total=len(found), items=[AvailableWorkItem.model_validate(i) for i in found[:limit]])
 

@@ -65,7 +65,8 @@ async def test_only_whom_the_column_admits_sees_a_review(client: Any, db_session
     w = await _world(client, db_session)
     tid = await _built(client, w)
     for who in w.hdr:  # nobody widened it: a planner may claim it, and is not offered it here
-        assert (await _available(client, w.hdr[who])) == {"total": 0, "items": []}
+        assert (await _available(client, w.hdr[who])) == {
+            "total": 0, "items": [], "at_claim_limit": False}
 
     await _widen(client, w, ANYONE)
     found = await _available(client, w.hdr["rae"])
@@ -261,3 +262,28 @@ async def test_contexts_keep_each_tasks_own_facts(db_session: Any) -> None:
     assert [found[t.id].dependencies_done for t in (first, second, third)] == [True, False, True]
     assert [found[t.id].spec_status for t in (first, second, third)] == [None, "draft", None]
     assert await policy_service.evaluation_contexts(db_session, [], pipeline, actor="agent") == {}
+
+
+@pytest.mark.asyncio
+async def test_at_the_claim_limit_nothing_is_listed_and_it_says_why(
+    client: Any, db_session: Any
+) -> None:
+    """The claim's own count: this token's live claims, against what it allows."""
+    w = await _world(client, db_session)
+    await _widen(client, w, ANYONE)
+    first, second = [await _built(client, w, name) for name in ("Refunds", "Receipts")]
+    claimed = await _claim(client, w.agent["rae"], task_id=first)
+    assert claimed.status_code == 200, claimed.text
+
+    full = {"total": 0, "items": [], "at_claim_limit": True}
+    assert await _available(client, w.agent["rae"]) == full
+    refused = await _claim(client, w.agent["rae"], task_id=second)
+    assert refused.json()["detail"]["code"] == "claim_limit"
+    # Another token of theirs has its own count, and takes the second.
+    two = await _mint(client, w.hdr["rae"], max_active_claims=2)
+    assert await _ids(client, two) == [second]
+    assert (await _claim(client, two, task_id=second)).status_code == 200
+    # Holding one of two is not the limit; with nothing left to take there is nothing to say.
+    assert await _available(client, two) == {
+        "total": 0, "items": [], "at_claim_limit": False}
+    assert (await _available(client, w.agent["rae"]))["at_claim_limit"] is False

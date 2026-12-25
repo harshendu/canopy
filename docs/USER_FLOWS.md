@@ -501,13 +501,15 @@ the project or its tasks (§V). **What still takes a planner's role** (`can_gove
 role): the columns' policies, pre-approvals and workflow, rules, webhooks, reassigning a gate;
 tracking, syncs and connectors; a decision's status; the project's settings, ownership and
 deletion; initiatives, teams, sprints and scenarios; components, risks, outcomes, retros and
-activity. The workspace's document kinds (§V) too. A proposal's rule or sprint-membership changes
-answer `403 planner_role_needed` at apply, naming each by its title; the review page says so before
-(§AA): exclude them or ask a planner.
+activity. The workspace's document kinds (§V) too. The same holds through a proposal: its rules,
+risks, outcomes (a verdict included), code bindings and sprint changes answer `403
+planner_role_needed` at apply, naming each by its title; the review page says so before (§AA):
+exclude them or ask a planner.
 
-**Changing who owns it:** a project's owner or initiative is changed only by someone who may plan
-the project **as it is now**, and its owner only by a person (`403 human_only` for an agent
-token). Changing an engineer's login is an admin's (§A5).
+**Changing the project itself** (`PATCH /projects/{id}`: its name, pod, archiving, status note,
+owner, initiative…) takes the architect's role (or an admin's) and the right to plan it **as it is now**, in an
+initiative or not (`403 not_initiative_lead`; admins are exempt). Its owner is changed only by a
+person (`403 human_only` for an agent token). Changing an engineer's login is an admin's (§A5).
 - **UI:** `/initiatives` shows **Initiatives I own** first (for planners who own any), then every
   initiative **grouped by team** (director, manager, pods in the heading), each row with its pods
   ("spans pods" when more than one), its owners and an `owner` / `editable` / `read-only` chip.
@@ -1278,7 +1280,13 @@ boundaries).
   tracker's `WorkTracker.create_item` / `update_item` — for Jira `POST/PUT /rest/api/3/issue`
   (description as ADF). Epics (summary tasks) are created before their stories so the parent link
   resolves; each pushed draft task is stamped with the item's `external_provider/_id/_key`, so a
-  **re-push updates** rather than duplicates. When the admin's integration policy routes the
+  **re-push updates** rather than duplicates. Before it updates an item canopy asks the tracker for
+  it **inside the binding's scope** (`WorkTracker.find_in_scope`): one shown elsewhere, not shown,
+  or that is another canopy project's ticket is not written to, and a tracker that can't answer is
+  not either; the draft task comes back `failed` with the reason (`PAY-9 was not updated: Jira
+  doesn't show it in what this project mirrors. …`), and so do new items under it. A Linear
+  binding with no team, project or label selects nothing to check against: set its team to push
+  again. When the admin's integration policy routes the
   tracker's writes via MCP (or disables them), finalise answers **`403`** with the reason; Claude
   then creates the items with its own tools and records them (`record-push`, §J8).
 - **Then sync back (mirrored):** canopy does **not** create local tasks on a tracker push — run a
@@ -1639,8 +1647,8 @@ review it, alternatives, reversibility, and a discussion thread.
   ran, or past a blocking check of the done column: the alert names the stages that did not run and
   what each unmet check says, never a sign-off that was approved; last 14 days),
   **`moved_past_decision`** (someone who handed off work on a card moved it past a decision column
-  nobody had decided, §AE4; last 14 days, while the card is still past it and nobody has approved it
-  since) and **`rule_stale`** (a rule follows a decision that was superseded or
+  nobody had decided, §AE4; last 14 days, while the card is still past it by that move — not one
+  moved back and on again by someone else — and nobody has approved it since) and **`rule_stale`** (a rule follows a decision that was superseded or
   deprecated, §AE7). On mirrored projects (§AE9): **`moved_without_clearance`** (a ticket moved in
   its tracker without canopy clearing it) and **`clearance_waiting`** (a cleared move the tracker
   still doesn't show after `WORK_CLEARANCE_HOURS`).
@@ -2018,7 +2026,8 @@ and (issues) replans on new tasks; ingest does **not** advance the connection wa
 - **Draft push write-back (writes=`mcp`):** when finalising can't write to the tracker by policy,
   Claude creates the items itself then `POST /api/v1/draft-plans/{id}/record-push`
   (`{results:[{draft_task_id, provider?, external_id, external_key}]}` — `provider` defaults to
-  the tracker the project is bound to, and must name a work tracker) stamps each task and flips
+  the tracker the project is bound to, and must name a work tracker; an item canopy already mirrors
+  as another project's task is refused, `400`) stamps each task and flips
   the plan to `synced` (idempotent) · **MCP:** `record_draft_push`.
 - **Auth:** ingest + record-push are **planner-gated but not human-only** — internal, idempotent
   two-way-door writes, so a scheduled Claude job using an **agent-scope token** (§A6) may call them
@@ -2980,7 +2989,15 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   `entity_ref` an item of the link's `entity_type` (`400 invalid_items`).
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
-  project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).
+  project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency). A
+  task's `spec_id` must exist and be a spec of the scope (`422 invalid_spec` at staging, revising
+  and apply; one the task has already is left alone).
+- **Applying needs what the direct route needs**, change by change
+  (`app/services/proposal_rights.py`): on top of the right to review, a planner's role for what
+  only that role writes (§R6), and the right to make each write where it lands — the project a
+  task sits in (an initiative's proposal reaches projects with an owner of their own), the
+  document a link hangs on, the team whose sprint changes. A refusal is the direct route's, with
+  the item's number (`403`, `Item 2: …`); nothing is applied.
 - **Provenance:** each item carries `source_kind` (slack | email | calendar | meeting |
   jira | github | drive | document | chat), `source_label`, `source_url`, and a one-line
   `reason` — the reviewer can audit every line.
@@ -3097,7 +3114,11 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
     nothing lands: `400 invalid_items`, or `422 {code, message, errors}` when a refused item
     carries a code — `binding_exists`, `duplicate_binding`, `not_a_code_connection` — the same
     shape staging answers; an item that passed the checks and still fails while
-    being written rolls everything back and answers `409 apply_failed`, naming it), **auto-replans**
+    being written rolls everything back and answers `409 apply_failed`, naming it). A card's status
+    change is handled as its reviewer's own move on the board: a delegated card's checks for
+    everyone hold (`409 apply_failed`; exclude it and move the card, with a reason to override), a
+    move past a decision nobody made is recorded and alerted (§AE4), and the claim and gates the
+    card leaves end. Apply then **auto-replans**
     the affected projects (a staged dependency cycle → 409), stamps reviewer + `applied_count`,
     and publishes SSE (§K) so every open view refreshes. Items record their
     `applied_entity_id`. `dev_profile` items are checked one after another, each against the
@@ -3276,10 +3297,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   off} · waiting 2 days`, each opening the task on its project's board. The first five, then
   `Show all (9)`; those naming you come first, then projects where you have open tasks, then the
   longest wait. It leaves out work you handed off yourself, and everything the queue would refuse
-  you (a claim held, a gate open, intake off, a check that fails). There is no claim button: ask
+  you (a claim held, a gate open, intake off, a check that fails). While you hold as many claims as
+  you may, nothing is listed and a line says so (`You hold as many claims as you can. Hand one off
+  or release it to take another.`), as the claim itself would (`claim_limit`). There is no claim button: ask
   Claude, `review INV-12`. A list that can't load says so, with `Try again`, and holds up nothing
-  else. **API:** `GET /api/v1/work/available?limit=` (`{total, items}`, limit 1 to 200, default
-  200; under an agent token its roles and projects narrow it) · **MCP:**
+  else. **API:** `GET /api/v1/work/available?limit=` (`{total, items, at_claim_limit}`, limit 1 to 200, default
+  200; claims are counted per agent token, or a person's own without one; under an agent token its roles and projects narrow it) · **MCP:**
   `get_workspace_context.agent.can_take` (the number and the first five).
 - **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
   best first — work already in the stage before work to pull — plus counts by reason;
@@ -3629,7 +3652,7 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   reality (a merge that runs ahead of the stages or of the done column's checks is alerted as
   `merged_ahead_of_stage`; a person's move closes the gates it leaves behind).
 - **Moving your own work past a decision.** When someone who handed off work on a task moves its
-  card (`POST /tasks/{id}/move`) from before or in a decision column to a later one, that column has
+  card (`POST /tasks/{id}/move`, or a status change they apply from a proposal, §AA) from before or in a decision column to a later one, that column has
   not been approved in this round, and separation would have kept them from deciding it, the move
   stands and is recorded on the task's timeline (`moved_past_decision`: `Moved In Review → Done past
   Sign-off with no decision, by someone who handed off work on it`), answered in `warnings` (`You
@@ -3934,11 +3957,12 @@ advances.
   will not wait for a QA report. …`, and beside the stage its own checks in the policy editor's
   words, `Left out: …`; the API's `left_out` holds them). Build always needs a status, and the stages must follow the
   tracker's order, since work is handed on in it. The dialog lists the statuses whose rules are
-  replaced and those whose rules stay, and says where a status with no stage stands on the way.
+  replaced and those whose rules stay, names the rules it removes because the tracker no longer has
+  their status, and says where a status with no stage stands on the way.
   Applying writes policies on the tracker binding and nothing else: no column, no card, nothing
   in the tracker. **API:** `POST /projects/{id}/workflow/apply-template` with `statuses`
   (`{review: "In Review", qa: null}`; `null` = no status, a stage left out is matched) answers
-  `tracker` (`stages`, `dropped`, `replaces`, `keeps`, `notes`, `problems`, `digest`); applying
+  `tracker` (`stages`, `dropped`, `replaces`, `keeps`, `removes`, `notes`, `problems`, `digest`); applying
   (`dry_run: false`, **human-only**) sends the preview's `digest` back: `409 preview_required`
   without one, `409 preview_stale` when the statuses, the rules or the match changed since, `409
   no_tracker_statuses` before the first sync, `422 template_incomplete` / `status_unfit` /
@@ -4058,16 +4082,16 @@ with a note when a session stops without handing off.
 - Rule suggestions group notes by shared words (no semantic matching), and a staged rule is a
   project rule — a team or workspace rule is still written by hand (§AE7).
 - Per-person notification preferences (email is an install-wide switch today).
-- Nobody is **notified** that a review or QA column lets them claim, and there is no "reviews you
-  can pick up" list: their session finds the work with `find_work`, or someone tells them. The
+- Nobody is **notified** that a review or QA column lets them claim: My work lists what they can
+  take (§AE2), and their session finds it with `find_work`. The
   default still refuses; a team's or the template's columns are widened only by their owners, for
   every project that uses them; there is no per-task review request and no widening of who builds.
 - Separation of duties covers gate decisions and GitHub approvals. It does not stop a person merging
   their own pull request or moving a card. A merge by an excluded person is noted on the gate (and,
   when it runs ahead of the stages, alerted as `merged_ahead_of_stage`); a person's move is
   followed, closing the gates it leaves behind, and one past an undecided decision column by who
-  handed off the work is alerted (`moved_past_decision`, §AE4). A status change applied from a
-  proposal (§AA) and a ticket moved in its tracker (§AE9) are not checked for it.
+  handed off the work is alerted (`moved_past_decision`, §AE4). A ticket moved in its tracker (§AE9)
+  is not checked for it.
 
 ---
 

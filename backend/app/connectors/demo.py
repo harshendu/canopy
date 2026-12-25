@@ -16,6 +16,7 @@ rather than duplicating. This data lives in the repo as part of the demo seed.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -99,7 +100,8 @@ _JIRA_CHANGELOG = {
     "total": 2,
 }
 
-_jira_created_seq = [930300]
+_JIRA_CREATED_FROM = 930300
+_jira_created_seq = [_JIRA_CREATED_FROM]
 
 # The demo Jira project's workflow: (name, canopy category) in Jira's order — served as
 # `GET /rest/api/3/project/SHOP/statuses` and seeded as the flagship binding's status map.
@@ -112,13 +114,24 @@ DEMO_JIRA_STATUSES: tuple[tuple[str, str], ...] = (
 _JIRA_STATUS_KEY = {"todo": "new", "in_progress": "indeterminate", "done": "done"}
 
 
+def _jira_find(id_or_key: str) -> list[dict[str, Any]]:
+    """One issue of the demo project: a fixture, or one canopy created (they are numbered from
+    `_JIRA_CREATED_FROM`, and only their id and key are kept)."""
+    if (n := id_or_key).isdigit() and int(n) > _JIRA_CREATED_FROM:
+        key = f"{_JIRA_PROJECT_KEY}-{int(n) - 930000}"
+        return [_jira_issue(n, key, "Created from canopy", "Story", "To Do", None)]
+    return [i for i in _JIRA_ISSUES if id_or_key in (i["id"], i["key"])]
+
+
 def _handle_jira(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     method = request.method.upper()
 
     if method == "POST" and path == "/rest/api/3/search/jql":
+        one = re.search(r"\bissue = (\S+)", str(parse_json_body(request).get("jql") or ""))
+        issues = _JIRA_ISSUES if one is None else _jira_find(one.group(1))
         return httpx.Response(
-            200, json={"issues": _JIRA_ISSUES, "isLast": True, "nextPageToken": None},
+            200, json={"issues": issues, "isLast": True, "nextPageToken": None},
             request=request,
         )
     if method == "GET" and path == "/rest/api/3/field":
@@ -252,6 +265,14 @@ def _linear_cycles() -> list[dict[str, Any]]:
     ]
 
 
+def _linear_find(id_or_key: str) -> dict[str, Any] | None:
+    """A fixture, or an issue canopy created (`lin-new-<n>`; only its id and key are kept)."""
+    n = id_or_key.removeprefix("lin-new-")
+    if n != id_or_key and n.isdigit():
+        return {**_linear_issue(int(n), "Created from canopy", 1), "id": id_or_key}
+    return _LINEAR_BY_ID.get(id_or_key)
+
+
 def _handle_linear(request: httpx.Request) -> httpx.Response:
     body = parse_json_body(request)
     query = str(body.get("query") or "")
@@ -278,18 +299,20 @@ def _handle_linear(request: httpx.Request) -> httpx.Response:
         page = {"nodes": _LINEAR_HISTORY, "pageInfo": {"hasNextPage": False, "endCursor": None}}
         return ok({"issue": {"history": page}})
     if "issues(" in query:
+        one = ((variables.get("filter") or {}).get("id") or {}).get("eq")
         parents = (((variables.get("filter") or {}).get("parent") or {}).get("id") or {}).get(
             "in"
         )
         nodes = (
             [i for i in _LINEAR_ISSUES if i["parent"] and i["parent"]["id"] in parents]
             if parents
-            else _LINEAR_ISSUES
+            else _LINEAR_ISSUES if one is None
+            else [i for i in [_linear_find(str(one))] if i is not None]
         )
         page = {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
         return ok({"issues": page})
     if "issue(" in query:
-        found = _LINEAR_BY_ID.get(str(variables.get("id")))
+        found = _linear_find(str(variables.get("id")))
         if found is None:
             return httpx.Response(
                 200, json={"data": None, "errors": [{"message": "Entity not found"}]},

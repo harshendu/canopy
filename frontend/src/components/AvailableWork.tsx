@@ -25,6 +25,14 @@ export default function AvailableWork() {
       </p>
     );
   }
+  if (data?.at_claim_limit) {
+    return (
+      <p className="text-sm text-slate-500">
+        There are reviews or checks you could take. You hold as many claims as you can. Hand one off
+        or release it to take another.
+      </p>
+    );
+  }
   if (!data || data.items.length === 0) return null;
   const rows = all ? data.items : data.items.slice(0, AVAILABLE_SHOWN);
   return (

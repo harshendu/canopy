@@ -30,6 +30,7 @@ Called from `app/api/v1/proposals.py`; the review/commit endpoints there are hum
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
@@ -51,6 +52,7 @@ from app.models.base import (
     CANOPY_OWNER,
     ActorKind,
     ADRStatus,
+    Delegation,
     DocLinkEntity,
     DocRelation,
     DocScope,
@@ -94,7 +96,7 @@ from app.schemas.entities import (
 )
 from app.schemas.learning_suite import ProfileFields
 from app.schemas.proposal import ProposalReviseRequest
-from app.services import design_docs, sprint_service, wbs, workflow
+from app.services import design_docs, proposal_rights, sprint_service, wbs, workflow
 from app.services.features import feature_enabled
 from app.services.metadata import normalize_tags
 from app.services.org import project_team_id
@@ -397,6 +399,7 @@ _REF_KEYS: dict[tuple[ProposalEntity, ProposalAction], dict[str, str]] = {
 # Refs that stand for a task id (`parent_ref` also does, and is refused as `invalid_parent`).
 _TASK_REF_KEYS = frozenset({"predecessor_ref", "successor_ref", "task_ref", "blocking_task_ref"})
 INVALID_REF = "invalid_ref"
+INVALID_SPEC = "invalid_spec"
 
 # The staged entity a `doc_link.entity_ref` may name, per link target type.
 _LINKABLE_REF_ENTITIES: dict[str, ProposalEntity] = {
@@ -524,11 +527,18 @@ def effective_payload(item: ProposalItem) -> dict[str, Any]:
 
 
 def planner_only(item: ProposalItem) -> str | None:
-    """What an item writes that a project's owner may not without a planner's role (§R6): a
-    delivery rule, or a task's sprint. None for a change anyone who plans the project applies."""
-    if item.entity_type == ProposalEntity.rule:
-        return "a delivery rule"
-    return "a task's sprint" if "sprint_id" in effective_payload(item) else None
+    """What an item writes that a project's owner may not without a planner's role (§R6), in
+    words: a delivery rule, a risk, a task's sprint. None for a change anyone who plans the
+    project applies. `proposal_rights` holds the table, by what each direct route needs."""
+    return proposal_rights.planner_only(item, effective_payload(item))
+
+
+async def ensure_reach(session: AsyncSession, user: User, items: Sequence[ProposalItem]) -> None:
+    """403 unless `user` may make every included write where it lands, as its own route asks."""
+    for position, item in enumerate(items, start=1):
+        if not item.excluded:
+            await proposal_rights.ensure_reach(
+                session, user, item, effective_payload(item), items, position)
 
 
 def planner_only_title(item: ProposalItem) -> str:
@@ -846,6 +856,7 @@ async def _check_create(
         if parent_ref is not None and (ref_types or {}).get(parent_ref) != ProposalEntity.task:
             raise ItemRefusedError(wbs.INVALID_PARENT,
                                    f"parent_ref '{parent_ref}' does not name a task")
+        await _check_spec(session, fields.get("spec_id"), projects)
         if fields.get("status") is not None:
             await _check_status(session, int(fields["project_id"]), str(fields["status"]))
     elif entity == ProposalEntity.dependency:
@@ -868,6 +879,9 @@ async def _check_create(
             raise ValueError(f"task {task_id} not found in scope")
         if task_id is None and "task_ref" not in payload:
             raise ValueError("a blocker needs task_id or task_ref")
+        blocking = fields.get("blocking_task_id")  # another project's task may be in the way
+        if blocking is not None and await get_named(session, Task, int(blocking)) is None:
+            raise ValueError(f"blocking_task_id {blocking} is not a known task")
         if not str(fields.get("reason") or "").strip():
             raise ValueError("blocker reason is required")
     elif entity in (ProposalEntity.risk, ProposalEntity.outcome, ProposalEntity.doc_reference):
@@ -1018,6 +1032,18 @@ async def _check_doc_link(
         )
 
 
+async def _check_spec(session: AsyncSession, spec_id: int | None, projects: set[int]) -> None:
+    """A task implements a spec of the proposal's projects: naming one changes that spec's own
+    audit, so another project's is outside its scope."""
+    if spec_id is None:
+        return
+    spec = await get_named(session, Spec, spec_id)
+    if spec is None:
+        raise ItemRefusedError(INVALID_SPEC, f"spec {spec_id} not found")
+    if spec.project_id not in projects:
+        raise ItemRefusedError(INVALID_SPEC, f"spec {spec_id} is outside this proposal's scope")
+
+
 async def _check_status(session: AsyncSession, project_id: int, status: str) -> None:
     """A staged status must be a column of the project's workflow, and canopy must be allowed
     to own status at all (feature `tracking.native`)."""
@@ -1114,6 +1140,8 @@ async def _check_target(
         parent_id = fields.get("parent_id")
         if parent_id is not None and parent_id != task.parent_id:
             await _check_new_parent(session, item, parent_id, projects, moves or {})
+        if fields.get("spec_id") != task.spec_id:  # one it has already is not judged again
+            await _check_spec(session, fields.get("spec_id"), projects)
         if fields.get("status") is not None:
             if task.status_owner != CANOPY_OWNER:
                 raise ValueError(
@@ -1391,7 +1419,7 @@ async def _apply_item(
         for key, value in fields.items():
             setattr(task, key, value)
         if staged_status is not None:
-            await _apply_status(session, task, str(staged_status), author)
+            await _apply_status(session, task, str(staged_status), author, reviewer_id)
         if staged_sprint is not _UNSET:
             sprint = await session.get(Sprint, int(staged_sprint)) if staged_sprint else None
             sprint_service.record_membership(
@@ -1604,8 +1632,15 @@ async def _apply_feature(
 _UNSET = object()
 
 
-async def _apply_status(session: AsyncSession, task: Task, status: str, author: str | None) -> None:
-    """Move a canopy-owned task to a workflow column through the one status write path."""
+async def _apply_status(
+    session: AsyncSession, task: Task, status: str, author: str | None, reviewer_id: int | None
+) -> None:
+    """Move a canopy-owned task to a workflow column through the one status write path. The move
+    is the person's who applies it, and is handled as their own on the board (`POST
+    /tasks/{id}/move`): a delegated card's checks that hold for everyone, their move past a
+    decision nobody made, and the claim and gates the card leaves behind."""
+    from app.services import gates, work_service
+
     if task.status_owner != CANOPY_OWNER:
         raise ValueError(f"task {task.id}'s status is owned by {task.status_owner}")
     project = await session.get(Project, task.project_id)
@@ -1614,14 +1649,32 @@ async def _apply_status(session: AsyncSession, task: Task, status: str, author: 
     column = (await workflow.resolve_workflow(session, project)).column(status)
     if column is None:
         raise ValueError(f"status {status!r} is not a column of this project's workflow")
-    workflow.record_transition(
+    reviewer = await session.get(User, reviewer_id) if reviewer_id is not None else None
+    caller = (await work_service.caller_for(session, reviewer, None, is_agent=False)
+              if reviewer is not None and await feature_enabled(session, "ai.work_queue")
+              else None)
+    delegated = caller is not None and task.delegation == Delegation.agent.value
+    if caller is not None and delegated:
+        try:
+            await work_service.check_person_move(session, task, caller, column.name)
+        except work_service.WorkError as exc:
+            raise ValueError(f"{exc}. Exclude this change and move the card on the board, where "
+                             "someone who plans the project may override with a reason") from exc
+    previous = task.status
+    moved = workflow.record_transition(
         session,
         task,
         column.name,
         category=column.category,
         source=StatusSource.canopy,
         author=author,
+        actor_kind=ActorKind.human.value if reviewer is not None else None,
     )
+    if moved is None or caller is None:
+        return
+    await gates.note_own_move(session, task, caller, previous)  # before its open gates close
+    if delegated:
+        await work_service.on_person_move(session, task, caller)
 
 
 def _risk_status_side_effects(risk: RiskItem) -> None:
@@ -1706,6 +1759,12 @@ async def apply_proposal(
     )
     for project_id in sorted(replan):
         await publish({"type": "replan", "project_id": project_id})
+    if any(i.entity_type == ProposalEntity.task and "status" in effective_payload(i)
+           for i in included):  # a moved card may have ended a claim or closed a gate
+        from app.services import work_service
+
+        for project_id in sorted(replan):
+            await work_service.notify(project_id)
 
     return ApplyOutcome(
         applied=len(included),
