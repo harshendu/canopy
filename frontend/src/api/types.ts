@@ -2938,6 +2938,34 @@ export interface TemplatePreview {
   wip_enforcement: string;
   applied: boolean;
   pipeline: PipelineRead | null;
+  /** A mirrored project's: the template's stages on the tracker's statuses, policies alone. */
+  tracker?: TrackerTemplate | null;
+}
+
+/** The template's stages a tracker's status can stand for. */
+export type TemplateSlot = "ready" | "work" | "review" | "qa" | "signoff" | "done" | "cancelled";
+
+/** A person's picks: a status, or null for "No status"; a stage left out is matched by canopy. */
+export type TemplateStatuses = Partial<Record<TemplateSlot, string | null>>;
+
+export interface TemplateStageMatch {
+  slot: TemplateSlot;
+  name: string;
+  worked_by: string | null;
+  status: string | null;
+  matched_by: "name" | "category" | "person" | "none" | "unmatched";
+  required: boolean;
+}
+
+export interface TrackerTemplate {
+  tracker: string;
+  stages: TemplateStageMatch[];
+  dropped: { status: string; check: string; slot: TemplateSlot }[];
+  replaces: string[];
+  keeps: string[];
+  notes: string[];
+  problems: { code: string; message: string; slot: TemplateSlot | null }[];
+  digest: string;
 }
 
 export type RuleScope = "workspace" | "team" | "project";

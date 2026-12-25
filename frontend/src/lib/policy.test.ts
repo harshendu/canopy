@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryRule, StagePolicyDoc } from "../api/types";
+import type { DeliveryRule, StagePolicyDoc, TrackerTemplate } from "../api/types";
 import {
   addableScopes,
   CLAIMANT_OPTIONS,
@@ -13,7 +13,7 @@ import {
   claimantChoices,
   handsOffOf,
   mayWidenClaimants,
-  templateClaimantsNote,
+  templateClaimantsNotes,
   withClaimants,
   withParam,
   withWorkedBy,
@@ -426,11 +426,36 @@ describe("who may claim (a review or QA column)", () => {
     expect(claimantsScopeNote("tracker")).toBeNull();
   });
 
-  it("warns before a template resets the setting", () => {
-    expect(templateClaimantsNote([{ policy: null }, { policy: { worked_by: "implementer" } }])).toBeNull();
+  it("says what a template does to the setting", () => {
+    const column = (status: string, policy: StagePolicyDoc | null) => ({ status, policy });
+    const plain = { columns: [{ name: "In Review", category: "in_progress", worked_by: "reviewer", policy: review }] };
+    const opens = {
+      columns: [
+        { name: "Review", category: "in_progress", worked_by: "reviewer", policy: withClaimants(review, "contributors") },
+        { name: "Verify", category: "in_progress", worked_by: "qa", policy: withClaimants(review, "contributors") },
+      ],
+    };
+    const wide = withClaimants(review, "contributors");
+    const named = withClaimants(review, "engineers", [3]);
+    expect(templateClaimantsNotes(plain, [column("In Review", review)])).toEqual([]);
+    expect(templateClaimantsNotes(plain, [column("In Review", wide)])).toEqual([
+      '"Who may claim" goes back to the default on every column.',
+    ]);
+    // The story template opens two columns: it never says they go back to the default.
+    const open =
+      "Review and Verify will be open to anyone in the workspace with an engineer record, except viewers. They can send work back. Sign-off stays with the people who can plan this project. You can narrow this later under Who may claim.";
+    expect(templateClaimantsNotes(opens, [column("In Review", wide)])).toEqual([open]);
+    expect(templateClaimantsNotes(opens, [column("Review", named)])).toEqual([
+      open,
+      "This replaces the people named on Review.",
+    ]);
+    // On a tracker, a status no stage was matched to keeps its setting.
+    const tracker = { keeps: ["Audit"], stages: [] } as unknown as TrackerTemplate;
     expect(
-      templateClaimantsNote([{ policy: withClaimants(review, "contributors") }]),
-    ).toBe('"Who may claim" goes back to the default on every column.');
+      templateClaimantsNotes({ ...plain, tracker }, [column("Audit", named), column("In Review", wide)]),
+    ).toEqual(['"Who may claim" goes back to the default on In Review.']);
+    // With no status for Sign-off, nobody is said to keep it.
+    expect(templateClaimantsNotes({ ...opens, tracker }, [])[0]).not.toContain("Sign-off");
   });
 
   it("uses the control's exact words", () => {

@@ -206,6 +206,7 @@ class WorkflowView:
     inherited: bool = False
     # A tracker view's binding (scope "tracker"): its stage policies are the binding's.
     binding_id: int | None = None
+    tracker: str | None = None  # and the tracker's name, e.g. Jira
 
     def column(self, name: str | None) -> flow.ColumnDef | None:
         if name is None:
@@ -349,6 +350,7 @@ async def tracker_view(session: AsyncSession, project: Project) -> WorkflowView 
         ],
         inherited=False,
         binding_id=binding.row.id,
+        tracker=label,
     )
 
 

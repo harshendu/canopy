@@ -115,8 +115,8 @@ async def test_mirrored_agent_work_clears_instead_of_moving(client: Any, db_sess
     arch, pid, tracker, ids = await _world(client, db_session)
     one, two = ids["SHOP-1"], ids["SHOP-2"]
 
-    # Policies attach to the tracker's statuses — stored on the binding — and the template's
-    # columns can't be applied to a tracker.
+    # Policies attach to the tracker's statuses — stored on the binding — and a template is
+    # applied to them only from its preview (tests/test_tracker_template.py).
     url = f"{API}/projects/{pid}/workflow/policy"
     before = (await client.get(url, headers=arch)).json()
     assert before["scope"] == "tracker" and before["can_edit"] and not before["configured"]
@@ -127,10 +127,10 @@ async def test_mirrored_agent_work_clears_instead_of_moving(client: Any, db_sess
     owners = {(p.owner_type, p.status_name) for p in (
         await db_session.execute(select(StagePolicy))).scalars().all()}
     assert owners == {("binding", "In Progress"), ("binding", "In Review")}
-    template = await client.post(f"{API}/projects/{pid}/workflow/apply-template",
-                                 json={"dry_run": False}, headers=arch)
-    assert template.status_code == 409
-    assert template.json()["detail"]["code"] == "workflow_externally_owned"
+    unseen = await client.post(f"{API}/projects/{pid}/workflow/apply-template",
+                               json={"dry_run": False}, headers=arch)
+    assert unseen.status_code == 409
+    assert unseen.json()["detail"]["code"] == "preview_required"
 
     # Mirrored tickets can be delegated now.
     for task_id in (one, two):

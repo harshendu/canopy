@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import type {
   CheckDoc,
   ClaimantsDoc,
@@ -13,6 +13,7 @@ import type {
   StagePolicyDoc,
   TemplateKey,
   TemplatePreview,
+  TemplateStatuses,
 } from "../api/types";
 import { refusalText } from "../lib/execution";
 import {
@@ -35,13 +36,14 @@ import {
   gateSummary,
   mayWidenClaimants,
   policyPath,
-  templateClaimantsNote,
+  templateClaimantsNotes,
   templateLabel,
   withClaimants,
   withParam,
   withWorkedBy,
   workedByText,
 } from "../lib/policy";
+import { TrackerTemplateDialog } from "./TrackerTemplateDialog";
 
 /**
  * The project's pipeline for agents (docs/AGENT_EXECUTION.md §9, Appendix A): each column with
@@ -73,22 +75,40 @@ export default function StagePolicyPanel({
     void qc.invalidateQueries({ queryKey: ["board", projectId] });
   };
   const [choosing, setChoosing] = useState(false);
+  // On a mirrored project: the statuses the person picked for the template's stages.
+  const [picked, setPicked] = useState<TemplateStatuses>({});
+  const applyUrl = `/projects/${projectId}/workflow/apply-template`;
   const previewTemplate = useMutation({
-    mutationFn: (template: TemplateKey) =>
-      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { template, dry_run: true }),
-    onSuccess: (data) => {
+    mutationFn: (ask: { template: TemplateKey; statuses: TemplateStatuses }) =>
+      api.post<TemplatePreview>(applyUrl, { ...ask, dry_run: true }),
+    onSuccess: (data, ask) => {
       setChoosing(false);
+      setPicked(ask.statuses);
       setPreview(data);
     },
   });
   const applyTemplate = useMutation({
-    mutationFn: (template: TemplateKey) =>
-      api.post<TemplatePreview>(`/projects/${projectId}/workflow/apply-template`, { template, dry_run: false }),
+    mutationFn: (shown: TemplatePreview) =>
+      api.post<TemplatePreview>(applyUrl, {
+        template: shown.template,
+        dry_run: false,
+        ...(shown.tracker ? { statuses: picked, digest: shown.tracker.digest } : {}),
+      }),
     onSuccess: () => {
       setPreview(null);
       refresh();
     },
+    onError: (error, shown) => {
+      // The statuses changed since the preview: show the match as it is now, not yet applied.
+      if (shown.tracker && error instanceof ApiError && error.status === 409) {
+        previewTemplate.mutate({ template: shown.template, statuses: picked });
+      }
+    },
   });
+  const askPreview = (template: TemplateKey, statuses: TemplateStatuses) => {
+    applyTemplate.reset();
+    previewTemplate.mutate({ template, statuses });
+  };
 
   if (pipeline.isLoading) return <p className="text-sm text-slate-400">Loading the pipeline…</p>;
   if (pipeline.isError || !pipeline.data) {
@@ -128,7 +148,7 @@ export default function StagePolicyPanel({
             <li key={t.key}>
               <button
                 type="button"
-                onClick={() => previewTemplate.mutate(t.key)}
+                onClick={() => askPreview(t.key, {})}
                 disabled={previewTemplate.isPending}
                 className="w-full rounded px-2 py-1 text-left hover:bg-violet-100 disabled:opacity-50"
               >
@@ -139,7 +159,7 @@ export default function StagePolicyPanel({
           ))}
         </ul>
       )}
-      {(previewTemplate.error ?? applyTemplate.error) && (
+      {!preview?.tracker && (previewTemplate.error ?? applyTemplate.error) && (
         <p role="alert" className="mt-2 text-xs text-red-700">
           {refusalText(previewTemplate.error ?? applyTemplate.error)}
         </p>
@@ -198,13 +218,26 @@ export default function StagePolicyPanel({
           }}
         />
       )}
-      {preview && (
+      {preview?.tracker && (
+        <TrackerTemplateDialog
+          preview={preview}
+          tracker={preview.tracker}
+          picked={picked}
+          busy={applyTemplate.isPending || previewTemplate.isPending}
+          error={applyTemplate.error ?? previewTemplate.error}
+          claimantsNotes={templateClaimantsNotes(preview, data.columns)}
+          onPick={(statuses) => askPreview(preview.template, statuses)}
+          onCancel={() => setPreview(null)}
+          onApply={() => applyTemplate.mutate(preview)}
+        />
+      )}
+      {preview && !preview.tracker && (
         <TemplateDialog
           preview={preview}
           busy={applyTemplate.isPending}
-          claimantsNote={templateClaimantsNote(data.columns)}
+          claimantsNotes={templateClaimantsNotes(preview, data.columns)}
           onCancel={() => setPreview(null)}
-          onApply={() => applyTemplate.mutate(preview.template)}
+          onApply={() => applyTemplate.mutate(preview)}
         />
       )}
     </section>
@@ -214,13 +247,13 @@ export default function StagePolicyPanel({
 export function TemplateDialog({
   preview,
   busy,
-  claimantsNote,
+  claimantsNotes,
   onCancel,
   onApply,
 }: {
   preview: TemplatePreview;
   busy: boolean;
-  claimantsNote: string | null;
+  claimantsNotes: string[];
   onCancel: () => void;
   onApply: () => void;
 }) {
@@ -234,7 +267,11 @@ export function TemplateDialog({
           Saves these columns and their stage policies as this project’s own, with WIP limits
           enforced (<code>{preview.wip_enforcement}</code>). WIP limits themselves are yours to set.
         </p>
-        {claimantsNote && <p className="mt-1 text-sm text-amber-800">{claimantsNote}</p>}
+        {claimantsNotes.map((note) => (
+          <p key={note} className="mt-1 text-sm text-amber-800">
+            {note}
+          </p>
+        ))}
         <ol className="mt-3 space-y-1 text-sm">
           {preview.columns.map((c) => (
             <li key={c.name} className="flex gap-2">
