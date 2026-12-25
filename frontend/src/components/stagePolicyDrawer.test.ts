@@ -40,7 +40,7 @@ const PIPELINE: PipelineRead = {
 };
 
 /** The drawer's effects run over a stand-in window and document; `opener` had the focus. */
-function open(onClose: () => void) {
+function open(onClose: () => void, column = COLUMN) {
   class HTMLElement {
     focus = vi.fn();
   }
@@ -58,8 +58,8 @@ function open(onClose: () => void) {
       QueryClientProvider,
       { client: new QueryClient() },
       createElement(PolicyDrawer, {
-        column: COLUMN,
-        pipeline: PIPELINE,
+        column,
+        pipeline: { ...PIPELINE, columns: [column] },
         path: "/projects/1/workflow/policy",
         engineers: [],
         onClose,
@@ -96,5 +96,20 @@ describe("the stage policy drawer", () => {
     drawer.close();
     expect(drawer.opener.focus).toHaveBeenCalledTimes(1);
     expect(drawer.listening()).toBe(0);
+  });
+
+  it("warns that a merge moves a card past a done column's checks, and still saves", () => {
+    const done = (check: Record<string, unknown>) =>
+      open(() => {}, {
+        ...COLUMN,
+        status: "Done",
+        category: "done",
+        worked_by: null,
+        policy: { worked_by: null, enter: { checks: [{ enforcement: "block", ...check }] } },
+      } as StageColumn).html;
+    const html = done({ check: "pr_approved" });
+    expect(html).toContain("can’t hold a merged card");
+    expect(/<button[^>]*>Save/.exec(html)?.[0]).not.toContain("disabled=\"\"");
+    expect(done({ check: "pr_linked", params: { state: "merged" } })).not.toContain("merged card");
   });
 });

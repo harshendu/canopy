@@ -406,6 +406,22 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : value == null ? "" : String(value);
 }
 
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(str) : [];
+}
+
+/** A merge that moved the card on: the stages it skipped, and what the done column asks for that
+ *  was not met. */
+function mergedAheadText(d: Record<string, unknown>): string {
+  const skipped = strings(d.skipped);
+  const unmet = Array.isArray(d.unmet)
+    ? d.unmet.map((u: { message?: unknown }) => str(u?.message))
+    : [];
+  const before = skipped.length ? ` before ${skipped.join(", ")} ran` : "";
+  const missing = unmet.length ? ` without what it asks for: ${unmet.join("; ")}` : "";
+  return `PR merged${before} — moved to ${str(d.column) || "done"}${missing}`;
+}
+
 /** One line for an execution-timeline event. */
 export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
   const d = event.data ?? {};
@@ -461,7 +477,9 @@ export function eventText(event: Pick<WorkEvent, "kind" | "data">): string {
     case "override":
       return `Checks overridden by a planner: ${str(d.reason)}`;
     case "merged_ahead_of_stage":
-      return "PR merged while the task was upstream — moved to done";
+      return mergedAheadText(d);
+    case "moved_past_decision":
+      return `Moved ${str(d.from)} → ${str(d.to)} past ${strings(d.stages).join(", ")} with no decision, by someone who handed off work on it`;
     case "moved_without_clearance":
       return `Moved ${str(d.from) || "(no status)"} → ${str(d.to) || "(no status)"} in the tracker without canopy's clearance`;
     case "cleared":

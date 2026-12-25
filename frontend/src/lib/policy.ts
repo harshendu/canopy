@@ -107,6 +107,30 @@ export function factOf(check: string, params?: Record<string, unknown> | null): 
   return checkDef(check)?.fact ?? "observed";
 }
 
+/** Why some blocking checks on the done column can't hold a card: a merged pull request moves a
+ *  delegated card there whatever the column asks. Null when none is configured, for the merge
+ *  itself (which a merge meets), and on a tracker's columns (canopy doesn't move those cards). */
+export function mergeBypassNote(
+  column: Pick<StageColumn, "status">,
+  pipeline: Pick<PipelineRead, "scope" | "columns">,
+  checks: CheckDoc[],
+): string | null {
+  const done = pipeline.columns
+    .filter((c) => c.category === "done")
+    .sort((a, b) => a.position - b.position)[0];
+  if (pipeline.scope === "tracker" || done?.status !== column.status) return null;
+  const bypassed = checks.filter(
+    (c) => c.enforcement === "block" && !(c.check === "pr_linked" && c.params?.state !== "open"),
+  );
+  if (!bypassed.length) return null;
+  const named = bypassed.map((c) => `“${checkDef(c.check)?.label ?? c.check}”`).join(", ");
+  return (
+    `A merge moves the card here whatever this column asks, so ${named} can’t hold a merged card: ` +
+    "canopy records what was missing and raises an alert. To require it before the merge, protect " +
+    "the branch in GitHub."
+  );
+}
+
 /** The conditions that make a person approve a plan / hand-off / sign-off (§9.3). */
 export const CONDITIONS: { value: string; label: string }[] = [
   { value: "one_way_door", label: "It touches a one-way-door decision or declares a risky change" },
