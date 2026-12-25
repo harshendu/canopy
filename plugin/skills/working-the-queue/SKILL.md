@@ -25,7 +25,9 @@ calls, make only those; the contract below still holds.
    session its first heartbeat does (after your first tool calls) — check anyway.
 2. **Claim.** `claim_work(role=…)` (default role `implementer`; pass `repo="owner/name"` in a
    checkout). A task assigned to someone else is theirs or a planner's, unless a person widened
-   who may claim its review or QA column. It returns the claim **and the brief**. Nothing ready → `claim: null` with
+   who may claim its review or QA column; `agent.can_take` in step 1 lists the ones open to your
+   person ("Reviews and checks you can take" on My work) — offer them, and claim one with its
+   `role` and `task_id` when asked ("review INV-12"). It returns the claim **and the brief**. Nothing ready → `claim: null` with
    `reasons` (and `retry_after_s`): report why and stop — or wait as your runner says
    (`wait_s` ≤ 25). Never start work on a task you haven't claimed. One claim at a time.
 3. **Read the brief.** Sections with `trust: "policy"` — `stage` (your instructions and the

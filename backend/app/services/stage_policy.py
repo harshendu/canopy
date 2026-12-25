@@ -1522,7 +1522,8 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
     (§6.1). Every check exists in `CHECKS`, and the checks are the same at every effort: the
     effort changes the work behind them. Review and Verify ask for another session than the
     build's — by session, so one person whose plugin carries one token can still review their
-    own build in a separate session (§6.2)."""
+    own build in a separate session (§6.2) — and are open to anyone with an engineer record, so
+    another person may do them (gap G-02); a sign-off stays the planners'."""
     columns = [
         ("Backlog", flow.TODO),
         ("Ready", flow.TODO),
@@ -1565,6 +1566,7 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
         "Review": {
             "worked_by": "reviewer",
             "artifact": "review",
+            "claimants": {"also": "contributors"},
             "instructions": (
                 "Review the pull request against the story's criteria, the approved plan and the "
                 "binding decisions. Record findings by severity and cite what you checked; don't "
@@ -1581,6 +1583,7 @@ def feature_stories_template() -> tuple[list[tuple[str, str]], dict[str, dict[st
         "Verify": {
             "worked_by": "qa",
             "artifact": "qa_report",
+            "claimants": {"also": "contributors"},
             "instructions": (
                 "Verify each acceptance criterion the brief lists for this story against the "
                 "running change: one case per criterion, naming it (criterion_id, or "

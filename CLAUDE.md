@@ -210,7 +210,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   the implementer's); every policy write is human-only, and so is a workflow edit once it has
   policies. Two templates (`stage_policy.TEMPLATES`: Appendix A's `agentic-delivery` and
   `feature-stories`, a feature's stories: Build with a plan first, Review, Verify, Sign-off) are
-  applied by `policy_template.py` (`apply-template {template}`, API + demo seed).
+  applied by `policy_template.py` (`apply-template {template}`, API + demo seed); only
+  `feature-stories` opens Review and Verify to contributors (`claimants`). On a **mirrored**
+  project a template writes policies alone, on the binding: pure `tracker_template.plan` matches
+  its stages to the tracker's statuses (whole names; review, QA and sign-off never guessed: a
+  person picks a status or "no status", which drops the checks that need it), preview and apply
+  share it, and applying needs the preview's `digest` (409 `preview_stale`; `tests/test_tracker_template.py`).
   `distinct_actor` compares claims `by` token (default, observed) or session — one person's
   separate sessions are distinct, on the sessions' word (attested; the plugin stamps a claim from
   its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
@@ -232,7 +237,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   **Who may claim** (`StagePolicy.claimants`, migration `a7c31e9b4d20`, only on a column handing
   off `review`|`qa_report`, human-only; default: the assignee or a planner): contributors or named
   engineers with an engineer record may claim a task assigned to someone else
-  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it). A
+  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it);
+  `GET /work/available` (`services/available_work.py`, readiness in bulk through
+  `policy_service.evaluation_contexts` and `work_service.judge`, never a query per task) lists what
+  the setting opens to the caller, on My work and in `get_workspace_context.agent.can_take`. A
   claim only the setting admits moves the card to the next column or back (422
   `to_status_not_allowed`) and, on those columns, can neither write the plan nor rewrite its steps
   (`work_service.may_write_plan`); replacing a task's components is a planner's or the

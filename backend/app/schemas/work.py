@@ -564,6 +564,30 @@ class QueueResponse(BaseModel):
     reasons: dict[str, int] = {}
 
 
+class AvailableWorkItem(BaseModel):
+    """Work on someone else's task that a column's "Who may claim" opens to the caller."""
+
+    model_config = ConfigDict(from_attributes=True)
+    task_id: int
+    key: str | None = None
+    name: str
+    project_id: int
+    project_key: str
+    project_name: str
+    status: str | None = None
+    stage: str
+    role: str
+    hands_off: str  # review | qa_report
+    built_by: str | None = None  # who handed the work off last, by name
+    waiting_since: datetime | None = None  # when it came to the column it stands in
+    named: bool = False  # the column names the caller
+
+
+class AvailableWorkResponse(BaseModel):
+    total: int
+    items: list[AvailableWorkItem] = []
+
+
 class DelegationRequest(BaseModel):
     delegation: Literal["agent"] | None = None
 

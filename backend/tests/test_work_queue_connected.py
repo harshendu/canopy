@@ -370,6 +370,16 @@ def test_the_story_template_is_valid_and_asks_for_another_session() -> None:
         stage_policy.template("waterfall")
 
 
+def test_the_story_template_opens_review_and_verify_only() -> None:
+    """Anyone with an engineer record may take a story's review and its checks (gap G-02); the
+    agentic-delivery template keeps the default on every column."""
+    _, stories = stage_policy.template("feature-stories").build()
+    assert {n: d["claimants"] for n, d in stories.items() if "claimants" in d} == {
+        "Review": {"also": "contributors"}, "Verify": {"also": "contributors"}}
+    _, appendix_a = stage_policy.template("agentic-delivery").build()
+    assert not [n for n, d in appendix_a.items() if "claimants" in d]
+
+
 def test_cards_move_to_the_story_columns_by_what_their_column_was_for() -> None:
     chosen = stage_policy.template("feature-stories")
     columns, _ = chosen.build()

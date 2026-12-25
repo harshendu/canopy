@@ -49,6 +49,8 @@ from app.schemas.work import (
     ArtifactCreate,
     ArtifactRead,
     AskRequest,
+    AvailableWorkItem,
+    AvailableWorkResponse,
     ClaimRead,
     ClaimRequest,
     ClaimResponse,
@@ -80,6 +82,7 @@ from app.schemas.work import (
     WorkEventRead,
 )
 from app.services import (
+    available_work,
     learning_suite,
     policy_service,
     review_criteria,
@@ -267,6 +270,17 @@ async def get_queue(
     )
     return QueueResponse(role=role, roles=result.roles,
                          ready=[_queue_item(i) for i in result.ready], reasons=result.reasons)
+
+
+@router.get("/work/available", response_model=AvailableWorkResponse)
+async def get_available(
+    session: SessionDep, caller: CallerDep, limit: Annotated[int, Query(ge=1, le=200)] = 200,
+) -> AvailableWorkResponse:
+    """The reviews and checks the caller can take on tasks assigned to someone else: ready now,
+    opened to them by a column's "Who may claim", and nothing they handed off themselves."""
+    found = await available_work.available(session, caller)
+    return AvailableWorkResponse(
+        total=len(found), items=[AvailableWorkItem.model_validate(i) for i in found[:limit]])
 
 
 @router.post("/work/claims", response_model=ClaimResponse)

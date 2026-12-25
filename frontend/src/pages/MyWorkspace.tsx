@@ -12,6 +12,7 @@ import { featureOn, useFeatures } from "../lib/useFeatures";
 import { PageHeader } from "../components/PageHeader";
 import { PreviewLink } from "../components/PreviewLink";
 import { Icon } from "../components/icons";
+import AvailableWork from "../components/AvailableWork";
 import DocsToApprove from "../components/DocsToApprove";
 import FeaturesWaiting, { SignoffsWaiting } from "../components/FeaturesWaiting";
 import MyDocs from "../components/MyDocs";
@@ -230,6 +231,8 @@ export default function MyWorkspace() {
           </ul>
         )}
       </div>
+
+      {featureOn(features, "ai.work_queue") && <AvailableWork />}
 
       <div className="rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-2 font-semibold">

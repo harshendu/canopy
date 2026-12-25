@@ -563,7 +563,9 @@ The checks are the same at every effort: the effort changes the work behind them
 A story whose profile skips a stage (`stage:review`) is moved past that column by a person, whose move is not refused
 by checks meant for agents (AGENT_EXECUTION's D4). Applying the template is the existing people-only policy write,
 for a project's columns or a team's (`apply-template` with `template: feature-stories`). Build's checks and its plan
-checkpoint were added in the build (§16.7).
+checkpoint were added in the build (§16.7). Review and Verify are open to anyone with an engineer record (`claimants:
+{also: contributors}`), so another person can do them; a project that applied the template earlier keeps what it
+stored. A mirrored project takes the template's policies on its tracker's statuses (USER_FLOWS §AE9).
 
 ### 6.2 Distinctness by session
 

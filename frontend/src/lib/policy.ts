@@ -13,6 +13,10 @@ import type {
   StageColumn,
   StagePolicyDoc,
   TemplateKey,
+  TemplatePreview,
+  TemplateSlot,
+  TemplateStageMatch,
+  TemplateStatuses,
 } from "../api/types";
 
 /**
@@ -325,11 +329,60 @@ export function claimantsScopeNote(scope: PipelineRead["scope"]): string | null 
     : null;
 }
 
-/** Applying a template resets the setting; say so when some column has it. */
-export function templateClaimantsNote(columns: Pick<StageColumn, "policy">[]): string | null {
-  return columns.some((c) => c.policy?.claimants)
-    ? '"Who may claim" goes back to the default on every column.'
-    : null;
+const listed = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** What applying a template does to "Who may claim": the columns it opens, the named lists it
+ *  replaces, or — when it opens none — that the setting goes back to the default. A tracker's
+ *  statuses no stage was matched to keep theirs. */
+export function templateClaimantsNotes(
+  preview: Pick<TemplatePreview, "columns" | "tracker">,
+  columns: Pick<StageColumn, "status" | "policy">[],
+): string[] {
+  const kept = preview.tracker?.keeps ?? [];
+  const opened = preview.columns
+    .filter((c) => c.policy?.claimants?.also === "contributors" && !kept.includes(c.name))
+    .map((c) => c.name);
+  const reset = columns.filter((c) => c.policy?.claimants && !kept.includes(c.status));
+  const named = reset.filter((c) => c.policy?.claimants?.also === "engineers").map((c) => c.status);
+  const signoff =
+    !preview.tracker || preview.tracker.stages.some((s) => s.slot === "signoff" && s.status);
+  const notes: string[] = [];
+  if (opened.length > 0) {
+    notes.push(
+      `${listed(opened)} will be open to anyone in the workspace with an engineer record, except viewers. They can send work back.${signoff ? " Sign-off stays with the people who can plan this project." : ""} You can narrow this later under Who may claim.`,
+    );
+    if (named.length > 0) notes.push(`This replaces the people named on ${listed(named)}.`);
+  } else if (reset.length > 0) {
+    notes.push(
+      kept.length > 0
+        ? `"Who may claim" goes back to the default on ${listed(reset.map((c) => c.status))}.`
+        : '"Who may claim" goes back to the default on every column.',
+    );
+  }
+  return notes;
+}
+
+/** The picker's value for "No status", and for a stage nobody has settled yet. */
+export const NO_STATUS = "\u0000none";
+
+/** A stage's picker value: its status, "No status", or "" while a person must choose. */
+export function stageChoice(
+  stage: Pick<TemplateStageMatch, "slot" | "status" | "matched_by">,
+  picked: TemplateStatuses,
+): string {
+  const mine = picked[stage.slot];
+  if (mine !== undefined) return mine ?? NO_STATUS;
+  return stage.status ?? (stage.matched_by === "none" ? NO_STATUS : "");
+}
+
+/** The picks after one picker changed. */
+export function withStageChoice(
+  picked: TemplateStatuses,
+  slot: TemplateSlot,
+  value: string,
+): TemplateStatuses {
+  return { ...picked, [slot]: value === NO_STATUS ? null : value };
 }
 
 function paramText(value: unknown): string {

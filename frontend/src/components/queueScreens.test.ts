@@ -581,20 +581,20 @@ describe("who may claim, on a column's card and editor", () => {
       moves: [],
       wip_enforcement: "block",
     } as unknown as TemplatePreview;
-    const dialog = (claimantsNote: string | null) =>
+    const dialog = (claimantsNotes: string[]) =>
       text(
         render(
           createElement(TemplateDialog, {
             preview,
             busy: false,
-            claimantsNote,
+            claimantsNotes,
             onCancel: () => {},
             onApply: () => {},
           }),
         ),
       );
     const note = '"Who may claim" goes back to the default on every column.';
-    expect(dialog(note)).toContain(note);
-    expect(dialog(null)).not.toContain("goes back to the default");
+    expect(dialog([note])).toContain(note);
+    expect(dialog([])).not.toContain("goes back to the default");
   });
 });
