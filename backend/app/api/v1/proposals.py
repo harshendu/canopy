@@ -114,7 +114,7 @@ def _held_items(user: User, items: list[ProposalItem]) -> list[HeldItem]:
 
 async def _ensure_may_apply(session: SessionDep, user: User, proposal: Proposal) -> None:
     """An included item that writes what a project's owner may not without a planner's role — a
-    delivery rule, a task's sprint — takes that role here too (403 `planner_role_needed`)."""
+    delivery rule, a risk, a task's sprint — takes it here too (403 `planner_role_needed`)."""
     held = [f"“{h.title}” ({h.what})"
             for h in _held_items(user, await svc.load_items(session, proposal))]
     if held:
@@ -386,7 +386,8 @@ async def revise_proposal(
             for i in exc.issues
         ]
         coded = next((i for i in exc.issues
-                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF)), None)
+                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF,
+                                    svc.INVALID_SPEC)), None)
         if coded is not None:  # as staging and applying answer it
             raise HTTPException(status_code=422, detail={
                 "code": coded.code, "message": coded.error, "errors": errors}) from exc
@@ -532,6 +533,7 @@ async def apply_proposal(
     _require_open(proposal)
     await _ensure_scope_editable(session, user, proposal)
     await _ensure_may_apply(session, user, proposal)
+    await svc.ensure_reach(session, user, await svc.load_items(session, proposal))
     from app.services.learning_suite import SuiteError  # only for dev_profile items
 
     try:

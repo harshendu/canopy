@@ -501,9 +501,10 @@ the project or its tasks (§V). **What still takes a planner's role** (`can_gove
 role): the columns' policies, pre-approvals and workflow, rules, webhooks, reassigning a gate;
 tracking, syncs and connectors; a decision's status; the project's settings, ownership and
 deletion; initiatives, teams, sprints and scenarios; components, risks, outcomes, retros and
-activity. The workspace's document kinds (§V) too. A proposal's rule or sprint-membership changes
-answer `403 planner_role_needed` at apply, naming each by its title; the review page says so before
-(§AA): exclude them or ask a planner.
+activity. The workspace's document kinds (§V) too. The same holds through a proposal: its rules,
+risks, outcomes (a verdict included), code bindings and sprint changes answer `403
+planner_role_needed` at apply, naming each by its title; the review page says so before (§AA):
+exclude them or ask a planner.
 
 **Changing who owns it:** a project's owner or initiative is changed only by someone who may plan
 the project **as it is now**, and its owner only by a person (`403 human_only` for an agent
@@ -2980,7 +2981,15 @@ plan; the preview counts it as `code_bindings_added`). Payloads are **whiteliste
   `entity_ref` an item of the link's `entity_type` (`400 invalid_items`).
 - **Scope containment:** a proposal targets one **project or initiative**; every item must
   stay inside that scope (validated — a proposal reviewed under project A cannot mutate
-  project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency).
+  project B; initiative scope allows cross-sub-project items, e.g. a hand-off dependency). A
+  task's `spec_id` must exist and be a spec of the scope (`422 invalid_spec` at staging, revising
+  and apply; one the task has already is left alone).
+- **Applying needs what the direct route needs**, change by change
+  (`app/services/proposal_rights.py`): on top of the right to review, a planner's role for what
+  only that role writes (§R6), and the right to make each write where it lands — the project a
+  task sits in (an initiative's proposal reaches projects with an owner of their own), the
+  document a link hangs on, the team whose sprint changes. A refusal is the direct route's, with
+  the item's number (`403`, `Item 2: …`); nothing is applied.
 - **Provenance:** each item carries `source_kind` (slack | email | calendar | meeting |
   jira | github | drive | document | chat), `source_label`, `source_url`, and a one-line
   `reason` — the reviewer can audit every line.
