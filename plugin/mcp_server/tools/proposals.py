@@ -90,6 +90,7 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
                  "waiting_since": i.get("waiting_since"), "named": i.get("named")}
                 for i in available.get("items", [])
             ],
+            **({"at_claim_limit": True} if available.get("at_claim_limit") else {}),
         },
         "gates_waiting_on_user": [
             {"gate_id": g.get("id"), "kind": g.get("kind"), "task_key": g.get("task_key"),

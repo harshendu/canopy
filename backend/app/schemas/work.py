@@ -586,6 +586,7 @@ class AvailableWorkItem(BaseModel):
 class AvailableWorkResponse(BaseModel):
     total: int
     items: list[AvailableWorkItem] = []
+    at_claim_limit: bool = False  # there is some, and a claim of it is refused `claim_limit`
 
 
 class DelegationRequest(BaseModel):

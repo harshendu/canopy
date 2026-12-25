@@ -3296,10 +3296,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   off} · waiting 2 days`, each opening the task on its project's board. The first five, then
   `Show all (9)`; those naming you come first, then projects where you have open tasks, then the
   longest wait. It leaves out work you handed off yourself, and everything the queue would refuse
-  you (a claim held, a gate open, intake off, a check that fails). There is no claim button: ask
+  you (a claim held, a gate open, intake off, a check that fails). While you hold as many claims as
+  you may, nothing is listed and a line says so (`You hold as many claims as you can. Hand one off
+  or release it to take another.`), as the claim itself would (`claim_limit`). There is no claim button: ask
   Claude, `review INV-12`. A list that can't load says so, with `Try again`, and holds up nothing
-  else. **API:** `GET /api/v1/work/available?limit=` (`{total, items}`, limit 1 to 200, default
-  200; under an agent token its roles and projects narrow it) · **MCP:**
+  else. **API:** `GET /api/v1/work/available?limit=` (`{total, items, at_claim_limit}`, limit 1 to 200, default
+  200; claims are counted per agent token, or a person's own without one; under an agent token its roles and projects narrow it) · **MCP:**
   `get_workspace_context.agent.can_take` (the number and the first five).
 - **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
   best first — work already in the stage before work to pull — plus counts by reason;

@@ -59,5 +59,9 @@ describe("reviews and checks you can take", () => {
     expect(html).toContain('href="/projects/3?tab=board&amp;task=1"');
     expect(show({ total: 5, items: items.slice(0, 5) })).not.toContain("Show all");
     expect(show({ total: 0, items: [] })).toBe("");
+    // At the claim limit there is work, and a plain line on what frees a place.
+    expect(show({ total: 0, items: [], at_claim_limit: true })).toContain(
+      "You hold as many claims as you can. Hand one off or release it to take another.",
+    );
   });
 });

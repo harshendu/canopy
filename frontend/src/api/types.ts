@@ -2979,6 +2979,8 @@ export interface AvailableWorkItem {
 export interface AvailableWork {
   total: number;
   items: AvailableWorkItem[];
+  /** There is some, but the caller holds as many claims as they may. */
+  at_claim_limit?: boolean;
 }
 
 /** The stage-policy templates a planner may apply (docs/AGENT_EXECUTION.md Appendix A, and
