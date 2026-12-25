@@ -1186,7 +1186,7 @@ arrive with `ai.stage_policy`).
 | Endpoint | Purpose | Who |
 |---|---|---|
 | `GET/PUT /teams/{id}/workflow/policy` · `GET/PUT /projects/{id}/workflow/policy` · `GET/PUT /workflows/template/policy` | read the resolved policies (with `inherited`), replace them at one scope | as the matching workflow endpoints (§C9.1) |
-| `POST /projects/{id}/workflow/apply-template` `{template: "agentic-delivery", dry_run}` | preview, then save, the Appendix A columns and policies at project scope (`/teams/{id}/…` for a team) | as above |
+| `POST /projects/{id}/workflow/apply-template` `{template: "agentic-delivery", dry_run}` | preview, then save, the Appendix A columns and policies at project scope (`/teams/{id}/…` for a team); on a mirrored project the policies alone, on the tracker's statuses (`statuses`, `digest`; USER_FLOWS §AE9) | as above |
 | `GET /rules?scope_level=&scope_id=` · `GET /rules/effective?project_id=` · `GET /rules/scopes?project_id=\|team_id=` · `POST /rules` · `PATCH/DELETE /rules/{id}` | rules, the resolved set, and which scopes the caller may edit | §10 |
 
 **Changed endpoints.**

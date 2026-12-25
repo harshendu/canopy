@@ -3197,6 +3197,17 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   list ends `Viewers can't claim work, named or not.` The UI's readiness reason reads **Your
   sessions may not claim it**, and the MCP server's `not_ready` hint tells the session to give the
   user that message.
+- **Reviews and checks you can take** (UI: `/me`, under My tasks; hidden when there are none):
+  the tasks assigned to someone else that wait at a review or QA column *Who may claim* opens to
+  you, and that you could claim now: `INV-12 Reserve stock · Review · built by {who handed it
+  off} · waiting 2 days`, each opening the task on its project's board. The first five, then
+  `Show all (9)`; those naming you come first, then projects where you have open tasks, then the
+  longest wait. It leaves out work you handed off yourself, and everything the queue would refuse
+  you (a claim held, a gate open, intake off, a check that fails). There is no claim button: ask
+  Claude, `review INV-12`. A list that can't load says so, with `Try again`, and holds up nothing
+  else. **API:** `GET /api/v1/work/available?limit=` (`{total, items}`, limit 1 to 200, default
+  200; under an agent token its roles and projects narrow it) · **MCP:**
+  `get_workspace_context.agent.can_take` (the number and the first five).
 - **API:** `GET /api/v1/work/queue?role=&project_id=&team_id=&repo=&session_ref=` (ready tasks,
   best first — work already in the stage before work to pull — plus counts by reason;
   `session_ref`, which `find_work` sends, lets a column that tells sessions apart offer a review
@@ -3500,7 +3511,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   while the gate holds the card, else `raised in {column}`. Stage policy
   adds three kinds (§AE6): **plan approval** and **hand-off approval** (a checkpoint's
   conditions held) and **sign-off** (a decision column). Gates also show
-  on board cards (a link), in the task panel, on `/me` and `/me/today`, and in the Agents view.
+  on board cards (a link), in the task panel, on `/me/today` (`/me` says how many and links
+  there), and in the Agents view.
 - **API:** `GET /api/v1/gates?status=&mine=&project_id=&task_id=&kind=` ·
   `GET /api/v1/gates/{id}` (with the subject, previous revision, hand-off, reviews, trail,
   `distinct`: the task's latest review and QA report, each against the hand-off, and `claim`:
@@ -3616,8 +3628,14 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   agent also sets what the column hands off to that role's (a hand-off, a review, a QA report), and
   changing it so the column hands off neither a review nor a QA report drops
   the setting (`"Who may claim" is removed: this column no longer hands off a review or QA
-  report.`); the template dialog warns when any column has it (`"Who may claim" goes back to the
-  default on every column.`); the column card reads `Also claimable by anyone with an engineer
+  report.`). The template dialog says what a template does to it: `feature-stories` opens Review
+  and Verify to *anyone with an engineer record* (`Review and Verify will be open to anyone in the
+  workspace with an engineer record, except viewers. They can send work back. Sign-off stays with
+  the people who can plan this project. You can narrow this later under Who may claim.`, and
+  `This replaces the people named on Review.` when a list is); the agentic-delivery template opens
+  none, so it warns when any column has the setting (`"Who may claim" goes back to the default on
+  every column.`). A project that applied a template earlier keeps the policies it stored. The
+  column card reads `Also claimable by anyone with an engineer
   record` or `Also claimable by Bea Ng, Cy Ro +2`. The policy document's key is `claimants`
   (`{"also": "contributors"}` or `{"also": "engineers", "engineer_ids": [3, 7]}`; absent = the
   default), written only through the human-only policy routes; `422 policy_invalid`: `Only a
@@ -3643,8 +3661,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   `POST /api/v1/projects/{id}/workflow/apply-template` ·
   `POST /api/v1/teams/{id}/workflow/apply-template` (`{template, dry_run, move_tasks_to}`;
   `template` is `agentic-delivery`, the default, or `feature-stories`, anything else `422`; the
-  preview lists the moves). Reads are open; every write is **human-only**. **MCP:**
-  `get_stage_policy` (read).
+  preview lists the moves; a mirrored project's takes `statuses` and `digest` too, §AE9).
+  Reads are open; every write is **human-only**. **MCP:** `get_stage_policy` (read).
 - **Checks** a column can require — each **observed** (canopy saw it) or **attested** (a session
   stated it): predecessors done · no open blockers · spec approved · an artifact this round · the
   plan approved (when it needed to be) · a gate approved · a PR linked / its checks passing / approved
@@ -3793,8 +3811,25 @@ else works as on a native project — delegation, briefs, plans, rules, gates �
 advances.
 - **Policies attach to the tracker's statuses** (stored on the tracker binding): the Agents
   view's pipeline panel edits them like a native project's (`PUT /projects/{id}/workflow/policy`
-  on a tracker-scoped workflow); the agentic-delivery template doesn't apply (`409
-  workflow_externally_owned` — its columns aren't the tracker's).
+  on a tracker-scoped workflow).
+- **A template on the tracker's statuses** (UI: the same **Start from a template…**): `Sets who works
+  each Jira status and what it checks. Jira's statuses and tickets do not change.` Each of the
+  template's stages (Ready, Build, Review, Verify, Sign-off, Done, Cancelled) shows the status
+  that stands for it, matched by its whole name (`Code Review` is Review, `Design review` is
+  not), and by category alone only for Ready, Build, Done and Cancelled. canopy never guesses
+  Review, Verify or Sign-off: you pick a status or choose **No status**, which leaves out the
+  checks that need that stage, and the dialog says which (`No status for Verify. Awaiting approval
+  will not wait for a QA report. …`). Build always needs a status, and the stages must follow the
+  tracker's order, since work is handed on in it. The dialog lists the statuses whose rules are
+  replaced and those whose rules stay, and says where a status with no stage stands on the way.
+  Applying writes policies on the tracker binding and nothing else: no column, no card, nothing
+  in the tracker. **API:** `POST /projects/{id}/workflow/apply-template` with `statuses`
+  (`{review: "In Review", qa: null}`; `null` = no status, a stage left out is matched) answers
+  `tracker` (`stages`, `dropped`, `replaces`, `keeps`, `notes`, `problems`, `digest`); applying
+  (`dry_run: false`, **human-only**) sends the preview's `digest` back: `409 preview_required`
+  without one, `409 preview_stale` when the statuses, the rules or the match changed since, `409
+  no_tracker_statuses` before the first sync, `422 template_incomplete` / `status_unfit` /
+  `status_taken` / `unknown_status` / `out_of_order` for a match that can't work. **MCP:** none.
 - **Claiming and handing off clear moves instead of making them.** A claim that pulls a ticket
   into the agent's column, a hand-off, a person's approval or request for changes all answer with
   `tracker_transition: {key, to_status}` (`cleared_to` on a hand-off) — the session makes that
@@ -3857,7 +3892,10 @@ with a note when a session stops without handing off.
   (`WorkClaim`, `TaskArtifact`, `WorkEvent` — the audit trail) and `models/gate.py`.
 - Who may claim: the pure `stage_policy.parse_claimants` / `work_queue.claimant_admits` and
   `not_permitted_detail`, `work_service.who_may_claim`, `may_write_plan` and `check_to_status`,
-  stored in `StagePolicy.claimants` (migration `a7c31e9b4d20`); separation of duties:
+  stored in `StagePolicy.claimants` (migration `a7c31e9b4d20`); what a person can take:
+  `services/available_work.py` (`tests/test_work_available.py`); a template on a tracker's
+  statuses: pure `services/tracker_template.py` (`tests/test_tracker_template.py`);
+  separation of duties:
   `gates.excluded_users` / `blocked_for` over the gate's `evidence`; a review's criteria, its
   advisories and the names: `services/review_criteria.py`. `tests/test_work_claimants.py`,
   `tests/test_gate_separation.py`, `tests/test_review_criteria.py`.
@@ -5223,7 +5261,8 @@ What is proven and what is not, story by story, before a release
 - **`get_workspace_context`** is the orientation verb every canopy session calls first: the
   user + their **persona** (`function`, §A7) and role, the token's **scope** (§A6), the
   feature-gate map (§A10), the projects/initiatives to anchor ids against, the **open
-  proposals** already awaiting review (§AA), and the dashboard/review URLs.
+  proposals** already awaiting review (§AA), the reviews and checks on other people's tasks the
+  user can take (`agent.can_take`, §AE2), and the dashboard/review URLs.
 - The **`updating-canopy`** skill is the plugin's operating contract for *any* session that
   writes canopy: orient first, then place every intended change on the **write ladder** —
   read-only → small explicit reversible edits (direct tools) → anything **inferred from
@@ -5327,13 +5366,15 @@ team member via `Engineer.user_id` (§A5).
 ### M1. My work
 - **UI:** `/me` (also "My work" at the top of the sidebar) → the user's profile (role + linked
   engineer's GitHub / timezone / committed hours / skill tags), their **assigned open tasks**
-  (most-critical first, then soonest due), and the **decisions they own** and **decisions to
-  review** — each linking into the owning project's Gantt / Decisions tab.
+  (most-critical first, then soonest due), the **reviews and checks they can take** on other
+  people's tasks (§AE2, a request of its own: `GET /api/v1/work/available`), and the **decisions
+  they own** and **decisions to review** — each linking into the owning project's Gantt / Decisions tab.
 - **API:** `GET /api/v1/me/workspace` · **MCP:** `my_workspace`. The response also includes
   **`blockers`** — open impediments on your tasks or raised by you (§D0), with flag/resolve in the UI
   — and **`my_sprints`** ("My sprint"): each active sprint you have work in, with just your tasks
   (§C11); **`gates`** — agent work waiting on a decision you may make (§AE4; empty with
-  `ai.work_queue` off); and **`docs_to_review`** — design docs in review that you approve (a
+  `ai.work_queue` off), shown as one line, `3 decisions on agent work wait for you`, which opens
+  Today; and **`docs_to_review`** — design docs in review that you approve (a
   planner on their home, §V8) — rendered as **Design docs to approve** (Approve in place).
   **My docs** lists your personal docs (§V6).
 - **Note:** if no engineer is linked to the account, the page prompts to have an admin link one on
