@@ -49,8 +49,9 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
     """The agent work queue at a glance (docs/AGENT_EXECUTION.md §14.1): this token's scope,
     the claims it holds — each marked `this_session` (resume those first; a person's sessions
     share their token, so the others are another session's; None when this server cannot tell)
-    — the gates the person may decide, and the projects whose intake is on. None when the
-    `ai.work_queue` feature is off."""
+    — the reviews and QA checks on other people's tasks this token may take, the gates the
+    person may decide, and the projects whose intake is on. None when the `ai.work_queue`
+    feature is off."""
     from tools.work import split_claims  # here: tools.work imports this module
 
     features = context.get("features") or {}
@@ -64,6 +65,10 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
         gates = await client.get("/gates", params={"mine": "true"})
     except httpx.HTTPStatusError:
         gates = []
+    try:
+        available = await client.get("/work/available", params={"limit": 5})
+    except httpx.HTTPStatusError:
+        available = {}  # an older backend
     token = session.get("agent_token") or {}
     mine, _others, known = split_claims(client, claims)
     return {
@@ -76,6 +81,16 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
              "this_session": (c in mine) if known else None}
             for c in claims
         ],
+        "can_take": {
+            "total": available.get("total", 0),
+            "items": [
+                {"task_id": i.get("task_id"), "key": i.get("key"), "name": i.get("name"),
+                 "project_key": i.get("project_key"), "stage": i.get("stage"),
+                 "role": i.get("role"), "built_by": i.get("built_by"),
+                 "waiting_since": i.get("waiting_since"), "named": i.get("named")}
+                for i in available.get("items", [])
+            ],
+        },
         "gates_waiting_on_user": [
             {"gate_id": g.get("id"), "kind": g.get("kind"), "task_key": g.get("task_key"),
              "title": g.get("title"), "age_hours": g.get("age_hours"),
@@ -91,7 +106,9 @@ async def _agent_context(client: CanopyClient, session: dict, context: dict) -> 
         "then continue); a claim with `this_session: false` is another of your sessions' — leave "
         "it; `null` means this server cannot tell, so continue one only if this conversation "
         "claimed it. Otherwise find_work / claim_work for a role — see the working-the-queue "
-        "skill.",
+        "skill. `can_take`: reviews and checks on other people's tasks that are open to this "
+        "person; offer them, and take one (claim_work with its role and task_id) only when "
+        "asked.",
     }
 
 
@@ -437,7 +454,9 @@ def register(mcp, client) -> None:
         - `open_proposals`: staged changes already awaiting review (don't duplicate them —
           `revise_proposal` an open one instead of staging a near-copy).
         - `agent`: the work queue — this token's roles / project scope, the claims it already
-          holds (**resume those before claiming anything new**), the gates waiting on the
+          holds (**resume those before claiming anything new**), `can_take` (how many reviews
+          and QA checks on other people's tasks are open to this user, and the first five:
+          offer them), the gates waiting on the
           user's decision (tell them; only they can decide, in the UI) and the projects whose
           agent intake is on (null when the queue is switched off).
         - `learning_suite`: whether canopy works with the learning suite (`mode`

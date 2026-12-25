@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 import tools.work as work
@@ -33,11 +34,19 @@ class FakeClient:
         self.token = "the-person's-token"
         self.stop = stop
         self.beats: list[int] = []
+        self.available: dict | None = {"total": 0, "items": []}
         self.bodies: dict[int, dict] = {}
 
-    async def get(self, path: str, params: dict | None = None) -> list[dict]:
+    async def get(self, path: str, params: dict | None = None) -> list[dict] | dict:
         if path == "/gates":
             return []
+        if path == "/work/available":
+            assert params == {"limit": 5}
+            if self.available is None:  # an older canopy
+                request = httpx.Request("GET", "http://canopy.test/work/available")
+                raise httpx.HTTPStatusError(
+                    "404", request=request, response=httpx.Response(404, request=request))
+            return self.available
         assert path == "/work/claims" and params == {"mine": "true", "state": "active"}
         return list(self.claims)
 
@@ -195,3 +204,22 @@ def test_the_workspace_context_marks_which_claims_are_this_sessions() -> None:
     shared = FakeClient([_claim(1, 10, None)], per_caller=True)
     agent = asyncio.run(_agent_context(shared, {}, {}))
     assert agent["active_claims"][0]["this_session"] is None
+
+
+def test_the_workspace_context_lists_the_reviews_and_checks_the_person_can_take() -> None:
+    from tools.proposals import _agent_context
+
+    client = FakeClient([])
+    client.available = {"total": 9, "items": [{
+        "task_id": 12, "key": "INV-12", "name": "Reserve stock", "project_id": 3,
+        "project_key": "INV", "project_name": "Inventory", "status": "Review",
+        "stage": "Review", "role": "reviewer", "hands_off": "review", "built_by": "Jakub Nowak",
+        "waiting_since": "2026-12-23T11:00:00", "named": True}]}
+    agent = asyncio.run(_agent_context(client, {}, {}))
+    assert agent["can_take"] == {"total": 9, "items": [{
+        "task_id": 12, "key": "INV-12", "name": "Reserve stock", "project_key": "INV",
+        "stage": "Review", "role": "reviewer", "built_by": "Jakub Nowak",
+        "waiting_since": "2026-12-23T11:00:00", "named": True}]}
+    client.available = None
+    agent = asyncio.run(_agent_context(client, {}, {}))
+    assert agent["can_take"] == {"total": 0, "items": []}
