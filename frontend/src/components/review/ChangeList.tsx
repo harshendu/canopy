@@ -538,6 +538,8 @@ function EditForm({
                     id={id}
                     type={meta.kind === "number" ? "number" : meta.kind === "date" ? "date" : "text"}
                     value={value}
+                    placeholder={meta.none}
+                    title={meta.kind === "names" ? "Separate several with commas" : undefined}
                     onChange={(e) => set(e.target.value)}
                     className={INPUT}
                   />

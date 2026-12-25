@@ -9,6 +9,7 @@ import type {
   ProposalItem,
   ProposalLookups,
 } from "../api/types";
+import { parseList } from "./policy";
 
 /**
  * Pure presentation helpers for the change-proposal review workspace.
@@ -38,6 +39,8 @@ export type FieldKind =
   /** yes or no (a feature's "serves no outcome"); shown, never edited inline */
   | "flag"
   | "list"
+  /** a comma-separated list the reviewer may edit or clear (a rule's tags, paths and roles) */
+  | "names"
   /** a level per stage ("review=heavy"), or one plain value; shown, never edited inline */
   | "map";
 
@@ -46,6 +49,10 @@ export interface FieldMeta {
   kind: FieldKind;
   /** suffix for numbers ("d", "%") */
   unit?: string;
+  /** names: how none reads ("any tag") */
+  none?: string;
+  /** names: kept in lower case, as they are applied */
+  lower?: boolean;
   /** allowed values for an enum */
   options?: readonly string[];
 }
@@ -202,6 +209,11 @@ const ENTITY_FIELDS: Partial<Record<ProposalEntityType, Record<string, FieldMeta
     title: { label: "Title", kind: "text" },
     body: { label: "Body", kind: "text" },
     key: { label: "Key", kind: "text" },
+    // Which work the rule is for, in the words of the rule's own editor (RulesView): a tag here
+    // is a filter on tasks, not a label on the rule.
+    roles: { label: "Roles", kind: "names", none: "all roles", lower: true },
+    tags: { label: "Only tasks tagged", kind: "names", none: "any tag", lower: true },
+    paths: { label: "Only paths", kind: "names", none: "any path" },
   },
 };
 
@@ -398,6 +410,8 @@ export function displayValue(
       return value === true ? "Yes" : value === false ? "No" : formatValue(value);
     case "map":
       return formatMap(value);
+    case "names":
+      return Array.isArray(value) && value.length === 0 ? (meta.none ?? "—") : formatValue(value);
     default:
       return formatValue(value);
   }
@@ -547,6 +561,7 @@ const EDITABLE_KINDS = new Set<FieldKind>([
   "date",
   "enum",
   "engineer",
+  "names",
 ]);
 
 /** Reading order: what it is, how long, when, who — then everything else as staged. */
@@ -669,13 +684,15 @@ export function addableFields(item: ProposalItem): string[] {
 
 /** A staged value as the string a form control holds. */
 export function inputValue(value: unknown): string {
+  if (Array.isArray(value)) return value.join(", ");
   return value === null || value === undefined ? "" : String(value);
 }
 
 /** A form control's string back to the typed value the API validates. Empty → null
- *  ("no value"); numbers and people ids become numbers; everything else stays text. */
+ *  ("no value"), or no names for a list of them; numbers and people ids become numbers; everything else stays text. */
 export function coerceInput(meta: FieldMeta, raw: string): unknown {
   const text = raw.trim();
+  if (meta.kind === "names") return parseList(raw, meta.lower);
   if (text === "") return null;
   if (meta.kind === "number" || meta.kind === "engineer") {
     const n = Number(text);
@@ -694,8 +711,9 @@ export function buildOverrides(
   const next: Record<string, unknown> = { ...(item.overrides ?? {}) };
   for (const [field, value] of Object.entries(edits)) {
     const inPayload = field in item.payload;
-    const same = inPayload && (item.payload[field] ?? null) === (value ?? null);
-    const emptyAddition = !inPayload && (value === null || value === undefined);
+    const same =
+      inPayload && JSON.stringify(item.payload[field] ?? null) === JSON.stringify(value ?? null);
+    const emptyAddition = !inPayload && (value == null || (Array.isArray(value) && !value.length));
     if (same || emptyAddition) delete next[field];
     else next[field] = value;
   }

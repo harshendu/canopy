@@ -535,6 +535,12 @@ def coerced_fields(item: ProposalItem) -> dict[str, Any]:
     return _validate_payload(item.entity_type, item.action, effective_payload(item))
 
 
+def _not_addable(item: ProposalItem) -> frozenset[str]:
+    """`_NOT_ADDABLE` for this item: a rule's tags say which tasks it is for, so a reviewer may
+    give it some."""
+    return _NOT_ADDABLE - {"tags"} if item.entity_type == ProposalEntity.rule else _NOT_ADDABLE
+
+
 def addable_fields(item: ProposalItem) -> list[str]:
     """Whitelisted fields the proposal does not set yet that a reviewer may add inline (e.g.
     give a staged task an assignee or a deadline) instead of rejecting and restaging."""
@@ -545,7 +551,7 @@ def addable_fields(item: ProposalItem) -> list[str]:
     for ref_key, id_key in _REF_KEYS.get(key, {}).items():
         if ref_key in taken:
             taken.add(id_key)
-    return sorted(allowed - taken - _NOT_ADDABLE)
+    return sorted(allowed - taken - _not_addable(item))
 
 
 def overridable_fields(item: ProposalItem) -> set[str]:
@@ -554,7 +560,7 @@ def overridable_fields(item: ProposalItem) -> set[str]:
     key = (item.entity_type, item.action)
     allowed = _ALLOWED_FIELDS.get(key, frozenset())
     staged = {k for k in (item.payload or {}) if not k.endswith("_ref")} - _SCOPE_FIELDS
-    return staged | set(allowed - _NOT_ADDABLE)
+    return staged | set(allowed - _not_addable(item))
 
 
 def drifted(before: dict[str, Any] | None, current: dict[str, Any] | None) -> bool:
@@ -1466,8 +1472,10 @@ async def _apply_item(
             kind=str(fields.get("kind") or "guidance"),
             enforcement=str(fields.get("enforcement") or "warn"),
             roles=[str(r).strip().lower() for r in fields.get("roles") or [] if str(r).strip()],
-            selector={"tags": [str(t).strip().lower() for t in fields.get("tags") or []],
-                      "components": [], "paths": [str(p) for p in fields.get("paths") or []]},
+            selector={"tags": [str(t).strip().lower() for t in fields.get("tags") or []
+                               if str(t).strip()],
+                      "components": [],
+                      "paths": [str(p) for p in fields.get("paths") or [] if str(p).strip()]},
             created_by_user_id=reviewer_id,  # the person who accepted it: rules stay theirs
         )
         session.add(rule)

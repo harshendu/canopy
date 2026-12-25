@@ -22,6 +22,7 @@ import {
   groupItems,
   impactChips,
   includedCount,
+  inputValue,
   itemAttention,
   itemFacts,
   itemKindLabel,
@@ -560,6 +561,43 @@ describe("rule proposals", () => {
     expect(itemTitle(rule)).toBe("Schema changes come with a migration test");
     expect(groupItems([rule]).map((g) => g.group.label)).toEqual(["Rules"]);
     expect(displayValue("rule", "kind", "attestation", ctx)).toBe("Definition of Done item");
+  });
+
+  const lesson = item({
+    entity_type: "rule",
+    payload: { key: "l-2", title: "Ask finance first", tags: ["lesson", "docs"], paths: [], roles: [] },
+    addable_fields: ["body"],
+  });
+
+  it("says which work a rule is for as the rule's own editor does", () => {
+    const read = Object.fromEntries(itemFacts(lesson, ctx).map((f) => [f.label, f.after]));
+    expect(read).toMatchObject({
+      "Only tasks tagged": "lesson, docs",
+      "Only paths": "any path",
+      Roles: "all roles",
+    });
+    expect(itemFacts(lesson, ctx).find((f) => f.field === "tags")?.editable).toBe(true);
+    // Another change's tags are labels, still not edited here.
+    expect(itemFacts(item({ payload: { name: "T", tags: ["a"] } }), ctx).find((f) => f.field === "tags"))
+      .toMatchObject({ label: "Tags", editable: false });
+  });
+
+  it("edits, clears and puts back a rule's tags", () => {
+    const tags = fieldMeta("rule", "tags");
+    expect(inputValue(["lesson", "docs"])).toBe("lesson, docs");
+    expect(coerceInput(tags, " Finance, export ,, finance")).toEqual(["finance", "export"]);
+    expect(coerceInput(fieldMeta("rule", "paths"), "Web/**")).toEqual(["Web/**"]);
+    expect(coerceInput(tags, " ")).toEqual([]); // no tag, never "no value"
+    expect(buildOverrides(lesson, { tags: [] })).toEqual({ tags: [] });
+    const cleared = { ...lesson, overrides: { tags: [] } };
+    expect(itemFacts(cleared, ctx).find((f) => f.field === "tags")).toMatchObject({
+      after: "any tag",
+      proposed: "lesson, docs",
+    });
+    expect(buildOverrides(cleared, { tags: ["lesson", "docs"] })).toEqual({});
+    const bare = item({ entity_type: "rule", payload: { key: "k", title: "T" }, addable_fields: ["tags"] });
+    expect(addableFields(bare)).toEqual(["tags"]);
+    expect(buildOverrides(bare, { tags: [] })).toEqual({}); // added and left empty: nothing
   });
 });
 
