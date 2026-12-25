@@ -34,6 +34,7 @@ import {
   factOf,
   gateSummary,
   mayWidenClaimants,
+  mergeBypassNote,
   policyPath,
   templateClaimantsNote,
   templateLabel,
@@ -323,6 +324,7 @@ export function PolicyDrawer({
     const next = patch === null ? others : [...others, { ...current, ...patch }];
     setDoc({ ...doc, enter: { checks: next } });
   };
+  const bypassed = mergeBypassNote(column, pipeline, checks);
   const agentStage = !!doc.worked_by && doc.worked_by !== "human";
   // Focus the drawer while it is open, and hand focus back to what opened it.
   useEffect(() => {
@@ -465,6 +467,11 @@ export function PolicyDrawer({
                 );
               })}
             </ul>
+            {bypassed && (
+              <p role="status" className="mt-2 text-xs text-amber-800">
+                {bypassed}
+              </p>
+            )}
             {CHECKS.filter((d) => d.params?.some((p) => p.options)).map((d) =>
               d.params?.filter((p) => p.options).map((p) => (
                 <datalist key={`${d.check}-${p.name}`} id={`${d.check}-${p.name}`}>

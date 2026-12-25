@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryRule, StagePolicyDoc } from "../api/types";
+import type { CheckDoc, DeliveryRule, PipelineRead, StagePolicyDoc } from "../api/types";
 import {
   addableScopes,
   CLAIMANT_OPTIONS,
@@ -13,6 +13,7 @@ import {
   claimantChoices,
   handsOffOf,
   mayWidenClaimants,
+  mergeBypassNote,
   templateClaimantsNote,
   withClaimants,
   withParam,
@@ -459,5 +460,37 @@ describe("a check's fields", () => {
     expect(withParam({ max_changed_lines: 200 }, "max_changed_lines", "4a", true)).toEqual({});
     // A typed zero stays, so the server can say why it won't do.
     expect(withParam({}, "max_changed_lines", "0", true)).toEqual({ max_changed_lines: 0 });
+  });
+});
+
+describe("a done column's blocking checks and the merge", () => {
+  const columns = [
+    { status: "Sign-off", category: "in_progress", position: 3 },
+    { status: "Done", category: "done", position: 4 },
+    { status: "Archived", category: "done", position: 5 },
+  ] as PipelineRead["columns"];
+  const note = (checks: CheckDoc[], status = "Done", scope: PipelineRead["scope"] = "project") =>
+    mergeBypassNote({ status }, { scope, columns }, checks);
+  const approved: CheckDoc = { check: "pr_approved", enforcement: "block" };
+  const linked = (state?: string): CheckDoc => ({
+    check: "pr_linked",
+    enforcement: "block",
+    params: state ? { state } : {},
+  });
+
+  it("names the checks a merge moves the card past", () => {
+    const said = note([linked("merged"), approved]);
+    expect(said).toContain("“Someone other than the requester approved the PR” can’t hold a merged card");
+    expect(said).not.toContain("A pull request is linked");
+    expect(note([linked("open")])).toContain("A pull request is linked");
+  });
+
+  it("says nothing of the merge itself, a warning, or a column the merge does not move to", () => {
+    expect(note([linked("merged")])).toBeNull();
+    expect(note([linked()])).toBeNull();
+    expect(note([{ ...approved, enforcement: "warn" }])).toBeNull();
+    expect(note([approved], "Sign-off")).toBeNull();
+    expect(note([approved], "Archived")).toBeNull();
+    expect(note([approved], "Done", "tracker")).toBeNull();
   });
 });

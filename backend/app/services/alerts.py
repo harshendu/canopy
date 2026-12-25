@@ -95,6 +95,18 @@ class AlertClaim:
 
 
 @dataclass
+class AlertMerge:
+    """A PR merged while its task was upstream: the stages it skipped, and what the done column
+    it moved to asks for that was not met."""
+
+    task_id: int
+    task_name: str
+    skipped: list[str] = field(default_factory=list)
+    column: str = "Done"
+    unmet: list[str] = field(default_factory=list)
+
+
+@dataclass
 class AgentWorkFacts:
     """The rest of the agent-work alert inputs (docs/AGENT_EXECUTION.md §19)."""
 
@@ -105,8 +117,10 @@ class AgentWorkFacts:
     rework: list[tuple[int, str, str, int, int]] = field(default_factory=list)
     # (column, open cards, WIP limit, ready tasks waiting upstream)
     saturated: list[tuple[str, int, int, int]] = field(default_factory=list)
-    # (task id, name, skipped stages) for PRs merged while the task was upstream (recent)
-    merged_ahead: list[tuple[int, str, list[str]]] = field(default_factory=list)
+    # PRs merged while the task was upstream (recent)
+    merged_ahead: list[AlertMerge] = field(default_factory=list)
+    # (task id, name, decision columns) for cards a hand-off's author moved past them (recent)
+    own_moves: list[tuple[int, str, list[str]]] = field(default_factory=list)
     # (rule key, title, why) for rules whose source decision moved on
     stale_rules: list[tuple[str, str, str]] = field(default_factory=list)
     # Mirrored projects (§17): (task id, name, from, to, tracker) for tickets the tracker moved
@@ -408,7 +422,8 @@ def agent_work_alerts(
 def agent_flow_alerts(facts: AgentWorkFacts) -> list[Alert]:
     """Where the agent work queue is stuck (§19): ready work nobody claims, review loops about
     to hit their cap, a review or decision column full while work waits upstream, PRs merged
-    ahead of their stages, and rules whose source decision moved on."""
+    ahead of their stages, cards moved past a decision by who built them, and rules whose
+    source decision moved on."""
     alerts: list[Alert] = []
     for task_id, name, role, hours in facts.unclaimed:
         if hours > facts.unclaimed_hours:
@@ -431,14 +446,27 @@ def agent_flow_alerts(facts: AgentWorkFacts) -> list[Alert]:
             message=(f"{column} is full ({cards}/{limit}) while {waiting} task(s) wait "
                      "upstream — review capacity is the bottleneck"),
         ))
-    for task_id, name, skipped in facts.merged_ahead:
-        stages = ", ".join(skipped)
-        message = (
-            f"'{name}' was merged before its {stages} stage{'s' if len(skipped) > 1 else ''} ran"
-            if skipped else f"'{name}' was merged ahead of its stages"
-        )
-        alerts.append(Alert(kind="merged_ahead_of_stage", severity="warning", message=message,
-                            entity_type="task", entity_id=task_id))
+    for merge in facts.merged_ahead:
+        said = []
+        if merge.skipped:
+            said.append(f"was merged before its {', '.join(merge.skipped)} "
+                        f"stage{'s' if len(merge.skipped) > 1 else ''} ran")
+        if merge.unmet:
+            said.append(f"{'' if said else 'was merged '}and moved to {merge.column}, which "
+                        f"asks for more: {'; '.join(merge.unmet)}")
+        if said:  # else the merge skipped nothing and missed nothing
+            alerts.append(Alert(
+                kind="merged_ahead_of_stage", severity="warning",
+                message=f"'{merge.task_name}' {', '.join(said)}",
+                entity_type="task", entity_id=merge.task_id,
+            ))
+    for task_id, name, stages in facts.own_moves:
+        alerts.append(Alert(
+            kind="moved_past_decision", severity="warning",
+            message=(f"'{name}' was moved past {', '.join(stages)} with no decision, by someone "
+                     "who handed off work on it"),
+            entity_type="task", entity_id=task_id,
+        ))
     for key, title, why in facts.stale_rules:
         alerts.append(Alert(
             kind="rule_stale", severity="warning",

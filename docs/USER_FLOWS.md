@@ -867,7 +867,11 @@ tracker sent its statuses, where the columns come from — differs.
   initials chip and, for a mirrored card, a lock + its tracker with a link out. A card
   **delegated to agents** carries a badge (§AE): `agent` while it waits, the **role** of the
   session working it (amber when that session stopped checking in), or the **gate** holding it
-  for a person (`question · 5 h`, red `parked`) — a link to decide it. A column worked by an agent
+  for a person (`question · 5 h`, red `parked`) — a link to decide it — or, once the card's gate is
+  approved but the next column's checks are not met, `approved · waiting for the PR` (`waiting for
+  checks` when none of them reads the pull request), a link to the gate whose tooltip says what is
+  missing. It shows on native and mirrored boards, and goes when the card moves, is cleared to move
+  in its tracker (`→ Done`), or gets a new gate or claim. A column worked by an agent
   role names the role in its header. Column headers
   show WIP vs the limit (red when over) — counted over the **WIP scope**: every project
   sharing these columns (the team's projects on the team's or template's columns; just this
@@ -881,7 +885,8 @@ tracker sent its statuses, where the columns come from — differs.
   `over_limit` (against `scope_wip`), `in_workflow`, `worked_by`) with cards (`key`,
   `status_owner`, `movable`, `external_url`, `rank`, `blocked`, `is_critical`, `deadline`,
   `tags`, `age_days`, `aging`, and agent work: `delegation`, `claim` {role, label, since,
-  heartbeat_age_s}, `gate` {kind, origin, parked, title, age_hours}, `parked`), plus
+  heartbeat_age_s}, `gate` {kind, origin, parked, title, age_hours} (an open gate only), `waiting_for` {gate_id,
+  title, pull_request, checks} (an approved gate that still holds the card), `parked`), plus
   `mode`, `wip_enforcement`, `cycle_time_p85_days`, `aging_count` and a `viewer` block (may plan?
   which engineer? is native tracking on?) · **MCP:** `get_board`. Pure logic in
   `app/services/flow.py` (columns, WIP, P85, aging, ranks); assembly in `app/services/board.py`.
@@ -920,7 +925,8 @@ tracker sent its statuses, where the columns come from — differs.
   back as `warnings` (a check marked for everyone that blocks refuses the move, `409
   checks_failed`, unless a planner passes `override_reason`, recorded as an `override` event),
   the running claim ends (its session is told to stop) and gates holding the card in its old
-  column close.
+  column close. Someone who handed off work on the card and moves it past a decision column nobody
+  decided is told so in `warnings`, and the project is alerted (§AE4); the move stands.
 - **Refusals:** `409 status_externally_owned` (a mirrored task — the body names the `provider`
   and the item's `url`), `409 wip_limit_reached` (enforcement `block` and the column is full;
   `warn` succeeds with `warnings: ["wip_limit_exceeded"]`), `409 stale` (`expected_status` no
@@ -1587,7 +1593,11 @@ review it, alternatives, reversibility, and a discussion thread.
   **`rework_loop`** (a task has gone back for rework as often as its column allows — one more
   escalates it), **`review_saturated`** (a review/QA/decision column is at its WIP limit while
   work waits upstream), **`merged_ahead_of_stage`** (a PR merged before its review/QA/sign-off
-  ran, last 14 days) and **`rule_stale`** (a rule follows a decision that was superseded or
+  ran, or past a blocking check of the done column: the alert names the stages that did not run and
+  what each unmet check says, never a sign-off that was approved; last 14 days),
+  **`moved_past_decision`** (someone who handed off work on a card moved it past a decision column
+  nobody had decided, §AE4; last 14 days, while the card is still past it and nobody has approved it
+  since) and **`rule_stale`** (a rule follows a decision that was superseded or
   deprecated, §AE7). On mirrored projects (§AE9): **`moved_without_clearance`** (a ticket moved in
   its tracker without canopy clearing it) and **`clearance_waiting`** (a cleared move the tracker
   still doesn't show after `WORK_CLEARANCE_HOURS`).
@@ -2036,7 +2046,8 @@ items, GitHub→PRs); invalid rows are reported and skipped (a bad row never abo
   except for **delegated** work (§AE): a GitHub approval from someone the gate does not exclude
   (§AE4), or the merge (by anyone), may satisfy a gate that accepts that evidence, and a PR
   merged while its delegated, canopy-owned task is still upstream moves the task to done (a
-  `merged_ahead_of_stage` event records the stages it skipped).
+  `merged_ahead_of_stage` event records the stages it skipped and the done column's unmet
+  checks).
 - **PR↔task link:** a cached `PullRequest` carries an optional `task_id` (the task it
   implements), set on ingest/webhook from the first issue key in its **title or head branch**
   (e.g. `feat/shop-12-checkout` → `SHOP-12`): a native canopy key (`Task.key`) or the key of any
@@ -3543,8 +3554,17 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   approval or change request does not satisfy the gate. A merge by one of them notes on the gate
   `The pull request was merged by someone who worked on this task`, and still satisfies a gate that
   accepts the merge (`pr_merge`). Separation stops no merge and no card move: the board follows
-  reality (a merge that runs ahead of the stages is alerted as `merged_ahead_of_stage`; a person's
-  move closes the gates it leaves behind).
+  reality (a merge that runs ahead of the stages or of the done column's checks is alerted as
+  `merged_ahead_of_stage`; a person's move closes the gates it leaves behind).
+- **Moving your own work past a decision.** When someone who handed off work on a task moves its
+  card (`POST /tasks/{id}/move`) from before or in a decision column to a later one, that column has
+  not been approved in this round, and separation would have kept them from deciding it, the move
+  stands and is recorded on the task's timeline (`moved_past_decision`: `Moved In Review → Done past
+  Sign-off with no decision, by someone who handed off work on it`), answered in `warnings` (`You
+  handed off work on this task and nobody decided Sign-off: the card moved, and the project is
+  alerted`) and raised as an alert (§I). Taking the task back from agents first changes nothing. Not
+  recorded: a column with `exclude_requester` off, or whose conditions ask no person; someone the
+  ladder lets decide; a move to a cancelled column or backwards; a project with agent intake off.
 - **Why you can't decide** (the gate page; `GateRead.blocked_reason` `handed_off` | `requester` |
   null, on open gates): `You built part of this task, so someone else decides. It's for {who}.`;
   `This request came from your own agent session, so someone else decides. It's for {who}.`; or,
@@ -3602,6 +3622,13 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (§AE4), whether a PR approval or merge counts), `max_rework` and the instructions sessions read
   in their brief. Escape closes the drawer, as Cancel does (unsaved changes are dropped), and the
   focus returns to what opened it.
+  **A done column can't hold a merged card.** A merged pull request moves its delegated card to the
+  first done column whatever that column asks (§AE4), so a check set to `block` there — any but
+  the merge itself, `pr_linked` with state `merged` or none — shows a warning in the drawer: `A merge
+  moves the card here whatever this column asks, so “…” can’t hold a merged card: canopy records what
+  was missing and raises an alert. To require it before the merge, protect the branch in GitHub.` It
+  can still be saved (the check does hold a sign-off's move until it is met). A tracker's columns show
+  no warning: canopy doesn't move those tickets.
   **Start from a template…** (**Reset to a template…** once the project has policies) offers two:
   **Agentic delivery**, the Appendix A columns — Backlog → Ready → In Progress (implementer) → In
   Review (reviewer) → QA (qa) → Sign-off (people) → Done, + Cancelled — and **A feature's stories**
@@ -3797,7 +3824,7 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   **Team-level only, never per person**; `sufficient: false` (with a reason) under 5 finished
   sessions instead of a rate from noise. **MCP:** `get_agent_flow`.
 - **Alerts** (§I): `work_unclaimed`, `rework_loop`, `review_saturated`, `merged_ahead_of_stage`,
-  `rule_stale`. The initiative digest (§R5) lists gates waiting past their reminder and parked
+  `moved_past_decision`, `rule_stale`. The initiative digest (§R5) lists gates waiting past their reminder and parked
   tasks.
 
 ### AE9. Mirrored projects — canopy clears, the tracker moves
@@ -3925,7 +3952,9 @@ with a note when a session stops without handing off.
 - Separation of duties covers gate decisions and GitHub approvals. It does not stop a person merging
   their own pull request or moving a card. A merge by an excluded person is noted on the gate (and,
   when it runs ahead of the stages, alerted as `merged_ahead_of_stage`); a person's move is
-  followed, closing the gates it leaves behind, with no warning about who made it.
+  followed, closing the gates it leaves behind, and one past an undecided decision column by who
+  handed off the work is alerted (`moved_past_decision`, §AE4). A status change applied from a
+  proposal (§AA) and a ticket moved in its tracker (§AE9) are not checked for it.
 
 ---
 

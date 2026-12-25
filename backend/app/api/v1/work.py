@@ -157,7 +157,7 @@ async def gate_read(session: SessionDep, gate: Gate, caller: Caller | None = Non
     read.blocked_reason = blocked
     read.age_hours = round(max(0.0, (utcnow() - gate.created_at).total_seconds()) / 3600, 1)
     read.may_decide = may
-    read.waiting_for_evidence = gate.status == GateStatus.approved.value and gate.routed_at is None
+    read.waiting_for_evidence = task is not None and gate_service.holds_card(gate, task)
     read.tracker_transition = work_service.tracker_transition(task) if task is not None else None
     if task is not None and task.id is not None:
         read.distinct = [DistinctnessRead.model_validate(d)

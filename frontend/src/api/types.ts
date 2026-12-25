@@ -913,6 +913,8 @@ export interface BoardTaskItem {
   delegation?: Delegation | null;
   claim?: BoardClaim | null;
   gate?: BoardGate | null;
+  /** No open gate: the last one was approved, and the card waits for the next column's checks. */
+  waiting_for?: BoardWaiting | null;
   parked?: boolean;
   /** A mirrored card canopy cleared to move: the status its tracker should show next (§17). */
   awaiting_move?: string | null;
@@ -927,6 +929,16 @@ export interface BoardClaim {
   heartbeat_age_s: number;
   /** Whose session it is: the account's name, `user <id>` when it has none. */
   holder_name?: string | null;
+}
+
+/** An approved gate whose card stays until the next column's checks are met. */
+export interface BoardWaiting {
+  gate_id: number;
+  title: string;
+  /** One of the unmet checks reads the pull request (its merge, usually). */
+  pull_request: boolean;
+  /** What each unmet check says. */
+  checks: string[];
 }
 
 /** The open gate holding a card for a person. */

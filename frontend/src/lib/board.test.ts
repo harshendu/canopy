@@ -70,6 +70,7 @@ function card(id: number, overrides: Partial<Card> = {}): Card {
     delegation: null,
     claim: null,
     gate: null,
+    waiting_for: null,
     parked: false,
     awaiting_move: null,
     ...overrides,
