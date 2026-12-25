@@ -197,6 +197,29 @@ async def stage_actors(
     return out
 
 
+async def stage_builders(
+    session: AsyncSession, artifacts: Sequence[TaskArtifact]
+) -> dict[str, list[ActorFact]]:
+    """Per role, everyone whose hand-off is among a task's `artifacts`, oldest first: a task sent
+    back and handed off again by someone else still holds the first one's work, and a hand-off a
+    person had to approve is one too, though its claim ended `gated`. A review isn't one: a
+    later review replaces it."""
+    claim_ids = [int(a.work_claim_id) for a in sorted(artifacts, key=lambda a: int(a.id or 0))
+                 if a.kind == ArtifactKind.handoff.value and a.work_claim_id is not None]
+    if not claim_ids:
+        return {}
+    claims = {
+        c.id: c for c in (
+            await session.execute(select(WorkClaim).where(col(WorkClaim.id).in_(claim_ids)))
+        ).scalars().all()
+    }
+    out: dict[str, list[ActorFact]] = {}
+    for claim in (claims.get(cid) for cid in dict.fromkeys(claim_ids)):
+        if claim is not None:
+            out.setdefault(claim.role, []).append(claim_actor(claim))
+    return out
+
+
 def claim_refs(claim: WorkClaim) -> frozenset[str]:
     """The references of every session that worked under a claim: the one that made it and
     those it was handed to. Pure."""
@@ -314,4 +337,5 @@ async def evaluation_context(
         rule_enforcement=rule_enforcement,
         current=current,
         stage_actors=actors,
+        builders=await stage_builders(session, artifacts),
     )

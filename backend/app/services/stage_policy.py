@@ -887,6 +887,7 @@ DISTINCT_PERSON = "person"
 DISTINCT_TOKEN = "token"
 DISTINCT_SESSION = "session"
 DISTINCT_SAME = "same"
+SAME_SESSION = "the same session"
 DISTINCT_LABELS = {
     DISTINCT_PERSON: "a different person",
     DISTINCT_TOKEN: "a different token",
@@ -925,8 +926,22 @@ def distinctness(before: ActorFact, now: ActorFact) -> tuple[str, str]:
     if first and second and not first & second:
         return DISTINCT_SESSION, DISTINCT_LABELS[DISTINCT_SESSION]
     if first and second:
-        return DISTINCT_SAME, "the same session"
+        return DISTINCT_SAME, SAME_SESSION
     return DISTINCT_SAME, "the same token, with no session reference to tell its sessions apart"
+
+
+# From the least to the most distinct.
+_WEAKEST_FIRST = (DISTINCT_SAME, DISTINCT_SESSION, DISTINCT_TOKEN, DISTINCT_PERSON)
+
+
+def weakest_distinctness(
+    builders: Sequence[ActorFact], now: ActorFact
+) -> tuple[str, str] | None:
+    """`distinctness` from whoever of `builders` was closest to `now`: a task handed off, sent
+    back and handed off again by someone else holds the work of both, so `now` is as distinct as
+    the least of them (of equals, the last given: the latest). None without any. Pure."""
+    found = [distinctness(before, now) for before in reversed(builders)]
+    return min(found, key=lambda d: _WEAKEST_FIRST.index(d[0]), default=None)
 
 
 @dataclass
@@ -954,6 +969,8 @@ class EvalContext:
     rule_enforcement: Mapping[str, str] = field(default_factory=dict)
     current: ActorFact | None = None  # the claim being handed off (or the mover)
     stage_actors: Mapping[str, ActorFact] = field(default_factory=dict)  # role -> who did it
+    # role -> everyone whose hand-off is in the work, in any round, oldest first
+    builders: Mapping[str, Sequence[ActorFact]] = field(default_factory=dict)
 
 
 @dataclass
@@ -1101,13 +1118,15 @@ def _check(spec: CheckSpec, ctx: EvalContext) -> tuple[bool, str]:
                              else "Not attested: " + ", ".join(missing))
     if name in ("distinct_actor", "distinct_issuer"):
         role = str(params.get("role"))
-        before = ctx.stage_actors.get(role)
+        # Everyone who handed off this work, whichever round, then the role's last actor.
+        before = [*ctx.builders.get(role, ()),
+                  *([ctx.stage_actors[role]] if role in ctx.stage_actors else [])]
         now = ctx.current
-        if before is None or now is None:
+        if not before or now is None:
             return True, f"No {role} work to compare against"
         if name == "distinct_actor":
             return _distinct_actor(before, now, role, by=str(params.get("by") or "token"))
-        same_user = before.user_id is not None and before.user_id == now.user_id
+        same_user = now.user_id is not None and any(b.user_id == now.user_id for b in before)
         return not same_user, (f"A different person than the {role}'s issuer" if not same_user
                                else f"The same person who issued the {role} session")
     return True, "Unknown check"  # pragma: no cover - validated on save
@@ -1123,12 +1142,14 @@ def fact_of(spec: CheckSpec) -> str:
 
 
 def _distinct_actor(
-    before: ActorFact, now: ActorFact, role: str, *, by: str
+    before: Sequence[ActorFact], now: ActorFact, role: str, *, by: str
 ) -> tuple[bool, str]:
     """`distinct_actor`: by token, the session must hold another token (or be another person's);
     by session, a separate session of the same person and token passes too — when both claims
     carry a session reference. Without one on either, the token rule decides, and says so."""
-    level, _label = distinctness(before, now)
+    found = weakest_distinctness(before, now)
+    assert found is not None  # the caller answers "no work to compare" itself
+    level, label = found
     if level == DISTINCT_PERSON:
         return True, f"A different person than the {role}"
     if level == DISTINCT_TOKEN:
@@ -1137,10 +1158,27 @@ def _distinct_actor(
         return False, f"The same token that did the {role} work"
     if level == DISTINCT_SESSION:
         return True, f"The same person as the {role}, in a separate session (as the sessions say)"
-    if refs_of(before) and refs_of(now):
+    if label == SAME_SESSION:
         return False, f"The same session that did the {role} work"
     return False, (f"The same token that did the {role} work, and no session reference to tell "
                    "the sessions apart: the token rule decides")
+
+
+def claim_refusal(stage: StageDef, failures: Sequence[CheckResult]) -> str:
+    """Why this session may not work `stage` — the claim-time checks' own words — and who can:
+    a task may have been built by several people over its rounds, so a refusal never leaves it
+    with no way on. Pure."""
+    failed = {f.check for f in failures}
+    if "distinct_issuer" in failed:
+        who = ("Only a person who handed off none of this work can claim it; if nobody is left, "
+               "a person can move the card, or a planner can change the column's check")
+    elif any(c.check == "distinct_actor" and c.enforcement == "block"
+             and (c.params or {}).get("by") != "session" for c in stage.enter_checks):
+        who = "A person or an agent token that handed off none of this work can claim it"
+    else:
+        who = ("A person who handed off none of this work can claim it, or a separate session, "
+               "naming itself, that worked on none of its hand-offs")
+    return f"{', '.join(f.message for f in failures)}. {who}"
 
 
 def evaluate(target: StageDef, ctx: EvalContext, *, phase: str = "enter") -> Evaluation:

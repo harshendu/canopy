@@ -1067,6 +1067,30 @@ def test_a_review_is_compared_with_its_own_tasks_hand_off() -> None:
     assert out[102]["level"] == "token"  # task 10's builder used another token; not "same"
 
 
+def test_a_review_is_as_distinct_as_the_closest_of_the_hand_offs_before_it() -> None:
+    """Pure: a build handed off again by another session is still the first one's work, so a
+    review by the first builder reads the same — and one hand-off after the review is not
+    compared. `handoff_id` stays the latest hand-off's before it."""
+    def claim(cid: int, role: str, token: int, ref: str, user: int = 7) -> WorkClaim:
+        return WorkClaim(id=cid, task_id=10, role=role, user_id=user, agent_token_id=token,
+                         session_ref=ref)
+
+    claims = {1: claim(1, "implementer", 1, "sess-a"), 2: claim(2, "implementer", 2, "sess-b", 8),
+              3: claim(3, "reviewer", 1, "sess-a"), 4: claim(4, "qa", 1, "sess-c"),
+              5: claim(5, "implementer", 1, "sess-c")}
+    artifacts = [
+        TaskArtifact(id=100, task_id=10, kind="handoff", revision=1, work_claim_id=1),
+        TaskArtifact(id=101, task_id=10, kind="handoff", revision=2, work_claim_id=2),
+        TaskArtifact(id=102, task_id=10, kind="review", revision=1, work_claim_id=3),
+        TaskArtifact(id=103, task_id=10, kind="qa_report", revision=1, work_claim_id=4),
+        TaskArtifact(id=104, task_id=10, kind="handoff", revision=3, work_claim_id=5),
+    ]
+    out = work_service.distinctness_of(artifacts, claims)
+    assert {k: (v["level"], v["handoff_id"]) for k, v in out.items()} == {
+        102: ("same", 101), 103: ("session", 101)}
+    assert out[102]["label"] == "the same session"
+
+
 @pytest.mark.asyncio
 async def test_the_advance_check_answers_in_its_schema(client: Any, db_session: Any) -> None:
     """The dry run answers `AdvanceCheckRead` (no bare dict at the boundary): every check in

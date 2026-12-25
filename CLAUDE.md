@@ -214,9 +214,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `distinct_actor` compares claims `by` token (default, observed) or session — one person's
   separate sessions are distinct, on the sessions' word (attested; the plugin stamps a claim from
   its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
-  compared); a held claim goes back to a session only once its stage's claim-time checks pass;
-  pure `stage_policy.distinctness` labels how distinct two actors were, shown on reviews, QA
-  reports and gates (the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
+  compared), and with everyone whose hand-off is in the work, in any round
+  (`policy_service.stage_builders`, a hand-off a person approved included), the weakest deciding;
+  a refusal says who can claim (`stage_policy.claim_refusal`); a held claim goes back to a
+  session only once its stage's claim-time checks pass; pure `stage_policy.distinctness` labels
+  how distinct two actors were, shown on reviews, QA reports and gates as the weakest over every hand-off before them (`handoff_id` the latest's;
+  the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
   (`ingest.link_pull_request`: the cached row by repository and number, else one from the
   address, state `unknown` until the sync; only in one of the project's repositories; never
   another task's; `kept` false in the dry run and in a refusal) with `link_basis` `named` — the

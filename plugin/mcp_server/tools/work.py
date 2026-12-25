@@ -670,7 +670,7 @@ def register(mcp, client) -> None:
         `data.criteria` are its reviewer's verdicts per acceptance criterion (`criterion_ref`,
         `verdict`, `note`, `deferred_reason`, `text`): that review's words, not the spec's
         status. Each review, QA report and gate says how distinct its session was
-        from the hand-off's (`distinct`). Connected to the learning suite, artifacts carry the
+        from the hand-offs' (`distinct`). Connected to the learning suite, artifacts carry the
         suite's provenance and citations, and each claim the profile it was made under. This
         session's ref goes with it, as find_work's does, so a column that tells sessions apart
         (`distinct_actor` by session) answers its readiness for this session."""

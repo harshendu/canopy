@@ -378,6 +378,118 @@ async def test_distinct_actor_still_refuses_the_builder(client: Any, db_session:
     assert refused.json()["detail"]["reasons"] == ["same_actor"]
 
 
+async def _review_distinct(
+    client: Any, w: World, check: str = "distinct_actor", enforcement: str = "block",
+    **params: Any,
+) -> None:
+    """In Review open to contributors, to be worked by another actor than the implementers."""
+    distinct = {"check": check, "params": {"role": "implementer", **params},
+                "enforcement": enforcement}
+    await _policies(client, w, {**POLICIES, "In Review": {
+        "worked_by": "reviewer", "claimants": {"also": "contributors"},
+        "enter": {"checks": [*REVIEW["enter"]["checks"], distinct]}}})
+
+
+async def _rebuilt_by_rae(client: Any, w: World) -> int:
+    """Eli builds, the architect's session sends it back, Rae rebuilds and hands off."""
+    tid = await _built(client, w)
+    review = await _claim(client, w.agent["arch"], task_id=tid)
+    assert review.status_code == 200, review.text
+    back = await _submit(client, w.agent["arch"], review.json()["claim"]["id"],
+                         review={"kind": "review", "verdict": "fail", "body": "Not yet"})
+    assert back.status_code == 200, back.text
+    moved = await client.patch(f"{API}/tasks/{tid}", headers=w.hdr["arch"],
+                               json={"assignee_engineer_id": w.engineer["rae"]})
+    assert moved.status_code == 200, moved.text
+    again = await _claim(client, w.agent["rae"], "implementer", tid)
+    assert again.status_code == 200, again.text
+    done = await _submit(client, w.agent["rae"], again.json()["claim"]["id"],
+                         handoff={"summary": "Rebuilt"})
+    assert done.status_code == 200 and done.json()["moved_to"] == "In Review", done.text
+    return tid
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("check", "who"), [
+    ("distinct_actor", "A person or an agent token that handed off none"),
+    ("distinct_issuer", "Only a person who handed off none"),
+])
+async def test_an_earlier_builder_cannot_review_after_another_rebuilds(
+    client: Any, db_session: Any, check: str, who: str
+) -> None:
+    """The first builder's code is still in the work after someone else hands it off again, so
+    they are not distinct; the refusal says who can claim it, and somebody can."""
+    w = await _world(client, db_session)
+    await _review_distinct(client, w, check)
+    tid = await _rebuilt_by_rae(client, w)
+    for builder in ("eli", "rae"):
+        refused = await _claim(client, w.agent[builder], task_id=tid)
+        assert refused.status_code == 409, (builder, refused.text)
+        detail = refused.json()["detail"]
+        assert detail["reasons"] == ["same_actor"]
+        assert who in detail["detail_text"], detail
+    if check == "distinct_actor":  # another token of the first builder's is distinct by token
+        second = await _mint(client, w.hdr["eli"], label="eli-review")
+        assert (await _claim(client, second, task_id=tid)).status_code == 200
+    else:
+        assert "a planner can change the column's check" in detail["detail_text"]
+        assert (await _claim(client, w.agent["arch"], task_id=tid)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_review_shows_the_weakest_distinctness_over_every_hand_off(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    await _review_distinct(client, w, enforcement="warn")
+    tid = await _rebuilt_by_rae(client, w)
+    claim = await _claim(client, w.agent["eli"], task_id=tid)
+    assert claim.status_code == 200, claim.text
+    done = await _submit(client, w.agent["eli"], claim.json()["claim"]["id"], **PASS)
+    assert done.status_code == 200, done.text
+    artifacts = (await client.get(f"{API}/tasks/{tid}/artifacts",
+                                  headers=w.hdr["arch"])).json()
+    handoffs = sorted(a["id"] for a in artifacts if a["kind"] == "handoff")
+    first, second = sorted((a for a in artifacts if a["kind"] == "review"),
+                           key=lambda a: int(a["id"]))
+    assert first["distinct"]["level"] == "person"  # the architect's, before the rebuild
+    assert first["distinct"]["handoff_id"] == handoffs[0]
+    assert second["distinct"]["level"] == "same"
+    assert second["distinct"]["handoff_id"] == handoffs[-1]
+    assert set(second["distinct"]) == set(first["distinct"])
+
+
+@pytest.mark.asyncio
+async def test_a_builder_whose_hand_off_a_person_approved_cannot_review_it(
+    client: Any, db_session: Any
+) -> None:
+    """A hand-off held by an approval ends its claim `gated`, not `advanced`; it is the build
+    all the same."""
+    w = await _world(client, db_session)
+    distinct = {"check": "distinct_actor", "params": {"role": "implementer"}}
+    await _policies(client, w, {
+        **POLICIES,
+        "In Progress": {**POLICIES["In Progress"], "checkpoints": {
+            "handoff": {"approval_when": ["always"]}}},
+        "In Review": {"worked_by": "reviewer", "claimants": {"also": "contributors"},
+                      "enter": {"checks": [*REVIEW["enter"]["checks"], distinct]}},
+    })
+    tid = await _task(client, w, "Refunds")
+    claim = await _claim(client, w.agent["eli"], "implementer", tid)
+    held = await _submit(client, w.agent["eli"], claim.json()["claim"]["id"],
+                         handoff={"summary": "Done"})
+    assert held.status_code == 200, held.text
+    gate = held.json()["gate"]
+    assert gate is not None and gate["kind"] == "handoff_approval"
+    decided = await client.post(f"{API}/gates/{gate['id']}/decide", headers=w.hdr["arch"],
+                                json={"decision": "approve"})
+    assert decided.status_code == 200, decided.text
+    refused = await _claim(client, w.agent["eli"], task_id=tid)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["reasons"] == ["same_actor"]
+    assert (await _claim(client, w.agent["rae"], task_id=tid)).status_code == 200
+
+
 @pytest.mark.asyncio
 async def test_ready_work_is_unchanged(client: Any, db_session: Any) -> None:
     from app.services.agent_flow_service import ready_work
