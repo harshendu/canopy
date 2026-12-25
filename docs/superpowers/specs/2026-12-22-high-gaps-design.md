@@ -17,7 +17,8 @@ HIGH rows of `docs/demo/GAPS.md`. The implementation plan is `docs/superpowers/p
 | G-04 knowledge is visible only to its pusher | the owner shares their own index on a project | closed for project scope; Global stays personal; only the owner can share |
 | G-05 feature files live on one person's machine | re-bind a copied folder; a documents-only hand-over file; unsent rows counted | partly: the knowledge store stays one person's, and the hand-over exists only if someone made it |
 
-Contract 2.5 (one optional argument), suite 0.39.0, canopy plugin 0.10.0, two canopy migrations.
+Contract 2.5 (one optional argument), suite 0.39.0, canopy plugin 0.10.0, three canopy migrations (two planned here;
+a third, added while building, marks what-if copies of already deleted rows as removed).
 
 ## 1. Rules that hold for every gap
 
