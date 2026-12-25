@@ -5,8 +5,7 @@ what happened, and a fix to consider. The walkthrough itself fixed nothing: it r
 
 **Since the walkthrough**, the five high gaps (G-01 to G-05) have been closed, two of them only in part, on branches:
 canopy's `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name
-(suite 0.39.0). **Neither is merged or released**, and the suite's 0.39.0 commits are not all pushed yet (on
-2026-12-23 its branch on GitHub still held 0.38.0). The walkthrough was not run again against them; what
+(suite 0.39.0). **Neither is merged or released.** The walkthrough was not run again against them; what
 the entries below say happened is what the old versions did. Each of the five ends with what the branches change and
 what stays open. The other 31 gaps are as the walkthrough recorded them.
 

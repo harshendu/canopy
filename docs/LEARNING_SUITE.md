@@ -3922,9 +3922,8 @@ word; "a separate session" is attested, not observed; `Global` stays personal an
 
 The design is `docs/superpowers/specs/2026-12-22-high-gaps-design.md` (sections 2 to 6; its section 10 is what stays
 open; its section 12 is what changed while building). The suite's half is in the learning repository, as
-version 0.39.0 on its branch `claude/eager-fermi-2xe4tu`. **Those commits are not all pushed yet**: on 2026-12-23 the
-branch on GitHub still held 0.38.0. Neither repository's branch is merged or released. Paths below are under
-`plugins/deep-context/skills/deep-context/scripts/`.
+version 0.39.0 on its branch `claude/eager-fermi-2xe4tu`. Neither repository's branch is merged or released. Paths
+below are under `plugins/deep-context/skills/deep-context/scripts/`.
 
 **A second machine takes a story over** (G-01; USER_FLOWS §LS5c). canopy's records are the source; a second machine
 needs no copy of the first's folder.
