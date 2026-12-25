@@ -236,7 +236,8 @@ def register(mcp, client) -> None:
         Either way each story gets its task, the dependencies are made and the profiles
         applied (`links` says what was linked — `applied_profiles` each task's key and the
         profile written, floor included — with notes on what was not; the plan keeps the
-        notes, get_draft_plan's `link_notes`). `delegate` marks the plan's leaf tasks for
+        notes, get_draft_plan's `link_notes`; `links.waits` what each delegated card still waits
+        for before a session can claim it, and who does it — tell the user). `delegate` marks the plan's leaf tasks for
         agents and `open_intake` turns the project's agent intake on (the agent work queue; a
         mirrored plan's delegation at the sync, for the draft tasks as finalised)."""
         body: dict = {}

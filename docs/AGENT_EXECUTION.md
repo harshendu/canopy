@@ -720,13 +720,13 @@ alternative G).
 | `gate_approved` (`kind`) | a gate of that kind was approved since the last rework | observed |
 | `pr_linked` (`state`) | a PR is linked to the task (optionally: open / merged) | observed (GitHub) |
 | `pr_checks` (`state`) | the PR's checks are passing at its current head | observed (GitHub) |
-| `pr_approved` | a person other than the requester approved the PR at its current head; a viewer's approval does not count | observed (GitHub) |
+| `pr_approved` | a person other than the requester approved the PR at its current head; neither a viewer's approval counts, nor that of anyone who handed off work on the task, in any round | observed (GitHub) |
 | `pr_size` (`max_changed_lines`) | the PR is within the team's small-batch limit | observed (GitHub) |
 | `verdict` (`kind`, `in`) | the latest review / QA verdict is in the allowed set and not stale | attested by another role |
 | `criteria_met` | every acceptance criterion of the linked spec is met or waived | attested by another role |
 | `attestations_complete` | every Definition-of-Done rule that applies is attested with evidence | attested by the author |
-| `distinct_actor` (`role`) | this claim's token differs from the token that completed the named role's stage | observed |
-| `distinct_issuer` (`role`) | …and so does the person behind the token | observed |
+| `distinct_actor` (`role`) | this claim's token differs from every token that handed off the named role's work, in any round | observed |
+| `distinct_issuer` (`role`) | …and so does the person behind each token | observed |
 
 Each entry carries `enforcement` — `off`, `warn` or `block`, the vocabulary WIP limits already use
 — and `applies_to`: `agents` (the default — agent claims, and canopy's own moves after a gate or
@@ -776,7 +776,7 @@ gate:
 |---|---|
 | `one_way_door` | the plan's paths or components are governed by an accepted ADR whose reversibility is not `two_way` (unclassified fails closed, as in §A6), or the plan declares `schema_migration`, `public_api`, `security_boundary` or `data_deletion` |
 | `high_criticality` | the plan touches a component whose criticality is `high` |
-| `unsettled_decision` | the plan touches a component with a proposed or under-discussion ADR |
+| `unsettled_decision` | the plan touches a component with a proposed or under-discussion ADR, or the task's feature has one that is not `two_way` (the feature alone never fires `one_way_door`: a person accepted that decision for the whole feature) |
 | `no_spec` | the task has no approved spec, or the spec has no acceptance criteria |
 | `low_confidence` | the plan's own `confidence` is `low` |
 | `large_change` (`max_paths`, `max_days`) | the plan exceeds the team's small-batch thresholds |
@@ -865,7 +865,9 @@ resolved when it opened, so a later policy edit does not re-route work already w
   exclude nobody (answering your own agent is the normal case). Gates already open keep the rule
   they opened with. Excluded people are left out of *waiting on me*, My work and the gate emails;
   their GitHub review does not satisfy the gate, and a merge by one notes it on the gate
-  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card.
+  (`evidence.merge_note`). Nothing here stops a merge or a person's move of the card; a
+  move past an undecided decision column by who handed off the work is recorded and alerted
+  (`moved_past_decision`).
   `GateRead.blocked_reason` (`requester` | `handed_off` | null) tells the caller why. A reassignment
   never changes the excluded set, and on a gate that excludes someone, one after which nobody
   outside that set may decide (admins, and whoever escalation has added, count) is `422
@@ -887,7 +889,8 @@ resolved when it opened, so a later policy edit does not re-route work already w
   checks do not pass yet (sign-off given, PR not merged), the task waits in place marked "approved
   — waiting for merge", and moves when the evidence arrives. Conversely, when a PR is merged while
   its task — a delegated, canopy-owned one — is still upstream, canopy moves the task to done, closes its gates as satisfied by the
-  merge, stops any active claim, and records `merged_ahead_of_stage` naming the stages skipped —
+  merge, stops any active claim, and records `merged_ahead_of_stage` naming the stages skipped (never one whose
+  gate was approved this round) and the done column's blocking checks that were not met —
   the board follows reality, and the skipped stages show up in alerts rather than being hidden.
 
 **Resuming.** After an answer or an approval the task is simply ready again; the next claim's
@@ -1045,7 +1048,7 @@ keyword in PostgreSQL.
 **`workevent`** (`WorkEvent`) — append-only. `task_id`, `project_id`, `at` (all indexed), `kind` VARCHAR(32)
 (`delegated` · `intake_changed` · `claimed` · `claim_ended`, with the outcome · `artifact_added` ·
 `checks_evaluated` · `advanced` · `returned` · `gate_opened` · `gate_decided` · `override` ·
-`merged_ahead_of_stage` · `moved_without_clearance` · `policy_changed`), `actor_kind` (`human` · `agent` · `system`), `user_id`,
+`merged_ahead_of_stage` · `moved_past_decision` · `moved_without_clearance` · `policy_changed`), `actor_kind` (`human` · `agent` · `system`), `user_id`,
 `agent_token_id`, `work_claim_id`, `gate_id`, `artifact_id` (all null), `data` JSON.
 
 **`taskcomponentlink`** (`TaskComponentLink`) — (`task_id`, `component_id`), both primary key and FK, like
@@ -1186,7 +1189,7 @@ arrive with `ai.stage_policy`).
 | Endpoint | Purpose | Who |
 |---|---|---|
 | `GET/PUT /teams/{id}/workflow/policy` · `GET/PUT /projects/{id}/workflow/policy` · `GET/PUT /workflows/template/policy` | read the resolved policies (with `inherited`), replace them at one scope | as the matching workflow endpoints (§C9.1) |
-| `POST /projects/{id}/workflow/apply-template` `{template: "agentic-delivery", dry_run}` | preview, then save, the Appendix A columns and policies at project scope (`/teams/{id}/…` for a team) | as above |
+| `POST /projects/{id}/workflow/apply-template` `{template: "agentic-delivery", dry_run}` | preview, then save, the Appendix A columns and policies at project scope (`/teams/{id}/…` for a team); on a mirrored project the policies alone, on the tracker's statuses (`statuses`, `digest`; USER_FLOWS §AE9) | as above |
 | `GET /rules?scope_level=&scope_id=` · `GET /rules/effective?project_id=` · `GET /rules/scopes?project_id=\|team_id=` · `POST /rules` · `PATCH/DELETE /rules/{id}` | rules, the resolved set, and which scopes the caller may edit | §10 |
 
 **Changed endpoints.**
@@ -1565,7 +1568,8 @@ whatever delivery hook §I gets):
 | `work_unclaimed` | a task has been ready for more than 24 hours while intake is on — nobody is running workers for that role | warning |
 | `rework_loop` | a task is one round short of `max_rework` | warning |
 | `review_saturated` | a review or decision column is at its WIP limit while ready work waits upstream | warning |
-| `merged_ahead_of_stage` | a PR merged while its task was upstream of sign-off | warning |
+| `merged_ahead_of_stage` | a PR merged while its task was upstream of sign-off, or without what the done column blocks on | warning |
+| `moved_past_decision` | someone who handed off work on a card moved it past an undecided decision column | warning |
 | `rule_stale` | a rule's source decision was superseded or deprecated | warning |
 | `moved_without_clearance` | a mirrored ticket moved without canopy clearing it (§17) | warning |
 

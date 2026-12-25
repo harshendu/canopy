@@ -127,7 +127,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   project. Keep the scheduler/planner pure-ish and unit-tested.
 - **Draft plans (plan → tickets or tasks):** `DraftPlan`/`DraftTask` (`app/models/draft.py`) are a
   staging area the architect reviews **before** any real work exists — kept out of the live
-  Gantt/CPM/board. CRUD + finalise live in `app/api/v1/drafts.py` (planner-gated, finalise
+  Gantt/CPM/board. CRUD + finalise live in `app/api/v1/drafts.py` (who may plan the project; finalise
   human-only); the orchestration is `app/services/draft_sync.py`. `POST /draft-plans/{id}/finalize`
   follows the project's tracking mode: a **native** project gets canopy tasks (keys, first statuses,
   parents, replan — `materialize_native`); a **mirrored** one pushes epics before stories to its
@@ -172,7 +172,7 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   to one project/initiative, may reference each other via `ref`/`*_ref` handles, and carry
   provenance (`source_kind/label/url`) + a stage-time `before` snapshot. Apply is
   **all-or-nothing** + auto-replan (`app/services/proposals.py`); staging/withdraw/**revise**
-  are open to agent tokens, review/apply/reject are planner + `HumanOnly`
+  are open to agent tokens, review/apply/reject are by who may plan the scope + `HumanOnly`
   (`app/api/v1/proposals.py`, gate `ai.proposals`). The review is **plan-first**:
   `GET /proposals/{id}/preview` returns the plan as a whole, current vs proposed —
   `app/services/proposal_preview.py` replays the included items (reviewer overrides applied)
@@ -210,13 +210,22 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   the implementer's); every policy write is human-only, and so is a workflow edit once it has
   policies. Two templates (`stage_policy.TEMPLATES`: Appendix A's `agentic-delivery` and
   `feature-stories`, a feature's stories: Build with a plan first, Review, Verify, Sign-off) are
-  applied by `policy_template.py` (`apply-template {template}`, API + demo seed).
+  applied by `policy_template.py` (`apply-template {template}`, API + demo seed); only
+  `feature-stories` opens Review and Verify to contributors (`claimants`). On a **mirrored**
+  project a template writes policies alone, on the binding: pure `tracker_template.plan` matches
+  its stages to the tracker's statuses (whole names; review, QA and sign-off never guessed: a
+  person picks a status or "no status", which drops the checks that need it), preview and apply
+  share it, and applying needs the preview's `digest` (409 `preview_stale`; `tests/test_tracker_template.py`).
   `distinct_actor` compares claims `by` token (default, observed) or session — one person's
   separate sessions are distinct, on the sessions' word (attested; the plugin stamps a claim from
   its own environment, and `WorkClaim.session_refs` keeps every session that worked under it, all
-  compared); a held claim goes back to a session only once its stage's claim-time checks pass;
-  pure `stage_policy.distinctness` labels how distinct two actors were, shown on reviews, QA
-  reports and gates (the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
+  compared), and with everyone whose hand-off is in the work, in any round
+  (`policy_service.stage_builders`, a hand-off a person approved included), the weakest deciding;
+  a refusal says who can claim (`stage_policy.claim_refusal`), and `pr_approved` counts
+  no GitHub approval of theirs, whatever `exclude_requester` says; a held claim goes back to a
+  session only once its stage's claim-time checks pass; pure `stage_policy.distinctness` labels
+  how distinct two actors were, shown on reviews, QA reports and gates as the weakest over every hand-off before them (`handoff_id` the latest's;
+  the gate page with the claim it holds, `GateDetail.claim`). A hand-off's `pr_url` links its `PullRequest`
   (`ingest.link_pull_request`: the cached row by repository and number, else one from the
   address, state `unknown` until the sync; only in one of the project's repositories; never
   another task's; `kept` false in the dry run and in a refusal) with `link_basis` `named` — the
@@ -232,7 +241,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   **Who may claim** (`StagePolicy.claimants`, migration `a7c31e9b4d20`, only on a column handing
   off `review`|`qa_report`, human-only; default: the assignee or a planner): contributors or named
   engineers with an engineer record may claim a task assigned to someone else
-  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it). A
+  (`work_queue.claimant_admits`; the `not_permitted` refusal says who may and who can widen it);
+  `GET /work/available` (`services/available_work.py`, readiness in bulk through
+  `policy_service.evaluation_contexts` and `work_service.judge`, never a query per task) lists what
+  the setting opens to the caller, on My work and in `get_workspace_context.agent.can_take`. A
   claim only the setting admits moves the card to the next column or back (422
   `to_status_not_allowed`) and, on those columns, can neither write the plan nor rewrite its steps
   (`work_service.may_write_plan`); replacing a task's components is a planner's or the
@@ -241,7 +253,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   gate opens, under the column's `exclude_requester`, on by default; off, nobody is excluded from
   deciding in canopy, though a GitHub approval by whoever's session asked still does not count; on a
   gate that excludes someone, a reassign that leaves nobody outside the set able to decide is 422
-  `no_eligible_decider`). A review may keep a verdict per criterion (`submit_review` `criteria`,
+  `no_eligible_decider`). It blocks no merge and no move: a merge moves the card to done whatever
+  done asks (`merged_ahead_of_stage` keeps the skipped stages and the `unmet` checks), and an
+  excluded author's own move past an undecided decision column is recorded and alerted
+  (`gates.note_own_move`, `moved_past_decision`). A review may keep a verdict per criterion (`submit_review` `criteria`,
   `services/review_criteria.py`): it writes no criterion status, and unmet or missing must criteria
   are advisories only. Claim, artifact and gate reads carry display names, never emails.
   The suite (0.39.0, its own repository) sends those verdicts, counts a canopy review for a story's
@@ -336,7 +351,9 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   `KnowledgeEntry.index_key`), and `knowledge_index.py` the only module in `app/` naming the three
   tables (pinned in `tests/test_knowledge_index.py`); visibility is worked out on each read from
   the home document and the owner's share (shared while either is, else personal to the pusher,
-  never under impersonation). Sharing is the owner's act, of a project scope only, human-only, by
+  never under impersonation), and a share shows only while its owner could still make it
+  (`_publishing`, the share route's rule in one batch; else **paused**, nothing written, the push
+  answering `share_paused`). Sharing is the owner's act, of a project scope only, human-only, by
   `POST /knowledge/shares` with the digest of what was listed; no MCP tool; a push answers
   `shared_through`. Pushing from a shared home needs a writer of it and a
   planner; a workspace entry keeps names, matched per project on read; `complete` needs a
@@ -404,6 +421,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   stories through their tasks (a story with no task stands in) — as built §16.5. Specs, draft
   plans and ADRs carry a `feature_id`; `DocLink` takes `feature`; a `feature` proposal item
   stages an idea.
+  A feature's decisions reach its stories without a link: `work_service.decisions_for` reads
+  them (`lifecycle_service.decision_ids_for`; `feature_only` ones ask nobody at a checkpoint
+  unless unsettled and not `two_way`) and the traceability ledger counts its stories as their
+  work. What waits on a person, for My work (`GET /me/features`) and a session's
+  `waiting_for_you` alike, is `lifecycle_service.steps_for` over pure `lifecycle.person_steps`;
+  the alerts, notices and measures keep `lifecycle.waits`.
   Alerts `feature_waiting` (an approval's wait counts from `DocReference.review_requested_at`,
   written only by `design_docs.request_review` — `tests/test_doc_review_single_writer.py`),
   `feature_stalled` (the team's P85 per stage) and `criteria_unmet_at_release`; the
@@ -647,12 +670,27 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   belongs to a team and has **one or more owners** (`InitiativeLead`: technical / product /
   design / manager; one person may own several); every **project has exactly one owner**
   (`Project.owner_engineer_id`) and a pod; an initiative spans its projects' pods (derived).
-  Ownership scopes *planning writes* for planner roles — initiative owners plan the initiative,
-  team directors plan their team's initiatives, a project owner plans their project; everyone
-  else reads; admins exempt; no owners + no team = plain role rules — enforced centrally in
-  `app/services/access.py` (`ensure_initiative_editable` / `ensure_project_editable`, called from
-  the initiative/project/task/milestone/dependency/ADR/draft/scenario writes; 403
-  `{code:"not_initiative_lead"}`). `GET /teams`, `/initiatives/access`, `/projects/{id}/access`,
+  Ownership scopes *planning writes* — initiative owners plan the initiative, team directors plan
+  their team's initiatives, a project owner plans their project; everyone else reads; admins
+  exempt; no owners + no team = plain role rules — enforced centrally in
+  `app/services/access.py`; 403 `{code:"not_initiative_lead"}`. Initiative seats need a planner's
+  role; **a project's owner plans it as an engineer too** (never a viewer): tasks, board,
+  milestones, dependencies (both ends), replan, baseline, specs, drafts and finalise, delegation,
+  intake, gate decisions, profiles and floors, features, the project's proposals and docs. Such a
+  route takes `ContributorWriter` + **`ensure_project_planner`**/`ensure_task_planner`;
+  `ensure_project_editable` passes an engineer through, so it stands only behind `PlannerWriter`.
+  **`project_can_govern`** (a planner's role as well) guards what controls the owner's own work:
+  stage policies, pre-approvals, workflow, rules, reassigning a gate; tracking, connectors, ADR
+  status moves, the project's own PATCH/DELETE and initiative/team/sprint/scenario/risk/outcome
+  writes stay on their role gates, and a proposal's `rule` or sprint items need a planner to
+  apply. `project_can_edit`, `plannable_project_ids` and `planners_of` must agree, and every
+  route opened or withheld is in `tests/test_project_owner_plans.py`: add a new one there.
+  **Nobody makes themselves an owner:** changing a project's owner or initiative needs the right
+  to plan it as it is now, and changing its owner a person (an agent token gets `human_only`);
+  changing an engineer record's login is an admin's, in person (`admin_only`/`human_only`);
+  creating a record with a login stays a planner's.
+  `GET /teams`, `/initiatives/access`, `/projects/{id}/access` (`can_edit`, `can_govern`, and who
+  may plan with the reason, by display name, never an email),
   rollup `can_edit`/`leads`/`team_name`/`pods`. **Leadership notes** (`LeadershipNote`,
   polymorphic initiative|project scope + optional decision/risk/outcome/milestone target, kind
   watch|priority|feedback) are leadership's one write (`function=leadership`, team directors, or
@@ -789,7 +827,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   (`tracker-sync`, `gantt-planner`, `risk-analyst`, `drift-sentinel`, `scenario-architect`,
   `delivery-enricher`, `signal-harvester`, `doc-sentinel`, `task-implementer`, `change-reviewer`,
   `qa-verifier`). Add a tool when Claude needs a new verb; register it
-  in `mcp_server/server.py`.
+  in `mcp_server/server.py`, through `refusals.Answering`: a refusal a tool does not read itself is
+  answered as `{ok: false, status_code, error, what_to_do}`, and canopy not answering stays a tool
+  error in plain words (a write may have been made) — never a bare HTTP error
+  (`tests/test_refusals.py` calls every tool).
 - **Background schedules (arq worker):** `app/workers/worker.py` runs cron jobs — the agent work
   queue's reaper (`reap_work_claims`: lapsed claims expire, waiting gates escalate), the tracker
   reconciliation poll (`tracker_incremental_sync` over every enabled direct-read tracker), a

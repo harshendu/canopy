@@ -40,6 +40,7 @@ import {
   statusLabel,
   versionLabel,
 } from "../lib/docs";
+import { isPlanner } from "../lib/permissions";
 import { useCurrentUser } from "../lib/useCurrentUser";
 import DocDetailPanel from "./DocDetailPanel";
 
@@ -74,6 +75,8 @@ export default function DocsView({
 }) {
   const qc = useQueryClient();
   const { data: me } = useCurrentUser();
+  // The catalog is the workspace's, so editing it takes a planner's role; owning a project doesn't.
+  const mayEditKinds = mayWrite && isPlanner(me?.role);
   const [adding, setAdding] = useState(false);
   const [showKinds, setShowKinds] = useState(false);
   const [status, setStatus] = useState<DocReviewStatus | "untracked" | "">("");
@@ -125,7 +128,7 @@ export default function DocsView({
           </span>
         </h2>
         <div className="flex gap-2">
-          {mayWrite && (
+          {mayEditKinds && (
             <button
               onClick={() => setShowKinds((v) => !v)}
               className="rounded border border-slate-300 px-3 py-1 text-xs text-slate-600"
@@ -206,7 +209,7 @@ export default function DocsView({
         </select>
       </div>
 
-      {showKinds && mayWrite && (
+      {showKinds && mayEditKinds && (
         <KindCatalog catalog={catalog} isAdmin={me?.role === "admin"} onChange={invalidate} />
       )}
 
@@ -515,6 +518,11 @@ function KindCatalog({
         Any kind is allowed. Each kind belongs to a lifecycle stage; expected kinds count toward
         coverage.
       </p>
+      {(update.isError || merge.isError) && (
+        <p role="alert" className="mb-2 text-red-600">
+          Not saved: {docErrorMessage(update.error ?? merge.error)}
+        </p>
+      )}
       <table className="w-full">
         <thead>
           <tr className="text-left text-slate-400">
@@ -584,9 +592,6 @@ function KindCatalog({
           ))}
         </tbody>
       </table>
-      {(update.isError || merge.isError) && (
-        <p className="mt-1 text-red-600">{docErrorMessage(update.error ?? merge.error)}</p>
-      )}
     </div>
   );
 }

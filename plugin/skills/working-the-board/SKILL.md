@@ -26,7 +26,7 @@ mirrored project — its tracker's statuses).
   `to_status` (allowed for mirrored cards too — the order is canopy's).
 - Pass `expected_status` (the status you saw) so a concurrent move isn't overwritten (409
   `stale` → re-read the board).
-- Who: a planner who may edit the project moves any canopy-owned card; anyone else contributing
+- Who: who may plan the project (its owner too, whatever their role) moves any canopy-owned card; anyone else contributing
   moves their own cards, or **pulls** an unassigned one by moving it to another column (it is
   assigned to them). Reordering an unassigned card doesn't take it.
 

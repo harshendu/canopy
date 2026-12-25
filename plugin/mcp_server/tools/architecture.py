@@ -9,7 +9,7 @@ from tools.lifecycle import answer, feature_id_for, with_client_ref
 HINTS = {
     "no_engineer": "canopy takes the proposer from your login's engineer record, and your "
     "login has none. Pass proposed_by_id (an engineer id: list_engineers shows them), or ask "
-    "an admin or planner to link your login to your engineer in canopy (Team page, the "
+    "an admin to link your login to your engineer in canopy (Team page, the "
     "engineer's \"Link to a login\").",
     "invalid_component": "A decision names components of its own project only (`component_ids` "
     "in the error lists the others): list_components(project_id) shows the project's.",
@@ -25,8 +25,8 @@ LINK_HINTS: dict[str, str] = {
     "adr_not_in_project": "A task implements a decision of its own project: pick one of the "
     "task's project (list_adrs), or link nothing — the ledger still traces work that touches "
     "a component the decision governs.",
-    "not_initiative_lead": "Only the owners and planners of the task's initiative edit its "
-    "tasks: tell the user who can link it.",
+    "not_initiative_lead": "Only who may plan the task's project (its owner, its initiative's "
+    "owners, its team's directors) edits its tasks: tell the user who can link it.",
 }
 LINK_FALLBACK = (
     "Check the task id; an engineer edits only the tasks assigned to them, a planner the tasks "
@@ -117,7 +117,8 @@ def register(mcp, client) -> None:
         """Decision-to-code traceability: what implemented a decision, and is it still honored?
 
         With `adr_id`: one decision's trace — its components, the tasks that implement it
-        (`implements`) or touch what it governs (`governed`), their pull requests, the reviews
+        (`implements`) or touch what it governs (`governed`) or deliver a story of its feature
+        (`feature`), their pull requests, the reviews
         that checked the work against it, its fitness rules and the open drift on it, plus a
         computed `verdict` (retired · pending · violated · unimplemented · at_risk ·
         no_linked_work · in_progress · honored) and the `reason`.

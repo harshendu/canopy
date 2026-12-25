@@ -39,10 +39,11 @@ export default function Team() {
     queryKey: ["capacity", "org"],
     queryFn: () => api.get<CapacityResponse>("/team/capacity"),
   });
-  // Only admins can list users; fail quietly so the link control just hides for others.
+  // Only admins can list users; the link control is hidden for others.
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () => api.get<User[]>("/auth/users"),
+    enabled: me?.role === "admin",
     retry: false,
   });
   const overAllocated = countOverAllocatedWeeks(capacity.data);
@@ -257,7 +258,7 @@ export default function Team() {
               <span className="text-xs text-slate-400">{e.committed_hours_per_week}h/wk</span>
             )}
             <div className="ml-auto flex items-center gap-2">
-              {userList.length > 0 && (
+              {userList.length > 0 && me?.role === "admin" && (
                 <select
                   value={e.user_id ?? ""}
                   onChange={(ev) =>

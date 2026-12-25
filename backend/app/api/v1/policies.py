@@ -30,6 +30,7 @@ from app.models.base import (
     CANOPY_OWNER,
     TaskType,
     TokenScope,
+    TrackingMode,
     UserRole,
     WipEnforcement,
 )
@@ -48,13 +49,14 @@ from app.schemas.policy import (
     TemplateColumnRead,
     TemplateMoveRead,
     TemplatePreview,
+    TrackerTemplateRead,
 )
-from app.services import policy_store, policy_template, stage_policy
+from app.services import policy_store, policy_template, stage_policy, tracker_template
 from app.services import workflow as workflow_service
 from app.services.access import (
     ensure_project_editable,
     ensure_team_manageable,
-    project_can_edit,
+    project_can_govern,
     team_can_manage,
 )
 from app.services.workflow import TrackingError, WorkflowView
@@ -111,15 +113,6 @@ async def _project(session: AsyncSession, project_id: int) -> Project:
     return project
 
 
-async def _refuse_tracker_owned(session: AsyncSession, project: Project) -> None:
-    if await workflow_service.tracker_view(session, project) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
-            "code": "workflow_externally_owned",
-            "message": "This project's columns are its tracker's statuses, so the template's "
-                       "columns can't be applied — give the tracker's statuses policies instead.",
-        })
-
-
 async def _save_policies(
     session: AsyncSession, user: User, view: WorkflowView, policies: dict[str, Any],
     *, team_id: int | None, project_id: int | None, template: str | None = None,
@@ -154,7 +147,7 @@ async def get_project_policy(
     can_edit = scope != TokenScope.agent and (
         # A mirrored project's statuses are its tracker's; their policies are the project's
         # planners' to set (§17).
-        (view.scope in ("project", "tracker") and await project_can_edit(session, user, project))
+        (view.scope in ("project", "tracker") and await project_can_govern(session, user, project))
         or (view.scope == "team" and view.team_id is not None
             and await team_can_manage(session, user, view.team_id))
         or (view.scope == "template" and user.role == UserRole.admin)
@@ -313,6 +306,69 @@ async def _apply_template(
     return preview
 
 
+def _preview_stale(what: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+        "code": "preview_stale", "message": f"{what}. Check the match again."})
+
+
+async def _apply_to_tracker(
+    session: AsyncSession, user: User, scope: TokenScope, payload: TemplateApplyRequest,
+    project: Project,
+) -> TemplatePreview:
+    """The template's policies on a mirrored project's statuses, stored on its binding: preview
+    and apply are the same `tracker_template.plan`, and nothing else is ever written."""
+    if not payload.dry_run:
+        _human(scope)
+    view = await workflow_service.tracker_view(session, project)
+    if view is None or view.binding_id is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "no_tracker_statuses",
+            "message": "canopy doesn't know this project's tracker statuses yet. Sync the "
+                       "tracker first, then apply the template."})
+    chosen = stage_policy.template(payload.template)
+    stored = await policy_store.policies_of_view(session, view)
+    label = view.tracker or "The tracker"
+    plan = tracker_template.plan(view.columns, chosen, stored,
+                                 {str(slot): name for slot, name in payload.statuses.items()},
+                                 label=label)
+    try:
+        pipeline = policy_store.validate(view.columns, plan.policies, stored)
+    except stage_policy.PolicyError as exc:
+        raise HTTPException(status_code=422, detail={
+            "code": exc.code, "message": str(exc), "column": exc.column}) from exc
+    preview = TemplatePreview(
+        template=chosen.key,
+        columns=[TemplateColumnRead(name=stage.status_name, category=stage.category,
+                                    worked_by=stage.worked_by,
+                                    policy=stage.policy_doc() if stage.has_policy else None)
+                 for stage in pipeline.stages],
+        current_columns=[c.name for c in view.columns], moves=[],
+        wip_enforcement=view.wip_enforcement,
+        tracker=TrackerTemplateRead(
+            tracker=label, dropped=plan.dropped, stages=plan.stages, replaces=plan.replaces,
+            keeps=plan.keeps, notes=plan.notes, problems=plan.problems, digest=plan.digest),
+    )
+    if payload.dry_run:
+        return preview
+    if payload.digest is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "preview_required",
+            "message": "Preview the match first, and send its digest back to apply it."})
+    if payload.digest != plan.digest:
+        raise _preview_stale(f"{label}'s statuses or the rules on them changed since the preview")
+    if plan.problems:
+        problem = plan.problems[0]
+        raise HTTPException(status_code=422, detail={
+            "code": problem.code, "message": problem.message, "slot": problem.slot})
+    pipeline = await _save_policies(session, user, view, plan.policies, team_id=None,
+                                    project_id=project.id, template=chosen.key)
+    await session.commit()
+    await _published(None, project.id)
+    preview.applied = True
+    preview.pipeline = pipeline_read(view, pipeline, can_edit=True)
+    return preview
+
+
 @router.post("/projects/{project_id}/workflow/apply-template", response_model=TemplatePreview)
 async def apply_project_template(
     session: SessionDep, user: PlannerWriter, scope: TokenScopeDep, project_id: int,
@@ -320,11 +376,15 @@ async def apply_project_template(
 ) -> TemplatePreview:
     """Preview (`dry_run`, the default), then save, a template's columns and policies as this
     project's own — the Appendix A one, or `template: "feature-stories"` (docs/LEARNING_SUITE.md
-    §6.1): where each current column's cards go, and WIP enforcement `block`. Saving is
-    human-only."""
+    §6.1): where each current column's cards go, and WIP enforcement `block`. A mirrored
+    project's columns are its tracker's statuses, so there the template brings its policies
+    alone, matched to those statuses (`tracker`). Saving is human-only."""
     project = await _project(session, project_id)
     await ensure_project_editable(session, user, project_id)
-    await _refuse_tracker_owned(session, project)
+    if project.tracking_mode == TrackingMode.mirrored.value:
+        return await _apply_to_tracker(session, user, scope, payload, project)
+    if payload.digest is not None:  # previewed while it was mirrored: no columns were agreed to
+        raise _preview_stale("This project no longer follows a tracker")
     return await _apply_template(session, user, scope, payload, team_id=None,
                                  project_id=project_id)
 
@@ -350,7 +410,7 @@ async def apply_team_template(
 async def _may_edit_view(session: AsyncSession, user: User, view: WorkflowView,
                          project: Project) -> bool:
     if view.scope in ("project", "tracker"):
-        return await project_can_edit(session, user, project)
+        return await project_can_govern(session, user, project)
     if view.scope == "team" and view.team_id is not None:
         return await team_can_manage(session, user, view.team_id)
     return view.scope == "template" and user.role == UserRole.admin

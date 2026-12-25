@@ -13,6 +13,10 @@ import type {
   StageColumn,
   StagePolicyDoc,
   TemplateKey,
+  TemplatePreview,
+  TemplateSlot,
+  TemplateStageMatch,
+  TemplateStatuses,
 } from "../api/types";
 
 /**
@@ -105,6 +109,34 @@ export function checkDef(name: string): CheckDef | undefined {
 export function factOf(check: string, params?: Record<string, unknown> | null): FactKind {
   if (check === "distinct_actor" && params?.by === "session") return "attested";
   return checkDef(check)?.fact ?? "observed";
+}
+
+/** "A", "A and B", "A, B and C". */
+export const listed = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** Why some blocking checks on the done column can't hold a card: a merged pull request moves a
+ *  delegated card there whatever the column asks. Null when none is configured, for the merge
+ *  itself (which a merge meets), and on a tracker's columns (canopy doesn't move those cards). */
+export function mergeBypassNote(
+  column: Pick<StageColumn, "status">,
+  pipeline: Pick<PipelineRead, "scope" | "columns">,
+  checks: CheckDoc[],
+): string | null {
+  const done = pipeline.columns
+    .filter((c) => c.category === "done")
+    .sort((a, b) => a.position - b.position)[0];
+  if (pipeline.scope === "tracker" || done?.status !== column.status) return null;
+  const bypassed = checks.filter(
+    (c) => c.enforcement === "block" && !(c.check === "pr_linked" && c.params?.state !== "open"),
+  );
+  if (!bypassed.length) return null;
+  const named = listed(bypassed.map((c) => `“${checkDef(c.check)?.label ?? c.check}”`));
+  return (
+    `A merge moves the card here whatever this column asks, so ${named} can’t hold a merged card: ` +
+    "canopy records what was missing and raises an alert. To require it before the merge, protect " +
+    "the branch in GitHub."
+  );
 }
 
 /** The conditions that make a person approve a plan / hand-off / sign-off (§9.3). */
@@ -301,11 +333,71 @@ export function claimantsScopeNote(scope: PipelineRead["scope"]): string | null 
     : null;
 }
 
-/** Applying a template resets the setting; say so when some column has it. */
-export function templateClaimantsNote(columns: Pick<StageColumn, "policy">[]): string | null {
-  return columns.some((c) => c.policy?.claimants)
-    ? '"Who may claim" goes back to the default on every column.'
-    : null;
+/** What applying a template does to "Who may claim": the columns it opens, the named lists it
+ *  replaces, or — when it opens none — that the setting goes back to the default. A tracker's
+ *  statuses no stage was matched to keep theirs. */
+export function templateClaimantsNotes(
+  preview: Pick<TemplatePreview, "columns" | "tracker">,
+  columns: Pick<StageColumn, "status" | "policy">[],
+): string[] {
+  const kept = preview.tracker?.keeps ?? [];
+  const opened = preview.columns
+    .filter((c) => c.policy?.claimants?.also === "contributors" && !kept.includes(c.name))
+    .map((c) => c.name);
+  const reset = columns.filter((c) => c.policy?.claimants && !kept.includes(c.status));
+  const named = reset.filter((c) => c.policy?.claimants?.also === "engineers").map((c) => c.status);
+  const signoff =
+    !preview.tracker || preview.tracker.stages.some((s) => s.slot === "signoff" && s.status);
+  const notes: string[] = [];
+  if (opened.length > 0) {
+    notes.push(
+      `${listed(opened)} will be open to anyone in the workspace with an engineer record, except viewers. They can send work back.${signoff ? " Sign-off stays with the people who can plan this project." : ""} You can narrow this later under Who may claim.`,
+    );
+    if (named.length > 0) notes.push(`This replaces the people named on ${listed(named)}.`);
+  } else if (reset.length > 0) {
+    notes.push(
+      kept.length > 0
+        ? `"Who may claim" goes back to the default on ${listed(reset.map((c) => c.status))}.`
+        : '"Who may claim" goes back to the default on every column.',
+    );
+  }
+  return notes;
+}
+
+/** The picker's value for "No status", and for a stage nobody has settled yet. */
+export const NO_STATUS = "\u0000none";
+
+/** A stage's picker value: its status, "No status", or "" while a person must choose. */
+export function stageChoice(
+  stage: Pick<TemplateStageMatch, "slot" | "status" | "matched_by">,
+  picked: TemplateStatuses,
+): string {
+  const mine = picked[stage.slot];
+  if (mine !== undefined) return mine ?? NO_STATUS;
+  return stage.status ?? (stage.matched_by === "none" ? NO_STATUS : "");
+}
+
+/** What stands beside a stage's picker: who works it, and that its match is only a guess; with no
+ *  status nobody does, so the checks that go with it instead, in the policy editor's words. */
+export function stageNote(stage: TemplateStageMatch, picked: TemplateStatuses): string {
+  if (stageChoice(stage, picked) === NO_STATUS) {
+    return stage.left_out?.length ? `Left out: ${stage.left_out.map(checkLabel).join("; ")}` : "";
+  }
+  return [
+    stage.worked_by === "human" ? "a person signs off" : stage.worked_by && `worked by ${stage.worked_by}`,
+    stage.matched_by === "category" && "matched by its category: check it",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** The picks after one picker changed. */
+export function withStageChoice(
+  picked: TemplateStatuses,
+  slot: TemplateSlot,
+  value: string,
+): TemplateStatuses {
+  return { ...picked, [slot]: value === NO_STATUS ? null : value };
 }
 
 function paramText(value: unknown): string {

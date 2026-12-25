@@ -191,7 +191,8 @@ def register(mcp, client) -> None:
         aging/high-WIP work before starting more. Agent work: a card's `delegation` ("agent"
         when a person delegated it to the work queue), `claim` (the session working it: role,
         since, heartbeat age), `gate` (what a person must decide; `parked` when canopy stopped
-        offering it), and each lane's `worked_by` role."""
+        offering it), `waiting_for` (its gate was approved: the checks, usually the pull request's
+        merge, it still waits for), and each lane's `worked_by` role."""
         params = {"sprint": sprint} if sprint else None
         if team_id is not None:
             return await client.get(f"/teams/{team_id}/board", params=params)

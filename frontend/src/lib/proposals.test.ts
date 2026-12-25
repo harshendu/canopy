@@ -22,6 +22,8 @@ import {
   groupItems,
   impactChips,
   includedCount,
+  inputValue,
+  heldText,
   itemAttention,
   itemFacts,
   itemKindLabel,
@@ -32,8 +34,10 @@ import {
   proposalShape,
   reviewPrompt,
   scheduleUntouched,
+  stillHeld,
   timeAgo,
   visibleFacts,
+  waitingProposals,
   withDependents,
   withPrerequisites,
 } from "./proposals";
@@ -340,6 +344,32 @@ describe("the list of changes", () => {
       "Task 9 not found in scope"
     );
   });
+  it("tells a project's owner what a planner's role must apply", () => {
+    const rule = { item_id: 1, title: "Tests first", what: "a delivery rule" };
+    const sprint = { item_id: 2, title: "Pentest", what: "a task's sprint" };
+    const items = [item({ id: 1 }), item({ id: 2, excluded: true }), item({ id: 3 })];
+    expect(stillHeld([rule, sprint], items)).toEqual([rule]); // excluded a moment ago
+    expect(stillHeld(undefined, items)).toEqual([]);
+    expect(heldText([rule, sprint], 3)).toBe(
+      "Only an architect or engineering manager who can plan this project can apply “Tests first” and “Pentest”. " +
+        "Exclude them to apply the rest, or ask one of them to apply the plan."
+    );
+    expect(heldText([rule], 1)).toMatch(/“Tests first”\. Ask one of them to apply the plan\.$/);
+    expect(heldText([rule, rule, rule, rule, rule], 6)).toContain("“Tests first” and 2 more.");
+    expect(itemAttention(item({ id: 1 }), [], undefined, rule)).toEqual({
+      tone: "warn",
+      message:
+        "Only an architect or engineering manager who can plan this project can apply this (a delivery rule). Exclude it, or ask one of them to apply the plan.",
+    });
+  });
+  it("asks for a review only of who may apply it", () => {
+    expect(waitingProposals(1, true)).toBe(
+      "staged change proposal for this project awaits your review — nothing touches the plan until you apply it."
+    );
+    expect(waitingProposals(2, false)).toBe(
+      "staged change proposals for this project await review — nothing touches the plan until someone who can plan it applies them."
+    );
+  });
   it("moves changes that build on each other together", () => {
     const batch = [
       item({ id: 1, ref: "phase", payload: { name: "Hardening", type: "summary" } }),
@@ -560,6 +590,43 @@ describe("rule proposals", () => {
     expect(itemTitle(rule)).toBe("Schema changes come with a migration test");
     expect(groupItems([rule]).map((g) => g.group.label)).toEqual(["Rules"]);
     expect(displayValue("rule", "kind", "attestation", ctx)).toBe("Definition of Done item");
+  });
+
+  const lesson = item({
+    entity_type: "rule",
+    payload: { key: "l-2", title: "Ask finance first", tags: ["lesson", "docs"], paths: [], roles: [] },
+    addable_fields: ["body"],
+  });
+
+  it("says which work a rule is for as the rule's own editor does", () => {
+    const read = Object.fromEntries(itemFacts(lesson, ctx).map((f) => [f.label, f.after]));
+    expect(read).toMatchObject({
+      "Only tasks tagged": "lesson, docs",
+      "Only paths": "any path",
+      Roles: "all roles",
+    });
+    expect(itemFacts(lesson, ctx).find((f) => f.field === "tags")?.editable).toBe(true);
+    // Another change's tags are labels, still not edited here.
+    expect(itemFacts(item({ payload: { name: "T", tags: ["a"] } }), ctx).find((f) => f.field === "tags"))
+      .toMatchObject({ label: "Tags", editable: false });
+  });
+
+  it("edits, clears and puts back a rule's tags", () => {
+    const tags = fieldMeta("rule", "tags");
+    expect(inputValue(["lesson", "docs"])).toBe("lesson, docs");
+    expect(coerceInput(tags, " Finance, export ,, finance")).toEqual(["finance", "export"]);
+    expect(coerceInput(fieldMeta("rule", "paths"), "Web/**")).toEqual(["Web/**"]);
+    expect(coerceInput(tags, " ")).toEqual([]); // no tag, never "no value"
+    expect(buildOverrides(lesson, { tags: [] })).toEqual({ tags: [] });
+    const cleared = { ...lesson, overrides: { tags: [] } };
+    expect(itemFacts(cleared, ctx).find((f) => f.field === "tags")).toMatchObject({
+      after: "any tag",
+      proposed: "lesson, docs",
+    });
+    expect(buildOverrides(cleared, { tags: ["lesson", "docs"] })).toEqual({});
+    const bare = item({ entity_type: "rule", payload: { key: "k", title: "T" }, addable_fields: ["tags"] });
+    expect(addableFields(bare)).toEqual(["tags"]);
+    expect(buildOverrides(bare, { tags: [] })).toEqual({}); // added and left empty: nothing
   });
 });
 

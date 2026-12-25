@@ -16,12 +16,15 @@ import { ChangeList } from "../components/review/ChangeList";
 import { PlanCompare } from "../components/review/PlanCompare";
 import { PageHeader } from "../components/PageHeader";
 import { isPlanner } from "../lib/permissions";
+import { plannedBy } from "../lib/planAccess";
 import {
   buildContext,
   formatDay,
+  heldText,
   impactChips,
   includedCount,
   reviewPrompt,
+  stillHeld,
   timeAgo,
   withDependents,
   withPrerequisites,
@@ -29,6 +32,7 @@ import {
 } from "../lib/proposals";
 import { deltaTone, formatDayDelta } from "../lib/scenarioDiff";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useProjectAccess } from "../lib/useProjectAccess";
 
 const STATUS_BADGE: Record<ProposalStatus, string> = {
   open: "bg-amber-100 text-amber-800",
@@ -67,7 +71,6 @@ export default function ReviewWorkspace() {
   const id = Number(proposalId);
   const qc = useQueryClient();
   const { data: me } = useCurrentUser();
-  const planner = isPlanner(me?.role);
 
   const [view, setView] = useState<View>("plan");
   const [focusIds, setFocusIds] = useState<number[]>([]);
@@ -96,6 +99,11 @@ export default function ReviewWorkspace() {
   });
   const proposal = detail.data;
   const isOpen = proposal?.status === "open";
+  // A project's changes are reviewed by who may plan it (its owner, whatever their role); an
+  // initiative's by a planner.
+  const onProject = proposal?.scope_level === "project";
+  const access = useProjectAccess(onProject ? (proposal?.scope_id ?? null) : null);
+  const planner = onProject ? access.mayPlan : isPlanner(me?.role);
   const preview = useQuery({
     queryKey: ["proposal", id, "preview"],
     queryFn: () => api.get<ProposalPreview>(`/proposals/${id}/preview`),
@@ -200,6 +208,8 @@ export default function ReviewWorkspace() {
   const items = proposal.items;
   const included = includedCount(items);
   const canEdit = planner && isOpen;
+  // What this reviewer may not apply holds the whole plan (it applies all or nothing).
+  const held = canEdit ? stillHeld(proposal.held_items, items) : [];
   const issues = preview.data?.issues;
   const blocked = preview.data ? !preview.data.can_apply && included > 0 : false;
   const justRevised = seenRevision !== null && proposal.revision > seenRevision;
@@ -339,6 +349,8 @@ export default function ReviewWorkspace() {
       {isOpen && preview.data && (
         <ImpactStrip
           preview={preview.data}
+          held={held.length > 0 ? heldText(held, included) : null}
+          onShowHeld={() => openChanges(held.map((h) => h.item_id))}
           onShowIssues={() =>
             openChanges(
               (issues ?? []).map((i) => i.item_id).filter((x): x is number => x !== null)
@@ -424,6 +436,7 @@ export default function ReviewWorkspace() {
           items={items}
           ctx={ctx}
           issues={issues}
+          held={held}
           engineers={engineers.data ?? []}
           canEdit={canEdit}
           focusIds={focusIds}
@@ -433,10 +446,13 @@ export default function ReviewWorkspace() {
         />
       )}
 
-      {isOpen && !planner && (
+      {isOpen && !planner && !(onProject && access.query.isPending) && (
         <p className="text-sm text-slate-400">
-          You can read this proposal; applying or rejecting it needs a planner (architect,
-          engineering manager or admin).
+          {access.query.isError
+            ? "Couldn’t load who can plan this project, so applying and rejecting are hidden."
+            : access.access
+              ? `You can read this proposal; who can plan the project applies or rejects it. ${plannedBy(access.access)}`
+              : "You can read this proposal; applying or rejecting it needs a planner (architect, engineering manager or admin)."}
         </p>
       )}
 
@@ -444,8 +460,14 @@ export default function ReviewWorkspace() {
         <div className="sticky bottom-0 -mx-6 -mb-10 flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white/95 px-6 py-3 backdrop-blur">
           <button
             onClick={() => apply.mutate()}
-            disabled={apply.isPending || included === 0 || blocked}
-            title={blocked ? "Some changes can't apply yet — see the changes list" : undefined}
+            disabled={apply.isPending || included === 0 || blocked || held.length > 0}
+            title={
+              blocked
+                ? "Some changes can't apply yet — see the changes list"
+                : held.length > 0
+                  ? "Some changes aren't yours to apply — see the changes list"
+                  : undefined
+            }
             className="rounded bg-canopy-500 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
           >
             {apply.isPending
@@ -486,6 +508,10 @@ export default function ReviewWorkspace() {
           <span className="ml-auto text-xs text-slate-500">
             {blocked
               ? "Fix or exclude the flagged changes to apply."
+              : held.length > 0
+                ? held.length < included
+                  ? "Exclude the changes that aren’t yours to apply, then apply the rest."
+                  : "None of these changes is yours to apply."
               : included < items.length
                 ? `${items.length - included} excluded · all-or-nothing · schedules replan on apply`
                 : "All-or-nothing · schedules replan on apply"}
@@ -522,9 +548,14 @@ function applyErrorMessage(err: unknown): string {
  *  will it apply. */
 function ImpactStrip({
   preview,
+  held,
+  onShowHeld,
   onShowIssues,
 }: {
   preview: ProposalPreview;
+  /** what this reviewer may not apply, and who can */
+  held: string | null;
+  onShowHeld: () => void;
   onShowIssues: () => void;
 }) {
   const chips = impactChips(preview.counts);
@@ -593,6 +624,15 @@ function ImpactStrip({
           </div>
         </div>
       </div>
+      {held && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-amber-100 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          <span>{held}</span>
+          <button onClick={onShowHeld} className="font-medium underline">
+            Show me
+          </button>
+        </div>
+      )}
+      {!(held && preview.can_apply) && (
       <div
         className={`flex flex-wrap items-center gap-2 border-t px-4 py-2 text-sm ${
           preview.can_apply
@@ -627,6 +667,7 @@ function ImpactStrip({
           </>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -397,7 +397,8 @@ async def upsert_pull_request(
     existing.repo = repo
     existing.title = title
     existing.state = state
-    existing.url = url
+    if url:  # a source that names no address (an ingest) leaves the one the cache holds
+        existing.url = url
     existing.author = author
     existing.remote_updated = updated
     if branch:

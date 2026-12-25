@@ -523,6 +523,25 @@ def effective_payload(item: ProposalItem) -> dict[str, Any]:
     return {**(item.payload or {}), **(item.overrides or {})}
 
 
+def planner_only(item: ProposalItem) -> str | None:
+    """What an item writes that a project's owner may not without a planner's role (§R6): a
+    delivery rule, or a task's sprint. None for a change anyone who plans the project applies."""
+    if item.entity_type == ProposalEntity.rule:
+        return "a delivery rule"
+    return "a task's sprint" if "sprint_id" in effective_payload(item) else None
+
+
+def planner_only_title(item: ProposalItem) -> str:
+    """A `planner_only` item's name as its card shows it: what the thing is called now for an
+    update, the staged name for a create."""
+    values = [effective_payload(item), item.before or {}]
+    if item.action != ProposalAction.create:
+        values.reverse()
+    return next((str(v[field]) for v in values
+                 for field in ("title", "name", "statement", "path_glob") if v.get(field)),
+                f"#{item.entity_id}")
+
+
 def validate_effective(item: ProposalItem) -> None:
     """Shape/whitelist/coerce-check the effective (overridden) payload so a bad inline override is
     rejected at edit time, not deferred to apply. Raises ValueError on any problem."""
@@ -535,6 +554,12 @@ def coerced_fields(item: ProposalItem) -> dict[str, Any]:
     return _validate_payload(item.entity_type, item.action, effective_payload(item))
 
 
+def _not_addable(item: ProposalItem) -> frozenset[str]:
+    """`_NOT_ADDABLE` for this item: a rule's tags say which tasks it is for, so a reviewer may
+    give it some."""
+    return _NOT_ADDABLE - {"tags"} if item.entity_type == ProposalEntity.rule else _NOT_ADDABLE
+
+
 def addable_fields(item: ProposalItem) -> list[str]:
     """Whitelisted fields the proposal does not set yet that a reviewer may add inline (e.g.
     give a staged task an assignee or a deadline) instead of rejecting and restaging."""
@@ -545,7 +570,7 @@ def addable_fields(item: ProposalItem) -> list[str]:
     for ref_key, id_key in _REF_KEYS.get(key, {}).items():
         if ref_key in taken:
             taken.add(id_key)
-    return sorted(allowed - taken - _NOT_ADDABLE)
+    return sorted(allowed - taken - _not_addable(item))
 
 
 def overridable_fields(item: ProposalItem) -> set[str]:
@@ -554,7 +579,7 @@ def overridable_fields(item: ProposalItem) -> set[str]:
     key = (item.entity_type, item.action)
     allowed = _ALLOWED_FIELDS.get(key, frozenset())
     staged = {k for k in (item.payload or {}) if not k.endswith("_ref")} - _SCOPE_FIELDS
-    return staged | set(allowed - _NOT_ADDABLE)
+    return staged | set(allowed - _not_addable(item))
 
 
 def drifted(before: dict[str, Any] | None, current: dict[str, Any] | None) -> bool:
@@ -1466,8 +1491,10 @@ async def _apply_item(
             kind=str(fields.get("kind") or "guidance"),
             enforcement=str(fields.get("enforcement") or "warn"),
             roles=[str(r).strip().lower() for r in fields.get("roles") or [] if str(r).strip()],
-            selector={"tags": [str(t).strip().lower() for t in fields.get("tags") or []],
-                      "components": [], "paths": [str(p) for p in fields.get("paths") or []]},
+            selector={"tags": [str(t).strip().lower() for t in fields.get("tags") or []
+                               if str(t).strip()],
+                      "components": [],
+                      "paths": [str(p) for p in fields.get("paths") or [] if str(p).strip()]},
             created_by_user_id=reviewer_id,  # the person who accepted it: rules stay theirs
         )
         session.add(rule)

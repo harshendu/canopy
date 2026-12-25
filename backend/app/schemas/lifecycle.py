@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.lifecycle import FEATURE_TITLE_LIMIT
+from app.schemas.entities import CardWaitRead
 
 Size = Literal["xs", "s", "m", "l", "xl"]
 StateAction = Literal["pause", "resume", "close", "abandon"]
@@ -287,6 +288,8 @@ class FeatureTaskRead(BaseModel):
     merged_at: datetime | None = None
     assignee_name: str | None = None
     pull_requests: list[FeaturePullRequestRead] = []
+    # Delegated and not claimable yet: what it waits for, and who does it.
+    waits: list[CardWaitRead] = []
 
 
 class FeatureProfileRead(BaseModel):
@@ -388,6 +391,19 @@ class LifecycleSummary(BaseModel):
 
     projects: list[ProjectStages]
     waiting_for_you: list[str]
+
+
+class MyFeatureRead(BaseModel):
+    """A feature that waits on the caller, with the first step that is theirs (My work)."""
+
+    feature_id: int
+    key: str
+    title: str
+    project_id: int
+    stage: str
+    kind: Literal["approval", "decision", "plan", "advance", "close"]
+    action: str  # "Approve the requirements"
+    since: datetime
 
 
 class InitiativeFeatures(BaseModel):

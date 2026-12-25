@@ -219,7 +219,8 @@ export function BoardCardView({
 }
 
 /** Agent work on a card (docs/AGENT_EXECUTION.md §16): parked, a gate waiting on a person (a
- *  link to decide it), the session working it, or simply delegated. */
+ *  link to decide it), a gate approved and waiting for the pull request, the session working it,
+ *  or simply delegated. */
 function AgentBadges({ card, overlay }: { card: Card; overlay: boolean }) {
   if (card.awaiting_move && !card.gate && !card.claim) {
     return (
@@ -247,6 +248,23 @@ function AgentBadges({ card, overlay }: { card: Card; overlay: boolean }) {
         to={`/reviews/gates/${card.gate.id}`}
         {...keepOutOfDrag}
         title={title}
+        className={`rounded px-1 font-medium hover:underline ${tone}`}
+      >
+        {text}
+      </Link>
+    );
+  }
+  if (card.waiting_for) {
+    const waiting = card.waiting_for;
+    const text = `approved · waiting for ${waiting.pull_request ? "the PR" : "checks"}`;
+    const tone = "bg-sky-100 text-sky-800";
+    return overlay ? (
+      <span className={`rounded px-1 font-medium ${tone}`}>{text}</span>
+    ) : (
+      <Link
+        to={`/reviews/gates/${waiting.gate_id}`}
+        {...keepOutOfDrag}
+        title={`${waiting.title} — approved. It moves on once this is met: ${waiting.checks.join("; ")}`}
         className={`rounded px-1 font-medium hover:underline ${tone}`}
       >
         {text}

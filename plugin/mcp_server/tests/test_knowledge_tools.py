@@ -144,3 +144,15 @@ def test_a_refused_stage_reaches_the_session_with_canopys_reason() -> None:
             scope_level="project", scope_id=7, title="Where refunds live", items=[item]))
         assert out["ok"] is False and out["status_code"] == status
         assert out["error"] == detail and out["what_to_do"], detail["code"]
+
+
+def test_a_push_into_a_paused_share_says_who_sees_it() -> None:
+    """H5: the person shared the index, and may no longer share on that project."""
+    paused = FakeClient({("POST", "/knowledge/push"): {
+        "visibility": "personal", "shared_through": None, "share_paused": True}})
+    out = run(_tools(paused, learning_suite)["push_knowledge_index"](project_id=1, entries=[]))
+    assert out["note"] == learning_suite.SHARE_PAUSED and "only you see" in out["note"]
+    shared = FakeClient({("POST", "/knowledge/push"): {
+        "visibility": "shared", "shared_through": "share", "share_paused": False}})
+    out = run(_tools(shared, learning_suite)["push_knowledge_index"](project_id=1, entries=[]))
+    assert "note" not in out

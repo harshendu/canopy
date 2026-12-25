@@ -25,7 +25,9 @@ calls, make only those; the contract below still holds.
    session its first heartbeat does (after your first tool calls) — check anyway.
 2. **Claim.** `claim_work(role=…)` (default role `implementer`; pass `repo="owner/name"` in a
    checkout). A task assigned to someone else is theirs or a planner's, unless a person widened
-   who may claim its review or QA column. It returns the claim **and the brief**. Nothing ready → `claim: null` with
+   who may claim its review or QA column; `agent.can_take` in step 1 lists the ones open to your
+   person ("Reviews and checks you can take" on My work) — offer them, and claim one with its
+   `role` and `task_id` when asked ("review INV-12"). It returns the claim **and the brief**. Nothing ready → `claim: null` with
    `reasons` (and `retry_after_s`): report why and stop — or wait as your runner says
    (`wait_s` ≤ 25). Never start work on a task you haven't claimed. One claim at a time.
 3. **Read the brief.** Sections with `trust: "policy"` — `stage` (your instructions and the
@@ -90,7 +92,7 @@ as `moved_without_clearance`, ends your claim and alerts the team.
 | `invalid_criterion` | a QA case names a criterion the task doesn't have | name the brief's criteria, resubmit |
 | `invalid_branch` (422) | the hand-off's or heartbeat's `branch` isn't a git ref name | send the branch as git names it, or leave it out |
 | `invalid_provenance` (connected) | the suite's provenance or citations have a bad shape (`problems`) | fix them or leave them out, resubmit |
-| `same_actor` (claim refused) | this token (or, where the column reads sessions, this session) did the earlier stage | leave it for another session |
+| `same_actor` (claim refused) | this token (or, where the column reads sessions, this session) did part of the earlier stage, in this round or one before | leave it for whoever `detail_text` names |
 | `role_not_allowed` | this token can't work that role | use a role it has (`roles`) |
 | `approval.required: true` (plan) | a person must approve the plan | stop; the claim has ended |
 | `tracker_transition` in a response | a mirrored ticket: canopy cleared a move it doesn't make | make that move in the tracker, nothing else |

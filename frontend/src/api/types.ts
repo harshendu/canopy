@@ -448,6 +448,8 @@ export interface TracedTask {
   done: boolean;
   implements: boolean;
   governed: boolean;
+  /** It delivers a story of the decision's feature. */
+  feature?: boolean;
 }
 
 export interface TracedPullRequest {
@@ -913,6 +915,8 @@ export interface BoardTaskItem {
   delegation?: Delegation | null;
   claim?: BoardClaim | null;
   gate?: BoardGate | null;
+  /** No open gate: the last one was approved, and the card waits for the next column's checks. */
+  waiting_for?: BoardWaiting | null;
   parked?: boolean;
   /** A mirrored card canopy cleared to move: the status its tracker should show next (§17). */
   awaiting_move?: string | null;
@@ -927,6 +931,16 @@ export interface BoardClaim {
   heartbeat_age_s: number;
   /** Whose session it is: the account's name, `user <id>` when it has none. */
   holder_name?: string | null;
+}
+
+/** An approved gate whose card stays until the next column's checks are met. */
+export interface BoardWaiting {
+  gate_id: number;
+  title: string;
+  /** One of the unmet checks reads the pull request (its merge, usually). */
+  pull_request: boolean;
+  /** What each unmet check says. */
+  checks: string[];
 }
 
 /** The open gate holding a card for a person. */
@@ -962,8 +976,10 @@ export interface BoardLane {
 
 /** What the caller may do on the board. */
 export interface BoardViewer {
-  /** May move any canopy-owned card and edit the workflow. */
+  /** May move any canopy-owned card. */
   can_plan: boolean;
+  /** May edit the project's workflow (never set on a team board, whose settings say it). */
+  can_edit_columns?: boolean;
   /** May move cards assigned to this engineer, or pull an unassigned one. */
   engineer_id: number | null;
   /** Feature `tracking.native` (canopy-owned status) is on. */
@@ -1392,6 +1408,14 @@ export interface DraftAppliedProfile {
   profile: Record<string, unknown>;
 }
 
+/** One thing a delegated card waits for before a session can claim it, and who does it (null:
+ *  it clears by itself). */
+export interface CardWait {
+  code: string;
+  what: string;
+  who: string | null;
+}
+
 export interface DraftLinkResult {
   /** "S-2 → PAY-41" */
   stories: string[];
@@ -1405,6 +1429,8 @@ export interface DraftLinkResult {
   /** The project's intake, when the finalise opened it. */
   intake: string | null;
   notes: string[];
+  /** The delegated cards a session cannot claim yet, and what each waits for. */
+  waits?: { task_id: number; task_key: string | null; waits: CardWait[] }[];
 }
 
 /** `POST /draft-plans/{id}/finalize`: canopy tasks (native) or the bound tracker's items. */
@@ -1856,6 +1882,8 @@ export interface DesignDoc extends DocReference {
 }
 
 export interface DesignDocDetail extends DesignDoc {
+  /** The reader may approve a version of it (a planner on its home, a project's owner). */
+  can_approve: boolean;
   revisions: DocRevision[];
 }
 
@@ -2212,6 +2240,13 @@ export interface ProposalItem {
   addable_fields?: string[];
 }
 
+/** An included change the caller may review but not apply, and what it writes ("a delivery rule"). */
+export interface HeldItem {
+  item_id: number;
+  title: string;
+  what: string;
+}
+
 export interface Proposal {
   id: number;
   scope_level: ProposalScopeLevel;
@@ -2265,6 +2300,8 @@ export type ProposalLookups = Partial<
 >;
 
 export interface ProposalDetail extends Proposal {
+  /** Until these are excluded, the caller's apply is refused. */
+  held_items?: HeldItem[];
   items: ProposalItem[];
   lookups: ProposalLookups;
 }
@@ -2424,13 +2461,30 @@ export interface Team {
   estimate_unit?: EstimateUnit;
 }
 
+/** Someone who may plan a project: a display name and why (`project_owner`, …). */
+export interface ProjectPlanner {
+  name: string;
+  reasons: string[];
+}
+
 export interface ProjectAccess {
   project_id: number;
   initiative_id: number | null;
   initiative_name: string | null;
+  /** May plan the project, whatever their role. */
   can_edit: boolean;
+  /** May also change what controls its work: policies, workflow, rules, who decides a gate. */
+  can_govern: boolean;
+  /** Who may plan it, admins aside; empty while `any_planner`. */
+  planners: ProjectPlanner[];
+  /** How many people that is, admins aside, `any_planner` or not. */
+  planner_count: number;
+  /** Nobody governs the project, so every architect and engineering manager may plan it. */
+  any_planner: boolean;
   leads: InitiativeLead[];
   owner_name: string | null;
+  /** False: the owner has no account to sign in with, so they can't plan; null: no owner. */
+  owner_has_login?: boolean | null;
   pod_name: string | null;
   /** The initiative's team (who leads it). */
   team_name: string | null;
@@ -2563,8 +2617,9 @@ export interface ClaimProfile {
   omitted?: string[];
 }
 
-/** How distinct a review's or a QA report's session was from the hand-off's before it
- *  (docs/LEARNING_SUITE.md §6.2). */
+/** How distinct a review's or a QA report's session was from those of every hand-off
+ *  before it, the weakest of them; `handoff_id` is the latest one's (docs/LEARNING_SUITE.md
+ *  §6.2). */
 export interface Distinctness {
   level: "person" | "token" | "session" | "same";
   label: string;
@@ -2623,7 +2678,7 @@ export interface TaskArtifact {
   author_user_id: number | null;
   work_claim_id: number | null;
   created_at: string;
-  /** A review or a QA report: how distinct its session was from the hand-off's. */
+  /** A review or a QA report: how distinct its session was from the hand-offs'. */
   distinct?: Distinctness | null;
   /** Who recorded it: the account's name, `user <id>` when it has none. */
   author_name?: string | null;
@@ -2903,6 +2958,29 @@ export interface PipelineRead {
   can_edit: boolean;
 }
 
+/** A review or QA check on someone else's task that a column's "Who may claim" opens to the
+ *  signed-in person (GET /work/available). */
+export interface AvailableWorkItem {
+  task_id: number;
+  key: string | null;
+  name: string;
+  project_id: number;
+  project_key: string;
+  project_name: string;
+  status: string | null;
+  stage: string;
+  role: string;
+  hands_off: "review" | "qa_report";
+  built_by: string | null;
+  waiting_since: string | null;
+  named: boolean;
+}
+
+export interface AvailableWork {
+  total: number;
+  items: AvailableWorkItem[];
+}
+
 /** The stage-policy templates a planner may apply (docs/AGENT_EXECUTION.md Appendix A, and
  *  docs/LEARNING_SUITE.md §6.1's feature stories). */
 export type TemplateKey = "agentic-delivery" | "feature-stories";
@@ -2915,6 +2993,36 @@ export interface TemplatePreview {
   wip_enforcement: string;
   applied: boolean;
   pipeline: PipelineRead | null;
+  /** A mirrored project's: the template's stages on the tracker's statuses, policies alone. */
+  tracker?: TrackerTemplate | null;
+}
+
+/** The template's stages a tracker's status can stand for. */
+export type TemplateSlot = "ready" | "work" | "review" | "qa" | "signoff" | "done" | "cancelled";
+
+/** A person's picks: a status, or null for "No status"; a stage left out is matched by canopy. */
+export type TemplateStatuses = Partial<Record<TemplateSlot, string | null>>;
+
+export interface TemplateStageMatch {
+  slot: TemplateSlot;
+  name: string;
+  worked_by: string | null;
+  status: string | null;
+  matched_by: "name" | "category" | "person" | "none" | "unmatched";
+  required: boolean;
+  /** With no status: its own entry checks, left out. */
+  left_out?: CheckDoc[];
+}
+
+export interface TrackerTemplate {
+  tracker: string;
+  stages: TemplateStageMatch[];
+  dropped: { status: string; check: string; slot: TemplateSlot }[];
+  replaces: string[];
+  keeps: string[];
+  notes: string[];
+  problems: { code: string; message: string; slot: TemplateSlot | null }[];
+  digest: string;
 }
 
 export type RuleScope = "workspace" | "team" | "project";
@@ -3377,6 +3485,20 @@ export interface FeatureSpec {
   stories?: FeatureStory[];
 }
 
+/** A feature that waits on the signed-in person, with the first step that is theirs
+ *  (`GET /me/features`). */
+export interface MyFeature {
+  feature_id: number;
+  key: string;
+  title: string;
+  project_id: number;
+  stage: LifecycleStage;
+  kind: "approval" | "decision" | "plan" | "advance" | "close";
+  /** "Approve the requirements" */
+  action: string;
+  since: string;
+}
+
 export interface FeatureTask {
   id: number;
   key: string | null;
@@ -3392,6 +3514,8 @@ export interface FeatureTask {
   /** the assignee engineer's name, never an email address; null with no assignee or no usable name */
   assignee_name: string | null;
   pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
+  /** Delegated and not claimable yet: what it waits for, and who does it. */
+  waits?: CardWait[];
 }
 
 export interface FeatureProfile {
@@ -3620,6 +3744,8 @@ export interface KnowledgeIndex {
   digest: string | null;
   can_share: boolean;
   can_stop: boolean;
+  /** its owner shares it but could no longer make the share: only they see it until they can */
+  paused: boolean;
 }
 
 export interface KnowledgeIndexList {

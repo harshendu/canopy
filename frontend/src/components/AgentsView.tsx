@@ -15,6 +15,7 @@ import {
   waitedPhrase,
 } from "../lib/execution";
 import { featureOn, useFeatures } from "../lib/useFeatures";
+import { useProjectAccess } from "../lib/useProjectAccess";
 import AgentFlowCards from "./AgentFlowCards";
 import AutonomyCard from "./AutonomyCard";
 import StagePolicyPanel from "./StagePolicyPanel";
@@ -33,6 +34,8 @@ export default function AgentsView({
 }) {
   const qc = useQueryClient();
   const features = useFeatures();
+  // The project's owner runs the intake; its columns and their policies take a planner's role.
+  const { mayGovern } = useProjectAccess(projectId);
   const policyOn = featureOn(features, "ai.stage_policy");
   const view = useQuery({
     queryKey: ["agents", projectId],
@@ -136,7 +139,7 @@ export default function AgentsView({
         )}
       </section>
 
-      {policyOn && <StagePolicyPanel projectId={projectId} canApplyTemplate={data.can_manage} />}
+      {policyOn && <StagePolicyPanel projectId={projectId} canApplyTemplate={mayGovern} />}
 
       {policyOn && <AgentFlowCards projectId={projectId} />}
       {policyOn && <AutonomyCard projectId={projectId} />}

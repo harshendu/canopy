@@ -49,6 +49,7 @@ export default function TaskDetailPanel({
   taskId,
   projectId,
   mayPlan,
+  mayGovern,
   mayContribute,
   onClose,
   onStructuralChange,
@@ -56,6 +57,8 @@ export default function TaskDetailPanel({
   taskId: number;
   projectId: number;
   mayPlan: boolean;
+  /** Planning with a planner's role: sprint membership and the risk register. */
+  mayGovern: boolean;
   mayContribute: boolean;
   onClose: () => void;
   /** Called after a save that changed a scheduling input (duration) — lets the parent re-run CPM. */
@@ -130,7 +133,7 @@ export default function TaskDetailPanel({
         )}
 
         <div className="space-y-6 p-4">
-          {task.data && <TaskSprintField task={task.data} projectId={projectId} mayPlan={mayPlan} />}
+          {task.data && <TaskSprintField task={task.data} projectId={projectId} mayPlan={mayGovern} />}
           {task.data && (
             <TaskFields
               task={task.data}
@@ -172,7 +175,7 @@ export default function TaskDetailPanel({
 
           {featureOn(features, "governance.risk") && (
             <section>
-              <RiskRegister scope="task" scopeId={taskId} mayWrite={mayPlan} />
+              <RiskRegister scope="task" scopeId={taskId} mayWrite={mayGovern} />
             </section>
           )}
         </div>

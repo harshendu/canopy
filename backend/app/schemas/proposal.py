@@ -117,8 +117,18 @@ class ProposalRead(BaseModel):
     created_by: str | None = None  # resolved display name of the author
 
 
+class HeldItem(BaseModel):
+    """An included change the caller may review but not apply: it takes a planner's role (§R6)."""
+
+    item_id: int
+    title: str
+    what: str  # what it writes: "a delivery rule", "a task's sprint"
+
+
 class ProposalDetail(ProposalRead):
     items: list[ProposalItemDetail] = Field(default_factory=list)
+    # Until these are excluded, this caller's apply is refused (403 `planner_role_needed`).
+    held_items: list[HeldItem] = Field(default_factory=list)
     # Display names for the ids the items mention, bucketed by kind
     # (`task` | `engineer` | `project` | `initiative` | `spec`) and keyed by the id as a
     # string — so a reader sees "Dana Lee", not `assignee_engineer_id: 14`.

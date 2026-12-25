@@ -109,12 +109,12 @@ describe("how distinct a review's session was", () => {
     role: "implementer",
   };
 
-  it("says it against the build's hand-off, and warns only when it was the same", () => {
+  it("says it against the build's hand-offs, and warns only when it was the same", () => {
     expect(distinctText(d)).toBe(
-      "Compared with the implementer’s hand-off: the same person, a separate session (as the sessions say)",
+      "Compared with the implementer’s hand-offs: the same person, a separate session (as the sessions say)",
     );
     expect(distinctText({ ...d, role: null })).toBe(
-      "Compared with the hand-off: the same person, a separate session (as the sessions say)",
+      "Compared with the hand-offs: the same person, a separate session (as the sessions say)",
     );
     expect(distinctWarns(d)).toBe(false);
     expect(distinctWarns({ ...d, level: "same", label: "the same session" })).toBe(true);

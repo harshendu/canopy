@@ -26,8 +26,9 @@ export default function MyToday() {
     queryFn: () => api.get<MyWorkspace>("/me/workspace"),
   });
   const reviews = useQuery({
-    queryKey: ["proposals", "open"],
-    queryFn: () => api.get<Proposal[]>("/proposals?status=open"),
+    // Those they may apply: another's proposal does not wait for them (G-34).
+    queryKey: ["proposals", "open", "mine"],
+    queryFn: () => api.get<Proposal[]>("/proposals?status=open&mine=true"),
     enabled: proposalsOn,
   });
   const resolveBlocker = useMutation({
@@ -57,7 +58,7 @@ export default function MyToday() {
           <span className="rounded-full bg-amber-500 px-1.5 text-xs font-semibold text-white">
             {reviewCount}
           </span>
-          staged change {reviewCount === 1 ? "proposal" : "proposals"} await your review
+          staged change {reviewCount === 1 ? "proposal" : "proposals"} {reviewCount === 1 ? "awaits" : "await"} your review
         </Link>
       )}
 

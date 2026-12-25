@@ -5,8 +5,15 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.api.deps import CurrentUser, FeatureGate, PlannerWriter, SessionDep
-from app.models.base import UserRole
+from app.api.deps import (
+    CurrentUser,
+    FeatureGate,
+    PlannerWriter,
+    SessionDep,
+    TokenScopeDep,
+    human_only_refusal,
+)
+from app.models.base import TokenScope, UserRole
 from app.models.project import Project
 from app.models.team import Allocation, Engineer, EngineerAvailability, Role
 from app.models.user import User
@@ -79,12 +86,26 @@ async def create_engineer(
 
 @router.patch("/engineers/{engineer_id}", response_model=EngineerRead)
 async def update_engineer(
-    session: SessionDep, _: PlannerWriter, engineer_id: int, payload: EngineerUpdate
+    session: SessionDep, user: PlannerWriter, scope: TokenScopeDep, engineer_id: int,
+    payload: EngineerUpdate,
 ) -> EngineerRead:
+    """An engineer's record. The login it is linked to is an admin's to change, in person: the
+    record may own a project or an initiative or direct a team, and whoever it is linked to
+    holds that seat (USER_FLOWS §R6). A new record is made with its login (`POST`)."""
     engineer = await session.get(Engineer, engineer_id)
     if engineer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "user_id" in changes and changes["user_id"] != engineer.user_id:
+        if user.role != UserRole.admin:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+                "code": "admin_only",
+                "message": "An admin changes which login an engineer is linked to."})
+        if scope == TokenScope.agent:
+            raise human_only_refusal(
+                "Tell the user which login to link; an admin links it on canopy's Team page.",
+                "Which login an engineer is linked to is a person's to change.")
+    for field, value in changes.items():
         setattr(engineer, field, value)
     await session.commit()
     await session.refresh(engineer)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -35,8 +36,10 @@ from app.schemas.entities import (
     BoardResponse,
     BoardTaskRead,
     BoardViewer,
+    BoardWaitingRead,
 )
 from app.services import flow, policy_service, review_criteria, work_service
+from app.services import gates as gate_service
 from app.services.links import external_urls
 from app.services.org import team_project_ids
 from app.services.sprint_service import (
@@ -168,6 +171,8 @@ async def build_board_response(
     urls = await external_urls(session, mirrored_ids)
     by_id = {t.id: t for t in leaves}
     claims, gates = await agent_badges(session, ids)
+    waiting = await approved_waiting(
+        session, [t for t in leaves if t.id not in gates and t.id not in claims])
 
     lanes: list[BoardLaneRead] = []
     for lane in board.lanes:
@@ -201,6 +206,7 @@ async def build_board_response(
                     delegation=t.delegation,
                     claim=claims.get(bt.id),
                     gate=gates.get(bt.id),
+                    waiting_for=waiting.get(bt.id),
                     parked=bt.id in gates and gates[bt.id].parked,
                     awaiting_move=work_service.awaiting_move(t),
                 )
@@ -295,6 +301,47 @@ async def agent_badges(
             age_hours=round(max(0.0, (now - gate.created_at).total_seconds()) / 3600, 1),
         )
     return claims, gates
+
+
+async def approved_waiting(
+    session: AsyncSession, tasks: list[Task]
+) -> dict[int, BoardWaitingRead]:
+    """The cards whose latest gate was approved and still holds them, waiting for the next
+    column's checks (the pull request's merge, usually). Of cards with no open gate or claim."""
+    by_id = {t.id: t for t in tasks if t.id is not None}
+    if not by_id:
+        return {}
+    approved = (
+        await session.execute(
+            select(Gate).where(col(Gate.task_id).in_(list(by_id)),
+                               col(Gate.status) == GateStatus.approved.value,
+                               col(Gate.routed_at).is_(None))
+        )
+    ).scalars().all()
+    held = [g for g in approved
+            if gate_service.holds_card(g, by_id[g.task_id]) and gate_service.unmet_checks(g)]
+    if not held:
+        return {}
+    latest = set(
+        (
+            await session.execute(
+                select(func.max(col(Gate.id)))
+                .where(col(Gate.task_id).in_([g.task_id for g in held]))
+                .group_by(col(Gate.task_id))
+            )
+        ).scalars().all()
+    )
+    out: dict[int, BoardWaitingRead] = {}
+    for gate in held:
+        if gate.id is None or gate.id not in latest:
+            continue
+        unmet = gate_service.unmet_checks(gate)
+        out[gate.task_id] = BoardWaitingRead(
+            gate_id=gate.id, title=gate.title,
+            pull_request=any(str(c.get("check") or "").startswith("pr_") for c in unmet),
+            checks=[str(c.get("message") or "") for c in unmet],
+        )
+    return out
 
 
 async def filter_by_sprint(

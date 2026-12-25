@@ -1,17 +1,16 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.api.deps import (
+    ContributorWriter,
     CurrentUser,
     FeatureGate,
-    PlannerWriter,
     SessionDep,
     current_engineer,
     is_contributor,
-    is_planner,
 )
 from app.core.config import settings
 from app.core.events import publish
@@ -59,13 +58,18 @@ from app.schemas.entities import (
     WhatIfRequest,
 )
 from app.services import design_docs, lifecycle_service, outcomes_service
-from app.services.access import ensure_project_editable, project_can_edit
+from app.services.access import (
+    ensure_project_planner,
+    project_can_edit,
+    project_can_govern,
+)
 from app.services.alerts import (
     AgentWorkFacts,
     AlertBlocker,
     AlertClaim,
     AlertDocFlag,
     AlertGate,
+    AlertMerge,
     AlertMilestone,
     AlertRiskItem,
     AlertSprintTask,
@@ -87,6 +91,7 @@ from app.services.forecast import monte_carlo_forecast, weekly_throughput
 from app.services.metadata import risk_exposure
 from app.services.planner import PlanOutcome, reschedule_project
 from app.services.scheduling import CycleError
+from app.services.stage_policy import Pipeline
 from app.services.workflow import category_of_task
 
 router = APIRouter()
@@ -159,8 +164,8 @@ async def get_gantt(session: SessionDep, _: CurrentUser, project_id: int) -> Gan
 
 
 @router.post("/projects/{project_id}/replan", response_model=ReplanResult)
-async def replan(session: SessionDep, user: PlannerWriter, project_id: int) -> ReplanResult:
-    await ensure_project_editable(session, user, project_id)
+async def replan(session: SessionDep, user: ContributorWriter, project_id: int) -> ReplanResult:
+    await ensure_project_planner(session, user, project_id)
     try:
         outcome = await reschedule_project(session, project_id, persist=True)
     except CycleError as exc:
@@ -199,7 +204,7 @@ async def whatif(
 )
 async def set_baseline(
     session: SessionDep,
-    _: PlannerWriter,
+    user: ContributorWriter,
     project_id: int,
     payload: BaselineRequest | None = None,
 ) -> Baseline:
@@ -207,8 +212,10 @@ async def set_baseline(
 
     Re-baselining is a deliberate, reasoned act — pass a `note` explaining why the plan was
     reset. The event is logged (see `GET .../baselines`) so the schedule-variance reference
-    carries its own history. ("Drift" is reserved for architecture drift, §N.)
+    carries its own history. ("Drift" is reserved for architecture drift, §N.) By who may plan
+    the project.
     """
+    await ensure_project_planner(session, user, project_id)
     tasks = list(
         (
             await session.execute(select(Task).where(Task.project_id == project_id))
@@ -352,12 +359,13 @@ async def board(
 
 async def board_viewer(session: AsyncSession, user: User, project: Project) -> BoardViewer:
     """What the caller may do on this project's board (shared with the team board) — the same
-    rules `POST /tasks/{id}/move` enforces: a planner who may edit the project moves any
+    rules `POST /tasks/{id}/move` enforces: who may plan the project moves any
     canopy-owned card; anyone else who contributes (a planner outside this project included)
     moves their own cards or pulls an unassigned one; a viewer moves nothing."""
     engineer = await current_engineer(session, user) if is_contributor(user) else None
     return BoardViewer(
-        can_plan=is_planner(user) and await project_can_edit(session, user, project),
+        can_plan=await project_can_edit(session, user, project),
+        can_edit_columns=await project_can_govern(session, user, project),
         engineer_id=engineer.id if engineer is not None else None,
         native_enabled=await feature_enabled(session, "tracking.native"),
     )
@@ -427,9 +435,15 @@ async def agent_flow_alert_facts(
         )
     )).scalars().all():
         if event.task_id is not None:
-            skipped = [str(s) for s in (event.data or {}).get("skipped") or []]
-            facts.merged_ahead.append(
-                (event.task_id, task_names.get(event.task_id, f"#{event.task_id}"), skipped))
+            data = event.data or {}
+            facts.merged_ahead.append(AlertMerge(
+                task_id=event.task_id,
+                task_name=task_names.get(event.task_id, f"#{event.task_id}"),
+                skipped=[str(s) for s in data.get("skipped") or []],
+                column=str(data.get("column") or "Done"),
+                unmet=[str(u.get("message") or "") for u in data.get("unmet") or []],
+            ))
+    facts.own_moves = await own_move_facts(session, project_id, pipeline, task_names, recent)
     if await feature_enabled(session, "ai.stage_policy"):
         facts.stale_rules = [
             (e.key, e.rule.title, e.stale_reason or "")
@@ -459,6 +473,38 @@ async def agent_flow_alert_facts(
                 (now - task.clearance_at).total_seconds() / 3600,
             ))
     return facts
+
+
+async def own_move_facts(
+    session: AsyncSession, project_id: int, pipeline: Pipeline, task_names: dict[int, str],
+    since: datetime,
+) -> list[tuple[int, str, list[str]]]:
+    """Cards someone who handed off work on them moved past an undecided decision column, while
+    that still stands: the card is still past the column, and nobody has approved it since."""
+    from app.services import gates
+
+    passed: dict[int, list[str]] = {}
+    for event in (await session.execute(
+        select(WorkEvent).where(
+            WorkEvent.project_id == project_id,
+            WorkEvent.kind == WorkEventKind.moved_past_decision.value,
+            col(WorkEvent.at) >= since,
+        ).order_by(col(WorkEvent.at))
+    )).scalars().all():
+        task = await session.get(Task, event.task_id) if event.task_id is not None else None
+        now = pipeline.stage(task.status) if task is not None else None
+        if (task is None or task.id is None or now is None
+                or now.category == StatusCategory.cancelled):
+            continue
+        approved = await gates.approved_stages(session, task.id, since=event.at)
+        for name in (event.data or {}).get("stages") or []:
+            stage = pipeline.stage(str(name))
+            if (stage is not None and stage.position < now.position
+                    and stage.key not in approved
+                    and stage.status_name not in passed.setdefault(task.id, [])):
+                passed[task.id].append(stage.status_name)
+    return [(task_id, task_names.get(task_id, f"#{task_id}"), stages)
+            for task_id, stages in passed.items() if stages]
 
 
 def _escalate_after_hours(gate: Gate) -> float | None:

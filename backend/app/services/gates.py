@@ -27,6 +27,7 @@ from app.models.architecture import ArchitectureComponent
 from app.models.base import (
     CANOPY_OWNER,
     ActorKind,
+    AgentIntake,
     ArtifactKind,
     ClaimOutcome,
     ClaimState,
@@ -321,11 +322,15 @@ async def checkpoint_decision(
         ) in ("approved", "in_progress", "verified")
         # The task's own criteria: its story's, on a spec with stories (C3).
         criteria = len(await criteria_for_task(session, task))
+    # A decision known through the feature alone says nothing about what this task touches, and a
+    # person accepted it for the whole feature: it informs the brief and the review, and asks
+    # nobody again for every story. An unsettled one still counts unless it is reversible: a door
+    # nobody took yet (or nobody classified) holds the work a reversible one does not.
     facts = ConditionFacts(
         governing=[DecisionFact(d.adr_id, d.number, d.title, d.status, d.reversibility)
-                   for d in binding],
+                   for d in binding if not d.feature_only],
         unsettled=[DecisionFact(d.adr_id, d.number, d.title, d.status, d.reversibility)
-                   for d in unsettled],
+                   for d in unsettled if not d.feature_only or d.reversibility != "two_way"],
         high_criticality=[c.name for c in comps if (c.criticality or "").lower() == "high"],
         spec_approved=spec_ok,
         criteria_count=criteria,
@@ -509,9 +514,100 @@ def blocked_for(gate: Gate, user_id: int) -> Literal["requester", "handed_off"] 
     return "handed_off" if user_id in handed_off else "requester"
 
 
+async def approved_stages(
+    session: AsyncSession, task_id: int, since: datetime | None = None
+) -> set[str]:
+    """The columns (case-folded) whose sign-off or hand-off approval was given after `since` —
+    by default the current round, so an approval never vouches for later rework. An approved
+    plan says nothing about the stage it was made in."""
+    since = since or await policy_service.round_started_at(session, task_id)
+    rows = (
+        await session.execute(
+            select(Gate).where(Gate.task_id == task_id, Gate.status == GateStatus.approved.value,
+                               Gate.kind != GateKind.plan_approval.value)
+        )
+    ).scalars().all()
+    return {
+        g.stage.casefold() for g in rows
+        if g.stage and (since is None or (g.decided_at is not None and g.decided_at >= since))
+    }
+
+
+async def _leaves_out(
+    session: AsyncSession, task: Task, stage: StageDef, user_id: int, authors: list[int]
+) -> bool:
+    """Whether separation of duties keeps this hand-off author from deciding `stage`: by the
+    gate open there, else by the set a gate opened now would get."""
+    assert task.id is not None
+    spec = stage.decision or DecisionSpec()
+    if not spec.exclude_requester:
+        return False
+    held = (
+        await session.execute(
+            select(Gate).where(Gate.task_id == task.id, Gate.status == GateStatus.open.value)
+        )
+    ).scalars().all()
+    gate = next((g for g in held if (g.stage or "").casefold() == stage.key), None)
+    if gate is None:
+        if not await checkpoint_reasons(session, task, spec.when):
+            return False  # the card would have passed straight through
+        gate = Gate(  # never added to the session: only asked who it would leave out
+            task_id=task.id, project_id=task.project_id, kind=spec.kind, origin="column",
+            stage=stage.status_name, title="", approvers=spec.approvers,
+            approver_engineer_ids=list(spec.approver_engineer_ids),
+        )
+        await _separate(session, gate, authors=authors)
+    return user_id in excluded_users(gate)
+
+
+async def note_own_move(
+    session: AsyncSession, task: Task, caller: Caller, previous: str | None
+) -> str | None:
+    """Someone moved a card (from `previous`) on the board. When they handed off work on it and
+    the move takes it past a decision column nobody decided, which would have left them out,
+    record it (`moved_past_decision`, an alert) and return the words for them. The move stands:
+    moves are a person's. Call it before the open gates close."""
+    assert task.id is not None
+    authors = await _handoff_authors(session, task.id)
+    if caller.user_id not in authors:
+        return None
+    project = await session.get(Project, task.project_id)
+    if project is None or project.agent_intake == AgentIntake.off.value:
+        return None
+    pipeline = await policy_service.resolve_pipeline(session, project)
+    before, after = pipeline.stage(previous), pipeline.stage(task.status)
+    if before is None or after is None or after.category == flow.CANCELLED:
+        return None
+    passed = [s for s in pipeline.stages
+              if s.is_decision_column and before.position <= s.position < after.position]
+    decided = await approved_stages(session, task.id) if passed else set()
+    stages = [s.status_name for s in passed if s.key not in decided
+              and await _leaves_out(session, task, s, caller.user_id, authors)]
+    if not stages:
+        return None
+    record_event(session, kind=WorkEventKind.moved_past_decision, project_id=task.project_id,
+                 task_id=task.id, caller=caller,
+                 data={"from": previous, "to": task.status, "stages": stages})
+    return (f"You handed off work on this task and nobody decided {' or '.join(stages)}: "
+            "the card moved, and the project is alerted")
+
+
 # --------------------------------------------------------------------------- #
 # Deciding + routing
 # --------------------------------------------------------------------------- #
+
+
+def holds_card(gate: Gate, task: Task) -> bool:
+    """An approved gate that still holds its card in place until the next column's checks are
+    met: not routed yet, and the card is still in the gate's column. Pure."""
+    return (gate.status == GateStatus.approved.value and gate.routed_at is None
+            and (gate.stage is None or gate.stage.casefold() == (task.status or "").casefold()))
+
+
+def unmet_checks(gate: Gate) -> list[dict[str, Any]]:
+    """The checks an approved gate waited for when it last tried to move its card. Pure."""
+    waiting = (gate.evidence or {}).get("waiting_for") or {}
+    return list(waiting.get("failures") or [])
 
 
 async def _move(
@@ -560,6 +656,7 @@ async def route_approved(session: AsyncSession, gate: Gate, *, author: str) -> b
     if not evaluation.allowed:
         gate.evidence = {**(gate.evidence or {}), "waiting_for": evaluation.to_dict()}
         return False
+    gate.evidence = {k: v for k, v in (gate.evidence or {}).items() if k != "waiting_for"}
     if await _move(session, task, target.status_name, author=author,
                    actor_kind=ActorKind.system.value, gate_id=gate.id):
         gate.routed_at = utcnow()
@@ -969,7 +1066,8 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
     """React to a PR's new review / merge state (called after the PR cache is updated): satisfy
     gates that accept GitHub evidence, retry approved gates waiting for it, and — when a PR is
     merged while its delegated task is still upstream — move the task to done (the board follows
-    reality) and record the stages it skipped. Only for a pull request the sync matched to its
+    reality, whatever done asks) and record the stages it skipped and the done column's blocking
+    checks it did not meet. Only for a pull request the sync matched to its
     task by key: one a hand-off only named never decides a gate or moves a card (§6.4)."""
     effects = PullRequestEffects()
     if pr.task_id is None or pr.link_basis == stage_policy.LINK_NAMED:
@@ -1048,6 +1146,7 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
     for gate in waiting:
         if await route_approved(session, gate, author="canopy"):
             effects.routed += 1
+    await session.flush()  # a refresh drops what is not written yet: a mirrored task's clearance
     await session.refresh(task)
     if (
         pr.merged
@@ -1059,10 +1158,14 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
         done = pipeline.first_of(flow.DONE)
         current = pipeline.stage(task.status)
         if done is not None:
+            ctx = await policy_service.evaluation_context(session, task, pipeline, actor="system")
+            unmet = [{"check": f.check, "label": f.label, "message": f.message}
+                     for f in stage_policy.evaluate(done, ctx).failures]
+            approved = await approved_stages(session, task.id)
             skipped = [
                 s.status_name for s in pipeline.stages
                 if current is not None and current.position <= s.position < done.position
-                and (s.is_agent_stage or s.is_decision_column)
+                and (s.is_agent_stage or s.is_decision_column) and s.key not in approved
             ]
             await work_service.supersede_claims(session, task, "merged_ahead")
             notes: dict[int, str] = {}
@@ -1083,8 +1186,11 @@ async def on_pull_request(session: AsyncSession, pr: PullRequest) -> PullRequest
                 record_event(session, kind=WorkEventKind.merged_ahead_of_stage,
                              project_id=task.project_id, task_id=task.id,
                              actor_kind=ActorKind.system.value,
-                             data={"skipped": skipped, "pr": pr.number, "repo": pr.repo})
-                effects.merged_ahead = bool(skipped)
+                             data={"skipped": skipped, "unmet": unmet,
+                                   "column": done.status_name, "pr": pr.number, "repo": pr.repo})
+                effects.merged_ahead = bool(skipped or unmet)
+                for gate in waiting:  # settled by the merge: they never move the card again
+                    gate.routed_at = gate.routed_at or utcnow()
     return effects
 
 
