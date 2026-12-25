@@ -88,11 +88,10 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 
 ## The recommended way, in one page
 
-**Read this first.** The walkthrough ran canopy and the suite as they stood before five high gaps
-([G-01 to G-05](./GAPS.md)) were closed, two of them only in part. The fixes are on canopy's branch
-`claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name (suite
-0.39.0), **neither merged nor released**. Where a way of working below says *needs these versions*, that
-step was **not run** in this walkthrough. Everything else is what the run did, with the versions it used.
+**Read this first.** The walkthrough ran canopy and the suite as they stood before the five high gaps and the thirteen
+medium ones were worked on ([GAPS.md](./GAPS.md); three are closed only in part). The fixes need canopy with plugin
+0.11.0 and the learning suite at 0.40.0. Where a way of working below says *needs these versions*, that step was
+**not run** in this walkthrough. Everything else is what the run did, with the versions it used.
 
 One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so
 itself: "The plugin is for one person's own use" (its `README.md`, line 507); "One user is assumed"
@@ -132,9 +131,9 @@ So, for several teams and many features at once, with the versions the run used:
   half-done build is not taken over
   ([G-01](./GAPS.md#g-01), [USER_FLOWS §LS5c](../USER_FLOWS.md)).
 - **A peer can review inside canopy's queue**, once a planner widens the Review column (**Execution → Agents →
-  Pipeline**, the column's **Who may claim**), and the suite counts the review for the story when it meets the
-  conditions in [USER_FLOWS §LS5d](../USER_FLOWS.md). A verify or QA done elsewhere still leaves the suite's Verify
-  unmet, and a story reviewed at heavy still needs a suite-run review ([G-02](./GAPS.md#g-02),
+  Pipeline**, the column's **Who may claim**; the `feature-stories` template now opens it), and finds it on **My work**; the suite counts the review for the story when it meets the
+  conditions in [USER_FLOWS §LS5d](../USER_FLOWS.md). A QA report made elsewhere counts for the story's criteria
+  too, but Verify still needs a run by the suite, and a heavy story the suite's own review and verify ([G-02](./GAPS.md#g-02),
   [G-03](./GAPS.md#g-03)). The pull request's review in GitHub stays the second pair of eyes on the code itself.
 - **A feature can be handed over.** canopy holds the state; `feature.py handover export` and `import` carry the PRD
   and design in a file, and `handover keep` keeps a copy somewhere a colleague can reach. Without the colleague's
@@ -144,6 +143,12 @@ So, for several teams and many features at once, with the versions the run used:
   [USER_FLOWS §LS5e](../USER_FLOWS.md)). The knowledge store stays one person's.
 - **Shared knowledge.** The owner of a pushed index shares it in the project's **Governance → Knowledge**, **Share
   with everyone**; `Global` entries stay personal ([G-04](./GAPS.md#g-04)).
+
+- **Fewer steps to know by heart** (the medium gaps): a project's owner can plan it whatever their role but viewer
+  ([G-06](./GAPS.md#g-06)); the finalise and each card say what they wait for ([G-08](./GAPS.md#g-08),
+  [G-09](./GAPS.md#g-09)); My work opens with the features waiting for you ([G-21](./GAPS.md#g-21)); a feature's
+  decisions reach its stories without a link by hand ([G-10](./GAPS.md#g-10)); and a project mirrored from Jira can take
+  a template ([G-29](./GAPS.md#g-29)).
 
 One feature still has **one driver at a time**: the suite's files are one machine's, and canopy's records are what a
 second machine works from.
@@ -2032,8 +2037,8 @@ over in the suite and run the suite's review there (`/deep-context:feature INVEN
 `canopy_feature.py next --feature INVENTORY-F1`, then
 `canopy_feature.py work start --feature INVENTORY-F1 --story S-2 --stage review`). A review made with canopy's
 plugin alone, as here, counts only below heavy, and only when it meets the other conditions too, a verdict for every
-must criterion among them ([`USER_FLOWS.md` §LS5d](../USER_FLOWS.md)). A QA done elsewhere still never counts as
-Verify.
+must criterion among them ([`USER_FLOWS.md` §LS5d](../USER_FLOWS.md)). A QA done elsewhere
+counts for a story's criteria, below heavy, and never as the suite's run.
 
 ### A pull request merges with no approval
 
@@ -2133,15 +2138,15 @@ changed, and that is what a second run is for.
 
 [GAPS.md](./GAPS.md) has all 36, each with the step that showed it. Five are marked high: each decided the
 shape of the way of working, with nothing inside the two products to get around it, or only by giving the work to a
-different person or overriding a product's own check. All five have since been closed (G-03 and G-05 only in part)
-on branches that are **neither merged nor released**; the table's second column says what a rollout needs to know
+different person or overriding a product's own check. All five have since been closed (G-03 and G-05 only in part),
+and so have the thirteen medium ones (G-31 only in part); the table's second column says what a rollout needs to know
 *with these versions*, which this walkthrough did not run.
 
-| Gap | With these versions (needs both branches; not run here) | Still open |
+| Gap | With these versions (canopy's plugin 0.11.0, suite 0.40.0; not run here) | Still open |
 |---|---|---|
 | [G-01](./GAPS.md#g-01) A story's stage cannot go to a second person in the suite | A second machine takes the stories over from canopy and claims a stage | A half-done build; a story built by hand needs the person's `--adopt` |
-| [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A planner widens who may claim the column, and the refusal says who may | Nobody is told they may; the default still refuses |
-| [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | A canopy review that meets the conditions counts for the story's review | Verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review |
+| [G-02](./GAPS.md#g-02) After the first claim, only the claimer or a planner can claim a story's review or QA | A planner widens who may claim the column, and the refusal says who may | No notice is sent (My work lists what one can take); the built-in default still refuses |
+| [G-03](./GAPS.md#g-03) A stage done outside the suite leaves the suite's own checks unmet for good | A canopy review that meets the conditions counts for the story's review, and a QA report for its criteria | Verify still needs the suite's own run; a heavy story needs the suite's review and verify |
 | [G-04](./GAPS.md#g-04) What the suite learned is seen in canopy only by the person who pushed it | The owner shares a project's entries in **Governance → Knowledge** | `Global` stays personal; only the owner can share |
 | [G-05](./GAPS.md#g-05) A feature's working files and the suite's knowledge are one person's, on one machine | The documents are handed over in a file; canopy holds the state | The knowledge store is one person's; a copy must have been made before an unplanned absence |
 

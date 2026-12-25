@@ -44,3 +44,35 @@ knowledge store (it needs its own design; H6 delivers a feasibility note).
 canopy: K1 G-06 · K2 G-07, G-09, H4 · K3 G-08, G-10, G-21 · K4 H2, H3, G-29 · K5 G-20, G-36, H5.
 Suite: S1 H1, H7 · S2 G-08, G-11, G-12, G-13, G-36 · S3 H6. Both: D1 G-31.
 Each brings tests that fail first and its documentation. The register is updated once, at the end.
+
+## 4. As built
+
+Two reviews (technical, UX) before the build and three QA passes after it (permissions, the screens in a browser, the
+suite against the real canopy) changed these points:
+
+- **G-06 is a list, not a role.** The owner plans: tasks, dates, milestones, specs, drafts, proposals, delegation, gates
+  they are not excluded from, the project's repository map. What controls the work (stage policies, workflow, rules,
+  tracking, ownership, the project's own record) still takes a planner's role (`access.project_can_govern`), through a
+  proposal too: what a direct route refuses, applying refuses. Because owning a project now gives rights, making someone
+  an owner takes planning rights on the project as it is, and a person; linking an engineer to another login is an
+  admin's.
+- **The builder's hole.** A review, a QA report and the claim checks compared only the last hand-off. They now compare
+  every hand-off on the task, in any round, and a builder's own GitHub approval does not count.
+- **H1 is narrower than section 1 says.** A QA report settles a story's own criteria that a run left not verified. It
+  never stands for the run, never overrides a failed verdict, and sends nothing to canopy.
+- **G-29 guesses less.** Only Ready, Build, Done and Cancelled match by category; a person picks the review, QA and
+  sign-off statuses, or says there is none, and the preview names the checks that drop. Applying needs the preview's
+  digest.
+- **H5 pauses a share**; it does not end it. It resumes if the owner may share again and nobody stopped it.
+- **A recorded ticket must be the project's.** Finalising a mirrored draft could write over any ticket the connection
+  reaches, once its id was recorded. It now checks the ticket is in the binding's scope.
+- **G-31 was partly out of date.** Plugins on a person's claude.ai account do load in cloud sessions.
+
+### A shared knowledge store (looked at, not built)
+
+Reading one is cheap; several people editing one is not: rows carry a typed name, not a checked person, and the suite
+updates a row by its number, which another person's sort or insert moves. The smallest useful version is a second,
+read-only team sheet per project beside the personal store, written by one named person, with everyone else adding
+proposals to a tab that person reviews, and that sheet registered in canopy as the entries' home document. To decide
+first: who may be that person, whether a must rule may come from the team's sheet without each person's yes, and whether
+stores kept in local files are left out.
