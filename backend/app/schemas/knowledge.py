@@ -115,6 +115,9 @@ class KnowledgePushResult(BaseModel):
     scope: KnowledgeScopeRead
     # how everyone sees what was pushed; null while the index is personal
     shared_through: Literal["home_document", "share"] | None = None
+    # you share this index, but could no longer make that share (a viewer, or no part in the
+    # project): only you see it until you can again
+    share_paused: bool = False
 
 
 class RunTargetRead(BaseModel):
@@ -183,6 +186,8 @@ class KnowledgeIndexRead(BaseModel):
     digest: str | None  # yours only
     can_share: bool
     can_stop: bool
+    # its owner shares it but could no longer make the share: only they see it until they can
+    paused: bool
 
 
 class KnowledgeIndexList(BaseModel):

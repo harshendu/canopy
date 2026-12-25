@@ -15,6 +15,7 @@ import type {
 import {
   actionFor,
   afterRefusal,
+  listedIndexes,
   noticeText,
   shareBody,
   shareRefusalText,
@@ -69,6 +70,7 @@ function index(over: Partial<KnowledgeIndex>): KnowledgeIndex {
     digest: "d1",
     can_share: true,
     can_stop: false,
+    paused: false,
     ...over,
   };
 }
@@ -687,5 +689,38 @@ describe("what a share or a stop said", () => {
 
   it("is nothing before anything was done", () => {
     expect(noticeText(null, [LEO])).toBe("");
+  });
+});
+
+describe("a paused share", () => {
+  const mine = index({ paused: true, share_id: 9, shared_at: AT, can_share: false, can_stop: true });
+  const theirs = index({ ...LEO, shared: false, paused: true, entries: 0, can_stop: true });
+
+  it("tells its owner why nobody else sees it, and that it comes back", () => {
+    expect(sharingRow(mine)).toEqual({
+      text:
+        "example-shop/checkout: sharing is paused, as sharing needs a part in this project; viewers cannot. " +
+        "Only you see its 3 entries. They show to everyone again once you may share here.",
+      button: "Stop sharing",
+    });
+  });
+
+  it("is listed to who may stop it, without a count", () => {
+    expect(listedIndexes([theirs])).toEqual([theirs]);
+    expect(sharingRow(theirs)).toEqual({
+      text:
+        "example-shop/checkout: Leo Martins's sharing is paused, as they may no longer share on this project. " +
+        "Only they see their entries, which show to everyone again once they may.",
+      button: "Stop sharing",
+    });
+  });
+
+  it("is stopped for good, not shared again, by its button", () => {
+    const asked: string[] = [];
+    const yes = (q: string) => Boolean(asked.push(q));
+    expect(actionFor(mine, yes)).toEqual({ stop: 9 });
+    expect(actionFor(theirs, yes)).toEqual({ stop: 5 });
+    expect(asked[0]).toContain("does not start again by itself");
+    expect(asked[1]).toContain("Leo Martins's entries from example-shop/checkout");
   });
 });

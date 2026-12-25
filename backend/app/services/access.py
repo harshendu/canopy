@@ -220,15 +220,30 @@ async def plannable_project_ids(
     """The ids among `projects` the user may plan: `project_can_edit` for many projects at
     once, in at most five queries whatever their number (the learning suite's handshake lists
     every project a session's person may plan)."""
+    return {project_id for _, project_id in await plannable_pairs(session, [user], projects)}
+
+
+async def plannable_pairs(
+    session: AsyncSession, users: Iterable[User], projects: Sequence[Project]
+) -> set[tuple[int, int]]:
+    """Which of `users` may plan which of `projects`, as (user id, project id):
+    `project_can_edit` for all of them at once, in at most five queries whatever their number."""
     ids = {p.id for p in projects if p.id is not None}
-    if not ids or user.role not in OWNERSHIP_ROLES:
-        return ids if user.role == UserRole.admin else set()
-    eng_ids = await engineer_ids_for_user(session, user)
+    people = {u.id: u for u in users if u.id is not None}
+    out = {(uid, pid) for uid, u in people.items() if u.role == UserRole.admin for pid in ids}
+    planners = {uid: u for uid, u in people.items() if u.role in OWNERSHIP_ROLES}
+    if not ids or not planners:
+        return out
+    user_of: dict[int, int] = {}  # engineer -> the planner whose record it is
+    for engineer_id, user_id in (await session.execute(
+        select(Engineer.id, Engineer.user_id).where(
+            col(Engineer.user_id).in_(planners)))).all():
+        user_of[engineer_id] = user_id
     initiative_ids = {p.initiative_id for p in projects if p.initiative_id is not None}
     teams: dict[int, int | None] = {}
     with_leads: set[int] = set()
-    led: set[int] = set()
-    directed: set[int] = set()
+    led: set[tuple[int, int]] = set()  # (user, initiative)
+    directed: set[tuple[int, int]] = set()  # (user, team)
     if initiative_ids:
         teams = {
             row[0]: row[1]
@@ -239,30 +254,27 @@ async def plannable_project_ids(
         with_leads = set((await session.execute(
             select(InitiativeLead.initiative_id).where(
                 col(InitiativeLead.initiative_id).in_(initiative_ids)))).scalars().all())
-        if eng_ids:
-            led = set((await session.execute(
-                select(InitiativeLead.initiative_id).where(
-                    col(InitiativeLead.engineer_id).in_(eng_ids)))).scalars().all())
-            directed = set((await session.execute(
-                select(TeamMember.team_id).where(
-                    col(TeamMember.engineer_id).in_(eng_ids),
-                    TeamMember.role == TeamRole.director))).scalars().all())
-    out: set[int] = set()
+        if user_of:
+            led = {(user_of[row[0]], row[1]) for row in (await session.execute(
+                select(InitiativeLead.engineer_id, InitiativeLead.initiative_id).where(
+                    col(InitiativeLead.engineer_id).in_(user_of)))).all()}
+            directed = {(user_of[row[0]], row[1]) for row in (await session.execute(
+                select(TeamMember.engineer_id, TeamMember.team_id).where(
+                    col(TeamMember.engineer_id).in_(user_of),
+                    TeamMember.role == TeamRole.director))).all()}
     for project in projects:
         if project.id is None:
             continue
-        is_owner = project.owner_engineer_id is not None and project.owner_engineer_id in eng_ids
-        governed = project.owner_engineer_id is not None
-        is_lead = is_director = False
-        if project.initiative_id is not None:  # as `_initiative_facts` reads one initiative
-            team_id = teams.get(project.initiative_id)
-            if project.initiative_id in with_leads or team_id is not None:
-                governed = True
-                is_lead = project.initiative_id in led
-                is_director = team_id is not None and team_id in directed
-        if can_edit(user, governed=governed, is_lead=is_lead, is_director=is_director,
-                    is_project_owner=is_owner):
-            out.add(project.id)
+        owner = user_of.get(project.owner_engineer_id or 0)
+        initiative_id = project.initiative_id
+        team_id = teams.get(initiative_id) if initiative_id is not None else None
+        # as `_initiative_facts` reads one initiative
+        governed = (project.owner_engineer_id is not None or initiative_id in with_leads
+                    or team_id is not None)
+        for uid, user in planners.items():
+            if can_edit(user, governed=governed, is_lead=(uid, initiative_id) in led,
+                        is_director=(uid, team_id) in directed, is_project_owner=owner == uid):
+                out.add((uid, project.id))
     return out
 
 

@@ -9,6 +9,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import select
 
 from app.core import events
@@ -352,7 +353,10 @@ async def test_who_may_stop(client, db_session) -> None:
     shared = (await _share(client, w, "owner", await _mine(client, w, "owner"))).json()
     share_id = shared["share_id"]
 
-    # the role changes (the hand-over case): the share stands, and the owner can still stop it
+    for who in ("stranger", "claimer", "other", "eng"):
+        assert (await _indexes(client, w, who))[0]["can_stop"] is False
+    # the role changes (the hand-over case): the share is paused, and the owner, a planner of
+    # the project and an admin can still stop it
     user = await db_session.get(User, owner)
     assert user is not None
     user.role = UserRole.viewer
@@ -362,7 +366,7 @@ async def test_who_may_stop(client, db_session) -> None:
         resp = await _stop(client, w, who, share_id)
         assert _code(resp) == (403, "not_allowed_to_stop"), who
         assert resp.json()["detail"]["message"] == NOT_ALLOWED_STOP
-        assert (await _indexes(client, w, who))[0]["can_stop"] is False
+        assert await _indexes(client, w, who) == []
     assert (await _stop(client, w, "arch", 10_000)).status_code == 404
     for who in ("owner", "arch", "admin"):
         assert (await _indexes(client, w, who))[0]["can_stop"] is True, who
@@ -531,22 +535,133 @@ async def test_share_and_stop_at_once_take_turns(client, db_session) -> None:
     assert row.id == share_id
 
 
+async def _set_user(session: Any, user_id: int, **values: Any) -> None:
+    user = await session.get(User, user_id, populate_existing=True)
+    assert user is not None
+    for name, value in values.items():
+        setattr(user, name, value)
+    await session.commit()
+
+
 @pytest.mark.asyncio
-async def test_a_share_survives_the_owner_losing_their_role(client, db_session) -> None:
+async def test_a_share_pauses_while_its_owner_could_not_make_it(client, db_session) -> None:
+    """H5: checked at each push and each read; paused, not ended."""
+    w = await _world(client, db_session)
+    arch = w["users"]["arch"]
+    await _push(client, w, "arch", [_rule("[ORG:a1]")])
+    share = (await _share(client, w, "arch", await _mine(client, w, "arch"))).json()
+    assert share["paused"] is False
+    await _set_user(db_session, arch, role=UserRole.viewer)
+
+    assert await _entry_seen(client, w, "eng") == []
+    assert await _indexes(client, w, "eng") == []
+    # the push says so, and what it brings is the owner's alone
+    published: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
+    events._subscribers.add(published)
+    try:
+        later = (await _push(client, w, "arch", [_rule("[ORG:a2]")])).json()
+    finally:
+        events._subscribers.discard(published)
+    assert (later["shared_through"], later["visibility"], later["share_paused"]) == (
+        None, "personal", True)
+    assert published.empty()
+    assert await _entry_seen(client, w, "arch") == ["[ORG:a1]", "[ORG:a2]"]
+    entry = (await _list(client, w, "arch"))["entries"][0]
+    assert (entry["personal"], entry["shared_by"]) == (True, None)
+    mine = await _mine(client, w, "arch")
+    assert (mine["shared"], mine["paused"], mine["entries"], mine["can_share"],
+            mine["can_stop"], mine["stopped_at"]) == (False, True, 2, False, True, None)
+    # who may stop it still can, and is told no count of what is now personal
+    [seen] = await _indexes(client, w, "admin")
+    assert (seen["yours"], seen["shared"], seen["paused"], seen["entries"], seen["titles"],
+            seen["can_stop"]) == (False, False, True, 0, [], True)
+
+    # back in their role, the share stands as it was
+    await _set_user(db_session, arch, role=UserRole.architect)
+    assert await _entry_seen(client, w, "eng") == ["[ORG:a1]", "[ORG:a2]"]
+    again = (await _push(client, w, "arch", [_rule("[ORG:a2]")])).json()
+    assert (again["shared_through"], again["share_paused"]) == ("share", False)
+    assert (await _mine(client, w, "arch"))["shared_at"] == share["shared_at"]
+    # an account switched off publishes nothing
+    await _set_user(db_session, arch, is_active=False)
+    assert await _entry_seen(client, w, "eng") == []
+    # stopped while paused, it does not come back
+    stopped = await _stop(client, w, "admin", share["share_id"])
+    assert (stopped.status_code, stopped.json()["paused"]) == (200, False)
+    await _set_user(db_session, arch, is_active=True)
+    assert await _entry_seen(client, w, "eng") == []
+
+
+@pytest.mark.asyncio
+async def test_a_share_pauses_once_its_owner_has_no_part_in_the_project(
+    client, db_session
+) -> None:
+    w = await _world(client, db_session)
+    user_id = await _person(client, db_session, w, "dev", UserRole.engineer)
+    [eng] = (await db_session.execute(
+        select(Engineer).where(Engineer.user_id == user_id))).scalars().all()
+    task = Task(project_id=w["pay"], name="Build", position=1, assignee_engineer_id=eng.id)
+    db_session.add(task)
+    await db_session.commit()
+    await _push(client, w, "dev", [_rule("[ORG:d]")])
+    assert (await _share(client, w, "dev", await _mine(client, w, "dev"))).status_code == 200
+    assert await _entry_seen(client, w, "eng") == ["[ORG:d]"]
+    task.assignee_engineer_id = None
+    await db_session.commit()
+    assert await _entry_seen(client, w, "eng") == []
+
+
+@pytest.mark.asyncio
+async def test_a_paused_share_takes_no_push_from_a_token_for_another_project(
+    client, db_session
+) -> None:
+    """It would show to everyone once its owner may share again."""
     w = await _world(client, db_session)
     await _push(client, w, "arch", [_rule("[ORG:a1]")])
-    assert (await _share(client, w, "arch", await _mine(client, w, "arch"))).status_code == 200
-    user = await db_session.get(User, w["users"]["arch"])
-    assert user is not None
-    user.role = UserRole.viewer
-    await db_session.commit()
-    assert await _entry_seen(client, w, "eng") == ["[ORG:a1]"]
-    [index] = await _indexes(client, w, "eng")
-    assert index["shared"] is True
-    # their later pushes are still shared, until a person stops it
-    later = await _push(client, w, "arch", [_rule("[ORG:a2]")])
-    assert later.json()["shared_through"] == "share"
-    assert await _entry_seen(client, w, "eng") == ["[ORG:a1]", "[ORG:a2]"]
+    await _share(client, w, "arch", await _mine(client, w, "arch"))
+    await _set_user(db_session, w["users"]["arch"], role=UserRole.viewer)
+    minted = await client.post(f"{API}/auth/agent-token", headers=w["h"]["arch"],
+                               json={"label": "elsewhere", "project_ids": [w["ops"]]})
+    w["h"]["elsewhere"] = {"Authorization": f"Bearer {minted.json()['access_token']}"}
+    resp = await _push(client, w, "elsewhere", [_rule("[ORG:new]")])
+    assert _code(resp) == (403, "token_project_scope")
+
+
+@pytest.mark.asyncio
+async def test_reading_many_shares_takes_no_query_per_share(client, db_session) -> None:
+    w = await _world(client, db_session)
+    counted: list[str] = []
+
+    def count(_c: Any, _cur: Any, statement: str, *_: Any) -> None:
+        counted.append(statement)
+
+    async def queries() -> int:
+        counted.clear()
+        await _list(client, w, "eng")
+        return len(counted)
+
+    async def share(n: int) -> None:
+        who = f"dev{n}"
+        user_id = await _person(client, db_session, w, who, UserRole.engineer)
+        [eng] = (await db_session.execute(
+            select(Engineer).where(Engineer.user_id == user_id))).scalars().all()
+        db_session.add(Task(project_id=w["pay"], name=who, position=n,
+                            assignee_engineer_id=eng.id))
+        await db_session.commit()
+        await _push(client, w, who, [_rule(f"[ORG:{who}]")])
+        assert (await _share(client, w, who, await _mine(client, w, who))).status_code == 200
+
+    bind = db_session.get_bind()
+    event.listen(bind, "before_cursor_execute", count)
+    try:
+        await share(1)
+        one = await queries()
+        for n in range(2, 6):
+            await share(n)
+        assert await queries() == one and one > 0
+    finally:
+        event.remove(bind, "before_cursor_execute", count)
+    assert len(await _entry_seen(client, w, "eng")) == 5
 
 
 @pytest.mark.asyncio

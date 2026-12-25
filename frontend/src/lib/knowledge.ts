@@ -173,9 +173,10 @@ function indexDay(iso: string | null): string {
   return parseUtc(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-/** The indexes the Sharing section lists: the viewer's own and every shared one. */
+/** The indexes the Sharing section lists: the viewer's own, every shared one, and a paused one the
+ *  viewer may stop. */
 export function listedIndexes(indexes: KnowledgeIndex[] | undefined): KnowledgeIndex[] {
-  return (indexes ?? []).filter((i) => i.yours || i.shared);
+  return (indexes ?? []).filter((i) => i.yours || i.shared || i.paused);
 }
 
 /** What the Sharing section says of one index, and its button (null: none). */
@@ -188,6 +189,14 @@ export function sharingRow(index: KnowledgeIndex): { text: string; button: strin
       text += ` Links open ${index.owner}'s knowledge sheet. If you cannot open one, ask ${index.owner} for access.`;
     }
     // a shared index keeps its button with no live entry: what is pushed later is shared too
+    return { text, button: index.can_stop ? "Stop sharing" : null };
+  }
+  if (index.paused) {
+    const text = index.yours
+      ? `${label}: sharing is paused, as sharing needs a part in this project; viewers cannot. Only you see ` +
+        `its ${entryCount(index.entries)}. They show to everyone again once you may share here.`
+      : `${label}: ${index.owner}'s sharing is paused, as they may no longer share on this project. Only they ` +
+        `see their entries, which show to everyone again once they may.`;
     return { text, button: index.can_stop ? "Stop sharing" : null };
   }
   if (index.entries === 0) return { text: `${label}: nothing live to share.`, button: null };
@@ -210,7 +219,7 @@ export function actionFor(
   index: KnowledgeIndex,
   confirm: (question: string) => boolean,
 ): "dialog" | { stop: number } | null {
-  if (!index.shared) return "dialog";
+  if (!index.shared && !index.paused) return "dialog";
   if (index.share_id !== null && confirm(stopConfirm(index))) return { stop: index.share_id };
   return null;
 }
@@ -239,6 +248,10 @@ export function afterRefusal(
 /** What the confirm asks before a share is stopped. */
 export function stopConfirm(index: KnowledgeIndex): string {
   const label = indexLabel(index);
+  if (index.paused) {
+    const whose = index.yours ? label : `${index.owner}'s entries from ${label}`;
+    return `Stop sharing ${whose}?\nSharing is paused now; once stopped, it does not start again by itself. Nothing is deleted.`;
+  }
   return index.yours
     ? `Stop sharing ${label}?\nOnly you will see these entries again. Nothing is deleted.`
     : `Stop sharing ${index.owner}'s entries from ${label}?\nOnly ${index.owner} will see them. ` +

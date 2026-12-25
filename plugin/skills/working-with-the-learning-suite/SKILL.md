@@ -175,7 +175,8 @@ it as printed:
   entries with everyone, in canopy: the project's Governance -> Knowledge tab, Share with
   everyone (never Global). The push's `shared_through` is `share` or `home_document` when
   others see what it sent, null when only you do: for a project push, tell the user where to
-  share; Global (library) entries stay theirs. What `list_knowledge` answers says `shared_by`
+  share; Global (library) entries stay theirs. `share_paused` true means they shared it and may
+  no longer share there, so only they see it: tell them the answer's `note`. What `list_knowledge` answers says `shared_by`
   and `yours` per entry.
 - **An entry** is `{ref, kind, title, level?, state?, home_url?, adr?, components?, counts?,
   targets?}`. `ref` is the suite's id, unique in a push: an item's id (`<pack>.<item>`) for a

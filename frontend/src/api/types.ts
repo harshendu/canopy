@@ -3620,6 +3620,8 @@ export interface KnowledgeIndex {
   digest: string | null;
   can_share: boolean;
   can_stop: boolean;
+  /** its owner shares it but could no longer make the share: only they see it until they can */
+  paused: boolean;
 }
 
 export interface KnowledgeIndexList {
