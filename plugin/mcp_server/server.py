@@ -47,6 +47,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from fastmcp import FastMCP  # noqa: E402
 
 from client import CanopyClient  # noqa: E402
+from refusals import Answering  # noqa: E402
 from tools import (  # noqa: E402
     architecture,
     connectors,
@@ -101,25 +102,28 @@ computes (get_feature). Waiving a check that blocks and abandoning a feature are
 
 mcp = FastMCP("canopy", instructions=INSTRUCTIONS)
 client = CanopyClient()
+# Every tool registers through this: a refusal of canopy's it does not read itself is answered
+# in the plugin's form, never as a bare HTTP error (refusals.py).
+tools_of = Answering(mcp)
 
-projects.register(mcp, client)
-proposals.register(mcp, client)
-planning.register(mcp, client)
-connectors.register(mcp, client)
-team.register(mcp, client)
-architecture.register(mcp, client)
-drafts.register(mcp, client)
-scenarios.register(mcp, client)
-metadata.register(mcp, client)
-docs.register(mcp, client)
-specs.register(mcp, client)
-delivery.register(mcp, client)
-outcomes.register(mcp, client)
-sprints.register(mcp, client)
-tracking.register(mcp, client)
-work.register(mcp, client)
-learning_suite.register(mcp, client)
-lifecycle.register(mcp, client)
+projects.register(tools_of, client)
+proposals.register(tools_of, client)
+planning.register(tools_of, client)
+connectors.register(tools_of, client)
+team.register(tools_of, client)
+architecture.register(tools_of, client)
+drafts.register(tools_of, client)
+scenarios.register(tools_of, client)
+metadata.register(tools_of, client)
+docs.register(tools_of, client)
+specs.register(tools_of, client)
+delivery.register(tools_of, client)
+outcomes.register(tools_of, client)
+sprints.register(tools_of, client)
+tracking.register(tools_of, client)
+work.register(tools_of, client)
+learning_suite.register(tools_of, client)
+lifecycle.register(tools_of, client)
 
 
 class BearerGuard:
