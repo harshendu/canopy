@@ -129,15 +129,15 @@ class ArtifactCreate(BaseModel):
 
 
 class DistinctnessRead(BaseModel):
-    """How distinct a review's or a QA report's session was from the hand-off's before it
-    (docs/LEARNING_SUITE.md §6.2): a different person, a different token, the same person in a
-    separate session, or the same."""
+    """How distinct a review's or a QA report's session was from those of every hand-off before
+    it, the weakest of them (docs/LEARNING_SUITE.md §6.2): a different person, a different token,
+    the same person in a separate session, or the same. `handoff_id` is the latest one's."""
 
     level: Literal["person", "token", "session", "same"]
     label: str
     compared_with: str = "handoff"
     handoff_id: int | None = None
-    role: str | None = None  # the role that built it (the hand-off's claim)
+    role: str | None = None  # the role that built it (the latest hand-off's claim)
     kind: str | None = None  # on a gate: the artifact's kind (review | qa_report)
     artifact_id: int | None = None  # on a gate: the artifact compared
 
@@ -157,7 +157,7 @@ class ArtifactRead(BaseModel):
     author_user_id: int | None = None
     work_claim_id: int | None = None
     created_at: datetime
-    # A review or a QA report: how distinct its session was from the hand-off's (§6.2).
+    # A review or a QA report: how distinct its session was from the hand-offs' (§6.2).
     distinct: DistinctnessRead | None = None
     # The author's name: never an email address, `user <id>` when the account has none.
     author_name: str | None = None

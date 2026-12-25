@@ -725,8 +725,8 @@ alternative G).
 | `verdict` (`kind`, `in`) | the latest review / QA verdict is in the allowed set and not stale | attested by another role |
 | `criteria_met` | every acceptance criterion of the linked spec is met or waived | attested by another role |
 | `attestations_complete` | every Definition-of-Done rule that applies is attested with evidence | attested by the author |
-| `distinct_actor` (`role`) | this claim's token differs from the token that completed the named role's stage | observed |
-| `distinct_issuer` (`role`) | …and so does the person behind the token | observed |
+| `distinct_actor` (`role`) | this claim's token differs from every token that handed off the named role's work, in any round | observed |
+| `distinct_issuer` (`role`) | …and so does the person behind each token | observed |
 
 Each entry carries `enforcement` — `off`, `warn` or `block`, the vocabulary WIP limits already use
 — and `applies_to`: `agents` (the default — agent claims, and canopy's own moves after a gate or

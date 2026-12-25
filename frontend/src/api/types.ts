@@ -2587,8 +2587,9 @@ export interface ClaimProfile {
   omitted?: string[];
 }
 
-/** How distinct a review's or a QA report's session was from the hand-off's before it
- *  (docs/LEARNING_SUITE.md §6.2). */
+/** How distinct a review's or a QA report's session was from those of every hand-off
+ *  before it, the weakest of them; `handoff_id` is the latest one's (docs/LEARNING_SUITE.md
+ *  §6.2). */
 export interface Distinctness {
   level: "person" | "token" | "session" | "same";
   label: string;
@@ -2647,7 +2648,7 @@ export interface TaskArtifact {
   author_user_id: number | null;
   work_claim_id: number | null;
   created_at: string;
-  /** A review or a QA report: how distinct its session was from the hand-off's. */
+  /** A review or a QA report: how distinct its session was from the hand-offs'. */
   distinct?: Distinctness | null;
   /** Who recorded it: the account's name, `user <id>` when it has none. */
   author_name?: string | null;

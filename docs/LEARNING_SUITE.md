@@ -594,11 +594,14 @@ says so; a person can then give the reviewer session a second token from the Age
 A claim knows every session that worked under it (`WorkClaim.session_refs`, at most 20): each claim-bound call
 carries the session's reference, and a held claim handed back to another session records it. By session, the asking
 session is compared with every reference on every claim of the compared role in the current round, so a session that
-was handed another session's build cannot review it. A held claim goes back to a session only once the stage's
+was handed another session's build cannot review it. By either rule it is also compared with every hand-off of that
+role, in any round and whether or not a person had to approve it: on a task sent back and rebuilt by someone else,
+the first builder's code is still in the work, so they are not distinct. The refusal says who can claim it. A held claim goes back to a session only once the stage's
 claim-time checks pass for that session, as a fresh claim would.
 
 Each review, QA report and gate shows how distinct its actors were: "a different person", "a different token", "the
-same person, a separate session", or "the same session". The check, the queue and the labels work standalone too:
+same person, a separate session", or "the same session" — the weakest over every hand-off before the review, with
+the latest one's id. The check, the queue and the labels work standalone too:
 they read claims and tokens, nothing of the suite.
 
 ### 6.3 Provenance and citations
@@ -1968,8 +1971,9 @@ does the work; a person's acts stay a person's. Each part below says whether it 
 - How distinct, in words (pure `stage_policy.distinctness`): "a different person", "a different token", "the same
   person, a separate session (as the sessions say)" and "the same session"; a by-session result is attested, the
   sessions' word (§16.9). With no reference to compare: "the same token, with no session
-  reference to tell its sessions apart". A review or QA report answers `distinct` against the latest hand-off before
-  it: the level, the label, the hand-off and the role that built it. A gate answers the task's latest review and
+  reference to tell its sessions apart". A review or QA report answers `distinct` against every hand-off before
+  it, the weakest of them (§6.2; at first only the latest): the level, the label, the latest hand-off and the role
+  that built it. A gate answers the task's latest review and
   latest QA report, each with its distinctness.
 - Standalone too.
 

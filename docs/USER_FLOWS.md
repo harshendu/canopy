@@ -3389,8 +3389,17 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   same), writes no plan, and releases the claim. A column whose plan checkpoint is required refuses a hand-off with no plan on
   the task (`409 plan_missing`); a column that needs another actor than the implementer
   (`distinct_actor`, §AE6) refuses the claim (`409 not_ready`, reason `same_actor`, with the
-  check's message in `detail_text`) and leaves the task out of that session's queue. Each review
-  and QA report says how distinct its session was from the hand-off's (`distinct`: "a different
+  check's message and who can claim it in `detail_text`) and leaves the task out of that session's
+  queue. **Everyone who handed off the work counts**, not only the last: on a task sent back and
+  rebuilt by someone else, the first builder's code is still in it, so they can't review it or QA it
+  either; nor can the builder of a hand-off a person had to approve. The refusal ends with who can
+  (`A person or an agent token that handed off none of this work can claim it`; by session,
+  a person who handed off none, `or a separate session, naming itself, that worked on none of its
+  hand-offs`; for
+  `distinct_issuer`, only a person who handed off none, and, if nobody is left, a person can move
+  the card or a planner can change the column's check). Each review
+  and QA report says how distinct its session was from the hand-offs' before it, the weakest of
+  them (`distinct`, its `handoff_id` the latest one: "a different
   person", "a different token", "the same person, a separate session (as the sessions say)",
   "the same session"). A
   `fail` verdict sends the task back to the
@@ -3537,8 +3546,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   trail — and **the decision**: approve · request
   changes · reject · answer (with the agent's suggested options) · retry with guidance · take it
   over, each saying what it does; request changes / reject / retry need a note. Each review and
-  QA report on the page says how distinct its session was from the hand-off's ("Compared with
-  the implementer's hand-off: the same person, a separate session (as the sessions say)"; "the
+  QA report on the page says how distinct its session was from the hand-offs' ("Compared with
+  the implementer's hand-offs: the same person, a separate session (as the sessions say)"; "the
   same session" is
   marked), a QA report lists its cases with the criterion each one set, **The session's claim**
   names the claim the gate holds (the one that asked, else the one that made what is under
@@ -3727,7 +3736,8 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (claim-time, `distinct_actor`: `by: token`, the default and observed — another token or
   person — or `by: session` — the same person's separate session counts too, on the sessions'
   word, so the result is **attested** and shows under what a session stated; the asking session
-  is compared with every session of every claim of the compared role this round; with no session
+  is compared with every hand-off of the compared role, in any round, and with every session of
+  every claim of that role this round; with no session
   reference on either claim, `session` falls back to the token rule and says so; a team that
   wants canopy's own observation sets `by: token` and gives each role its own token). A person
   moving a card hits the
@@ -3987,7 +3997,9 @@ with a note when a session stops without handing off.
   `tests/test_stage_policy.py` (pre-approved classes through the API; recurring notes → a rule
   proposal → applied), `tests/test_retro.py`.
 - The queue, connected (C4, §LS5a): pure `stage_policy.distinctness` labels how distinct two
-  actors were and `distinct_actor` reads it by token or by session; `work_service`
+  actors were, `weakest_distinctness` over everyone whose hand-off is in the work
+  (`policy_service.stage_builders`), and `distinct_actor` reads it by token or by session
+  (`claim_refusal`: who can claim instead); `work_service`
   (`distinctness_of`, `artifact_distinctness`, `gate_distinctness`) reads it for artifacts and
   gates; the story template is `stage_policy.feature_stories_template` in `TEMPLATES`, applied by
   `policy_template.apply_template(template=)`, with `suggest_moves` mapping cards by each
@@ -5458,8 +5470,8 @@ team member via `Engineer.user_id` (§A5).
   **`blockers`** — open impediments on your tasks or raised by you (§D0), with flag/resolve in the UI
   — and **`my_sprints`** ("My sprint"): each active sprint you have work in, with just your tasks
   (§C11); **`gates`** — agent work waiting on a decision you may make (§AE4; empty with
-  `ai.work_queue` off), shown as one line, `3 decisions on agent work wait for you`, which opens
-  Today; and **`docs_to_review`** — design docs in review that you approve (a
+  `ai.work_queue` off), shown as one line, `3 decisions wait for you`, which opens
+  Reviews → Decisions; and **`docs_to_review`** — design docs in review that you approve (a
   planner on their home, §V8) — rendered as **Design docs to approve** (Approve in place).
   **My docs** lists your personal docs (§V6).
 - **Note:** if no engineer is linked to the account, the page prompts to have an admin link one on

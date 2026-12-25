@@ -484,10 +484,9 @@ def judge(
         if pull:
             entry_failures = [r.check for r in stage_policy.evaluate(stage, ctx).failures]
         # Who may work it (a different session must review, …): the check's own words, so a
-        # refusal says why — by session or, with no reference to compare, by token.
-        claim_failures = [
-            r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures
-        ]
+        # refusal says why — by session or, with no reference to compare, by token — and who can.
+        refused = stage_policy.evaluate(stage, ctx, phase="claim").failures
+        claim_failures = [stage_policy.claim_refusal(stage, refused)] if refused else []
     return work_queue.readiness(
         facts, work.pipeline, role, intake=work.project.agent_intake, caller=caller, now=now,
         entry_failures=entry_failures, claim_failures=claim_failures, wip_full=work.wip_full,
@@ -1016,13 +1015,13 @@ async def check_held_claim(
     ctx = await policy_service.evaluation_context(
         session, task, pipeline, actor="agent", current=caller.actor_fact(session_ref)
     )
-    failures = [r.message for r in stage_policy.evaluate(stage, ctx, phase="claim").failures]
+    failures = stage_policy.evaluate(stage, ctx, phase="claim").failures
     if failures:
-        detail = ", ".join(failures)
         raise WorkError(
             "not_ready",
             f"Task isn't ready for {claim.role}: {work_queue.REASON_SAME_ACTOR}",
-            409, reasons=[work_queue.REASON_SAME_ACTOR], detail_text=detail,
+            409, reasons=[work_queue.REASON_SAME_ACTOR],
+            detail_text=stage_policy.claim_refusal(stage, failures),
         )
 
 
@@ -1261,9 +1260,11 @@ def provenance_dropped(session: AsyncSession) -> list[str]:
 def distinctness_of(
     artifacts: Sequence[TaskArtifact], claims: dict[int, WorkClaim]
 ) -> dict[int, dict[str, Any]]:
-    """For each review and QA report made under a claim: how distinct its session was from the
-    session of the latest hand-off of its own task before it (a different person, a different
-    token, the same person in a separate session, or the same), keyed by the artifact's id.
+    """For each review and QA report made under a claim: how distinct its session was from
+    those of every hand-off of its own task before it — the weakest of them, since a task handed
+    off again by another session still holds the first one's work (a different person, a
+    different token, the same person in a separate session, or the same), keyed by the
+    artifact's id. `handoff_id` and `role` are the latest of those hand-offs'.
     `artifacts` may hold several tasks' work, and must hold their hand-offs; `claims` the
     claims they name. Pure."""
     handoffs = sorted(
@@ -1286,9 +1287,13 @@ def distinctness_of(
         judged = claims.get(artifact.work_claim_id)
         if built is None or judged is None:
             continue
-        level, label = stage_policy.distinctness(
-            policy_service.claim_actor(built), policy_service.claim_actor(judged)
+        builders = [claims.get(int(h.work_claim_id or 0)) for h in before]
+        found = stage_policy.weakest_distinctness(
+            [policy_service.claim_actor(b) for b in builders if b is not None],
+            policy_service.claim_actor(judged),
         )
+        assert found is not None  # `built` is one of them
+        level, label = found
         out[artifact.id] = {"level": level, "label": label, "compared_with": "handoff",
                             "handoff_id": handoff.id, "role": built.role}
     return out
@@ -1322,7 +1327,7 @@ async def artifact_distinctness(
 
 async def gate_distinctness(session: AsyncSession, task_id: int) -> list[dict[str, Any]]:
     """What a gate shows of its task's work (§6.2): the latest review and QA report, each with
-    how distinct its session was from the hand-off's."""
+    how distinct its session was from the hand-offs' (`distinctness_of`)."""
     latest = [
         a for a in (await latest_artifact(session, task_id, ArtifactKind.review),
                     await latest_artifact(session, task_id, ArtifactKind.qa_report))

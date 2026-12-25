@@ -84,6 +84,17 @@ async def unfinished_predecessors(
     return out
 
 
+async def round_started_at(session: AsyncSession, task_id: int) -> Any:
+    """When the current round of work began: the last return for rework (None = the first)."""
+    return (
+        await session.execute(
+            select(WorkEvent.at)
+            .where(WorkEvent.task_id == task_id, WorkEvent.kind == WorkEventKind.returned.value)
+            .order_by(col(WorkEvent.at).desc())
+        )
+    ).scalars().first()
+
+
 async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[PullRequest]:
     """The pull requests linked to a task, the most recently changed first."""
     return list(
@@ -200,6 +211,23 @@ def stage_actors(claims: Sequence[WorkClaim], started: Any) -> dict[str, ActorFa
         actor = out.get(claim.role)
         if actor is not None and (started is None or claim.claimed_at >= started):
             actor.session_refs = actor.session_refs | claim_refs(claim)
+    return out
+
+
+def stage_builders(
+    artifacts: Sequence[TaskArtifact], claims: Sequence[WorkClaim]
+) -> dict[str, list[ActorFact]]:
+    """Per role, everyone whose hand-off is among a task's `artifacts`, oldest first, from the
+    task's claims: a task sent back and handed off again by someone else still holds the first
+    one's work, and a hand-off a person had to approve is one too, though its claim ended
+    `gated`. A review isn't one: a later review replaces it. Pure."""
+    by_id = {c.id: c for c in claims}
+    claim_ids = [int(a.work_claim_id) for a in sorted(artifacts, key=lambda a: int(a.id or 0))
+                 if a.kind == ArtifactKind.handoff.value and a.work_claim_id is not None]
+    out: dict[str, list[ActorFact]] = {}
+    for claim in (by_id.get(cid) for cid in dict.fromkeys(claim_ids)):
+        if claim is not None:
+            out.setdefault(claim.role, []).append(claim_actor(claim))
     return out
 
 
@@ -351,6 +379,7 @@ async def evaluation_contexts(
             rule_enforcement=rule_enforcement,
             current=current,
             stage_actors=actors[task.id],
+            builders=stage_builders(mine, claims.get(task.id, [])),
         )
     return out
 
