@@ -109,5 +109,6 @@ Connected or standalone, these wait for a person: approving a document (the PRD,
 the validation report); accepting or rejecting a one-way decision; finalising a plan; signing
 QA off; waiving a check that blocks; abandoning or deleting a feature; changing a project's
 profile or a floor. Tell the user what waits and why
-(`waits`, `get_workspace_context.lifecycle.waiting_for_you`), and point them at the feature's
+(`waits`, `get_workspace_context.lifecycle.waiting_for_you`: the same list as **Features waiting
+for you** on their My work page, with the features ready to move on), and point them at the feature's
 cockpit in canopy (`/projects/<id>/features/<KEY>`).

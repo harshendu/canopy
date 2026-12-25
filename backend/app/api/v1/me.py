@@ -28,7 +28,8 @@ from app.schemas.entities import (
     MyWorkspaceResponse,
     TaskRead,
 )
-from app.services import design_docs
+from app.schemas.lifecycle import MyFeatureRead
+from app.services import design_docs, lifecycle_service
 from app.services.features import feature_enabled
 
 router = APIRouter()
@@ -184,6 +185,22 @@ async def my_workspace(session: SessionDep, user: CurrentUser) -> MyWorkspaceRes
         gates=await my_gates(session, user),
         docs_to_review=docs_to_review,
     )
+
+
+@router.get("/features", response_model=list[MyFeatureRead])
+async def my_features(session: SessionDep, user: CurrentUser) -> list[MyFeatureRead]:
+    """The features waiting for this person, one row each with the first step that is theirs: an
+    approval, a one-way decision, a plan to finalise, or a feature whose checks all pass and
+    which they may move on. Empty with `planning.lifecycle` off."""
+    return [
+        MyFeatureRead.model_validate({
+            "feature_id": loaded.feature.id, "key": loaded.feature.key,
+            "title": loaded.feature.title, "project_id": loaded.feature.project_id,
+            "stage": loaded.feature.stage, "kind": step.kind, "action": step.action,
+            "since": step.since,
+        })
+        for loaded, step in await lifecycle_service.steps_for(session, user)
+    ]
 
 
 @router.get("/today", response_model=MyTodayResponse)

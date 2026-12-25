@@ -3389,6 +3389,20 @@ export interface FeatureSpec {
   stories?: FeatureStory[];
 }
 
+/** A feature that waits on the signed-in person, with the first step that is theirs
+ *  (`GET /me/features`). */
+export interface MyFeature {
+  feature_id: number;
+  key: string;
+  title: string;
+  project_id: number;
+  stage: LifecycleStage;
+  kind: "approval" | "decision" | "plan" | "advance" | "close";
+  /** "Approve the requirements" */
+  action: string;
+  since: string;
+}
+
 export interface FeatureTask {
   id: number;
   key: string | null;

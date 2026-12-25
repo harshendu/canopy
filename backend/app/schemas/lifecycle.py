@@ -393,6 +393,19 @@ class LifecycleSummary(BaseModel):
     waiting_for_you: list[str]
 
 
+class MyFeatureRead(BaseModel):
+    """A feature that waits on the caller, with the first step that is theirs (My work)."""
+
+    feature_id: int
+    key: str
+    title: str
+    project_id: int
+    stage: str
+    kind: Literal["approval", "decision", "plan", "advance", "close"]
+    action: str  # "Approve the requirements"
+    since: datetime
+
+
 class InitiativeFeatures(BaseModel):
     """The initiative cockpit's strip: its projects' features by stage."""
 

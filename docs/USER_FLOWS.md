@@ -4931,8 +4931,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   and how many wait on a person, each opening its cockpit.
 - **API:** `GET /api/v1/initiatives/{id}/features?include_closed=false` (gated
   `portfolio.initiatives` as well) · `GET /api/v1/lifecycle/summary` (each project's live
-  features by stage and the number waiting on a person, and up to five features that wait on the
-  caller: approvals and one-way decisions in projects they plan). **MCP:**
+  features by stage and the number waiting on a person — approvals and one-way decisions,
+  whoever's they are — and up to twenty features that wait on the caller, the list of My work
+  (§M1) in canopy's own words). **MCP:**
   `list_features(initiative_id=…)`; `get_workspace_context.lifecycle` (null with the gate off),
   which the skill `working-a-feature` reads first.
 
@@ -5347,8 +5348,20 @@ Makes engineers first-class (v1 had no engineer-facing surface). A logged-in use
 team member via `Engineer.user_id` (§A5).
 
 ### M1. My work
+- **Features waiting for you** (first on the page; hidden when none, and with
+  `planning.lifecycle` off): one row per active feature with the first step that is yours, the
+  longest wait first and those ready to move on last — *Approve the requirements* / *the design*,
+  *Sign off QA*, *Settle a decision* (one-way), *Finalise the plan* (a draft plan with tasks) or
+  *Ready to move to Release* / *Ready to close* (every exit check passes). Approvals, decisions
+  and plans are for whoever may take them in canopy (a planner of the project; for a sign-off, an
+  approver its gate does not exclude); moving on is the feature's owner's too. Plan, build and
+  review pass by themselves (§FL3), so they are never "ready". A row opens the feature; five
+  rows, then **Show all**. **API:** `GET /api/v1/me/features`; a session reads the same list as
+  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N sign-offs wait for you" under it
+  counts the open gates you may decide and links to **Reviews → Decisions** (§AE4).
 - **UI:** `/me` (also "My work" at the top of the sidebar) → the user's profile (role + linked
-  engineer's GitHub / timezone / committed hours / skill tags), their **assigned open tasks**
+  engineer's GitHub / timezone / committed hours / skill tags), what waits for them (above), the
+  **design docs to approve**, **My sprint**, their **assigned open tasks**
   (most-critical first, then soonest due), and the **decisions they own** and **decisions to
   review** — each linking into the owning project's Gantt / Decisions tab.
 - **API:** `GET /api/v1/me/workspace` · **MCP:** `my_workspace`. The response also includes
@@ -5531,9 +5544,9 @@ backlog:
 - The learning suite across machines (§LS5c to §LS5e): canopy's pages show a review and its
   verdict per criterion (§AE3), but not whether the suite counts it for the story; that is worked
   out in the suite at each check.
-- Feature lifecycle (§FL): the features that wait on a person reach a session through
-  `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
-  cards, the initiative strip and the alerts show the waits; where an idea came from
+- Feature lifecycle (§FL): a plan to finalise and a feature ready to move on are on My work and
+  in a session's summary only — the board's cards, the initiative strip, the alerts and the
+  measures count approvals and one-way decisions; where an idea came from
   (`source_kind`, `source_label`, `source_url`) is set through the API, a tool or a proposal
   item, and the cockpit shows it without editing it.
 - *(closed previously: G5 blast radius; Risk (§Q) + portfolio scores (§B1); user/role mgmt (A3) +
