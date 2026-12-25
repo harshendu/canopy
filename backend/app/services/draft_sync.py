@@ -45,7 +45,9 @@ from app.models.draft import DraftPlan, DraftTask
 from app.models.integration import Connection, ExternalRef
 from app.models.project import Project, Task
 from app.schemas.entities import (
+    CardWaitRead,
     DraftAppliedProfile,
+    DraftCardWaits,
     DraftFinalizeResult,
     DraftLinkResult,
     DraftPushRecord,
@@ -361,12 +363,32 @@ def keep_notes(plan: DraftPlan, notes: list[str], *, source: str, replace: bool)
     plan.link_notes = kept[-plan_links.NOTES_LIMIT:] or None
 
 
-def link_result(report: plan_links.LinkReport, intake: str | None = None) -> DraftLinkResult:
+async def _card_waits(
+    session: AsyncSession, project: Project, plan: DraftPlan
+) -> list[DraftCardWaits]:
+    """What each delegated card of the plan still waits for before a session can claim it."""
+    await session.flush()
+    ids = [d.task_id for d in await _plan_tasks(session, plan.id or 0) if d.task_id is not None]
+    waits = await work_service.card_waits(session, project, ids)
+    out: list[DraftCardWaits] = []
+    for task_id in ids:
+        task = await session.get(Task, task_id) if task_id in waits else None
+        if task is not None:
+            out.append(DraftCardWaits(task_id=task_id, task_key=task.key, waits=[
+                CardWaitRead(**vars(w)) for w in waits[task_id]]))
+    return out
+
+
+def link_result(
+    report: plan_links.LinkReport, intake: str | None = None,
+    waits: list[DraftCardWaits] | None = None,
+) -> DraftLinkResult:
     return DraftLinkResult(
         stories=report.stories, specs=report.specs, dependencies=report.dependencies,
         dependencies_updated=report.dependencies_updated, profiles=report.profiles,
         applied_profiles=[DraftAppliedProfile(**p) for p in report.applied_profiles],
         delegated=report.delegated, intake=intake, notes=report.notes,
+        waits=waits or [],
     )
 
 
@@ -453,6 +475,7 @@ async def finalize_plan(
         keep_notes(plan, report.notes, source="finalise", replace=True)
         if report.dependencies:
             await tracker_sync.replan(session, {plan.project_id})
+        waits = await _card_waits(session, project, plan)
         await session.commit()
         await publish({"type": "draft_push", "project_id": plan.project_id, "plan_id": plan_id})
         await _announce_work(plan.project_id, report, intake)
@@ -465,7 +488,7 @@ async def finalize_plan(
             updated=updated,
             failed=failed,
             results=results,
-            links=link_result(report, intake),
+            links=link_result(report, intake, waits),
             delegate_on_link=plan.delegate_on_link,
         )
 
@@ -475,6 +498,7 @@ async def finalize_plan(
     intake = await _open_intake(session, project, person, report) if open_intake else None
     keep_notes(plan, report.notes, source="finalise", replace=True)
     _mark_synced(plan)
+    waits = await _card_waits(session, project, plan)
     await session.commit()
     await publish({"type": "draft_push", "project_id": plan.project_id, "plan_id": plan_id})
     await publish({"type": "replan", "project_id": plan.project_id})
@@ -486,7 +510,7 @@ async def finalize_plan(
         updated=updated,
         failed=0,
         results=results,
-        links=link_result(report, intake),
+        links=link_result(report, intake, waits),
     )
 
 

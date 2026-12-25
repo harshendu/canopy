@@ -448,6 +448,8 @@ export interface TracedTask {
   done: boolean;
   implements: boolean;
   governed: boolean;
+  /** It delivers a story of the decision's feature. */
+  feature?: boolean;
 }
 
 export interface TracedPullRequest {
@@ -1404,6 +1406,14 @@ export interface DraftAppliedProfile {
   profile: Record<string, unknown>;
 }
 
+/** One thing a delegated card waits for before a session can claim it, and who does it (null:
+ *  it clears by itself). */
+export interface CardWait {
+  code: string;
+  what: string;
+  who: string | null;
+}
+
 export interface DraftLinkResult {
   /** "S-2 → PAY-41" */
   stories: string[];
@@ -1417,6 +1427,8 @@ export interface DraftLinkResult {
   /** The project's intake, when the finalise opened it. */
   intake: string | null;
   notes: string[];
+  /** The delegated cards a session cannot claim yet, and what each waits for. */
+  waits?: { task_id: number; task_key: string | null; waits: CardWait[] }[];
 }
 
 /** `POST /draft-plans/{id}/finalize`: canopy tasks (native) or the bound tracker's items. */
@@ -3389,6 +3401,20 @@ export interface FeatureSpec {
   stories?: FeatureStory[];
 }
 
+/** A feature that waits on the signed-in person, with the first step that is theirs
+ *  (`GET /me/features`). */
+export interface MyFeature {
+  feature_id: number;
+  key: string;
+  title: string;
+  project_id: number;
+  stage: LifecycleStage;
+  kind: "approval" | "decision" | "plan" | "advance" | "close";
+  /** "Approve the requirements" */
+  action: string;
+  since: string;
+}
+
 export interface FeatureTask {
   id: number;
   key: string | null;
@@ -3404,6 +3430,8 @@ export interface FeatureTask {
   /** the assignee engineer's name, never an email address; null with no assignee or no usable name */
   assignee_name: string | null;
   pull_requests: { repo: string; number: number; state: string; merged: boolean; url: string | null }[];
+  /** Delegated and not claimable yet: what it waits for, and who does it. */
+  waits?: CardWait[];
 }
 
 export interface FeatureProfile {

@@ -4,6 +4,7 @@
  * confirm wording, and what stops it. The project's tracking mode decides — never assume Jira.
  */
 import type {
+  CardWait,
   Connection,
   DraftDependency,
   DraftLinkNote,
@@ -169,6 +170,27 @@ export function dependencyLabel(
   return `${name(dep.predecessor_id)} → ${name(dep.successor_id)} (${dep.type}${lag})`;
 }
 
+/** "Move it to Ready, where the implementer pulls from (a planner of the project)". */
+export function waitLine(w: CardWait): string {
+  return w.who ? `${w.what} (${w.who})` : w.what;
+}
+
+/** What the delegated cards still wait for before a session can claim them: a line per wait,
+ *  naming the cards that share it. */
+export function cardWaitLines(cards: DraftLinkResult["waits"]): string[] {
+  const byWait = new Map<string, string[]>();
+  for (const card of cards ?? []) {
+    for (const w of card.waits) {
+      const line = waitLine(w);
+      byWait.set(line, [...(byWait.get(line) ?? []), card.task_key ?? `Task #${card.task_id}`]);
+    }
+  }
+  return [...byWait].map(([line, keys]) => {
+    const named = keys.length > 1 ? `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}` : keys[0];
+    return `Before a session can claim ${named}: ${line}`;
+  });
+}
+
 /** What finalising linked, a line each (§5.3): the stories' tasks, the dependencies, the
  *  profiles and the delegation, then a note for anything it did not link. */
 export function linkLines(links: DraftLinkResult | null | undefined, delegateOnLink = false): string[] {
@@ -191,7 +213,7 @@ export function linkLines(links: DraftLinkResult | null | undefined, delegateOnL
   }
   if (links.delegated > 0) lines.push(`${count(links.delegated, "task")} delegated to agents`);
   if (links.intake) lines.push(`The project's agent intake is ${links.intake}.`);
-  return [...lines, ...links.notes];
+  return [...lines, ...cardWaitLines(links.waits), ...links.notes];
 }
 
 /** What linking a plan's tasks could not do, as the plan keeps it (newest first): the

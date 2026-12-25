@@ -444,8 +444,9 @@ def register(mcp, client) -> None:
           connected) or alone (standalone, with its `reason`), the contract's version and the
           link to the suite's knowledge home (skill `working-with-the-learning-suite`).
         - `lifecycle`: each project's live features by stage and how many wait on a person,
-          and `waiting_for_you` (features whose approval or one-way decision waits on this
-          user — tell them; only they decide, in canopy). Null when features are off (skill
+          and `waiting_for_you` (the features waiting on this user: an approval, a one-way
+          decision, a plan to finalise, or every check passing so they can move it on — tell
+          them; approvals, decisions and plans are only theirs, in canopy). Null when features are off (skill
           `working-a-feature`).
         - `design_docs.checks_due`: tracked design docs a session should open and re-check
           (`get_doc_worklist`; skill `tracking-design-docs`). `design_docs.artifact_sync`:

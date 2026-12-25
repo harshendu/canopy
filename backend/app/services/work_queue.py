@@ -266,6 +266,98 @@ def readiness(
     return Readiness(ready=True, stage=name, pull=pull)
 
 
+@dataclass
+class CardWait:
+    """One thing a delegated card waits for before a session can claim it, and whose it is
+    (None: it clears by itself)."""
+
+    code: str
+    what: str
+    who: str | None = None
+
+
+PLANNER = "a planner of the project"
+
+
+def card_waits(
+    task: TaskFacts,
+    pipeline: Pipeline,
+    *,
+    intake: str,
+    now: datetime,
+    tracker: str | None = None,
+    sprint: str | None = None,
+    sprint_tracker: str | None = None,
+    depends_on: Sequence[str] = (),
+) -> list[CardWait]:
+    """Everything between a delegated card and its next claim, at once, where `readiness` gives
+    one role's first reason. `tracker` owns the card's status (None: canopy); `sprint` is the
+    team's active sprint and `sprint_tracker` who owns its membership; `depends_on` the tasks not
+    done yet that the next stage's check blocks on. A card already claimed, closed or past the
+    last agent stage waits for nothing here."""
+    if (not task.delegated or task.is_summary or task.category in (flow.DONE, flow.CANCELLED)
+            or claim_is_live(task.active_claim, now)):
+        return []
+    if task.open_gates:
+        return [CardWait(REASON_GATE_OPEN, "Decide what it asks", "whoever the gate names, in "
+                         "Reviews > Decisions")]
+    if task.awaiting_move:
+        return [CardWait(REASON_AWAITING_TRACKER, f"Move it to {task.awaiting_move} in "
+                         f"{tracker or 'its tracker'}", "whoever may move it there")]
+    stage, pull = next_agent_stage(task, pipeline)
+    if stage is None:
+        return []
+    out: list[CardWait] = []
+    if intake != AgentIntake.on.value:
+        out.append(CardWait(
+            REASON_INTAKE_PAUSED if intake == AgentIntake.paused.value else REASON_INTAKE_OFF,
+            "Switch the project's agent intake on", PLANNER))
+    if not any(locate(task, pipeline, role)[0] for role in pipeline.roles()):
+        feeders = [f.status_name for f in pipeline.feeders(stage)]
+        to = " or ".join(feeders or [stage.status_name])
+        what = (f"Move it to {to}, where the {stage.worked_by} "
+                f"{'pulls from' if feeders else 'works'}")
+        if tracker is not None:
+            what += f", in {tracker}"
+        out.append(CardWait(REASON_NOT_IN_STAGE, what,
+                            "whoever may move it there" if tracker is not None
+                            else f"{PLANNER} or its assignee"
+                            if task.assignee_engineer_id is not None
+                            else f"{PLANNER}, or a contributor who takes it"))
+    if task.in_active_sprint is False:
+        what = f"Add it to the active sprint ({sprint})" if sprint else \
+            "Start a sprint with it: the team has none active"
+        out.append(CardWait(
+            REASON_NOT_IN_SPRINT, f"{what}, in {sprint_tracker}" if sprint_tracker else what,
+            "whoever plans the sprint there" if sprint_tracker
+            else "the team's director or manager, or a planner of its projects"))
+    if task.open_blockers:
+        out.append(CardWait(REASON_BLOCKED, "Resolve its open "
+                            + ("blocker" if task.open_blockers == 1 else "blockers"),
+                            "whoever can clear it"))
+    if depends_on and pull:
+        more = f" and {len(depends_on) - 3} more" if len(depends_on) > 3 else ""
+        out.append(CardWait(REASON_WAITING_ON_DEPENDENCIES,
+                            f"Waits for {', '.join(depends_on[:3])}{more} first"))
+    return out
+
+
+def next_agent_stage(task: TaskFacts, pipeline: Pipeline) -> tuple[StageDef | None, bool]:
+    """The stage a session works the card in next, and whether it is still to be pulled into it:
+    where it is or what its column feeds, else the first agent stage after its column. None in a
+    decision column (a person's) and past the last agent stage."""
+    for role in pipeline.roles():
+        stage, pull = locate(task, pipeline, role)
+        if stage is not None:
+            return stage, pull
+    column = pipeline.stage(task.status)
+    if column is not None and column.is_decision_column:
+        return None, False
+    after = column.position if column is not None else -1
+    later = [s for s in pipeline.stages if s.is_agent_stage and s.position > after]
+    return (min(later, key=lambda s: s.position), True) if later else (None, False)
+
+
 def order_key(task: TaskFacts, verdict: Readiness) -> tuple[int, int, int]:
     """Finish before starting: work already in the stage first, then by board rank."""
     return (1 if verdict.pull else 0, task.rank, task.task_id)

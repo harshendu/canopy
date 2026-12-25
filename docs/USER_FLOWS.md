@@ -1213,7 +1213,15 @@ boundaries).
   its task's development profile, written as the person who finalised with every check of
   `dev_profile_service.write`, while the learning suite is connected; the result lists each
   profile it wrote (`links.applied_profiles`: the task's id and key and the profile as written).
-  The feature's epic follows §FL6. A problem is a note in the result (`links.notes`), never a
+- **What each delegated card still waits for** (`links.waits`: the task, and per wait a `code`,
+  `what` to do and `who` does it, null when it clears by itself): every reason a session cannot
+  claim it yet, at once — the project's intake is off, its column is not one the next agent
+  pulls from ("Move it to Ready, where the implementer pulls from"), it is outside the team's
+  active sprint (or the team has none), an open blocker or gate, an unfinished predecessor where
+  the column blocks on it. The plan view's result says it a line per wait, naming the cards; the
+  feature's **Delivery** list says it on each card until a session can claim it (§FL2). Nothing
+  with `ai.work_queue` off. A mirrored plan's cards say it once the sync brings them back.
+- **Notes:** the feature's epic follows §FL6. A problem is a note in the result (`links.notes`), never a
   failed finalise, and the plan keeps the notes (`link_notes`: a finalise's replace the earlier
   ones, each reconciliation's follow).
 - **Finalise and delegate:** `{delegate?, open_intake?}` (gate `ai.work_queue`, `403
@@ -1524,7 +1532,9 @@ review it, alternatives, reversibility, and a discussion thread.
 ### G8. Traceability ledger — what implemented a decision, and is it still honored **[new — v2 §T]**
 - **What:** each decision joined to the work that **implements** it (`Task.implements_adr_id`)
   or **touches what it governs** (tasks tied to its components — a session's plan resolves the
-  components its paths touch, §AE3), the **pull requests** behind that work, the **reviews** that
+  components its paths touch, §AE3) or **delivers a story of the feature it was made for** (read
+  from the feature each time, no link written; not an abandoned feature's, and none with
+  `planning.lifecycle` off), the **pull requests** behind that work, the **reviews** that
   checked the work against it (a review whose `checked` list names it, e.g. `ADR-0001` or
   `ADR-1` — the number padded or not, at most nine digits, and `ADR-120` is never `ADR-12`;
   while canopy is connected to the learning suite, a review whose citations name it too, §LS5a),
@@ -1534,13 +1544,15 @@ review it, alternatives, reversibility, and a discussion thread.
   from those facts, never stored — the first that holds, worst first: **violated** (a fitness rule
   is broken in the code), **unimplemented** (the scan finds no code implementing it), **at risk**
   (open drift on its components, or the reviews that checked it failed), **in progress** (its
-  implementing work is still open), **no linked work**, **not binding yet** (not accepted),
+  implementing work is still open: the tasks linked as implementing it, else its feature's
+  stories, one without a task included), **no linked work**, **not binding yet** (not accepted),
   **honored**, **retired** (superseded, deprecated or rejected).
 - **UI:** project → **Architecture → Decisions** → the **Traceability ledger** panel: one row per
   decision, worst first, with the reason and the counts (tasks done, PRs merged, rules broken,
   reviews that checked it, artifacts that cite it — connected only —, open drift); a row opens
   the decision. Expand a decision → **Traceability**: the verdict and why, what it governs, the
-  tasks that implement it and those that touch what it governs, their PRs (merged / open /
+  tasks that implement it, those that touch what it governs and the stories of its
+  feature, their PRs (merged / open /
   closed, checks), the reviews that checked it, **Cited by the learning suite in** (each task's
   plan, hand-off, review or QA report that cites it; connected only), each fitness rule
   (**Broken** / **No open violation**) and the open drift. Planners **link**
@@ -1562,7 +1574,8 @@ review it, alternatives, reversibility, and a discussion thread.
 - **Where:** pure `app/services/traceability.py` (facts → verdict, ledger row) +
   `traceability_service.py` (loads the facts; the ledger reads the project's plans, open drift
   and whether the suite is connected once; no stored text can make it fail);
-  `tests/test_traceability.py`, `tests/test_c4_review.py` §5. The demo links implementing tasks and seeds drift with the
+  `tests/test_traceability.py`, `tests/test_feature_reach.py`, `tests/test_c4_review.py` §5.
+  The demo links implementing tasks and seeds drift with the
   scan's own keys, so the decisions show each verdict (`tests/test_demo_seed.py`).
 
 ---
@@ -3246,7 +3259,9 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
 - **API:** `POST /api/v1/work/claims` (honours `Idempotency-Key`) · `GET /api/v1/work/claims?
   mine=&state=&task_id=&project_id=` · `POST /api/v1/work/claims/{id}/heartbeat` →
   `{directive: continue|stop, reason}` · `…/artifacts` (`plan` → the governing decisions and
-  their fitness rules, unsettled ones, whether a person must approve) · `…/gates` (ask a person)
+  their fitness rules, unsettled ones, whether a person must approve; those of the task's feature
+  are among them, accepted ones binding and proposed ones unsettled, with the reason "a decision
+  of its feature") · `…/gates` (ask a person)
   · `…/submit` (`{handoff}` or `{review}`) · `…/release` · `GET /api/v1/tasks/{id}/brief?role=` ·
   `GET|POST /api/v1/tasks/{id}/artifacts` (a person adds a **note** for the next session; a
   plan outside a claim is human-only) · `GET /api/v1/artifacts/{id}` ·
@@ -3707,6 +3722,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   gate for its approvers. Sign-off always comes before done; where the column accepts them, a PR
   approval by someone the gate does not exclude (§AE4) or the merge (by anyone) counts (decision
   D3). Nothing is approved by a timeout.
+  A decision that reaches the task **only through its feature** (§AE3) informs the brief and the
+  review, and by itself asks nobody at a checkpoint: once accepted, a person already decided it
+  for the whole feature, and a reversible one still proposed holds no story. A feature's
+  proposed decision that is a one-way door, or not classified, counts as unsettled: the plan
+  asks a person, pre-approved class or not. A decision the task implements, its spec's, or one on
+  a component it touches counts as before. An unsettled decision never holds a claim.
 - **Graduated autonomy — pre-approved change classes:** a plan or hand-off checkpoint can list
   change classes (`tag:<tag>`, by task tag) whose work no longer waits for a person there. The
   **safety floor** is never pre-approved: work touching a one-way-door decision, a
@@ -4860,7 +4881,8 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   the owner and the epic (edited in place by the owner or a planner); the **work** it rests on —
   its specs with their stories (each with its task's key, or "no task yet") and their criteria
   grouped under them (feature-wide last, each with its reference, kind, priority and design
-  reference), its decisions, its draft plans and its stories' tasks (built, reviewed, QA's
+  reference), its decisions, its draft plans and its stories' tasks (what a delegated one still
+  waits for before a session can claim it, and who does it, §C10.2; built, reviewed, QA's
   report, pull requests), where a planner links an existing spec, decision or plan of the
   project; its **traceability** (§FL6a); its **documents** (link or register one), with the kinds each stage expects and those
   present; the **development profile** while the learning suite is connected (§FL6); and the
@@ -4958,8 +4980,9 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   and how many wait on a person, each opening its cockpit.
 - **API:** `GET /api/v1/initiatives/{id}/features?include_closed=false` (gated
   `portfolio.initiatives` as well) · `GET /api/v1/lifecycle/summary` (each project's live
-  features by stage and the number waiting on a person, and up to five features that wait on the
-  caller: approvals and one-way decisions in projects they plan). **MCP:**
+  features by stage and the number waiting on a person — approvals and one-way decisions,
+  whoever's they are — and up to twenty features that wait on the caller, the list of My work
+  (§M1) in canopy's own words). **MCP:**
   `list_features(initiative_id=…)`; `get_workspace_context.lifecycle` (null with the gate off),
   which the skill `working-a-feature` reads first.
 
@@ -5374,8 +5397,20 @@ Makes engineers first-class (v1 had no engineer-facing surface). A logged-in use
 team member via `Engineer.user_id` (§A5).
 
 ### M1. My work
+- **Features waiting for you** (first on the page; hidden when none, and with
+  `planning.lifecycle` off): one row per active feature with the first step that is yours, the
+  longest wait first and those ready to move on last — *Approve the requirements* / *the design*,
+  *Sign off QA*, *Settle a decision* (one-way), *Finalise the plan* (a draft plan with tasks) or
+  *Ready to move to Release* / *Ready to close* (every exit check passes). Approvals, decisions
+  and plans are for whoever may take them in canopy (a planner of the project; for a sign-off, an
+  approver its gate does not exclude); moving on is the feature's owner's too. Plan, build and
+  review pass by themselves (§FL3), so they are never "ready". A row opens the feature; five
+  rows, then **Show all**. **API:** `GET /api/v1/me/features`; a session reads the same list as
+  `get_workspace_context.lifecycle.waiting_for_you` (§FL4). "N sign-offs wait for you" under it
+  counts the open gates you may decide and links to **Reviews → Decisions** (§AE4).
 - **UI:** `/me` (also "My work" at the top of the sidebar) → the user's profile (role + linked
-  engineer's GitHub / timezone / committed hours / skill tags), their **assigned open tasks**
+  engineer's GitHub / timezone / committed hours / skill tags), what waits for them (above), the
+  **design docs to approve**, **My sprint**, their **assigned open tasks**
   (most-critical first, then soonest due), and the **decisions they own** and **decisions to
   review** — each linking into the owning project's Gantt / Decisions tab.
 - **API:** `GET /api/v1/me/workspace` · **MCP:** `my_workspace`. The response also includes
@@ -5558,9 +5593,9 @@ backlog:
 - The learning suite across machines (§LS5c to §LS5e): canopy's pages show a review and its
   verdict per criterion (§AE3), but not whether the suite counts it for the story; that is worked
   out in the suite at each check.
-- Feature lifecycle (§FL): the features that wait on a person reach a session through
-  `get_workspace_context` (`GET /lifecycle/summary`) but have no list on `/me` — the board's
-  cards, the initiative strip and the alerts show the waits; where an idea came from
+- Feature lifecycle (§FL): a plan to finalise and a feature ready to move on are on My work and
+  in a session's summary only — the board's cards, the initiative strip, the alerts and the
+  measures count approvals and one-way decisions; where an idea came from
   (`source_kind`, `source_label`, `source_url`) is set through the API, a tool or a proposal
   item, and the cockpit shows it without editing it.
 - *(closed previously: G5 blast radius; Risk (§Q) + portfolio scores (§B1); user/role mgmt (A3) +

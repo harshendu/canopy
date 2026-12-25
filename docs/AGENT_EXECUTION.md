@@ -776,7 +776,7 @@ gate:
 |---|---|
 | `one_way_door` | the plan's paths or components are governed by an accepted ADR whose reversibility is not `two_way` (unclassified fails closed, as in §A6), or the plan declares `schema_migration`, `public_api`, `security_boundary` or `data_deletion` |
 | `high_criticality` | the plan touches a component whose criticality is `high` |
-| `unsettled_decision` | the plan touches a component with a proposed or under-discussion ADR |
+| `unsettled_decision` | the plan touches a component with a proposed or under-discussion ADR, or the task's feature has one that is not `two_way` (the feature alone never fires `one_way_door`: a person accepted that decision for the whole feature) |
 | `no_spec` | the task has no approved spec, or the spec has no acceptance criteria |
 | `low_confidence` | the plan's own `confidence` is `low` |
 | `large_change` (`max_paths`, `max_days`) | the plan exceeds the team's small-batch thresholds |

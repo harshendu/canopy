@@ -305,6 +305,7 @@ class ProjectWork:
     facts: dict[int, TaskFacts]
     claims: dict[int, list[ClaimFact]]
     wip_full: set[str]
+    sprint_names: list[str] = field(default_factory=list)  # the team's active sprints
 
 
 async def load_project_work(
@@ -348,10 +349,12 @@ async def load_project_work(
             blockers_open[blocker.task_id] = blockers_open.get(blocker.task_id, 0) + 1
     resets = await attempt_resets(session, ids)
     sprint_ids: set[int] | None = None
+    sprint_names: list[str] = []
     delivery = await project_delivery(session, project)
     if delivery.uses_sprints:
-        sprint_ids = {s.id for s in await active_sprints(session, delivery.team_id)
-                      if s.id is not None}
+        sprints = await active_sprints(session, delivery.team_id)
+        sprint_ids = {s.id for s in sprints if s.id is not None}
+        sprint_names = [s.name for s in sprints]
     facts: dict[int, TaskFacts] = {}
     for task in tasks:
         assert task.id is not None
@@ -383,7 +386,45 @@ async def load_project_work(
             ):
                 wip_full.add(column.name.casefold())
     return ProjectWork(project=project, pipeline=pipeline, tasks=tasks, facts=facts,
-                       claims=claims_by_task, wip_full=wip_full)
+                       claims=claims_by_task, wip_full=wip_full, sprint_names=sprint_names)
+
+
+async def card_waits(
+    session: AsyncSession, project: Project, task_ids: Sequence[int]
+) -> dict[int, list[work_queue.CardWait]]:
+    """What each delegated card among `task_ids` still waits for before a session can claim it,
+    and who does it (`work_queue.card_waits`), in a fixed number of queries. A card that waits
+    for nothing has no entry; empty with `ai.work_queue` off."""
+    from app.services.features import feature_enabled
+    from app.services.sprint_service import tracker_syncing_sprints
+
+    if not task_ids or not await feature_enabled(session, "ai.work_queue"):
+        return {}
+    work = await load_project_work(session, project, task_ids=task_ids)
+    if not work.tasks:
+        return {}
+    stages = {tid: work_queue.next_agent_stage(facts, work.pipeline)[0]
+              for tid, facts in work.facts.items()}
+    held = [tid for tid, stage in stages.items() if stage is not None and any(
+        c.check == "dependencies_done" and c.enforcement == "block" for c in stage.enter_checks)]
+    depends = await policy_service.unfinished_predecessors(session, held)
+    sprint_tracker = (await tracker_syncing_sprints(session, project.id or 0)
+                      if any(is_mirrored(t) for t in work.tasks) else None)
+    now = utcnow()
+    out: dict[int, list[work_queue.CardWait]] = {}
+    for task in work.tasks:
+        assert task.id is not None
+        mirrored = is_mirrored(task)
+        found = work_queue.card_waits(
+            work.facts[task.id], work.pipeline, intake=project.agent_intake, now=now,
+            tracker=str(task.status_owner) if mirrored else None,
+            sprint=" or ".join(work.sprint_names) or None,
+            sprint_tracker=sprint_tracker if mirrored else None,
+            depends_on=[p.key or p.name for p in depends.get(task.id, [])],
+        )
+        if found:
+            out[task.id] = found
+    return out
 
 
 async def caller_facts(session: AsyncSession, caller: Caller, project: Project) -> CallerFacts:
@@ -1292,6 +1333,12 @@ class GoverningDecision:
     decision: str | None
     why: str
     fitness: list[dict[str, Any]]
+    # Known through the task's feature alone: nothing says the task touches what it governs.
+    # The checkpoints read this (`gates.checkpoint_decision`).
+    feature_only: bool = False
+
+
+FEATURE_DECISION = "a decision of its feature"
 
 
 async def components_for_paths(
@@ -1345,9 +1392,11 @@ async def decisions_for(
     session: AsyncSession, task: Task, component_ids: Sequence[int]
 ) -> tuple[list[GoverningDecision], list[GoverningDecision]]:
     """(binding, unsettled): accepted decisions that govern this work, and proposed /
-    under-discussion ones on the same components. Superseded decisions give way to their
-    successor."""
+    under-discussion ones: those the task implements, its spec's, those on the components, and
+    last those of its feature (computed here, no link is written). Superseded decisions give way
+    to their successor."""
     from app.models.spec import Spec
+    from app.services import lifecycle_service
 
     reasons: dict[int, str] = {}
     if task.implements_adr_id is not None:
@@ -1376,11 +1425,20 @@ async def decisions_for(
         }
         for link in links:
             reasons.setdefault(link.adr_id, f"governs component {names.get(link.component_id)}")
+    for adr_id in await lifecycle_service.decision_ids_for(session, task):
+        reasons.setdefault(adr_id, FEATURE_DECISION)
+    named = {
+        a.id: a for a in (
+            await session.execute(
+                select(ArchitectureDecision).where(col(ArchitectureDecision.id).in_(list(reasons)))
+            )
+        ).scalars().all()
+    } if reasons else {}
     binding: list[GoverningDecision] = []
     unsettled: list[GoverningDecision] = []
     seen: set[int] = set()
     for adr_id, why in reasons.items():
-        adr = await session.get(ArchitectureDecision, adr_id)
+        adr = named.get(adr_id)
         hops = 0
         while adr is not None and _status(adr) == "superseded" and hops < 10:
             successor = (
@@ -1397,24 +1455,27 @@ async def decisions_for(
             continue
         seen.add(adr.id)
         status = _status(adr)
-        fitness = [
-            {"kind": f.kind, "source_component_id": f.source_component_id,
-             "target_component_id": f.target_component_id, "description": f.description}
-            for f in (
-                await session.execute(
-                    select(ADRFitnessFunction).where(ADRFitnessFunction.adr_id == adr.id)
-                )
-            ).scalars().all()
-        ]
         item = GoverningDecision(
             adr_id=adr.id, number=adr.number, title=adr.title, status=status,
             reversibility=(adr.reversibility.value if adr.reversibility is not None else None),
-            decision=(adr.decision or "")[:600] or None, why=why, fitness=fitness,
+            decision=(adr.decision or "")[:600] or None, why=why, fitness=[],
+            feature_only=why == FEATURE_DECISION,
         )
         if status == "accepted":
             binding.append(item)
         elif status in ("proposed", "under_discussion"):
             unsettled.append(item)
+    items = {d.adr_id: d for d in (*binding, *unsettled)}
+    if items:
+        for f in (
+            await session.execute(
+                select(ADRFitnessFunction).where(col(ADRFitnessFunction.adr_id).in_(list(items)))
+                .order_by(col(ADRFitnessFunction.id))
+            )
+        ).scalars().all():
+            items[f.adr_id].fitness.append({
+                "kind": f.kind, "source_component_id": f.source_component_id,
+                "target_component_id": f.target_component_id, "description": f.description})
     return binding, unsettled
 
 
@@ -2260,8 +2321,8 @@ async def readiness_hints(session: AsyncSession, task: Task) -> list[str]:
             "small-batch threshold; consider splitting it."
         )
     if not await task_component_ids(session, task.id):
-        hints.append("It names no architecture component, so the brief can't find the "
-                     "decisions that govern it.")
+        hints.append("It names no architecture component, so the brief finds only the "
+                     "decisions the task, its spec or its feature names.")
     flagged = sorted({t.lower() for t in (task.tags or [])} & keep_for_people_tags())
     if flagged:
         hints.append(f"It is tagged {', '.join(flagged)} — work a person usually keeps.")

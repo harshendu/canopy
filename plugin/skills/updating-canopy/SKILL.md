@@ -34,9 +34,9 @@ Call `canopy:get_workspace_context` before anything else. It tells you:
 - **`agent`** — the agent work queue: claims this token already holds (resume them first —
   `working-the-queue`), gates waiting on the user's decision (tell them; they decide in the
   UI), and which projects have agent intake on. Null when the queue is switched off.
-- **`lifecycle`** — each project's features by stage and `waiting_for_you`: features whose
-  approval or one-way decision waits on this user (tell them; they decide in canopy). Null
-  when features are off. Working a feature: skill `working-a-feature`.
+- **`lifecycle`** — each project's features by stage and `waiting_for_you`: features
+  waiting on this user — an approval, a one-way decision, a plan to finalise, or every check
+  passing, so they can move it on (tell them; they do it in canopy). Null when features are off. Working a feature: skill `working-a-feature`.
 
 **Connected** (`get_workspace_context.learning_suite.mode`), a feature's stages are the suite's:
 open the feature with `/deep-context:feature <KEY>` first (it loads the suite's protocol,

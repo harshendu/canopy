@@ -409,6 +409,12 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   stories through their tasks (a story with no task stands in) — as built §16.5. Specs, draft
   plans and ADRs carry a `feature_id`; `DocLink` takes `feature`; a `feature` proposal item
   stages an idea.
+  A feature's decisions reach its stories without a link: `work_service.decisions_for` reads
+  them (`lifecycle_service.decision_ids_for`; `feature_only` ones ask nobody at a checkpoint
+  unless unsettled and not `two_way`) and the traceability ledger counts its stories as their
+  work. What waits on a person, for My work (`GET /me/features`) and a session's
+  `waiting_for_you` alike, is `lifecycle_service.steps_for` over pure `lifecycle.person_steps`;
+  the alerts, notices and measures keep `lifecycle.waits`.
   Alerts `feature_waiting` (an approval's wait counts from `DocReference.review_requested_at`,
   written only by `design_docs.request_review` — `tests/test_doc_review_single_writer.py`),
   `feature_stalled` (the team's P85 per stage) and `criteria_unmet_at_release`; the

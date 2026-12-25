@@ -1860,6 +1860,20 @@ class DraftAppliedProfile(BaseModel):
     profile: dict[str, Any] = {}
 
 
+class CardWaitRead(BaseModel):
+    """One thing a delegated card waits for before a session can claim it (§AE2)."""
+
+    code: str  # intake_off | intake_paused | not_in_stage | not_in_sprint | gate_open | …
+    what: str
+    who: str | None = None  # None: it clears by itself
+
+
+class DraftCardWaits(BaseModel):
+    task_id: int
+    task_key: str | None = None
+    waits: list[CardWaitRead]
+
+
 class DraftLinkResult(BaseModel):
     """What linking the plan's tasks did (docs/LEARNING_SUITE.md §5.3)."""
 
@@ -1872,6 +1886,8 @@ class DraftLinkResult(BaseModel):
     delegated: int = 0  # tasks marked for agents
     intake: str | None = None  # the project's intake, when the finalise opened it
     notes: list[str] = []  # what was not linked, and why
+    # The delegated cards a session cannot claim yet: what each waits for, and who does it.
+    waits: list[DraftCardWaits] = []
 
 
 class DraftFinalizeResult(BaseModel):

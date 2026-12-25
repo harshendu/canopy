@@ -225,6 +225,13 @@ WAIT_WORDS: dict[str, str] = {
     "qa_signed_off": "the QA sign-off waits for a person",
     "one_way_decisions_accepted": "a one-way decision waits for a person's call",
 }
+# The same waits as the thing to do, for a person's own list (My work).
+WAIT_ACTIONS: dict[str, str] = {
+    "prd_approved": "Approve the requirements",
+    "design_approved": "Approve the design",
+    "qa_signed_off": "Sign off QA",
+    "one_way_decisions_accepted": "Settle a decision",
+}
 CHECKS_BY_STAGE: dict[str, tuple[CheckDef, ...]] = {
     stage: tuple(c for c in CHECKS if c.stage == stage) for stage in STAGES
 }
@@ -297,6 +304,7 @@ class PlanInput:
     id: int
     title: str
     status: str  # draft | synced | archived
+    drafts: int = 0  # its draft tasks
 
 
 @dataclass
@@ -1039,6 +1047,8 @@ class Wait:
     check: str
     since: datetime
     what: str  # "The PRD 'Refund export' waits for approval"
+    doc_id: int | None = None  # the document to approve
+    task_id: int | None = None  # the task whose sign-off gate is open
 
 
 def waits(inputs: FeatureInputs, results: Sequence[CheckResult] | None = None) -> list[Wait]:
@@ -1057,12 +1067,13 @@ def waits(inputs: FeatureInputs, results: Sequence[CheckResult] | None = None) -
             for doc in asked:
                 out.append(Wait(result.key, max(doc.asked_at or inputs.stage_entered_at,
                                                 inputs.stage_entered_at),
-                                f"{doc.title} waits for approval"))
+                                f"{doc.title} waits for approval", doc_id=doc.id))
             if result.key == "qa_signed_off":
                 for story in inputs.live_tasks:
                     if story.signoff_open_since is not None:
                         out.append(Wait(result.key, story.signoff_open_since,
-                                        f"The sign-off of {story.label} waits on a person"))
+                                        f"The sign-off of {story.label} waits on a person",
+                                        task_id=story.id))
         elif result.cls == CheckClass.door:
             for decision in inputs.decisions:
                 if decision.reversibility == Reversibility.one_way.value and (
@@ -1149,6 +1160,65 @@ def next_step(inputs: FeatureInputs, results: Sequence[CheckResult] | None = Non
             f"{failing[0].todo} Or advance to {target}: {_count(len(failing), 'check')} "
             f"failing, recorded.{where}", "advance")
     return NextStep(f"Its checks pass: advance it to {target}.{where}", "advance")
+
+
+class StepKind(StrEnum):
+    approval = "approval"  # a document in review, or a sign-off
+    decision = "decision"  # a one-way decision
+    plan = "plan"  # a draft plan to finalise
+    advance = "advance"  # every check passes: move it on
+    close = "close"  # every check of learn passes
+
+
+@dataclass
+class PersonStep:
+    """What a feature waits on a person for, `waits` and two more: its plan's finalise, and
+    the move once every check passes. Those two are on a person's own list and nowhere else:
+    no alert, notice or measure counts them."""
+
+    kind: str
+    action: str  # "Approve the requirements"
+    words: str  # canopy's own words for a session, as WAIT_WORDS
+    since: datetime
+    doc_id: int | None = None
+    task_id: int | None = None
+
+
+def person_steps(inputs: FeatureInputs, results: Sequence[CheckResult] | None = None
+                 ) -> list[PersonStep]:
+    """The steps an active feature waits on a person for, the first to take first. Whose each
+    is, the caller works out (`lifecycle_service.steps_for`)."""
+    if inputs.state != FeatureState.active.value:
+        return []
+    results = list(results) if results is not None else evaluate(inputs)
+    steps = [
+        PersonStep(
+            StepKind.decision.value if CHECKS_BY_KEY[w.check].cls == CheckClass.door
+            else StepKind.approval.value,
+            WAIT_ACTIONS[w.check], WAIT_WORDS[w.check], w.since, w.doc_id, w.task_id)
+        for w in waits(inputs, results)
+    ]
+    failing = [r for r in results if r.status == CheckStatus.failed.value and r.asked]
+    if any(r.key == "plan_finalised" for r in failing) and any(
+            p.status == "draft" and p.drafts for p in inputs.plans):
+        steps.append(PersonStep(StepKind.plan.value, "Finalise the plan",
+                                "its plan waits for a person to finalise it",
+                                inputs.stage_entered_at))
+    # In plan, build and review canopy moves the feature itself, so `next_step` says wait.
+    action = next_step(inputs, results).action
+    if not failing and action in (StepKind.advance.value, StepKind.close.value):
+        target = next_stage(inputs.stage)
+        if target is None:
+            steps.append(PersonStep(
+                StepKind.close.value, "Ready to close",
+                f"every check of {inputs.stage} passes, so it can be closed",
+                inputs.stage_entered_at))
+        else:
+            steps.append(PersonStep(
+                StepKind.advance.value, f"Ready to move to {target.capitalize()}",
+                f"every check of {inputs.stage} passes, so it can move on to {target}",
+                inputs.stage_entered_at))
+    return steps
 
 
 # --------------------------------------------------------------------------- #

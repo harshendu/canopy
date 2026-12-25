@@ -13,6 +13,7 @@ class TracedTask(BaseModel):
     done: bool
     implements: bool
     governed: bool
+    feature: bool = False  # it delivers a story of the decision's feature
 
 
 class TracedPullRequest(BaseModel):

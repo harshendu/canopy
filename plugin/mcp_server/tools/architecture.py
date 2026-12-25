@@ -117,7 +117,8 @@ def register(mcp, client) -> None:
         """Decision-to-code traceability: what implemented a decision, and is it still honored?
 
         With `adr_id`: one decision's trace — its components, the tasks that implement it
-        (`implements`) or touch what it governs (`governed`), their pull requests, the reviews
+        (`implements`) or touch what it governs (`governed`) or deliver a story of its feature
+        (`feature`), their pull requests, the reviews
         that checked the work against it, its fitness rules and the open drift on it, plus a
         computed `verdict` (retired · pending · violated · unimplemented · at_risk ·
         no_linked_work · in_progress · honored) and the `reason`.

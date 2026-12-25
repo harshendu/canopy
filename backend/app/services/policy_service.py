@@ -60,14 +60,34 @@ async def dependencies_done(session: AsyncSession, task: Task) -> bool:
     ).scalars().all()
     for dep in deps:
         pred = await session.get(Task, dep.predecessor_id)
-        if pred is None:
-            continue
-        kind = str(dep.type.value if hasattr(dep.type, "value") else dep.type)
-        if kind == "FS" and category_of_task(pred) not in (flow.DONE, flow.CANCELLED):
-            return False
-        if kind == "SS" and not _started(pred):
+        if pred is not None and _holds(dep, pred):
             return False
     return True
+
+
+def _holds(dep: Dependency, pred: Task) -> bool:
+    """Does this dependency still hold its successor back?"""
+    kind = str(dep.type.value if hasattr(dep.type, "value") else dep.type)
+    if kind == "FS":
+        return category_of_task(pred) not in (flow.DONE, flow.CANCELLED)
+    return kind == "SS" and not _started(pred)
+
+
+async def unfinished_predecessors(
+    session: AsyncSession, task_ids: Sequence[int]
+) -> dict[int, list[Task]]:
+    """The predecessors `dependencies_done` waits for, for many tasks at once."""
+    out: dict[int, list[Task]] = {}
+    if not task_ids:
+        return out
+    rows = (await session.execute(
+        select(Dependency, Task).join(Task, col(Task.id) == col(Dependency.predecessor_id))
+        .where(col(Dependency.successor_id).in_(list(task_ids))).order_by(col(Dependency.id))
+    )).all()
+    for dep, pred in rows:
+        if _holds(dep, pred):
+            out.setdefault(dep.successor_id, []).append(pred)
+    return out
 
 
 async def linked_pull_requests(session: AsyncSession, task_id: int) -> list[PullRequest]:
