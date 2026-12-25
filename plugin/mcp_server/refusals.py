@@ -3,7 +3,8 @@
 canopy's refusals carry a reason and a way on, which httpx's own error hides behind the API's
 address. `Answering` stands in for the server while the tools register: each tool it registers
 answers a refusal the tool did not handle itself in the plugin's form — `{ok: false,
-status_code, error, what_to_do}`. The client still raises `httpx.HTTPStatusError`, so a tool
+status_code, error, what_to_do}` — and a refusal the tool did read, but gave no way on for,
+gets the general one. The client still raises `httpx.HTTPStatusError`, so a tool
 that reads its own refusals (its own hints, a part it can do without) is unchanged.
 
 canopy not answering is not a refusal: a write may have reached it. That stays a tool *error*,
@@ -45,6 +46,24 @@ FAILED = ("canopy failed on this call; it is not something to fix in the call. I
           "user.")
 
 
+def way_on(status: int, detail: object) -> str:
+    """What to do about a refusal: canopy's own words where it gave some, else in general."""
+    known = detail if isinstance(detail, dict) else {}
+    if known.get("what_to_do"):
+        return str(known["what_to_do"])
+    if known.get("code") == "feature_disabled" and known.get("feature"):
+        return gate_hint(str(known["feature"]))
+    return BY_STATUS.get(status, FAILED if status >= 500 else BY_STATUS[400])
+
+
+def completed(answer: object) -> object:
+    """A tool's answer; a refusal it read itself and gave no way on for gets the general one."""
+    if (isinstance(answer, dict) and answer.get("ok") is False
+            and isinstance(answer.get("status_code"), int) and not answer.get("what_to_do")):
+        return {**answer, "what_to_do": way_on(answer["status_code"], answer.get("error"))}
+    return answer
+
+
 def refusal(exc: httpx.HTTPStatusError) -> dict:
     """canopy's refusal in the plugin's form. A body that is not canopy's (a proxy's page) is
     left out: it says nothing useful, and may name an address."""
@@ -56,13 +75,7 @@ def refusal(exc: httpx.HTTPStatusError) -> dict:
     detail = body.get("detail") if isinstance(body, dict) else None
     out: dict = {"ok": False, "status_code": status,
                  "error": detail or f"canopy answered {status} and gave no reason."}
-    known = detail if isinstance(detail, dict) else {}
-    if known.get("what_to_do"):
-        out["what_to_do"] = str(known["what_to_do"])
-    elif known.get("code") == "feature_disabled" and known.get("feature"):
-        out["what_to_do"] = gate_hint(str(known["feature"]))
-    else:
-        out["what_to_do"] = BY_STATUS.get(status, FAILED if status >= 500 else BY_STATUS[400])
+    out["what_to_do"] = way_on(status, detail)
     return out
 
 
@@ -98,7 +111,7 @@ def answering(fn: Callable) -> Callable:
     @functools.wraps(fn)
     async def tool(*args: object, **kwargs: object) -> object:
         try:
-            return await fn(*args, **kwargs)
+            return completed(await fn(*args, **kwargs))
         except httpx.HTTPStatusError as exc:
             return refusal(exc)
         except (httpx.RequestError, json.JSONDecodeError) as exc:

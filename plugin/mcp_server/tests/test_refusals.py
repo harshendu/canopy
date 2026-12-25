@@ -112,6 +112,7 @@ def test_no_tool_lets_a_bare_http_error_out(canopy: Callable, status: int) -> No
         answer = _answer(result)
         if isinstance(answer, dict) and answer.get("ok") is False:
             assert (answer["status_code"], answer["error"]) == (status, detail), name
+            assert answer["what_to_do"], name
         else:
             others.add(name)
     assert silent == set()

@@ -86,7 +86,8 @@ async def test_ingest_pull_requests_idempotent(db_session) -> None:
     db_session.add(conn)
     await db_session.flush()
 
-    pr = IngestPullRequest(number=7, title="Add auth", state="open", author="dev", updated="t1")
+    pr = IngestPullRequest(number=7, title="Add auth", state="open", author="dev", updated="t1",
+                           url="https://github.com/acme/platform/pull/7")
     res = await ingest.ingest_pull_requests(db_session, conn, [pr])
     assert (res.created, res.updated) == (1, 0)
 
@@ -96,6 +97,8 @@ async def test_ingest_pull_requests_idempotent(db_session) -> None:
 
     rows = (await db_session.execute(select(PullRequest))).scalars().all()
     assert len(rows) == 1 and rows[0].state == "closed" and rows[0].repo == "acme/platform"
+    # An ingest that names no address leaves the one the cache holds.
+    assert rows[0].url == "https://github.com/acme/platform/pull/7"
 
 
 # --- endpoints: gating + agent-scope access ---

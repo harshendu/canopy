@@ -1733,6 +1733,12 @@ async def check_qa_cases(session: AsyncSession, task: Task, data: dict[str, Any]
             "them).",
             422, criterion_ids=unknown,
         )
+    # A case that named only the id gets the reference too: whoever reads the report back (the
+    # learning suite, by reference) finds the same criterion either way.
+    for case in _criterion_cases(data):
+        criterion = allowed[int(case["criterion_id"])]
+        if criterion.ref:
+            case["criterion_ref"] = criterion.ref
 
 
 def _qa_note(revision: int, verdict: str, cases: list[dict[str, Any]],

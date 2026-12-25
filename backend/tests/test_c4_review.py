@@ -702,7 +702,7 @@ async def test_a_qa_case_names_its_criterion_by_reference(client: Any, db_sessio
     qa = await _qa(client, w, qid, "pass", [
         {"criterion_ref": "AC-1.1", "result": "pass", "ref": "QA-1"},
         {"criterion_ref": "ac-1.2", "criterion_id": ids["AC-1.2"], "result": "pass"},
-        {"criterion_ref": "AC-0.1", "result": "skipped"}])
+        {"criterion_id": ids["AC-0.1"], "result": "skipped"}])  # the id alone gets its reference
     assert qa.status_code == 200, qa.text
     assert [(u["ref"], u["to_status"]) for u in qa.json()["criteria"]["updated"]] == [
         ("AC-1.1", "met"), ("AC-1.2", "met")]
