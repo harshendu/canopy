@@ -732,11 +732,30 @@ async def story_of_task(session: AsyncSession, task: Task) -> SpecStory | None:
 async def criteria_for_task(session: AsyncSession, task: Task) -> list[SpecCriterion]:
     """For a task whose spec has stories: the criteria of the story whose task it is (none when
     it is no story's task). For a spec without stories: every criterion, as before C3."""
-    if task.spec_id is None:
-        return []
-    stories = await stories_of(session, [task.spec_id])
-    criteria = await criteria_of(session, task.spec_id)
-    if not stories:
-        return criteria
-    mine = {s.id for s in stories if s.task_id == task.id}
-    return [c for c in criteria if c.story_id is not None and c.story_id in mine]
+    return (await criteria_for_tasks(session, [task])).get(task.id or 0, [])
+
+
+async def criteria_for_tasks(
+    session: AsyncSession, tasks: Iterable[Task]
+) -> dict[int, list[SpecCriterion]]:
+    """`criteria_for_task` for many tasks at once, by task id, in two queries."""
+    wanted = {t.id: t.spec_id for t in tasks if t.id is not None and t.spec_id is not None}
+    if not wanted:
+        return {}
+    stories: dict[int, list[SpecStory]] = {}
+    for story in await stories_of(session, wanted.values()):
+        stories.setdefault(story.spec_id, []).append(story)
+    criteria: dict[int, list[SpecCriterion]] = {}
+    for criterion in (await session.execute(
+        select(SpecCriterion).where(col(SpecCriterion.spec_id).in_(set(wanted.values())))
+        .order_by(col(SpecCriterion.sort_order), col(SpecCriterion.id))
+    )).scalars().all():
+        criteria.setdefault(criterion.spec_id, []).append(criterion)
+    out: dict[int, list[SpecCriterion]] = {}
+    for task_id, spec_id in wanted.items():
+        found = criteria.get(spec_id, [])
+        if spec_id in stories:
+            mine = {s.id for s in stories[spec_id] if s.task_id == task_id}
+            found = [c for c in found if c.story_id is not None and c.story_id in mine]
+        out[task_id] = found
+    return out

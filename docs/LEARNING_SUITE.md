@@ -563,7 +563,9 @@ The checks are the same at every effort: the effort changes the work behind them
 A story whose profile skips a stage (`stage:review`) is moved past that column by a person, whose move is not refused
 by checks meant for agents (AGENT_EXECUTION's D4). Applying the template is the existing people-only policy write,
 for a project's columns or a team's (`apply-template` with `template: feature-stories`). Build's checks and its plan
-checkpoint were added in the build (§16.7).
+checkpoint were added in the build (§16.7). Review and Verify are open to anyone with an engineer record (`claimants:
+{also: contributors}`), so another person can do them; a project that applied the template earlier keeps what it
+stored. A mirrored project takes the template's policies on its tracker's statuses (USER_FLOWS §AE9).
 
 ### 6.2 Distinctness by session
 
@@ -592,11 +594,14 @@ says so; a person can then give the reviewer session a second token from the Age
 A claim knows every session that worked under it (`WorkClaim.session_refs`, at most 20): each claim-bound call
 carries the session's reference, and a held claim handed back to another session records it. By session, the asking
 session is compared with every reference on every claim of the compared role in the current round, so a session that
-was handed another session's build cannot review it. A held claim goes back to a session only once the stage's
+was handed another session's build cannot review it. By either rule it is also compared with every hand-off of that
+role, in any round and whether or not a person had to approve it: on a task sent back and rebuilt by someone else,
+the first builder's code is still in the work, so they are not distinct. The refusal says who can claim it. A held claim goes back to a session only once the stage's
 claim-time checks pass for that session, as a fresh claim would.
 
 Each review, QA report and gate shows how distinct its actors were: "a different person", "a different token", "the
-same person, a separate session", or "the same session". The check, the queue and the labels work standalone too:
+same person, a separate session", or "the same session" — the weakest over every hand-off before the review, with
+the latest one's id. The check, the queue and the labels work standalone too:
 they read claims and tokens, nothing of the suite.
 
 ### 6.3 Provenance and citations
@@ -1966,8 +1971,9 @@ does the work; a person's acts stay a person's. Each part below says whether it 
 - How distinct, in words (pure `stage_policy.distinctness`): "a different person", "a different token", "the same
   person, a separate session (as the sessions say)" and "the same session"; a by-session result is attested, the
   sessions' word (§16.9). With no reference to compare: "the same token, with no session
-  reference to tell its sessions apart". A review or QA report answers `distinct` against the latest hand-off before
-  it: the level, the label, the hand-off and the role that built it. A gate answers the task's latest review and
+  reference to tell its sessions apart". A review or QA report answers `distinct` against every hand-off before
+  it, the weakest of them (§6.2; at first only the latest): the level, the label, the latest hand-off and the role
+  that built it. A gate answers the task's latest review and
   latest QA report, each with its distinctness.
 - Standalone too.
 
@@ -3990,7 +3996,7 @@ made elsewhere and merged that the code known here lacks is the story's commit. 
 sign-off asked for changes after the latest hand-off (R10); the suite's own finished review holds the story (one that
 had passed it, only for the code it read: below). A later fail takes "reviewed" back once per record.
 The learn matrix and export show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's
-checks. The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
+checks (since suite 0.40.0 a QA report can settle a story's own criteria: §16.24). The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
 (`canopy_queue.review_args`).
 
 **What is sent and said of reviews.** A review `review done` did not pass goes to canopy as `fail` where it names a
@@ -4063,11 +4069,30 @@ automatically, canopy's CI included.
   or a person's move.
 - G-03: verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review, and
   `provenance.suite` is the session's word; "a separate session" is attested, not observed.
-- G-04: `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays unseen; a
-  share keeps publishing an owner's later pushes even after their role changes, until a person stops it.
+- G-04: `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays unseen. (A
+  share kept publishing after its owner's role changed; since 2026-12-25 it is paused while its owner could not make
+  it: USER_FLOWS §LS5b.)
 - G-05: an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on one
   machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with the
   receiver's checkout, not the run's commit.
+
+### 16.24 What the high gaps left open, and the medium ones (2026-12-25)
+
+The design, with what the reviews and QA changed, is `docs/superpowers/specs/2026-12-25-gaps-follow-through-design.md`;
+the register is `docs/demo/GAPS.md`. The contract stays 2.5: canopy's new answer fields are additive, and the suite reads
+them only where they are present. canopy's plugin is 0.11.0 and the suite 0.40.0.
+
+canopy, for the suite: a refusal from any plugin tool is `{ok: false, status_code, error, what_to_do}` (a call canopy
+did not answer stays a tool error); a QA case that names only `criterion_id` keeps its `criterion_ref` too; a review's
+or QA report's `distinct` is the weakest against every hand-off on the task, `handoff_id` still the latest one's; a
+knowledge share is paused while its owner could not make it (`share_paused`); a feature's accepted decisions are binding
+in its stories' briefs.
+
+The suite, with canopy: a QA report made elsewhere settles a story's own criteria (USER_FLOWS §LS5d); a squash- or
+rebase-merged story whose branch is gone is taken over from its pull request's commit; the handshake goes again after
+`project --use`; a story's records carry its own effort; a lesson's rule carries no tag. Of §16.23's "What stays open",
+this closes the merged story of G-01, the pick-up list of G-02 (`GET /work/available`), the criteria of G-03, the lapsed
+owner of G-04 and the recipe of G-05.
 
 ## 17. Test plan
 

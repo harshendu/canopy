@@ -351,8 +351,9 @@ async def initiative_features(
 @router.get("/lifecycle/summary", response_model=LifecycleSummary)
 async def lifecycle_summary(session: SessionDep, user: CurrentUser) -> dict[str, Any]:
     """Each project's live features by stage with the number waiting on a person, and the
-    features that wait on the caller (approvals and one-way decisions in projects they
-    plan) — what `get_workspace_context` reports (§10.4)."""
+    features that wait on the caller (up to twenty of `GET /me/features`: an approval, a one-way
+    decision, a plan to finalise, or every check passing) — what `get_workspace_context` reports
+    (§10.4). `waiting_on_person` counts the approvals and decisions alone, whoever's they are."""
     projects = list((await session.execute(
         select(Project).order_by(col(Project.key))
     )).scalars().all())
@@ -364,7 +365,7 @@ async def lifecycle_summary(session: SessionDep, user: CurrentUser) -> dict[str,
              "waiting_on_person": counts[int(p.id)]["waiting_on_person"]}
             for p in projects if p.id is not None and int(p.id) in counts
         ],
-        "waiting_for_you": await lifecycle_service.waiting_for(session, user, ids, limit=5),
+        "waiting_for_you": await lifecycle_service.waiting_for(session, user, ids, limit=20),
     }
 
 

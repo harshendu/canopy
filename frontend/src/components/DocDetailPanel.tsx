@@ -22,8 +22,6 @@ import {
   statusLabel,
   versionLabel,
 } from "../lib/docs";
-import { isPlanner } from "../lib/permissions";
-import { useCurrentUser } from "../lib/useCurrentUser";
 
 /** One design doc, in a drawer: what it is, where it is linked (pinned version vs now), its
  *  health, its version log, and the review actions. Canopy links — "Open" goes to the doc in its
@@ -38,8 +36,6 @@ export default function DocDetailPanel({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const { data: me } = useCurrentUser();
-  const mayApprove = isPlanner(me?.role);
   const [version, setVersion] = useState("");
   const [note, setNote] = useState("");
   const [replaceUrl, setReplaceUrl] = useState("");
@@ -215,7 +211,7 @@ export default function DocDetailPanel({
               </p>
             </section>
 
-            {!retired && mayWrite && (
+            {!retired && (mayWrite || doc.can_approve) && (
               <section className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <input
@@ -255,7 +251,7 @@ export default function DocDetailPanel({
                       Request review{doc.current_version ? ` of ${doc.current_version}` : ""}
                     </button>
                   )}
-                  {!doc.personal && mayApprove && doc.review_status === "in_review" && (
+                  {!doc.personal && doc.can_approve && doc.review_status === "in_review" && (
                     <button
                       onClick={() => approve.mutate()}
                       className="rounded bg-emerald-600 px-2 py-1 font-medium text-white"

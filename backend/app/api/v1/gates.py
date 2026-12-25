@@ -36,7 +36,7 @@ from app.schemas.work import (
 )
 from app.services import gates as gate_service
 from app.services import work_service
-from app.services.access import project_can_edit
+from app.services.access import project_can_edit, project_can_govern
 from app.services.work_service import WorkError
 
 router = APIRouter()
@@ -162,11 +162,16 @@ async def reassign_gate(
     session: SessionDep, caller: CallerDep, _human: GateHuman, gate_id: int,
     payload: GateReassignRequest,
 ) -> GateRead:
-    """Hand the decision to named engineers (planners who may edit the project; human-only)."""
+    """Hand the decision to named engineers (human-only). Who decides is a control on the work,
+    so it takes a planner's role as well as the right to plan the project: a project's owner
+    without one decides a gate but does not choose who does."""
     gate = await _gate(session, gate_id)
-    if not await _is_planner(session, caller.user, gate):
+    project = await session.get(Project, gate.project_id)
+    if project is None or not await project_can_govern(session, caller.user, project):
         raise HTTPException(status_code=403, detail={
-            "code": "not_permitted", "message": "Only the project's planners can reassign"})
+            "code": "not_permitted",
+            "message": "Only an architect or engineering manager who may plan the project can "
+            "reassign"})
     try:
         await gate_service.reassign(session, gate, caller, payload.approver_engineer_ids)
     except WorkError as exc:

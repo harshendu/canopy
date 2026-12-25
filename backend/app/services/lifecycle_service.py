@@ -679,6 +679,22 @@ async def features_for_task(session: AsyncSession, task: Task) -> list[ProductFe
     return sorted(found.values(), key=lambda f: f.id or 0)
 
 
+async def decision_ids_for(session: AsyncSession, task: Task) -> list[int]:
+    """The decisions of the features a task belongs to, by number: what its brief shows as "a
+    decision of its feature" (`work_service.decisions_for`). None of an abandoned feature's, and
+    none with the gate off: a hidden feature's decisions reach a task by their own links."""
+    if not await gate_on(session):
+        return []
+    fids = [f.id for f in await features_for_task(session, task)
+            if f.state != FeatureState.abandoned.value]
+    if not fids:
+        return []
+    return [int(i) for i in (await session.execute(
+        select(ArchitectureDecision.id).where(col(ArchitectureDecision.feature_id).in_(fids))
+        .order_by(col(ArchitectureDecision.number), col(ArchitectureDecision.id))
+    )).scalars().all() if i is not None]
+
+
 async def feature_for_profile(session: AsyncSession, task: Task) -> ProductFeature | None:
     """The feature whose profile sits between a task's and its project's: the first live one
     the task belongs to (`dev_profile_service.layers_for`). None with the gate off: a hidden
@@ -770,12 +786,15 @@ async def load_many(
     )).scalars().all(), "spec_id") if spec_ids else {}
     plan_ids = [int(p.id or 0) for p in plans]
     plan_task_ids: dict[int, list[int]] = {}
+    plan_drafts: dict[int, int] = {}
     if plan_ids:
         for plan_id, task_id in (await session.execute(
             select(DraftTask.plan_id, DraftTask.task_id)
-            .where(col(DraftTask.plan_id).in_(plan_ids), col(DraftTask.task_id).is_not(None))
+            .where(col(DraftTask.plan_id).in_(plan_ids))
         )).all():
-            plan_task_ids.setdefault(int(plan_id), []).append(int(task_id))
+            plan_drafts[int(plan_id)] = plan_drafts.get(int(plan_id), 0) + 1
+            if task_id is not None:
+                plan_task_ids.setdefault(int(plan_id), []).append(int(task_id))
 
     # The tasks: each epic's descendants, the tasks of each spec and of its stories, and the
     # tasks each plan made.
@@ -965,7 +984,8 @@ async def load_many(
                 )
                 for d in feature_decisions
             ],
-            plans=[lifecycle.PlanInput(int(p.id or 0), p.title, p.status)
+            plans=[lifecycle.PlanInput(int(p.id or 0), p.title, p.status,
+                                       plan_drafts.get(int(p.id or 0), 0))
                    for p in plans if p.feature_id == fid],
             stories=stories,
             deploys=[activity.event_time(e) for e in deploys.get(feature.project_id, [])],
@@ -1559,6 +1579,7 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
             "kinds_present": sorted({d["kind"] for d in docs if d["stage"] == doc_stage}),
         })
     assignees = await _assignee_names(session, loaded.tasks)
+    waits = await _card_waits(session, loaded)
     view = card(loaded)
     view.update({
         "idea": feature.idea, "for_whom": feature.for_whom, "why_now": feature.why_now,
@@ -1586,7 +1607,8 @@ async def cockpit(session: AsyncSession, loaded: Loaded, caller: Caller) -> dict
         "plans": [{"id": p.id, "title": p.title, "status": p.status} for p in loaded.plans],
         "tasks": [
             _task_view(t, s, loaded.prs.get(int(t.id or 0), []),
-                       assignees.get(t.assignee_engineer_id or -1))
+                       assignees.get(t.assignee_engineer_id or -1),
+                       waits.get(int(t.id or 0), []))
             for t, s in zip(loaded.tasks, inputs.stories, strict=True)
         ],
         "waits": [{"check": w.check, "what": w.what, "since": w.since,
@@ -1658,11 +1680,25 @@ async def _assignee_names(session: AsyncSession, tasks: Sequence[Task]) -> dict[
     return out
 
 
+async def _card_waits(
+    session: AsyncSession, loaded: Loaded
+) -> dict[int, list[work_queue.CardWait]]:
+    """What each delegated card of an active feature waits for before a session can claim it."""
+    if loaded.feature.state != FeatureState.active.value:
+        return {}
+    from app.services import work_service
+
+    ids = [int(t.id or 0) for t in loaded.tasks
+           if t.delegation is not None and t.project_id == loaded.project.id]
+    return await work_service.card_waits(session, loaded.project, ids)
+
+
 def _task_view(
-    task: Task, story: lifecycle.StoryInput, prs: list[PullRequest], assignee_name: str | None
+    task: Task, story: lifecycle.StoryInput, prs: list[PullRequest], assignee_name: str | None,
+    waits: Sequence[work_queue.CardWait] = (),
 ) -> dict[str, Any]:
     return {
-        "assignee_name": assignee_name,
+        "assignee_name": assignee_name, "waits": [vars(w) for w in waits],
         "id": task.id, "key": task.key, "name": task.name, "status": task.status,
         "category": story.category, "built": story.built, "reviewed": story.reviewed,
         "has_handoff": story.has_handoff, "review_verdict": story.review_verdict,
@@ -1694,33 +1730,82 @@ async def stage_counts(
     return out
 
 
+async def _may_take(
+    session: AsyncSession, user: User, step: lifecycle.PersonStep, *, planner: bool,
+    owner: bool, docs: set[int],
+) -> bool:
+    """Is this step this person's: a sign-off's gate they may decide, a document they may
+    approve (`docs`), else a planner's; the move itself, a planner's or the owner's."""
+    if step.kind in (lifecycle.StepKind.advance.value, lifecycle.StepKind.close.value):
+        return planner or owner
+    if step.doc_id is not None:
+        return step.doc_id in docs
+    if step.task_id is not None:
+        from app.services import gates
+
+        for gate in (await session.execute(
+            select(Gate).where(Gate.task_id == step.task_id, Gate.kind == GateKind.signoff.value,
+                               Gate.status == GateStatus.open.value)
+        )).scalars().all():
+            if (await gates.may_decide(session, gate, user))[0] and (
+                    user.id not in gates.excluded_users(gate)):
+                return True
+        return False
+    return planner
+
+
+async def steps_for(
+    session: AsyncSession, user: User, project_ids: Sequence[int] | None = None
+) -> list[tuple[Loaded, lifecycle.PersonStep]]:
+    """The active features that wait on this person, each with the first step that is theirs:
+    what only they can clear, the longest wait first, then the features ready to move on. My
+    work's Features block and a session's `waiting_for_you` both read it. Empty with the gate
+    off."""
+    if not await gate_on(session):
+        return []
+    query = select(Project)
+    if project_ids is not None:
+        query = query.where(col(Project.id).in_(list(project_ids)))
+    projects = list((await session.execute(query)).scalars().all())
+    plannable = await access.plannable_project_ids(session, user, projects)
+    mine = await access.engineer_ids_for_user(session, user) if _contributor(user) else set()
+    if not plannable and not mine:
+        return []
+    features = list((await session.execute(
+        select(ProductFeature).where(
+            ProductFeature.state == FeatureState.active.value,
+            col(ProductFeature.project_id).in_([int(p.id or 0) for p in projects]),
+            or_(col(ProductFeature.project_id).in_(sorted(plannable)),
+                col(ProductFeature.owner_engineer_id).in_(sorted(mine))),
+        ).order_by(col(ProductFeature.stage_entered_at), col(ProductFeature.id))
+    )).scalars().all())
+    waiting = [(loaded, steps) for loaded in await load_many(session, features)
+               if (steps := lifecycle.person_steps(loaded.inputs))]
+    docs: set[int] = set()
+    if any(step.doc_id is not None for _, steps in waiting for step in steps):
+        from app.services import design_docs
+
+        docs = {int(d.id or 0) for d in await design_docs.docs_awaiting_approval(session, user)}
+    out: list[tuple[Loaded, lifecycle.PersonStep]] = []
+    for loaded, steps in waiting:
+        for step in steps:
+            if await _may_take(session, user, step, docs=docs,
+                               planner=loaded.project.id in plannable,
+                               owner=loaded.feature.owner_engineer_id in mine):
+                out.append((loaded, step))
+                break
+    ready = (lifecycle.StepKind.advance.value, lifecycle.StepKind.close.value)
+    return sorted(out, key=lambda row: (row[1].kind in ready, row[1].since))
+
+
 async def waiting_for(
     session: AsyncSession, user: User, project_ids: Sequence[int], limit: int = 3
 ) -> list[str]:
-    """The features of these projects that wait on this person: approvals and one-way
-    decisions in projects they plan ("PAY-F3: The PRD waits for approval")."""
-    if not project_ids:
-        return []
-    projects = (await session.execute(
-        select(Project).where(col(Project.id).in_(list(project_ids)))
-    )).scalars().all()
-    plannable = await access.plannable_project_ids(session, user, list(projects))
-    if not plannable:
-        return []
-    features = list((await session.execute(
-        select(ProductFeature).where(col(ProductFeature.project_id).in_(sorted(plannable)),
-                                     ProductFeature.state == FeatureState.active.value)
-        .order_by(col(ProductFeature.stage_entered_at))
-    )).scalars().all())
-    lines: list[str] = []
-    for loaded in await load_many(session, features):
-        pending = lifecycle.waits(loaded.inputs)
-        if pending:
-            words = lifecycle.WAIT_WORDS.get(pending[0].check, "it waits for a person")
-            lines.append(f"{loaded.feature.key}: {words} in canopy")
-        if len(lines) >= limit:
-            break
-    return lines
+    """The features of these projects that wait on this person, in canopy's own words
+    ("PAY-F3: the requirements wait for a person's approval in canopy"): the list of
+    `steps_for`, as a session reads it."""
+    return [f"{loaded.feature.key}: {step.words} in canopy"
+            for loaded, step in (await steps_for(session, user, project_ids))[:limit]]
 
 
 # --------------------------------------------------------------------------- #

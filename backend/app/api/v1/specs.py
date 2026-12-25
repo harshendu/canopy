@@ -14,14 +14,15 @@ twice makes one record.
 **Structural writes are planning writes on the spec's project** (docs/LEARNING_SUITE.md §16.5):
 creating, changing or deleting a spec or a story (setting or clearing its task included), a
 criterion's structural fields (its story, reference, kind, priority, design reference) and
-deleting a criterion each call `access.ensure_project_editable` on the spec's project, and on
+deleting a criterion each call `access.ensure_project_planner` on the spec's project, and on
 the project of a task they link or unlink (`_plan_spec`; 403 `not_initiative_lead`). A
 task's sign-off reads its story's criteria, so these writes decide what a hand-off must show.
 Verdicts, evidence and a criterion's text stay any contributor's, but `waived` is a person's
 verdict: an agent token that waives a criterion, or changes one a person waived, gets 403
 `human_only` (`specs.check_waiver`, in the one writer; `specs.check_waived_edit`), and so does
 one that deletes it, or a story or a spec that holds it (`specs.check_delete`, before anything
-is deleted). A project with no owners and no team keeps the plain role rules.
+is deleted). A project with no owners and no team keeps the plain role rules;
+a project's owner plans it whatever their role.
 """
 
 from typing import Any
@@ -31,7 +32,7 @@ from sqlalchemy import ColumnElement
 from sqlmodel import col, select
 
 from app.api import refs
-from app.api.deps import ContributorWriter, CurrentUser, PlannerWriter, SessionDep, is_planner
+from app.api.deps import ContributorWriter, CurrentUser, SessionDep, is_planner
 from app.api.v1.work import CallerDep
 from app.models.base import ClientRefEntity, CriterionSource, DocLinkEntity, SpecStatus
 from app.models.project import Project, Task
@@ -58,7 +59,7 @@ from app.schemas.entities import (
 )
 from app.services import client_refs, design_docs, lifecycle_service
 from app.services import specs as spec_service
-from app.services.access import ensure_project_editable
+from app.services.access import ensure_project_planner, project_can_edit
 from app.services.work_service import Caller
 
 router = APIRouter()
@@ -96,17 +97,17 @@ async def _plan_spec(
     session: SessionDep, user: User, project_id: int, task_ids: list[int | None] | None = None
 ) -> None:
     """A structural spec write is a planning write on the spec's project, and on the project of
-    each task it links or unlinks (see the module docstring): `ensure_project_editable` on
+    each task it links or unlinks (see the module docstring): `ensure_project_planner` on
     each (403 `not_initiative_lead`). A story's task in another project than the spec's is the
     service's 422."""
-    await ensure_project_editable(session, user, project_id)
+    await ensure_project_planner(session, user, project_id)
     others: set[int] = set()
     for task_id in task_ids or []:
         task = await session.get(Task, task_id) if task_id is not None else None
         if task is not None and task.project_id != project_id:
             others.add(task.project_id)
     for other in sorted(others):
-        await ensure_project_editable(session, user, other)
+        await ensure_project_planner(session, user, other)
 
 
 def _verdictor(caller: Caller) -> spec_service.Verdictor:
@@ -176,7 +177,7 @@ async def _check_feature(session: SessionDep, project_id: int, feature_id: int |
 
 @router.post("/specs", response_model=SpecRead, status_code=status.HTTP_201_CREATED)
 async def create_spec(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, payload: SpecCreate,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, payload: SpecCreate,
     response: Response,
 ) -> SpecRead:
     if await session.get(Project, payload.project_id) is None:
@@ -272,7 +273,7 @@ async def get_spec(
 
 @router.patch("/specs/{spec_id}", response_model=SpecRead)
 async def update_spec(
-    session: SessionDep, user: PlannerWriter, spec_id: int, payload: SpecUpdate
+    session: SessionDep, user: ContributorWriter, spec_id: int, payload: SpecUpdate
 ) -> Spec:
     spec = await _get_spec(session, spec_id)
     await _plan_spec(session, user, spec.project_id)
@@ -292,7 +293,7 @@ async def update_spec(
 
 @router.delete("/specs/{spec_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_spec(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, spec_id: int
 ) -> None:
     """The spec with its stories, criteria and their history; its tasks stay, implementing
     nothing. Child rows go first: PostgreSQL and MySQL enforce the foreign keys. A spec that
@@ -323,7 +324,7 @@ async def delete_spec(
     "/specs/{spec_id}/stories", response_model=SpecStoryRead, status_code=status.HTTP_201_CREATED
 )
 async def add_story(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, spec_id: int,
     payload: SpecStoryCreate, response: Response,
 ) -> SpecStoryRead:
     """A story on the spec: its reference (`S-3`, the next when unset), title, narrative (or
@@ -360,7 +361,7 @@ async def add_story(
 
 @router.patch("/spec-stories/{story_id}", response_model=SpecStoryRead)
 async def update_story(
-    session: SessionDep, user: PlannerWriter, story_id: int, payload: SpecStoryUpdate
+    session: SessionDep, user: ContributorWriter, story_id: int, payload: SpecStoryUpdate
 ) -> SpecStoryRead:
     """A story's reference, title, narrative (or its three parts), priority, order or task
     (null takes it away; a task, by a planner who may edit its project)."""
@@ -385,7 +386,7 @@ async def update_story(
 
 @router.delete("/spec-stories/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_story(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, story_id: int
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, story_id: int
 ) -> None:
     """The story with its criteria and their history; its task stays. A story that holds a
     criterion a person waived is a person's to delete (403 `human_only` for an agent token,
@@ -411,7 +412,7 @@ async def delete_story(
     status_code=status.HTTP_201_CREATED,
 )
 async def add_criterion(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, spec_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, spec_id: int,
     payload: SpecCriterionCreate, response: Response,
 ) -> SpecCriterionRead:
     """A criterion, a story's or feature-wide; a new criterion is open."""
@@ -456,16 +457,19 @@ async def update_criterion(
     criterion = await _get_criterion(session, criterion_id)
     changes = payload.model_dump(exclude_unset=True)
     structural = sorted(_STRUCTURAL & changes.keys())
-    if structural and not is_planner(user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "planner_only",
-                "message": f"A planner sets a criterion's {', '.join(structural)}.",
-            },
-        )
     if structural:
         spec = await _get_spec(session, criterion.spec_id)
+        project = await session.get(Project, spec.project_id)
+        if not is_planner(user) and (
+            project is None or not await project_can_edit(session, user, project)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "planner_only",
+                    "message": f"A planner sets a criterion's {', '.join(structural)}.",
+                },
+            )
         await _plan_spec(session, user, spec.project_id)
     verdict = changes.pop("status", None)
     by = _verdictor(caller)
@@ -490,7 +494,7 @@ async def update_criterion(
 
 @router.delete("/criteria/{criterion_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_criterion(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, criterion_id: int
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, criterion_id: int
 ) -> None:
     """The criterion with its history. One a person waived is a person's to delete (403
     `human_only` for an agent token, `specs.check_delete`); any other stays a session's to

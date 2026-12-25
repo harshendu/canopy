@@ -916,6 +916,15 @@ class BoardGateRead(BaseModel):
     age_hours: float
 
 
+class BoardWaitingRead(BaseModel):
+    """An approved gate whose card stays until the next column's checks are met."""
+
+    gate_id: int
+    title: str
+    pull_request: bool  # one of the unmet checks reads the pull request
+    checks: list[str]  # what each unmet check says
+
+
 class BoardTaskRead(BaseModel):
     id: int
     name: str
@@ -946,6 +955,8 @@ class BoardTaskRead(BaseModel):
     delegation: str | None = None
     claim: BoardClaimRead | None = None
     gate: BoardGateRead | None = None
+    # No gate is open: the last one was approved, and the card waits for these checks.
+    waiting_for: BoardWaitingRead | None = None
     parked: bool = False
     # A mirrored card canopy cleared to move: the status its tracker should show next (§17).
     awaiting_move: str | None = None
@@ -973,7 +984,9 @@ class BoardLaneRead(BaseModel):
 class BoardViewer(BaseModel):
     """What the caller may do, so the client can tell which cards it can move."""
 
-    can_plan: bool = False  # may move any canopy-owned card and edit the workflow
+    can_plan: bool = False  # may move any canopy-owned card
+    # may edit the project's workflow: planning it with a planner's role (§R6)
+    can_edit_columns: bool = False
     engineer_id: int | None = None  # may move cards assigned to this engineer (or pull one)
     native_enabled: bool = True  # feature `tracking.native`
 
@@ -1849,6 +1862,20 @@ class DraftAppliedProfile(BaseModel):
     profile: dict[str, Any] = {}
 
 
+class CardWaitRead(BaseModel):
+    """One thing a delegated card waits for before a session can claim it (§AE2)."""
+
+    code: str  # intake_off | intake_paused | not_in_stage | not_in_sprint | gate_open | …
+    what: str
+    who: str | None = None  # None: it clears by itself
+
+
+class DraftCardWaits(BaseModel):
+    task_id: int
+    task_key: str | None = None
+    waits: list[CardWaitRead]
+
+
 class DraftLinkResult(BaseModel):
     """What linking the plan's tasks did (docs/LEARNING_SUITE.md §5.3)."""
 
@@ -1861,6 +1888,8 @@ class DraftLinkResult(BaseModel):
     delegated: int = 0  # tasks marked for agents
     intake: str | None = None  # the project's intake, when the finalise opened it
     notes: list[str] = []  # what was not linked, and why
+    # The delegated cards a session cannot claim yet: what each waits for, and who does it.
+    waits: list[DraftCardWaits] = []
 
 
 class DraftFinalizeResult(BaseModel):

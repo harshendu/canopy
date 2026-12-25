@@ -41,8 +41,11 @@ pusher's index of one scope (a personal home only). While a project's `Knowledge
 key is not stopped, its live entries are seen by everyone who uses canopy, and later pushes to it
 are shared too. Sharing is a person's act (human-only, refused under impersonation): the owner,
 when an admin, a planner who may edit the project, or a contributor with an engineer record who
-has a part in it (its owner, an assignee, or a claim on one of its tasks) — `_may_share`; the
-owner, such a planner or an admin stops it, and nothing else does (a role changing does not).
+has a part in it (its owner, an assignee, or a claim on one of its tasks) — `_sharers_among`;
+the owner, such a planner or an admin stops it, and nothing else ends it. It publishes only while
+its owner could still make it: once their account is off, a viewer's or without a part, it is
+**paused** (`_publishing`, worked out at each push and each read, nothing written): the entries
+are its owner's alone, a push answers `share_paused`, and it shows again if they can again.
 It names what was listed (`index_digest`), covers project scopes only, and a `Global` index stays
 personal. canopy shows nobody a count or title of another person's unshared entries.
 
@@ -108,6 +111,7 @@ from app.models.learning import (
     ProjectRepository,
 )
 from app.models.project import Project, Task
+from app.models.team import Engineer
 from app.models.user import User
 from app.models.work import WorkClaim
 from app.services import access, design_docs
@@ -187,6 +191,8 @@ class PushResult(TypedDict):
     # how everyone sees what was pushed: a shared home document, or the pusher's own share of
     # this index; None while it is personal
     shared_through: Literal["home_document", "share"] | None
+    # the pusher shares this index, but could no longer make that share: personal until they can
+    share_paused: bool
 
 
 class Brief(TypedDict):
@@ -300,6 +306,8 @@ class IndexView:
     digest: str | None  # yours only
     can_share: bool
     can_stop: bool
+    # shared, but its owner could no longer make the share: hidden from others until they can
+    paused: bool
     changed: bool = False  # the act that answered with this view changed the share
 
 
@@ -368,23 +376,38 @@ def is_shared_home(doc: DocReference | None) -> bool:
         design_docs.shared_at_source(doc))
 
 
-def _shared_by_share_clause() -> ColumnElement[bool]:
-    """A live entry of an index its owner shares (not stopped)."""
-    keys = select(col(KnowledgeShare.index_key)).where(col(KnowledgeShare.stopped_at).is_(None))
-    return col(KnowledgeEntry.index_key).in_(keys) & (
-        col(KnowledgeEntry.state) != KnowledgeState.retired.value)
-
-
-def visible_clause(user: User, impersonator: User | None = None) -> ColumnElement[bool]:
-    """Entries whose home document is shared, the live entries of a shared index, plus the ones
-    the user last pushed while their home is personal (none while impersonated) — the rule
-    `design_docs.visible_clause` applies to personal documents, worked out on each read."""
+def visible_clause(
+    user: User, impersonator: User | None = None, *, publishing: Iterable[str] = ()
+) -> ColumnElement[bool]:
+    """Entries whose home document is shared, the live entries of a shared index (`publishing`:
+    `_publishing`'s keys), plus the ones the user last pushed while their home is personal (none
+    while impersonated) — the rule `design_docs.visible_clause` applies to personal documents,
+    worked out on each read."""
     shared = col(KnowledgeEntry.home_doc_id).in_(
         select(col(DocReference.id)).where(_shared_doc_clause()))
-    by_share = _shared_by_share_clause()
+    by_share = col(KnowledgeEntry.index_key).in_(sorted(publishing) or [""]) & (
+        col(KnowledgeEntry.state) != KnowledgeState.retired.value)
     if impersonator is not None or user.id is None:
         return or_(shared, by_share)
     return or_(shared, by_share, col(KnowledgeEntry.pushed_by_user_id) == user.id)
+
+
+async def _publishing(session: AsyncSession, project_id: int | None) -> set[str]:
+    """The keys of the indexes shared now, on a project or on any: their share is not stopped
+    and its owner could still make it (`_sharers_among`). A share whose owner no longer could is
+    paused, not ended: nothing is written, and it shows again once they can."""
+    query = select(KnowledgeShare).where(col(KnowledgeShare.stopped_at).is_(None))
+    if project_id is not None:
+        query = query.where(KnowledgeShare.scope_id == project_id)
+    shares = (await session.execute(query)).scalars().all()
+    if not shares:
+        return set()
+    owners = (await session.execute(select(User).where(
+        col(User.id).in_({s.owner_user_id for s in shares})))).scalars().all()
+    projects = (await session.execute(select(Project).where(
+        col(Project.id).in_({s.scope_id for s in shares})))).scalars().all()
+    may = await _sharers_among(session, owners, projects)
+    return {s.index_key for s in shares if (s.owner_user_id, s.scope_id) in may}
 
 
 async def _shared_doc_ids(session: AsyncSession, doc_ids: Iterable[int | None]) -> set[int]:
@@ -428,27 +451,42 @@ async def _share_of(
     return (await session.execute(query)).scalars().first()
 
 
+async def _sharers_among(
+    session: AsyncSession, users: Sequence[User], projects: Sequence[Project]
+) -> set[tuple[int, int]]:
+    """Who may share their own index on which project, as (user id, project id): an active
+    account that is an admin, a planner who may edit the project, or a contributor with an
+    engineer record who has a part in it (never a viewer). The one rule for making a share and
+    for keeping it shown, read for all of them at once."""
+    users = [u for u in users if u.is_active]
+    out = await access.plannable_pairs(session, users, projects)
+    people = {u.id for u in users if u.id is not None and UserRole(u.role) in (
+        design_docs.PLANNER_ROLES | {UserRole.engineer})}
+    project_ids = {p.id for p in projects if p.id is not None}
+    if not people or not project_ids:
+        return out
+    user_of: dict[int, int] = {row[0]: row[1] for row in (await session.execute(
+        select(col(Engineer.id), col(Engineer.user_id)).where(
+            col(Engineer.user_id).in_(people)))).all()}
+    if not user_of:
+        return out
+    out |= {(user_of[p.owner_engineer_id], p.id) for p in projects
+            if p.id is not None and p.owner_engineer_id in user_of}
+    assigned = (await session.execute(
+        select(col(Task.assignee_engineer_id), col(Task.project_id)).where(
+            col(Task.project_id).in_(project_ids),
+            col(Task.assignee_engineer_id).in_(user_of)).distinct())).all()
+    out |= {(user_of[row[0]], row[1]) for row in assigned}
+    claimed = (await session.execute(
+        select(col(WorkClaim.user_id), col(Task.project_id))
+        .join(Task, col(Task.id) == col(WorkClaim.task_id))
+        .where(col(Task.project_id).in_(project_ids),
+               col(WorkClaim.user_id).in_(set(user_of.values()))).distinct())).all()
+    return out | {(row[0], row[1]) for row in claimed}
+
+
 async def _may_share(session: AsyncSession, user: User, project: Project) -> bool:
-    """Who may share their own index on a project: an admin, a planner who may edit it, or a
-    contributor with an engineer record who has a part in it (never a viewer)."""
-    if await access.project_can_edit(session, user, project):
-        return True
-    if UserRole(user.role) not in design_docs.PLANNER_ROLES | {UserRole.engineer}:
-        return False
-    engineers = await access.engineer_ids_for_user(session, user)
-    if not engineers:
-        return False
-    if project.owner_engineer_id in engineers:
-        return True
-    assigned = await session.execute(select(col(Task.id)).where(
-        Task.project_id == project.id,
-        col(Task.assignee_engineer_id).in_(engineers)).limit(1))
-    if assigned.scalars().first() is not None:
-        return True
-    claimed = await session.execute(
-        select(col(WorkClaim.id)).join(Task, col(Task.id) == col(WorkClaim.task_id))
-        .where(Task.project_id == project.id, WorkClaim.user_id == user.id).limit(1))
-    return claimed.scalars().first() is not None
+    return (user.id, project.id) in await _sharers_among(session, [user], [project])
 
 
 async def _may_stop(
@@ -829,11 +867,13 @@ async def apply_push(
     home_key = home_key_for(push.home_doc_id, user.id)
     index_key = (index_key_for(SOURCE, scope_key, home_key)
                  if push.home_doc_id is None else None)
-    by_share = False
+    standing = by_share = False
     if index_key is not None and not workspace:
         found = await _share_of(session, index_key)
-        by_share = found is not None and found.stopped_at is None
-    if by_share and token_project_ids and push.project_id not in set(token_project_ids):
+        standing = found is not None and found.stopped_at is None
+        by_share = standing and await _may_share(session, user, project)
+    # A paused share too: what is pushed into it now is shown once its owner may share again.
+    if standing and token_project_ids and push.project_id not in set(token_project_ids):
         raise KnowledgeError(
             "token_project_scope", "This agent token is limited to other projects, and these "
             "entries are shared on one it does not cover.", 403)
@@ -922,6 +962,7 @@ async def apply_push(
         scope=PushScope(level=push.scope_level, id=scope_id, label=scope_label,
                         version=push.source_version, complete=push.complete),
         shared_through="home_document" if shared else "share" if by_share else None,
+        share_paused=standing and not by_share,
     )
 
 
@@ -971,14 +1012,15 @@ def _titles(rows: Sequence[KnowledgeEntry]) -> list[IndexTitle]:
 def _index_view(
     *, project_id: int, index_key: str, rows: Sequence[KnowledgeEntry],
     share: KnowledgeShare | None, user: User, impersonator: User | None, names: dict[int, str],
-    may_share: bool, may_stop: bool,
+    may_share: bool, may_stop: bool, publishing: bool,
 ) -> IndexView:
     """One index as the caller sees it: the owner's titles and digest only for the owner, and
-    a count only for the owner or while it is shared."""
+    a count only for the owner or while others see it (`publishing`)."""
     owner_id = share.owner_user_id if share is not None else user.id
     assert owner_id is not None
     yours = impersonator is None and owner_id == user.id
-    shared = share is not None and share.stopped_at is None
+    standing = share is not None and share.stopped_at is None
+    shared = standing and publishing
     live = [e for e in rows if e.state != KnowledgeState.retired.value]
     seen = yours or shared
     newest = _newest(live or rows) if seen else None
@@ -997,8 +1039,9 @@ def _index_view(
         entries=len(live) if seen else 0,
         titles=_titles(rows) if yours else [],
         digest=index_digest(live) if yours else None,
-        can_share=yours and not shared and bool(live) and may_share,
-        can_stop=shared and impersonator is None and may_stop,
+        can_share=yours and not standing and bool(live) and may_share,
+        can_stop=standing and impersonator is None and may_stop,
+        paused=standing and not publishing,
     )
 
 
@@ -1006,6 +1049,9 @@ async def _view_of(
     session: AsyncSession, user: User, impersonator: User | None, project: Project,
     index_key: str, share: KnowledgeShare | None,
 ) -> IndexView:
+    """An index as its share was just made or stopped. Whether it is shown is read from the row
+    in hand, its maker's right to share having just been checked: a request that lost the race
+    to share it would not find the winner's row in its own snapshot (MySQL, MariaDB)."""
     assert project.id is not None
     rows = await _index_rows(session, project.id, index_key)
     names = await _person_names(session, [
@@ -1015,7 +1061,8 @@ async def _view_of(
     return _index_view(
         project_id=project.id, index_key=index_key, rows=rows, share=share, user=user,
         impersonator=impersonator, names=names,
-        may_share=await _may_share(session, user, project), may_stop=may_stop)
+        may_share=await _may_share(session, user, project), may_stop=may_stop,
+        publishing=share is not None and share.stopped_at is None)
 
 
 async def list_indexes(
@@ -1023,12 +1070,14 @@ async def list_indexes(
 ) -> list[IndexView]:
     """The caller's own indexes of a project (with a live entry or a share row) and every one
     that is shared; under impersonation, the shared ones only, with no titles. Nothing of
-    another person's unshared entries."""
+    another person's unshared entries; a paused share of theirs is listed, without a count, to
+    those who may stop it."""
     project = await _project_or_404(session, project_id)
     shares = {s.index_key: s for s in (await session.execute(
         select(KnowledgeShare).where(KnowledgeShare.scope_id == project_id))).scalars().all()}
-    active = [k for k, s in shares.items() if s.stopped_at is None]
-    wanted: ColumnElement[bool] = col(KnowledgeEntry.index_key).in_(active or [""])
+    publishing = await _publishing(session, project_id)
+    planner = await access.project_can_edit(session, user, project)
+    wanted: ColumnElement[bool] = col(KnowledgeEntry.index_key).in_(sorted(publishing) or [""])
     mine = home_key_for(None, user.id)
     if impersonator is None:
         wanted = or_(wanted, col(KnowledgeEntry.home_key) == mine)
@@ -1039,22 +1088,24 @@ async def list_indexes(
         wanted,
     ))).scalars().all():
         rows[entry.index_key or ""].append(entry)
-    keys = set(active)
+    keys = publishing & set(shares)
     if impersonator is None:
+        if planner:
+            keys |= {k for k, s in shares.items() if s.stopped_at is None}
         keys |= {k for k, found in rows.items() if found[0].home_key == mine and any(
             e.state != KnowledgeState.retired.value for e in found)}
         keys |= {k for k, s in shares.items() if s.owner_user_id == user.id}
     names = await _person_names(session, [user.id, *(
         user_id for s in shares.values() for user_id in (s.owner_user_id, s.stopped_by_user_id))])
     may_share = await _may_share(session, user, project)
-    planner = await access.project_can_edit(session, user, project)
     out = []
     for index_key in keys:
         share = shares.get(index_key)
         out.append(_index_view(
             project_id=project_id, index_key=index_key, rows=rows.get(index_key, []),
             share=share, user=user, impersonator=impersonator, names=names, may_share=may_share,
-            may_stop=share is not None and (share.owner_user_id == user.id or planner)))
+            may_stop=share is not None and (share.owner_user_id == user.id or planner),
+            publishing=index_key in publishing))
     out.sort(key=lambda v: (not v.yours, (v.scope_label or "").casefold(), v.owner.casefold(),
                             v.index_key))
     return out
@@ -1183,11 +1234,13 @@ def shown_states(entries: Sequence[KnowledgeEntry]) -> dict[int, str]:
 
 
 async def _scope_entries(
-    session: AsyncSession, user: User, impersonator: User | None, project_id: int | None
+    session: AsyncSession, user: User, impersonator: User | None, project_id: int | None,
+    publishing: set[str],
 ) -> list[KnowledgeEntry]:
     """The entries a project shows (its own scope and the workspace's), or every visible entry,
     retired ones included (a read leaves them out unless asked)."""
-    query = select(KnowledgeEntry).where(visible_clause(user, impersonator))
+    query = select(KnowledgeEntry).where(
+        visible_clause(user, impersonator, publishing=publishing))
     if project_id is not None:
         query = query.where(or_(
             col(KnowledgeEntry.scope_level) == KnowledgeScope.workspace.value,
@@ -1211,11 +1264,12 @@ async def list_entries(
     """The entries the caller may see, shown as §7 shows them (retired ones left out unless
     asked for), ordered by kind and title. With a project, a workspace entry's components and
     decision are the project's that it names."""
-    pool = await _scope_entries(session, user, impersonator, project_id)
+    publishing = await _publishing(session, project_id)
+    pool = await _scope_entries(session, user, impersonator, project_id, publishing)
     states = shown_states(pool)
     links = await _links(session, [e.id for e in pool if e.id is not None])
     shared = await _shared_doc_ids(session, (e.home_doc_id for e in pool))
-    sharers = await _sharers(session, pool)
+    sharers = await _sharers(session, pool, publishing)
     pmap = await _project_map(session, project_id) if project_id is not None else None
     out: list[Shown] = []
     for entry in pool:
@@ -1246,15 +1300,14 @@ async def list_entries(
 
 
 async def _sharers(
-    session: AsyncSession, entries: Sequence[KnowledgeEntry]
+    session: AsyncSession, entries: Sequence[KnowledgeEntry], publishing: set[str]
 ) -> dict[str, str]:
-    """For each index among `entries` that its owner shares, their name."""
-    keys = sorted({e.index_key for e in entries if e.index_key is not None})
+    """For each index among `entries` that everyone sees through its owner's share, their name."""
+    keys = sorted({e.index_key for e in entries if e.index_key is not None} & publishing)
     if not keys:
         return {}
     shares = (await session.execute(select(KnowledgeShare).where(
-        col(KnowledgeShare.index_key).in_(keys),
-        col(KnowledgeShare.stopped_at).is_(None)))).scalars().all()
+        col(KnowledgeShare.index_key).in_(keys)))).scalars().all()
     names = await _person_names(session, (s.owner_user_id for s in shares))
     return {s.index_key: names[s.owner_user_id] for s in shares}
 

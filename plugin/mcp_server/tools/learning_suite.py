@@ -125,6 +125,14 @@ KNOWLEDGE_HINTS: dict[str, str] = {
 }
 
 
+# What a push into an index whose share is paused tells the user (USER_FLOWS §LS5b).
+SHARE_PAUSED = (
+    "Kept, but only you see these entries: you shared them on this project and may no longer "
+    "share there, as you are a viewer or have no part in it. They show to everyone again once "
+    "you may; to end the share, open Governance -> Knowledge -> Stop sharing in canopy. Tell the "
+    "user.")
+
+
 def _refusal(exc: httpx.HTTPStatusError, hints: dict[str, str] = HINTS) -> dict:
     try:
         detail = exc.response.json().get("detail")
@@ -380,7 +388,9 @@ def register(mcp, client) -> None:
 
         The answer's `shared_through` says how everyone sees what was pushed: `home_document`,
         `share` (you shared this index on the project, so what you push later is seen too) or
-        null (only you); its `visibility` is `shared` with either. Sharing is a person's act in canopy (the project's Governance ->
+        null (only you); its `visibility` is `shared` with either. `share_paused` true: you
+        shared this index but may no longer share on the project (a viewer, or no part in it),
+        so only you see it until you may again; `note` says so for the user. Sharing is a person's act in canopy (the project's Governance ->
         Knowledge -> Share with everyone; a project's entries only, never Global): no tool does
         it. An agent token limited to other projects cannot push into an index shared on this
         one (403 `token_project_scope`)."""
@@ -389,7 +399,10 @@ def register(mcp, client) -> None:
                  "source_version": source_version, "complete": complete,
                  "retired": retired, "home_doc_id": home_doc_id}
         body.update({k: v for k, v in given.items() if v is not None})
-        return await _call(client.post("/knowledge/push", body), KNOWLEDGE_HINTS)
+        answer = await _call(client.post("/knowledge/push", body), KNOWLEDGE_HINTS)
+        if isinstance(answer, dict) and answer.get("share_paused"):
+            answer["note"] = SHARE_PAUSED
+        return answer
 
     @mcp.tool
     async def list_knowledge(

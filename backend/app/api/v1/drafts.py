@@ -3,8 +3,8 @@
 Drafts live apart from the live schedule (the Gantt/CPM/board never see them). Finalising
 (`/finalize`) creates canopy tasks in a native project, or writes ticket **content** to the
 project's tracker (summary/description/story points) — never status — in a mirrored one; the
-next sync pulls the new items back as canopy tasks. Writes are planner-gated; finalising is
-human-only.
+next sync pulls the new items back as canopy tasks. Writes are by who may plan the project (its
+owner included); finalising is human-only.
 
 C3 (docs/LEARNING_SUITE.md §5.3): a draft task delivers a story of the project's specs and
 carries the profile of the task it becomes; draft tasks depend on each other; finalising links
@@ -21,9 +21,9 @@ from sqlmodel import col, select
 
 from app.api import refs
 from app.api.deps import (
+    ContributorWriter,
     CurrentUser,
     DraftFinaliseHuman,
-    PlannerWriter,
     SessionDep,
     require_feature,
 )
@@ -34,6 +34,7 @@ from app.models.doc import DocReference
 from app.models.draft import DraftDependency, DraftPlan, DraftTask
 from app.models.project import Project, Task
 from app.models.spec import SpecStory
+from app.models.user import User
 from app.schemas.entities import (
     CLIENT_REF_FIELDS,
     DraftDependencyCreate,
@@ -51,8 +52,15 @@ from app.schemas.entities import (
     DraftTaskRead,
     DraftTaskUpdate,
 )
-from app.services import client_refs, draft_sync, drafts, learning_suite, lifecycle_service
-from app.services.access import ensure_project_editable
+from app.services import (
+    client_refs,
+    draft_sync,
+    drafts,
+    learning_suite,
+    lifecycle_service,
+    tracker_sync,
+)
+from app.services.access import ensure_project_planner, project_can_govern
 
 router = APIRouter()
 
@@ -123,12 +131,12 @@ async def _check_source_doc(session: SessionDep, doc_id: int | None) -> None:
     status_code=status.HTTP_201_CREATED,
 )
 async def create_draft_plan(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, project_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, project_id: int,
     payload: DraftPlanCreate, response: Response,
 ) -> DraftPlanRead:
     if await session.get(Project, project_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    await ensure_project_editable(session, user, project_id)
+    await ensure_project_planner(session, user, project_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.draft_plan, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("project_id", project_id),
@@ -201,10 +209,10 @@ async def get_draft_plan(session: SessionDep, _: CurrentUser, plan_id: int) -> D
 
 @router.patch("/draft-plans/{plan_id}", response_model=DraftPlanRead)
 async def update_draft_plan(
-    session: SessionDep, user: PlannerWriter, plan_id: int, payload: DraftPlanUpdate
+    session: SessionDep, user: ContributorWriter, plan_id: int, payload: DraftPlanUpdate
 ) -> DraftPlan:
     plan = await _get_plan(session, plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("source_doc_id") is not None:
         await _check_source_doc(session, changes["source_doc_id"])
@@ -219,7 +227,7 @@ async def update_draft_plan(
 
 @router.delete("/draft-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_draft_plan(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, plan_id: int
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, plan_id: int
 ) -> None:
     """The plan with its draft tasks and dependencies (the tasks it made stay). A plan holding
     a draft task with a person's floor is a person's to delete (403 `human_only` for an agent
@@ -227,7 +235,7 @@ async def delete_draft_plan(
     plan = await session.get(DraftPlan, plan_id)
     if plan is None:
         return
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     if caller.is_agent:
         profiles = (await session.execute(
             select(DraftTask.profile).where(col(DraftTask.plan_id) == plan_id)
@@ -247,11 +255,11 @@ async def delete_draft_plan(
     status_code=status.HTTP_201_CREATED,
 )
 async def add_draft_task(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, plan_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, plan_id: int,
     payload: DraftTaskCreate, response: Response,
 ) -> DraftTaskRead:
     plan = await _get_plan(session, plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.draft_task, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("plan_id", plan_id),
@@ -282,7 +290,7 @@ async def add_draft_task(
 
 @router.patch("/draft-tasks/{task_id}", response_model=DraftTaskRead)
 async def update_draft_task(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, task_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, task_id: int,
     payload: DraftTaskUpdate,
 ) -> DraftTaskRead:
     """A draft task's fields; `profile` replaces its profile (null takes it away). Its floor
@@ -292,7 +300,7 @@ async def update_draft_task(
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft task not found")
     plan = await _get_plan(session, task.plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     changes = payload.model_dump(exclude_unset=True)
     try:
         if "profile" in changes:
@@ -318,7 +326,7 @@ async def update_draft_task(
 
 @router.delete("/draft-tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_draft_task(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, task_id: int
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, task_id: int
 ) -> None:
     """The draft task with its dependencies; its children move up to its parent. A draft task
     with a person's floor (`minimum`, `required`) is a person's to delete: an agent token gets
@@ -327,7 +335,7 @@ async def delete_draft_task(
     if task is None:
         return
     plan = await _get_plan(session, task.plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     try:
         drafts.check_delete(caller.is_agent, [task.profile])
     except drafts.DraftError as exc:
@@ -342,13 +350,13 @@ async def delete_draft_task(
     status_code=status.HTTP_201_CREATED,
 )
 async def add_draft_dependency(
-    session: SessionDep, user: PlannerWriter, caller: CallerDep, plan_id: int,
+    session: SessionDep, user: ContributorWriter, caller: CallerDep, plan_id: int,
     payload: DraftDependencyCreate, response: Response,
 ) -> DraftDependencyRead:
     """Join two draft tasks of the plan (FS/SS/FF/SF with a lag); a self-dependency, a pair
     already joined or a cycle is refused."""
     plan = await _get_plan(session, plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     ref_key, found = await refs.lookup(
         session, ClientRefEntity.draft_dependency, payload.client_ref, payload.client_namespace,
         caller.user_id, parent=("plan_id", plan_id),
@@ -376,21 +384,40 @@ async def add_draft_dependency(
 
 @router.delete("/draft-dependencies/{dependency_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_draft_dependency(
-    session: SessionDep, user: PlannerWriter, dependency_id: int
+    session: SessionDep, user: ContributorWriter, dependency_id: int
 ) -> None:
     dependency = await session.get(DraftDependency, dependency_id)
     if dependency is None:
         return
     plan = await _get_plan(session, dependency.plan_id)
-    await ensure_project_editable(session, user, plan.project_id)
+    await ensure_project_planner(session, user, plan.project_id)
     await drafts.delete_dependency(session, dependency)
     await session.commit()
+
+
+async def _check_connection(
+    session: SessionDep, user: User, project_id: int, connection_id: int | None
+) -> None:
+    """Naming a tracker connection the project is not bound to pushes its plan somewhere else:
+    that takes a planner's role, as every tracker setting does. 403 `planner_role_needed`."""
+    if connection_id is None:
+        return
+    project = await session.get(Project, project_id)
+    if project is None or await project_can_govern(session, user, project):
+        return
+    binding = await tracker_sync.binding_for_project(session, project_id)
+    if binding is None or binding.connection_id != connection_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "planner_role_needed",
+            "message": "This project is not bound to that tracker connection. An architect or "
+            "engineering manager who may plan the project can finalise into it.",
+        })
 
 
 @router.post("/draft-plans/{plan_id}/finalize", response_model=DraftFinalizeResult)
 async def finalize_draft_plan(
     session: SessionDep,
-    user: PlannerWriter,
+    user: ContributorWriter,
     __: DraftFinaliseHuman,
     caller: CallerDep,
     plan_id: int,
@@ -406,7 +433,8 @@ async def finalize_draft_plan(
     plan exists so a person reviews work before it becomes real."""
     existing = await session.get(DraftPlan, plan_id)  # a missing plan is draft_sync's 400
     if existing is not None:
-        await ensure_project_editable(session, user, existing.project_id)
+        await ensure_project_planner(session, user, existing.project_id)
+        await _check_connection(session, user, existing.project_id, payload.connection_id)
     if payload.delegate or payload.open_intake:
         await require_feature("ai.work_queue")(session)
     try:
@@ -431,14 +459,14 @@ async def finalize_draft_plan(
 
 @router.post("/draft-plans/{plan_id}/record-push", response_model=DraftRecordPushResult)
 async def record_draft_push(
-    session: SessionDep, user: PlannerWriter, plan_id: int, payload: DraftRecordPushRequest
+    session: SessionDep, user: ContributorWriter, plan_id: int, payload: DraftRecordPushRequest
 ) -> DraftRecordPushResult:
     """Write-back for `write_strategy=mcp`: Claude created the tracker items itself; record
     their ids here so re-pushing is idempotent and the plan flips to synced. Internal write —
     allowed for agent-scope tokens (no `HumanOnly` gate), unlike finalising above."""
     existing = await session.get(DraftPlan, plan_id)
     if existing is not None:
-        await ensure_project_editable(session, user, existing.project_id)
+        await ensure_project_planner(session, user, existing.project_id)
     try:
         return await draft_sync.record_external_push(session, plan_id, payload.results)
     except draft_sync.DraftPushError as exc:

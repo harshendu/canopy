@@ -131,6 +131,7 @@ function normalizeCard(t: BoardTaskItem, projectId: number): Card {
     delegation: t.delegation ?? null,
     claim: t.claim ?? null,
     gate: t.gate ?? null,
+    waiting_for: t.waiting_for ?? null,
     parked: t.parked ?? false,
     awaiting_move: t.awaiting_move ?? null,
   };

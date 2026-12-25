@@ -438,6 +438,41 @@ describe("the Agents view and the board card", () => {
   });
 });
 
+describe("a card whose gate was approved", () => {
+  const card = {
+    id: 9,
+    name: "Refunds",
+    key: "PAY-9",
+    status_owner: "canopy",
+    status_category: "in_progress",
+    deadline: null,
+    tags: [],
+    age_days: 1,
+    delegation: "agent",
+    waiting_for: {
+      gate_id: 3,
+      title: "Sign-off: PAY-9",
+      pull_request: true,
+      checks: ["The PR isn't merged"],
+    },
+  } as unknown as Card;
+  const shown = (c: Card) => render(createElement(BoardCardView, { card: c, today: "2026-12-22" }));
+
+  it("says it waits for the pull request, and links the gate", () => {
+    const html = shown(card);
+    expect(html).toContain("approved · waiting for the PR");
+    expect(html).toContain('href="/reviews/gates/3"');
+    expect(html).toContain("It moves on once this is met: The PR isn't merged");
+  });
+
+  it("speaks of checks when none reads the pull request, and is silent otherwise", () => {
+    expect(shown({ ...card, waiting_for: { ...card.waiting_for!, pull_request: false } })).toContain(
+      "approved · waiting for checks",
+    );
+    expect(shown({ ...card, waiting_for: null })).not.toContain("approved");
+  });
+});
+
 const REVIEW_COLUMN: StageColumn = {
   status: "Review",
   category: "in_progress",
@@ -546,20 +581,20 @@ describe("who may claim, on a column's card and editor", () => {
       moves: [],
       wip_enforcement: "block",
     } as unknown as TemplatePreview;
-    const dialog = (claimantsNote: string | null) =>
+    const dialog = (claimantsNotes: string[]) =>
       text(
         render(
           createElement(TemplateDialog, {
             preview,
             busy: false,
-            claimantsNote,
+            claimantsNotes,
             onCancel: () => {},
             onApply: () => {},
           }),
         ),
       );
     const note = '"Who may claim" goes back to the default on every column.';
-    expect(dialog(note)).toContain(note);
-    expect(dialog(null)).not.toContain("goes back to the default");
+    expect(dialog([note])).toContain(note);
+    expect(dialog([])).not.toContain("goes back to the default");
   });
 });

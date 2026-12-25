@@ -226,7 +226,7 @@ export function TraceabilityPanel({
       <p className="text-xs text-slate-400">Tracing the decision to code…</p>
     );
   }
-  const { implementing, governed } = splitTasks(t);
+  const { implementing, governed, stories } = splitTasks(t);
   const checked = t.reviews.filter((r) => r.checked);
   const labelOf = (taskId: number | null) => {
     const task = t.tasks.find((x) => x.task_id === taskId);
@@ -252,6 +252,7 @@ export function TraceabilityPanel({
         onUnlink={mayLink ? (id) => unlink.mutate(id) : undefined}
       />
       <TaskList title="Touches what it governs" tasks={governed} />
+      <TaskList title="Stories of its feature" tasks={stories} />
       {mayLink && (
         <LinkTask
           adrId={adrId}

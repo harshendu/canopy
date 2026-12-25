@@ -632,6 +632,42 @@ async def test_recurring_review_notes_become_a_rule_a_person_accepts(
 
 
 @pytest.mark.asyncio
+async def test_a_reviewer_clears_a_proposed_rules_tags(client: Any, db_session: Any) -> None:
+    """G-36: a tag on a proposed rule narrows it to tasks so tagged. A reviewer edits or clears
+    it, or adds one where none was staged, and the rule applied is the one shown."""
+    from app.models.policy import DeliveryRule
+
+    w = await _world(client, db_session)
+    agent = await _mint(client, w.arch, label="session")
+    payload = {"title": "Ask finance for the limits first", "kind": "guidance"}
+    staged = await client.post(f"{API}/proposals", headers=agent, json={
+        "scope_level": "project", "scope_id": w.project_id, "title": "From a lesson", "items": [
+            {"entity_type": "rule", "action": "create",
+             "payload": {**payload, "key": "cleared", "tags": ["lesson"]}},
+            {"entity_type": "rule", "action": "create",
+             "payload": {**payload, "key": "edited", "tags": ["lesson"]}},
+            {"entity_type": "rule", "action": "create", "payload": {**payload, "key": "added"}}]})
+    assert staged.status_code == 201, staged.text
+    proposal = staged.json()
+    url = f"{API}/proposals/{proposal['id']}"
+    items = {i["payload"]["key"]: i for i in proposal["items"]}
+    assert "tags" in items["added"]["addable_fields"]
+    wanted = {"cleared": [], "edited": ["Finance", " "], "added": ["export"]}
+    for key, tags in wanted.items():
+        edited = await client.patch(f"{url}/items/{items[key]['id']}", headers=w.arch,
+                                    json={"overrides": {"tags": tags}})
+        assert edited.status_code == 200, edited.text
+    preview = (await client.get(f"{url}/preview", headers=w.arch)).json()
+    assert preview["can_apply"] and preview["counts"]["rules_added"] == 3
+    applied = await client.post(f"{url}/apply", headers=w.arch)
+    assert applied.status_code == 200, applied.text
+    rules = {r.key: r.selector for r in (await db_session.execute(
+        select(DeliveryRule).where(DeliveryRule.scope_level == "project"))).scalars()}
+    assert {k: rules[k]["tags"] for k in wanted} == {
+        "cleared": [], "edited": ["finance"], "added": ["export"]}
+
+
+@pytest.mark.asyncio
 async def test_a_missing_rule_scope_answers_a_code(client: Any, db_session: Any) -> None:
     """The rules' 404s carry `not_found`, so a session's tool can say what to do (C6)."""
     w = await _world(client, db_session)

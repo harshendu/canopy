@@ -15,6 +15,7 @@ import app.webhooks.trackers as tracker_webhook
 from app.connectors import get_connector
 from app.connectors.generic import GenericTracker
 from app.connectors.linear import LinearTracker
+from app.connectors.tracker import WorkTracker
 from app.core.config import settings
 from app.core.crypto import encrypt_token
 from app.core.security import hash_password
@@ -210,6 +211,24 @@ async def test_linear_links_drafts_and_content_writes(client, db_session, monkey
     assert ref.key is not None and ref.key.startswith("ENG-")
     await linear.update_item(scope, ItemRef(ref.external_id, ref.key), ItemPatch(title="Renamed"))
     assert await linear.fetch_item(scope, "ENG-404") is None
+    # What canopy may write to again: an item the scope shows, never one merely reachable.
+    assert isinstance(linear, WorkTracker)
+    for name in (ref.external_id, "ENG-2"):
+        found = await linear.find_in_scope(scope, name)
+        assert found is not None and name in (found.external_id, found.key)
+    assert await linear.find_in_scope(scope, "ENG-404") is None
+    real = linear._issues
+
+    async def scoped(client: Any, issue_filter: dict[str, Any]) -> list[dict[str, Any]]:
+        assert issue_filter["team"] == {"key": {"eq": "OPS"}} and "id" in issue_filter
+        return []
+
+    monkeypatch.setattr(linear, "_issues", scoped)
+    other = Scope(kind="project", values={"team_key": "OPS"})
+    assert await linear.find_in_scope(other, "ENG-2") is None
+    monkeypatch.setattr(linear, "_issues", real)
+    monkeypatch.setattr(linear, "_team_key", lambda _: "")  # the whole workspace shows nothing
+    assert await linear.find_in_scope(Scope(kind="project"), "ENG-2") is None
 
 
 async def test_linear_webhook_is_verified_and_routed_by_team(client, db_session, monkeypatch):

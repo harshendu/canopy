@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { ApiError } from "../../api/client";
-import type { Engineer, PreviewIssue, Proposal, ProposalItem } from "../../api/types";
+import type { Engineer, HeldItem, PreviewIssue, Proposal, ProposalItem } from "../../api/types";
 import {
   addableFields,
   buildOverrides,
@@ -32,6 +32,8 @@ export interface ChangeListProps {
   items: ProposalItem[];
   ctx: ItemContext;
   issues: PreviewIssue[] | undefined;
+  /** included changes this reviewer may not apply */
+  held: HeldItem[];
   engineers: Engineer[];
   /** planner reviewing an open proposal */
   canEdit: boolean;
@@ -55,6 +57,7 @@ export function ChangeList({
   items,
   ctx,
   issues,
+  held,
   engineers,
   canEdit,
   focusIds,
@@ -63,7 +66,7 @@ export function ChangeList({
   onOverride,
 }: ChangeListProps) {
   const [filter, setFilter] = useState<Filter>("all");
-  const attentionOf = (item: ProposalItem) => itemAttention(item, issues, ctx);
+  const attentionOf = (item: ProposalItem) => itemAttention(item, issues, ctx, held.find((h) => h.item_id === item.id));
   const isRevised = (item: ProposalItem) =>
     proposal.revision > 1 && item.revision === proposal.revision;
 
@@ -538,6 +541,8 @@ function EditForm({
                     id={id}
                     type={meta.kind === "number" ? "number" : meta.kind === "date" ? "date" : "text"}
                     value={value}
+                    placeholder={meta.none}
+                    title={meta.kind === "names" ? "Separate several with commas" : undefined}
                     onChange={(e) => set(e.target.value)}
                     className={INPUT}
                   />

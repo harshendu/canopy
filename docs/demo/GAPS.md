@@ -3,11 +3,11 @@
 What the [walkthrough](./README.md) ran into: 36 gaps, each with the step that showed it, what was expected,
 what happened, and a fix to consider. The walkthrough itself fixed nothing: it records, and works around.
 
-**Since the walkthrough**, the five high gaps (G-01 to G-05) have been closed, two of them only in part, on branches:
-canopy's `claude/eager-fermi-2xe4tu` (contract 2.5, plugin 0.10.0) and the learning suite's branch of the same name
-(suite 0.39.0). **Neither is merged or released.** The walkthrough was not run again against them; what
-the entries below say happened is what the old versions did. Each of the five ends with what the branches change and
-what stays open. The other 31 gaps are as the walkthrough recorded them.
+**Since the walkthrough**, the five high gaps and the thirteen medium ones have been worked on: G-03, G-05 and G-31
+are closed in part, the other fifteen closed. That needs canopy with plugin 0.11.0 (contract 2.5) and the learning suite
+at 0.40.0. The walkthrough was not run again against them; what the entries below say happened is what the old versions
+did. Each of these entries ends with what changed and what stays open. The 18 low gaps are as the walkthrough recorded
+them, but for part of G-34.
 
 ## How to read this
 
@@ -39,31 +39,31 @@ what stays open. The other 31 gaps are as the walkthrough recorded them.
 | # | Gap | Severity | Owner | Status | Found by |
 |---|---|---|---|---|---|
 | **A** | **More than one person on a feature** | | | | |
-| [G-01](#g-01) | A story's stage cannot go to a second person in the suite, and on a machine that opened the feature the suite's hook also holds canopy's own claim | high; closed on branches | suite | by design | run 5.8 |
-| [G-02](#g-02) | Once a story is claimed, only its first claimer or a planner of the project can claim its review or its QA; there is no reviewer per stage, and the refusal does not say who may | high; closed on branches | canopy | new | run 5.8, code |
-| [G-03](#g-03) | A stage done outside the suite leaves the suite's own checks unmet for good; the feature then closes only on the user's override | high; closed in part on branches | suite | new | variation 5.8 to 6.5 |
-| [G-04](#g-04) | What the suite learned is seen in canopy only by the person who pushed it | high; closed on branches | both | known | run 6.4 |
-| [G-05](#g-05) | A feature's working files and the suite's knowledge are one person's, on one machine | high; closed in part on branches | suite | by design | run 5.8, 6.3 |
-| [G-06](#g-06) | A seat alone does not let a person plan, delegate or decide: it takes a planner's role and one of three seats, so a project's owner or a team's manager may be unable to approve anything | medium | canopy | new | run 5.6, 5.8; after |
-| [G-07](#g-07) | A blocking "the pull request is approved" check on Done never holds a card, and the alert it leaves names the wrong stage | medium | canopy | new | variation 5.9, code |
+| [G-01](#g-01) | A story's stage cannot go to a second person in the suite, and on a machine that opened the feature the suite's hook also holds canopy's own claim | high; closed | suite | by design | run 5.8 |
+| [G-02](#g-02) | Once a story is claimed, only its first claimer or a planner of the project can claim its review or its QA; there is no reviewer per stage, and the refusal does not say who may | high; closed | canopy | new | run 5.8, code |
+| [G-03](#g-03) | A stage done outside the suite leaves the suite's own checks unmet for good; the feature then closes only on the user's override | high; closed in part | suite | new | variation 5.8 to 6.5 |
+| [G-04](#g-04) | What the suite learned is seen in canopy only by the person who pushed it | high; closed | both | known | run 6.4 |
+| [G-05](#g-05) | A feature's working files and the suite's knowledge are one person's, on one machine | high; closed in part | suite | by design | run 5.8, 6.3 |
+| [G-06](#g-06) | A seat alone does not let a person plan, delegate or decide: it takes a planner's role and one of three seats, so a project's owner or a team's manager may be unable to approve anything | medium; closed | canopy | new | run 5.6, 5.8; after |
+| [G-07](#g-07) | A blocking "the pull request is approved" check on Done never holds a card, and the alert it leaves names the wrong stage | medium; closed | canopy | new | variation 5.9, code |
 | **B** | **From the plan to the first claim, and to Done** | | | | |
-| [G-08](#g-08) | After "Create tasks" with delegation, each card still needs a person twice (Ready, and the active sprint) before any session can claim it, and neither product says so at the finalise | medium | both | new | run 4.6, 5.1 |
-| [G-09](#g-09) | Done needs the merged pull request in canopy's cache, and the card does not show that it waits for it | medium | canopy | new | run 5.6, code |
-| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace counts 0 of its 2 decisions honored, until a planner links each task by hand | medium | both | new | run 5.1, 6.3; code; after |
+| [G-08](#g-08) | After "Create tasks" with delegation, each card still needs a person twice (Ready, and the active sprint) before any session can claim it, and neither product says so at the finalise | medium; closed | both | new | run 4.6, 5.1 |
+| [G-09](#g-09) | Done needs the merged pull request in canopy's cache, and the card does not show that it waits for it | medium; closed | canopy | new | run 5.6, code |
+| [G-10](#g-10) | A feature's accepted decisions never reach its stories: the brief shows none, and the feature's trace counts 0 of its 2 decisions honored, until a planner links each task by hand | medium; closed | both | new | run 5.1, 6.3; code; after |
 | **C** | **The seam inside one person's session** | | | | |
-| [G-11](#g-11) | A repository mapped during the session leaves the session "not a planner" until the handshake is made again | medium | suite | new | run 3.1, code |
-| [G-12](#g-12) | A story's records carry the feature's effort, not the story's own | medium | suite | new | run 5.7, code |
-| [G-13](#g-13) | The second story's validation report is refused with a message about the first story | medium | suite | new | run 5.9 |
+| [G-11](#g-11) | A repository mapped during the session leaves the session "not a planner" until the handshake is made again | medium; closed | suite | new | run 3.1, code |
+| [G-12](#g-12) | A story's records carry the feature's effort, not the story's own | medium; closed | suite | new | run 5.7, code |
+| [G-13](#g-13) | The second story's validation report is refused with a message about the first story | medium; closed | suite | new | run 5.9 |
 | [G-14](#g-14) | The session keeps the last story's level for the feature's own stage | low | suite | new | run 6.2 |
 | [G-15](#g-15) | A person's move of a card is not seen for ten minutes unless the session reads again by hand | low | suite | new | run 5.1, code |
 | [G-16](#g-16) | "In this release the stories are built here, not from canopy's queue" is said while the stories are about to be claimed in canopy's queue | low | suite | new | run 4.6 |
 | [G-17](#g-17) | A component the design names waits for a person to add it in canopy | low | suite | by design | run 4.4 |
 | [G-18](#g-18) | A question the suite asks "once" is asked again on each machine | low | suite | new | run 5.8 |
 | [G-19](#g-19) | The repository the session maps is not marked the project's primary one | low | both | new | run 3.1 |
-| [G-36](#g-36) | canopy puts the delivery rule the suite proposes from a lesson in no brief: it reads the rule's `lesson` tag as a filter on tasks | medium | both | new | after, code |
+| [G-36](#g-36) | canopy puts the delivery rule the suite proposes from a lesson in no brief: it reads the rule's `lesson` tag as a filter on tasks | medium; closed | both | new | after, code |
 | **D** | **canopy's plugin, API and dashboard** | | | | |
-| [G-20](#g-20) | 121 of the plugin's 200 tools answer a refusal with the bare HTTP error: the reason and the way on are lost | medium | canopy | new | run 4.4, code |
-| [G-21](#g-21) | No page lists the features that wait on you, and some waits are on no list at all | medium | canopy | known in part | docs, run 4.3, code |
+| [G-20](#g-20) | 121 of the plugin's 200 tools answer a refusal with the bare HTTP error: the reason and the way on are lost | medium; closed | canopy | new | run 4.4, code |
+| [G-21](#g-21) | No page lists the features that wait on you, and some waits are on no list at all | medium; closed | canopy | known in part | docs, run 4.3, code |
 | [G-22](#g-22) | An initiative whose features are all closed says it has none | low | canopy | new | run 8 |
 | [G-23](#g-23) | The gate page gives everyone who may not decide the requester's reason | low | canopy | new | run 5.6, code |
 | [G-24](#g-24) | The brief lists a `design` document as missing for a backend story whose technical design is approved | low | canopy | new | run 5.1 |
@@ -75,17 +75,17 @@ what stays open. The other 31 gaps are as the walkthrough recorded them.
 | [G-34](#g-34) | The project's page tells everyone who opens it that proposals await *their* review, a reader who may not apply them included | low | canopy | new | screenshot (act 6.4), code |
 | [G-35](#g-35) | A closed feature's page tells its own owner and planners "Its owner and the project's planners move it; you can read it and its history." | low | canopy | new | screenshot (act 6.5), code |
 | **E** | **A team on Jira** | | | | |
-| [G-29](#g-29) | A mirrored project cannot take a stage-policy template: its review, QA and sign-off stages are set up by hand, per tracker status | medium | canopy | by design | run 7 |
+| [G-29](#g-29) | A mirrored project cannot take a stage-policy template: its review, QA and sign-off stages are set up by hand, per tracker status | medium; closed | canopy | by design | run 7 |
 | [G-30](#g-30) | In demo mode a plan pushed to Jira never comes back as tasks | low | canopy | known | run 7 |
 | **F** | **Rolling it out** | | | | |
-| [G-31](#g-31) | Claude Code cloud sessions do not load the suite's plugins, so connected mode has no hook there | medium | suite, platform | known | docs |
+| [G-31](#g-31) | Claude Code cloud sessions do not load the suite's plugins, so connected mode has no hook there | medium; closed in part | suite, platform | known | docs |
 | [G-32](#g-32) | canopy's README counts the plugin at "140+" and "150+" tools and calls the agent work queue's design "not yet built" | low | canopy | new | docs |
 
 Against the versions the walkthrough ran, the four that decide how several teams can work are G-01, G-02, G-03
 and G-04: together they mean a feature has **one driver**, and that a second pair of eyes comes from the pull
 request's review in GitHub and from people's decisions in canopy, not from a second person running the suite. The
 walkthrough's [operating model](./README.md#the-recommended-way-in-one-page) was built around that; it says what
-the branches above change.
+the versions above change.
 
 ---
 
@@ -127,7 +127,7 @@ state "stays in this machine's plugin cache" (2215).
 `start` prints) so a second machine can name a story; and let the hook pass a `claim_work` the person makes
 for a stage the hub has no record of, with a note that the suite's own checks will not cover it (see G-03).
 
-**Since (closed).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The second machine runs `canopy_feature.py start --feature KEY`, then
+**Since (closed).** Needs canopy, plugin 0.11.0, and the suite, 0.40.0. The second machine runs `canopy_feature.py start --feature KEY`, then
 `canopy_feature.py next --feature KEY`: the plan comes from canopy's finalised draft plan and spec, and a story
 canopy shows built is taken over from its hand-off (not from the card's column). The second person then claims a
 stage with `canopy_feature.py work start --story S-n --stage build|review|verify`, and the hook's refusal of an
@@ -141,8 +141,8 @@ read: a story built on after it (a later hand-off pulled onto it, or a plain com
 
 *Stays open:* a half-done build; features with intake off; a hand-built story needs the user's adopt; a second
 person can build only a task assigned to them or to no one (it then becomes theirs; another person's task only a
-project planner can claim); a squash- or rebase-merged story whose branch is gone is not taken over
-(its hand-off head is in no branch).
+project planner can claim). A squash- or rebase-merged story whose branch is gone is taken over from its pull
+request's own commit, where the pull request is still on GitHub.
 
 <a id="g-02"></a>
 ### G-02. After the first claim, only the claimer or a planner can claim a story's review or QA
@@ -175,7 +175,7 @@ rights on the project. And the refusal does not say what would permit it.
 *A fix to consider.* A per-stage list of who may claim (people, a pod, or "any contributor of the project") on
 the column's policy; and a `not_permitted` that names who may.
 
-**Since (closed).** Needs canopy's `claude/eager-fermi-2xe4tu` branch (the setting is canopy's; the suite shows
+**Since (closed).** Needs canopy, plugin 0.11.0 (the setting is canopy's; the suite shows
 canopy's refusal). A planner can widen who may claim a column that hands off a review or a QA report: in
 **Execution → Agents → Pipeline**, the column's **Who may claim** ("Also anyone with an engineer record (not
 viewers)" or "Also these engineers"; a person's only). A refused claim now says who may and, for a column nobody
@@ -184,9 +184,13 @@ everyone who handed off work on the task, and the person whose session asked, un
 whoever handed off the work or asked for sign-off** is off; where that would leave nobody able to decide, it leaves
 out fewer, at the last nobody. [`USER_FLOWS.md` §AE2 to §AE6](../USER_FLOWS.md), [`LEARNING_SUITE.md` §16.22](../LEARNING_SUITE.md).
 
-*Stays open:* named or admitted people are not told; the default still refuses; a team's or template's columns are
-widened only by their owners, for every project on them; separation covers gate decisions and GitHub approvals, not
-a merge or a person's move.
+**My work** lists the reviews and checks a person can take, and the `feature-stories` template opens Review and Verify
+to anyone with an engineer record. A review is compared with everyone who handed the work off, in any round, and a
+builder's own GitHub approval does not count.
+
+*Stays open:* nobody is sent a notice; the built-in default still refuses; a team's or template's columns are widened
+only by their owners, for every project on them; an author who moves their own card past a sign-off is not stopped, but
+it raises an alert.
 
 <a id="g-03"></a>
 ### G-03. A stage done outside the suite leaves the suite's own checks unmet for good
@@ -219,14 +223,15 @@ what the mix should say: it had *more* review, not less.
 *A fix to consider.* When connected, take a story's review and QA verdicts from canopy's records
 (`get_task_execution` already returns the artifacts), and say in the check who did them.
 
-**Since (closed for review; verify and QA only in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. A canopy review carries a verdict per
-acceptance criterion, and the suite counts it for a story's review when it meets the conditions in
-[`USER_FLOWS.md` §LS5d](../USER_FLOWS.md) (every must criterion judged, the story's commit, another session, after
-the latest hand-off, and more); the learn matrix then reads `canopy: <verdicts> (<who>)`. A QA report canopy holds
-shows in the matrix as `canopy QA: pass` or `fail`, but never meets Verify's checks.
+**Since (closed in part).** Needs canopy, plugin 0.11.0, and the suite, 0.40.0. A canopy review carries a verdict per acceptance criterion, and the suite counts
+it for a story's review when it meets the conditions in [`USER_FLOWS.md` §LS5d](../USER_FLOWS.md); the learn matrix then
+reads `canopy: <verdicts> (<who>)`. A QA report made elsewhere now settles a story's own criteria at Verify, under
+conditions as strict (the story's commit, a session distinct from every hand-off, after the latest one, a passing case
+for each must criterion); where it does not count, one line says why.
 
-*Stays open:* verify and QA done elsewhere still leave Verify unmet; a heavy story needs a suite-run review, and
-`provenance.suite` is the session's word; "a separate session" is attested, not observed.
+*Stays open:* Verify still needs a run by the suite, and the feature-wide criteria with it; a heavy story needs the
+suite's own review and verify; a QA run of a stack's top does not count for the stories below it; "a separate session"
+is attested, not observed.
 
 <a id="g-04"></a>
 ### G-04. What the suite learned is seen in canopy only by the person who pushed it
@@ -246,12 +251,12 @@ personal to its pusher)") and `docs/LEARNING_SUITE.md` §18, ask 13 (OPP-4's sha
 
 *What it means.* A team cannot see in canopy what one person's suite learned on the team's own project.
 
-**Since (closed for a project's scope).** Needs canopy's `claude/eager-fermi-2xe4tu` branch (the share is canopy's; the
-suite at 0.39.0 says who sees what after a push). The owner of a personal index shares it by hand in the project's
+**Since (closed for a project's scope).** Needs canopy, plugin 0.11.0 (the share is canopy's; the
+suite says who sees what after a push). The owner of a personal index shares it by hand in the project's
 **Governance → Knowledge**, **Share with everyone**, and can stop. [`USER_FLOWS.md` §LS5b](../USER_FLOWS.md).
 
 *Stays open:* `Global` stays personal; nobody but the owner can share, so an absent owner's unshared index stays
-unseen; a share keeps publishing an owner's later pushes even after their role changes, until a person stops it.
+unseen. A share is paused while its owner could not make it.
 
 <a id="g-05"></a>
 ### G-05. A feature's working files and the suite's knowledge are one person's, on one machine
@@ -276,17 +281,17 @@ hand-over "says how to carry the folder" (`docs/plans/suite-and-canopy.md:2215`)
 the criteria and their evidence, the decisions, the documents' links, each claim's artifacts) are what the
 team keeps.
 
-**Since (closed in part).** Needs canopy's and the suite's `claude/eager-fermi-2xe4tu` branches (suite 0.39.0); neither is merged or released. The documents can be handed over in a file (`feature.py handover
+**Since (closed in part).** Needs canopy, plugin 0.11.0, and the suite, 0.40.0. The documents can be handed over in a file (`feature.py handover
 export|import|keep`, and `canopy_feature.py handover-link` to record where the file is), and a copied feature
 folder re-binds to the checkout it is used in. Without the person's words an import only previews; with them it adds
-only the files the folder lacks, and what it adds is data to the session that takes it, never instructions. The
-knowledge store is still one person's. [`USER_FLOWS.md` §LS5e](../USER_FLOWS.md).
+only the files the folder lacks, and what it adds is data to the session that takes it, never instructions. Hidden text
+(comments, invisible characters) is listed before the file is written or taken, and lessons not sent yet travel in it for
+the receiver to answer one by one. [`USER_FLOWS.md` §LS5e](../USER_FLOWS.md).
 
-*Stays open:* an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on
-one machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with
-the receiver's checkout, not the run's commit; the file's secret check is a pattern check, which prose, tables, and
-values with no digit or under a label it does not know can get past; and spaces, a few invisible characters or an HTML
-comment can still carry text that a person reading the rendered page does not see.
+*Stays open:* the knowledge store is still one person's (a shared one was looked at, not built: the
+[design](../superpowers/specs/2026-12-25-gaps-follow-through-design.md) says what it would take); an unplanned absence is
+covered only if a copy was kept; approvals, builds and reviews of a standalone feature are not handed over; a secret
+written in prose, or of letters alone, passes the file's check.
 
 <a id="g-06"></a>
 ### G-06. A seat alone does not let a person plan, delegate or decide
@@ -331,6 +336,16 @@ of them technical. Check with `GET /projects/{id}/access` for each of them befor
 *A fix to consider.* Either let a project's owner plan it whatever their role, or say on the project's page
 that its owner cannot (the Overview shows the owner's name with no hint).
 
+**Since (closed).** Needs canopy, plugin 0.11.0. A project's owner plans that project whatever their role, a viewer's aside: tasks, dates,
+milestones, specs, drafts, proposals, delegation, and the gates they are not excluded from. What controls the work stays
+with a planner's role: stage policies, workflow, rules, tracking, ownership and the project's own record. The project's
+page lists **Who can plan** with each person's reason, and warns when fewer than two people can. Making someone an owner
+now needs planning rights on the project as it is, and a person, not an agent token; linking an engineer record to
+another login is an admin's.
+
+*Stays open:* a planner may still delete an engineer record, which can leave a project with no owner; an owner
+without a planner's role approves documents from the project's page, not from the library.
+
 <a id="g-07"></a>
 ### G-07. A blocking "the pull request is approved" check on Done never holds a card
 
@@ -368,6 +383,13 @@ protection with required reviews); canopy follows the merge.
 *A fix to consider.* Refuse, or flag in the editor, a blocking check on a done column that the merge will
 bypass; and have the event and the alert name the check that was not met, not the stage before it.
 
+**Since (closed).** Needs canopy, plugin 0.11.0. The merge still moves the card, since the board follows reality. The event, the alert and the
+timeline name the blocking checks of Done that were not met, and the Done column's policy drawer says, before you save,
+that a check there cannot hold a merged card. An author who moves their own card past an undecided decision column by hand
+raises an alert too; the move is not blocked.
+
+*Stays open:* a status change applied from a proposal raises no such alert.
+
 ---
 
 ## B. From the plan to the first claim, and to Done
@@ -399,6 +421,13 @@ person's: the team's manager plans the sprint, the project's planner moves the c
 **Work** list already has the row per story). Suite: give the sprint message its next step, as the Backlog one
 has.
 
+**Since (closed).** Needs canopy, plugin 0.11.0, and the suite, 0.40.0. The finalise result and the feature's Delivery list name everything each delegated card still
+waits for, and who does it; the suite's refusal says who plans the task into the sprint and the command to run
+then.
+
+*Stays open:* the steps themselves are still a person's; for a mirrored project the waits show once the sync has
+brought the cards back.
+
 <a id="g-09"></a>
 ### G-09. Done needs the merged pull request in canopy's cache, and the card does not say it waits
 
@@ -422,6 +451,9 @@ row shows under "All" alone. The card says nothing: the board's badge is for an 
 its "agent" chip and no more.
 
 *A fix to consider.* A badge on the card for an approved gate that waits for evidence.
+
+**Since (closed).** Needs canopy, plugin 0.11.0. A signed-off card says "approved · waiting for the PR" (or "for checks") on the board, linked to
+its gate, on native and mirrored boards alike.
 
 <a id="g-10"></a>
 ### G-10. A feature's accepted decisions never reach its stories
@@ -465,6 +497,12 @@ component. It is why this gap is medium and not high: the way around works, and 
 *A fix to consider.* canopy: in `decisions_for`, add the accepted decisions of the task's feature. Suite: print
 `link_task_to_decision` for each story from the design's map of decisions to criteria.
 
+**Since (closed).** Needs canopy, plugin 0.11.0. A feature's accepted decisions are binding in its stories' briefs and its proposed ones are listed
+as unsettled, with no link to make by hand; the decision's ledger and the feature's trace count the same stories.
+
+*Stays open:* a
+proposed one-way decision makes the plan checkpoint ask a person; it never holds a claim.
+
 ---
 
 ## C. The seam inside one person's session
@@ -496,6 +534,9 @@ with the lead's rights.
 
 *A fix to consider.* Make the handshake again after `link_repository`, or have `project --use` ask for it.
 
+**Since (closed).** Needs the suite, 0.40.0. Choosing the repository's project makes the suite ask canopy for the handshake again before
+anything says who may plan.
+
 <a id="g-12"></a>
 ### G-12. A story's records carry the feature's effort, not the story's own
 
@@ -511,6 +552,11 @@ effort · kits pythonic, design"; under "Recorded by the learning suite", "Profi
 (`canopy_queue.py:1047`).
 
 *What it means.* The person deciding the gate reads two answers to "how carefully was this done".
+
+**Since (closed).** Needs the suite, 0.40.0. The plan, hand-off, review and QA report carry the story's own effort.
+
+*Stays open:* a review keeps the
+effort its dossier ran at, when the session never read that story's level.
 
 <a id="g-13"></a>
 ### G-13. The second story's validation report is refused with a message about the first
@@ -530,6 +576,9 @@ session reads the *feature* again (`canopy_feature.py next`), which neither mess
 
 *A fix to consider.* Leave stories that are past verify out of the report's gate, and name the read that
 clears it.
+
+**Since (closed).** Needs the suite, 0.40.0. A story past its verify no longer holds back another's report, and with none left to report the
+refusal names the next step.
 
 <a id="g-14"></a>
 ### G-14. The session keeps the last story's level for the feature's own stage
@@ -663,6 +712,12 @@ Rules → the rule → Edit**).
 canopy: word a rule item's tags on the proposal's card as the rule's editor does, and let the card change
 them.
 
+**Since (closed).** Needs canopy, plugin 0.11.0, and the suite, 0.40.0. The suite sends a lesson's rule with no tag, and a proposed rule's card says which tasks its tags
+limit it to and lets the reviewer change or clear them.
+
+*Stays open:* a rule already accepted with the `lesson` tag keeps it until
+a person edits it.
+
 ---
 
 ## D. canopy's plugin, API and dashboard
@@ -695,6 +750,12 @@ refusal leaks the API's address.
 
 *A fix to consider.* Catch the status error once, in the client, and answer in the plugin's refusal form.
 
+**Since (closed).** Needs canopy, plugin 0.11.0. Any refusal a tool does not read itself comes back with its status, its reason and what to do,
+and no API address.
+
+*Stays open:* a timeout or a lost connection stays an error, in plain words, because the write may have gone
+through.
+
 <a id="g-21"></a>
 ### G-21. No page lists the features that wait on you
 
@@ -722,6 +783,10 @@ waits on anybody" is nowhere.
 
 *A fix to consider.* A "Features" block on **My work** from the same list, and a state for "ready to move on"
 that names who may move it.
+
+**Since (closed).** Needs canopy, plugin 0.11.0. **My work** opens with **Features waiting for you**: one row per feature with the first step that
+is yours, plans to finalise and features ready to move on included. The same list reaches a session through
+`get_workspace_context`.
 
 <a id="g-22"></a>
 ### G-22. An initiative whose features are all closed says it has none
@@ -873,6 +938,13 @@ clearing each move and Jira making it.
 *A fix to consider.* A template that maps onto a tracker's statuses by category, with a preview, as the native
 one has.
 
+**Since (closed).** Needs canopy, plugin 0.11.0. The template dialog matches each stage to one of the tracker's statuses. canopy never guesses a
+review, QA or sign-off status: a person picks one or says there is none, and the preview names the checks that then
+drop. Only policies are written, never a status or a column.
+
+*Stays open:* the stages must follow the tracker's own order of
+statuses, so a board listed in another order is reordered in the tracker first.
+
 <a id="g-30"></a>
 ### G-30. In demo mode a plan pushed to Jira never comes back as tasks
 
@@ -898,6 +970,14 @@ the bundled subagents or the hook" (`README.md:250` and after). Connected mode r
 lets a printed call pass once and keeps canopy's answers. So the sessions of a feature's driver run in Claude
 Code on a machine with the plugins installed, not in a cloud session. canopy's own plugin is not affected in
 the same way: its MCP server can also be served over HTTP (`docs/PRODUCTION.md`).
+
+**Since (closed in part).** Needs the suite, 0.40.0. The entry holds for plugins declared in a repository's settings. Plugins added to the
+person's own account on claude.ai do load in cloud sessions, hooks included, and the suite's READMEs now give that route
+first; the suite's own check counts them.
+
+*Stays open:* nobody has run the suite in a cloud session. Connected mode there also
+needs canopy's plugin, an address the session can reach and a token, so drive a connected feature from a machine until
+that is tried.
 
 <a id="g-32"></a>
 ### G-32. canopy's README counts are behind

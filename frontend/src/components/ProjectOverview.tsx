@@ -76,13 +76,13 @@ function Tile({
 
 export default function ProjectOverview({
   projectId,
-  mayPlan,
+  mayGovern,
   canRespond,
   isOn,
   onOpenTab,
 }: {
   projectId: number;
-  mayPlan: boolean;
+  mayGovern: boolean;
   /** The current user leads this project's initiative (may answer leadership notes, §BR). */
   canRespond: boolean;
   isOn: IsFeatureOn;
@@ -233,7 +233,7 @@ export default function ProjectOverview({
       {/* The bet — relocated here from above the tabs so it leads the entry, not every workspace. */}
       {outcomesOn && (
         <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <OutcomesPanel scope="project" scopeId={id} mayWrite={mayPlan} />
+          <OutcomesPanel scope="project" scopeId={id} mayWrite={mayGovern} />
         </div>
       )}
     </div>

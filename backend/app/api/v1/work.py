@@ -23,7 +23,6 @@ from app.api.deps import (
     ContributorWriter,
     CurrentUser,
     HumanOnly,
-    PlannerWriter,
     SessionDep,
     TokenScopeDep,
     is_contributor,
@@ -49,6 +48,8 @@ from app.schemas.work import (
     ArtifactCreate,
     ArtifactRead,
     AskRequest,
+    AvailableWorkItem,
+    AvailableWorkResponse,
     ClaimRead,
     ClaimRequest,
     ClaimResponse,
@@ -80,6 +81,7 @@ from app.schemas.work import (
     WorkEventRead,
 )
 from app.services import (
+    available_work,
     learning_suite,
     policy_service,
     review_criteria,
@@ -88,7 +90,7 @@ from app.services import (
     work_queue,
     work_service,
 )
-from app.services.access import ensure_project_editable, project_can_edit
+from app.services.access import ensure_project_planner, project_can_edit
 from app.services.work_service import Caller, GoverningDecision, WorkError
 
 router = APIRouter()
@@ -157,7 +159,7 @@ async def gate_read(session: SessionDep, gate: Gate, caller: Caller | None = Non
     read.blocked_reason = blocked
     read.age_hours = round(max(0.0, (utcnow() - gate.created_at).total_seconds()) / 3600, 1)
     read.may_decide = may
-    read.waiting_for_evidence = gate.status == GateStatus.approved.value and gate.routed_at is None
+    read.waiting_for_evidence = task is not None and gate_service.holds_card(gate, task)
     read.tracker_transition = work_service.tracker_transition(task) if task is not None else None
     if task is not None and task.id is not None:
         read.distinct = [DistinctnessRead.model_validate(d)
@@ -267,6 +269,21 @@ async def get_queue(
     )
     return QueueResponse(role=role, roles=result.roles,
                          ready=[_queue_item(i) for i in result.ready], reasons=result.reasons)
+
+
+@router.get("/work/available", response_model=AvailableWorkResponse)
+async def get_available(
+    session: SessionDep, caller: CallerDep, limit: Annotated[int, Query(ge=1, le=200)] = 200,
+) -> AvailableWorkResponse:
+    """The reviews and checks the caller can take on tasks assigned to someone else: ready now,
+    opened to them by a column's "Who may claim", and nothing they handed off themselves. While
+    they hold as many claims as they may, a claim of any of it is refused: nothing is listed, and
+    `at_claim_limit` says why."""
+    found = await available_work.available(session, caller)
+    if found and await available_work.at_claim_limit(session, caller):
+        return AvailableWorkResponse(total=0, at_claim_limit=True)
+    return AvailableWorkResponse(
+        total=len(found), items=[AvailableWorkItem.model_validate(i) for i in found[:limit]])
 
 
 @router.post("/work/claims", response_model=ClaimResponse)
@@ -857,13 +874,13 @@ async def put_components(
 
 @router.post("/projects/{project_id}/agent-intake", response_model=IntakeResponse)
 async def set_intake(
-    session: SessionDep, caller: CallerDep, user: PlannerWriter, _human: HumanOnly,
+    session: SessionDep, caller: CallerDep, user: ContributorWriter, _human: HumanOnly,
     project_id: int, payload: IntakeRequest,
 ) -> IntakeResponse:
-    """Switch agent intake off / on / paused (human-only, planners who may edit the project).
+    """Switch agent intake off / on / paused (human-only, who may plan the project).
     `off` is the kill switch: every active claim is stopped at its next heartbeat."""
     project = await _project(session, project_id)
-    await ensure_project_editable(session, user, project_id)
+    await ensure_project_planner(session, user, project_id)
     try:
         stopped = await work_service.set_intake(session, project, caller, payload.state)
     except WorkError as exc:

@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import { trackingFailure } from "../lib/board";
 import {
+  cardWaitLines,
   dependencyLabel,
   finalizeBlocker,
   finalizeConfirm,
@@ -29,9 +30,7 @@ import {
   type FinalizeBlocker,
   type FinalizeMode,
 } from "../lib/drafts";
-import { isPlanner } from "../lib/permissions";
 import { trackingLabel } from "../lib/tracking";
-import { useCurrentUser } from "../lib/useCurrentUser";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 
 function typeLabel(type: TaskType): string {
@@ -64,11 +63,9 @@ interface FinalizeTarget {
  * work — canopy tasks in a native project, or the bound tracker's tickets (content only, never
  * status) in a mirrored one. The project's tracking mode decides.
  */
-export default function DraftPlanView({ projectId, mayPlan: mayPlanProp }: { projectId: number; mayPlan?: boolean }) {
+export default function DraftPlanView({ projectId, mayPlan }: { projectId: number; mayPlan: boolean }) {
   const qc = useQueryClient();
-  const { data: me } = useCurrentUser();
   const features = useFeatures();
-  const mayPlan = mayPlanProp ?? isPlanner(me?.role);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [title, setTitle] = useState("");
   const [source, setSource] = useState("");
@@ -712,6 +709,16 @@ function DraftPlanDetailPanel({
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
+              )}
+              {cardWaitLines(result.links?.waits).length > 0 && (
+                <div className="text-slate-600">
+                  <p>Before a session can claim them:</p>
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {cardWaitLines(result.links?.waits).map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
               )}
               {result.failed === 0 &&
                 (result.mode === "native" ? (

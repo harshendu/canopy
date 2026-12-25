@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryRule, StagePolicyDoc } from "../api/types";
+import type { CheckDoc, DeliveryRule, PipelineRead, StagePolicyDoc, TrackerTemplate } from "../api/types";
 import {
   addableScopes,
   CLAIMANT_OPTIONS,
@@ -13,7 +13,8 @@ import {
   claimantChoices,
   handsOffOf,
   mayWidenClaimants,
-  templateClaimantsNote,
+  mergeBypassNote,
+  templateClaimantsNotes,
   withClaimants,
   withParam,
   withWorkedBy,
@@ -426,11 +427,36 @@ describe("who may claim (a review or QA column)", () => {
     expect(claimantsScopeNote("tracker")).toBeNull();
   });
 
-  it("warns before a template resets the setting", () => {
-    expect(templateClaimantsNote([{ policy: null }, { policy: { worked_by: "implementer" } }])).toBeNull();
+  it("says what a template does to the setting", () => {
+    const column = (status: string, policy: StagePolicyDoc | null) => ({ status, policy });
+    const plain = { columns: [{ name: "In Review", category: "in_progress", worked_by: "reviewer", policy: review }] };
+    const opens = {
+      columns: [
+        { name: "Review", category: "in_progress", worked_by: "reviewer", policy: withClaimants(review, "contributors") },
+        { name: "Verify", category: "in_progress", worked_by: "qa", policy: withClaimants(review, "contributors") },
+      ],
+    };
+    const wide = withClaimants(review, "contributors");
+    const named = withClaimants(review, "engineers", [3]);
+    expect(templateClaimantsNotes(plain, [column("In Review", review)])).toEqual([]);
+    expect(templateClaimantsNotes(plain, [column("In Review", wide)])).toEqual([
+      '"Who may claim" goes back to the default on every column.',
+    ]);
+    // The story template opens two columns: it never says they go back to the default.
+    const open =
+      "Review and Verify will be open to anyone in the workspace with an engineer record, except viewers. They can send work back. Sign-off stays with the people who can plan this project. You can narrow this later under Who may claim.";
+    expect(templateClaimantsNotes(opens, [column("In Review", wide)])).toEqual([open]);
+    expect(templateClaimantsNotes(opens, [column("Review", named)])).toEqual([
+      open,
+      "This replaces the people named on Review.",
+    ]);
+    // On a tracker, a status no stage was matched to keeps its setting.
+    const tracker = { keeps: ["Audit"], stages: [] } as unknown as TrackerTemplate;
     expect(
-      templateClaimantsNote([{ policy: withClaimants(review, "contributors") }]),
-    ).toBe('"Who may claim" goes back to the default on every column.');
+      templateClaimantsNotes({ ...plain, tracker }, [column("Audit", named), column("In Review", wide)]),
+    ).toEqual(['"Who may claim" goes back to the default on In Review.']);
+    // With no status for Sign-off, nobody is said to keep it.
+    expect(templateClaimantsNotes({ ...opens, tracker }, [])[0]).not.toContain("Sign-off");
   });
 
   it("uses the control's exact words", () => {
@@ -459,5 +485,40 @@ describe("a check's fields", () => {
     expect(withParam({ max_changed_lines: 200 }, "max_changed_lines", "4a", true)).toEqual({});
     // A typed zero stays, so the server can say why it won't do.
     expect(withParam({}, "max_changed_lines", "0", true)).toEqual({ max_changed_lines: 0 });
+  });
+});
+
+describe("a done column's blocking checks and the merge", () => {
+  const columns = [
+    { status: "Sign-off", category: "in_progress", position: 3 },
+    { status: "Done", category: "done", position: 4 },
+    { status: "Archived", category: "done", position: 5 },
+  ] as PipelineRead["columns"];
+  const note = (checks: CheckDoc[], status = "Done", scope: PipelineRead["scope"] = "project") =>
+    mergeBypassNote({ status }, { scope, columns }, checks);
+  const approved: CheckDoc = { check: "pr_approved", enforcement: "block" };
+  const linked = (state?: string): CheckDoc => ({
+    check: "pr_linked",
+    enforcement: "block",
+    params: state ? { state } : {},
+  });
+
+  it("names the checks a merge moves the card past", () => {
+    const said = note([linked("merged"), approved]);
+    expect(said).toContain("“Someone other than the requester approved the PR” can’t hold a merged card");
+    expect(said).not.toContain("A pull request is linked");
+    expect(note([linked("open")])).toContain("A pull request is linked");
+    expect(note([approved, { check: "pr_checks", enforcement: "block" }])).toContain(
+      "“Someone other than the requester approved the PR” and “The PR's checks pass” can’t hold",
+    );
+  });
+
+  it("says nothing of the merge itself, a warning, or a column the merge does not move to", () => {
+    expect(note([linked("merged")])).toBeNull();
+    expect(note([linked()])).toBeNull();
+    expect(note([{ ...approved, enforcement: "warn" }])).toBeNull();
+    expect(note([approved], "Sign-off")).toBeNull();
+    expect(note([approved], "Archived")).toBeNull();
+    expect(note([approved], "Done", "tracker")).toBeNull();
   });
 });

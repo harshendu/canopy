@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client";
-import type { Initiative, Project, ProjectAccess, Sprint, Team, TeamDelivery } from "../api/types";
+import type { Initiative, Project, Sprint, Team, TeamDelivery } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { QueryError } from "../components/QueryError";
 import TaskDetailPanel from "../components/TaskDetailPanel";
@@ -11,9 +11,10 @@ import { Icon, type IconName } from "../components/icons";
 import type { BoardProject } from "../components/board/KanbanBoard";
 import DeliverySettings from "../components/sprints/DeliverySettings";
 import { teamSeatsLabel } from "../lib/initiativeAccess";
-import { canContribute, isPlanner } from "../lib/permissions";
+import { canContribute } from "../lib/permissions";
 import { METHOD_LABELS, teamProjects, usesSprints } from "../lib/sprints";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useProjectAccess } from "../lib/useProjectAccess";
 import { featureOn, useFeatures } from "../lib/useFeatures";
 
 // dnd-kit / Recharts — code-split like the project cockpit's views.
@@ -104,11 +105,7 @@ export default function TeamView() {
 
   // The task drawer, opened from a card: may the caller plan that card's project?
   const [selected, setSelected] = useState<{ taskId: number; projectId: number } | null>(null);
-  const access = useQuery({
-    queryKey: ["project-access", selected?.projectId],
-    queryFn: () => api.get<ProjectAccess>(`/projects/${selected?.projectId}/access`),
-    enabled: selected !== null,
-  });
+  const access = useProjectAccess(selected?.projectId ?? null);
 
   if (teams.isError) {
     return <QueryError error={teams.error} onRetry={() => void teams.refetch()} label="Couldn’t load the team" />;
@@ -240,7 +237,8 @@ export default function TeamView() {
         <TaskDetailPanel
           taskId={selected.taskId}
           projectId={selected.projectId}
-          mayPlan={isPlanner(me?.role) && (access.data?.can_edit ?? false)}
+          mayPlan={access.mayPlan}
+          mayGovern={access.mayGovern}
           mayContribute={canContribute(me?.role)}
           onClose={() => setSelected(null)}
         />

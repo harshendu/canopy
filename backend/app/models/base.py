@@ -192,6 +192,9 @@ class WorkEventKind(StrEnum):
     override = "override"
     merged_ahead_of_stage = "merged_ahead_of_stage"
     moved_without_clearance = "moved_without_clearance"
+    # Someone who handed off work on the task moved its card past a decision column nobody had
+    # decided (data.stages): followed, never blocked.
+    moved_past_decision = "moved_past_decision"
     policy_changed = "policy_changed"
     # Mirrored projects (§17): canopy cleared a move it may not make itself, and the tracker
     # then showed a move (data.cleared says whether it was the one canopy cleared).

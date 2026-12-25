@@ -21,18 +21,23 @@ from sqlmodel import col, select
 from app.api.deps import (
     ContributorWriter,
     CurrentUser,
-    PlannerWriter,
     ProposalReviewHuman,
     SessionDep,
     is_planner,
 )
 from app.core.events import publish
-from app.models.base import ProposalAction, ProposalScope, ProposalStatus, utcnow
+from app.models.base import (
+    ProposalAction,
+    ProposalScope,
+    ProposalStatus,
+    utcnow,
+)
 from app.models.doc import DocReference
 from app.models.project import Initiative, Project
 from app.models.proposal import Proposal, ProposalItem
 from app.models.user import User
 from app.schemas.proposal import (
+    HeldItem,
     ProposalApplyResult,
     ProposalCreate,
     ProposalDetail,
@@ -83,12 +88,42 @@ def _items_refused(issues: list[svc.ItemIssue], *, with_item_id: bool) -> HTTPEx
 
 
 async def _ensure_scope_editable(session: SessionDep, user: User, proposal: Proposal) -> None:
-    """Applying writes the proposal's scope: the same ownership check as every other planning
-    write there (403 `not_initiative_lead`)."""
+    """Reviewing, applying and rejecting are planning writes on the proposal's scope: a project's
+    by who may plan it (its owner included), an initiative's by a planner who may edit it (403
+    `not_initiative_lead`)."""
     if proposal.scope_level == ProposalScope.project:
-        await access.ensure_project_editable(session, user, proposal.scope_id)
-    else:
-        await access.ensure_initiative_editable(session, user, proposal.scope_id)
+        await access.ensure_project_planner(session, user, proposal.scope_id)
+        return
+    if not is_planner(user):  # `ensure_initiative_editable` leaves other roles to the route
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "planner_role_needed",
+            "message": "An initiative's proposal is reviewed by an architect or engineering "
+            "manager who may plan the initiative.",
+        })
+    await access.ensure_initiative_editable(session, user, proposal.scope_id)
+
+
+def _held_items(user: User, items: list[ProposalItem]) -> list[HeldItem]:
+    """The included items this user may review but not apply (`svc.planner_only`)."""
+    if is_planner(user):
+        return []
+    return [HeldItem(item_id=item.id or 0, title=svc.planner_only_title(item), what=what)
+            for item in items
+            if not item.excluded and (what := svc.planner_only(item)) is not None]
+
+
+async def _ensure_may_apply(session: SessionDep, user: User, proposal: Proposal) -> None:
+    """An included item that writes what a project's owner may not without a planner's role — a
+    delivery rule, a risk, a task's sprint — takes it here too (403 `planner_role_needed`)."""
+    held = [f"“{h.title}” ({h.what})"
+            for h in _held_items(user, await svc.load_items(session, proposal))]
+    if held:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "planner_role_needed",
+            "message": "An architect or engineering manager who can plan this project must apply "
+            f"{', '.join(held)}. Exclude {'it' if len(held) == 1 else 'them'} to apply the rest, "
+            "or ask one of them to apply the plan.",
+        })
 
 
 def _require_open(proposal: Proposal) -> None:
@@ -164,11 +199,13 @@ async def _read(session: SessionDep, proposal: Proposal) -> ProposalRead:
 @router.get("", response_model=list[ProposalRead])
 async def list_proposals(
     session: SessionDep,
-    _: CurrentUser,
+    user: CurrentUser,
     scope_level: ProposalScope | None = None,
     scope_id: int | None = None,
     status: ProposalStatus | None = None,
+    mine: bool = False,
 ) -> list[ProposalRead]:
+    """Every proposal, newest first; `mine` keeps those the caller may review and apply."""
     stmt = select(Proposal)
     if scope_level is not None:
         stmt = stmt.where(Proposal.scope_level == scope_level)
@@ -176,8 +213,27 @@ async def list_proposals(
         stmt = stmt.where(Proposal.scope_id == scope_id)
     if status is not None:
         stmt = stmt.where(Proposal.status == status)
-    rows = await session.execute(stmt.order_by(col(Proposal.id).desc()))
-    return [await _read(session, p) for p in rows.scalars().all()]
+    rows = list((await session.execute(stmt.order_by(col(Proposal.id).desc()))).scalars().all())
+    if mine:
+        rows = await _reviewable(session, user, rows)
+    return [await _read(session, p) for p in rows]
+
+
+async def _reviewable(
+    session: SessionDep, user: User, proposals: list[Proposal]
+) -> list[Proposal]:
+    """Those `_ensure_scope_editable` lets this user review."""
+    ids = {level: {p.scope_id for p in proposals if p.scope_level == level}
+           for level in ProposalScope}
+    projects = (await session.execute(
+        select(Project).where(col(Project.id).in_(ids[ProposalScope.project])))).scalars().all()
+    may = {ProposalScope.project: await access.plannable_project_ids(
+        session, user, list(projects)), ProposalScope.initiative: set()}
+    if is_planner(user):
+        may[ProposalScope.initiative] = {
+            i for i in ids[ProposalScope.initiative]
+            if await access.initiative_can_edit(session, user, i)}
+    return [p for p in proposals if p.scope_id in may[p.scope_level]]
 
 
 @router.post("", response_model=ProposalDetail, status_code=status.HTTP_201_CREATED)
@@ -248,10 +304,10 @@ async def create_proposal(
             "scope_id": proposal.scope_id,
         }
     )
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
-async def _detail(session: SessionDep, proposal: Proposal) -> ProposalDetail:
+async def _detail(session: SessionDep, proposal: Proposal, user: User) -> ProposalDetail:
     items = await svc.load_items(session, proposal)
     detail_items: list[ProposalItemDetail] = []
     for item in items:
@@ -269,16 +325,19 @@ async def _detail(session: SessionDep, proposal: Proposal) -> ProposalDetail:
     return ProposalDetail(
         **header.model_dump(),
         items=detail_items,
+        held_items=(_held_items(user, items) if proposal.status == ProposalStatus.open else []),
         lookups=await svc.collect_lookups(session, items),
     )
 
 
 @router.get("/{proposal_id}", response_model=ProposalDetail)
-async def get_proposal(session: SessionDep, _: CurrentUser, proposal_id: int) -> ProposalDetail:
+async def get_proposal(
+    session: SessionDep, user: CurrentUser, proposal_id: int
+) -> ProposalDetail:
     """The full review view: items with payloads, provenance, the stage-time `before`
     snapshot, and (while open) the live `current` values + a `stale` flag."""
     proposal = await _get_proposal(session, proposal_id)
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 @router.get("/{proposal_id}/preview", response_model=ProposalPreview)
@@ -327,7 +386,8 @@ async def revise_proposal(
             for i in exc.issues
         ]
         coded = next((i for i in exc.issues
-                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF)), None)
+                      if i.code in (wbs.INVALID_PARENT, svc.INVALID_REF,
+                                    svc.INVALID_SPEC)), None)
         if coded is not None:  # as staging and applying answer it
             raise HTTPException(status_code=422, detail={
                 "code": coded.code, "message": coded.error, "errors": errors}) from exc
@@ -337,21 +397,22 @@ async def revise_proposal(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 @router.patch("/{proposal_id}/items", response_model=ProposalDetail)
 async def review_items_bulk(
     session: SessionDep,
-    _: PlannerWriter,
+    user: ContributorWriter,
     __: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalItemsBulkPatch,
 ) -> ProposalDetail:
     """Include or exclude many items at once — "skip all the risks", "take everything".
-    `item_ids` omitted means every item. Same human-only planner gate as the per-item veto."""
+    `item_ids` omitted means every item. Same human-only gate as the per-item veto."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     items = await svc.load_items(session, proposal)
     if payload.item_ids is not None:
         wanted = set(payload.item_ids)
@@ -364,7 +425,7 @@ async def review_items_bulk(
     for item in items:
         item.excluded = payload.excluded
     await session.commit()
-    return await _detail(session, proposal)
+    return await _detail(session, proposal, user)
 
 
 async def _parent_issues(session: SessionDep, proposal: Proposal) -> dict[int | None, str]:
@@ -390,7 +451,7 @@ async def _refuse_bad_parent(
 @router.patch("/{proposal_id}/items/{item_id}", response_model=ProposalItemRead)
 async def review_item(
     session: SessionDep,
-    user: PlannerWriter,
+    user: ContributorWriter,
     __: ProposalReviewHuman,
     proposal_id: int,
     item_id: int,
@@ -404,6 +465,7 @@ async def review_item(
     override is layered on at apply time (§AA2/T17)."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     item = await session.get(ProposalItem, item_id)
     if item is None or item.proposal_id != proposal_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
@@ -463,13 +525,15 @@ async def review_item(
 
 @router.post("/{proposal_id}/apply", response_model=ProposalApplyResult)
 async def apply_proposal(
-    session: SessionDep, user: PlannerWriter, _: ProposalReviewHuman, proposal_id: int
+    session: SessionDep, user: ContributorWriter, _: ProposalReviewHuman, proposal_id: int
 ) -> ProposalApplyResult:
     """Commit every included item to canopy (all-or-nothing), then replan the affected
     projects. Human-only: an agent token cannot apply its own staged changes."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
     await _ensure_scope_editable(session, user, proposal)
+    await _ensure_may_apply(session, user, proposal)
+    await svc.ensure_reach(session, user, await svc.load_items(session, proposal))
     from app.services.learning_suite import SuiteError  # only for dev_profile items
 
     try:
@@ -511,7 +575,7 @@ async def apply_proposal(
 @router.post("/{proposal_id}/reject", response_model=ProposalRead)
 async def reject_proposal(
     session: SessionDep,
-    user: PlannerWriter,
+    user: ContributorWriter,
     _: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalRejectRequest,
@@ -520,6 +584,7 @@ async def reject_proposal(
     note and stages a better one."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     proposal.status = ProposalStatus.rejected
     proposal.reviewed_by_user_id = user.id
     proposal.reviewed_at = utcnow()

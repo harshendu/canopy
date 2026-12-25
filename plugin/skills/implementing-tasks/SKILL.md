@@ -19,8 +19,8 @@ make only those.
   delivers: the criteria whose `story` is its `ref` are this task's own and come first, then
   the feature-wide ones (`story` null), then the other stories' as context only. No spec
   (`intent.missing`)? Infer done-ness from the task text, and say in the plan what you assumed.
-- The **binding decisions**: `brief.decisions.binding` — accepted ADRs that govern this work
-  (with `fitness` rules: dependency directions that must hold). `unsettled` ones are still
+- The **binding decisions**: `brief.decisions.binding` — accepted ADRs that govern this work,
+  those of its feature included (with `fitness` rules: dependency directions that must hold). `unsettled` ones are still
   open: don't build on either side of them without asking.
 - **History**: a previous attempt's `progress_note`, the last plan and its state, review
   `findings`, people's `notes` and `decisions` (answers to questions) — a returned task's

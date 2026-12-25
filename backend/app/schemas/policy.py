@@ -53,6 +53,12 @@ class TemplateApplyRequest(BaseModel):
     # Where cards in columns the template doesn't have go — {"Old": "New"}; suggested by the
     # preview, and anything not named falls back to the suggestion.
     move_tasks_to: dict[str, str] = {}
+    # A mirrored project only: the tracker's status for a stage of the template, or null for "no
+    # status"; a stage left out is matched by canopy. Applying sends the preview's `digest` back.
+    statuses: dict[
+        Literal["ready", "work", "review", "qa", "signoff", "done", "cancelled"], str | None
+    ] = {}
+    digest: str | None = Field(default=None, max_length=64)
 
 
 class TemplateColumnRead(BaseModel):
@@ -68,6 +74,47 @@ class TemplateMoveRead(BaseModel):
     tasks: int
 
 
+class StageMatchRead(BaseModel):
+    """One of the template's stages and the tracker's status that stands for it."""
+
+    model_config = _read
+    slot: str  # ready | work | review | qa | signoff | done | cancelled
+    name: str
+    worked_by: str | None = None
+    status: str | None = None
+    matched_by: Literal["name", "category", "person", "none", "unmatched"]
+    required: bool = False
+    left_out: list[dict[str, Any]] = []  # with no status: its own entry checks, left out
+
+
+class TemplateProblemRead(BaseModel):
+    model_config = _read
+    code: str
+    message: str
+    slot: str | None = None
+
+
+class DroppedCheckRead(BaseModel):
+    model_config = _read
+    status: str
+    check: str
+    slot: str  # the stage without a status that the check needed
+
+
+class TrackerTemplateRead(BaseModel):
+    """The template on a tracker's statuses: policies alone, no column, card or tracker write."""
+
+    tracker: str  # its name, e.g. Jira
+    stages: list[StageMatchRead]
+    dropped: list[DroppedCheckRead] = []
+    replaces: list[str] = []  # statuses whose stored rules the template replaces
+    keeps: list[str] = []  # statuses whose stored rules stay
+    removes: list[str] = []  # stored rules on statuses the tracker no longer has: they go
+    notes: list[str] = []
+    problems: list[TemplateProblemRead] = []  # any: it can't be applied yet
+    digest: str
+
+
 class TemplatePreview(BaseModel):
     template: str
     columns: list[TemplateColumnRead]
@@ -76,6 +123,7 @@ class TemplatePreview(BaseModel):
     wip_enforcement: str
     applied: bool = False
     pipeline: PipelineRead | None = None
+    tracker: TrackerTemplateRead | None = None  # a mirrored project's
 
 
 # --- Rules -----------------------------------------------------------------------------------

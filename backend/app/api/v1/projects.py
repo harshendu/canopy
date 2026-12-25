@@ -3,18 +3,25 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
+from sqlmodel import col, select
 
-from app.api.deps import ArchitectWriter, CurrentUser, SessionDep
+from app.api.deps import (
+    ArchitectWriter,
+    CurrentUser,
+    SessionDep,
+    TokenScopeDep,
+    human_only_refusal,
+)
 from app.api.v1.drift import drift_score_from_events
 from app.api.v1.risk import report_for
 from app.models.activity import ActivityEvent
 from app.models.architecture import ArchitectureDecision, DriftEvent
-from app.models.base import RiskScope, RiskStatus, TaskType, utcnow
+from app.models.base import RiskScope, RiskStatus, TaskType, TokenScope, UserRole, utcnow
 from app.models.org import Pod, Team
 from app.models.project import Holiday, Initiative, Project, Task
 from app.models.risk_register import RiskItem
 from app.models.team import Allocation, Engineer, EngineerAvailability
+from app.models.user import User
 from app.schemas.entities import (
     HolidayCreate,
     HolidayRead,
@@ -24,11 +31,14 @@ from app.schemas.entities import (
     ProjectSummary,
     ProjectUpdate,
 )
-from app.schemas.leadership import InitiativeLeadRead, ProjectAccess
+from app.schemas.leadership import InitiativeLeadRead, ProjectAccess, ProjectPlannerRead
 from app.services.access import (
+    PLANS_AS_PROJECT_OWNER,
     ensure_initiative_editable,
     ensure_project_editable,
+    planners_with_reasons,
     project_can_edit,
+    project_can_govern,
 )
 from app.services.capacity import AvailabilitySpan
 from app.services.cascade import delete_project_cascade
@@ -36,6 +46,7 @@ from app.services.drift import level as drift_level
 from app.services.metadata import normalize_tags
 from app.services.org import project_team_id
 from app.services.tracking import default_tracking_mode
+from app.services.work_queue import person_name
 
 router = APIRouter()
 
@@ -320,9 +331,35 @@ async def _lead_reads(session: SessionDep, initiative_id: int) -> list[Initiativ
     return await lead_reads(session, initiative_id)
 
 
+def _shown(name: str, engineer_id: int | None) -> str:
+    return person_name(name) or f"engineer {engineer_id}"
+
+
+async def _planner_reads(
+    session: AsyncSession, people: list[tuple[User, list[str]]]
+) -> list[ProjectPlannerRead]:
+    """Each person by their engineer record's name (as the page names owners), else their
+    account's; the project's owner first, then as `planners_with_reasons` lists them."""
+    names: dict[int | None, str] = {
+        row[0]: row[1] for row in (await session.execute(
+            select(Engineer.user_id, Engineer.name)
+            .where(col(Engineer.user_id).in_([u.id for u, _ in people]))
+            .order_by(col(Engineer.id).desc()))).all()
+    }
+    ordered = sorted(people, key=lambda row: PLANS_AS_PROJECT_OWNER not in row[1])
+    return [
+        ProjectPlannerRead(
+            name=person_name(names.get(u.id), u.full_name) or f"user {u.id}", reasons=seats)
+        for u, seats in ordered
+    ]
+
+
 @router.get("/{project_id}/access", response_model=ProjectAccess)
 async def project_access(session: SessionDep, user: CurrentUser, project_id: int) -> ProjectAccess:
-    """Ownership context (§R6): may the current user plan here, and which lead team owns it."""
+    """Ownership context (§R6): may the current user plan here, which lead team owns it, and who
+    may plan it: each person by name (never an address) with the seats that let them. Admins may
+    too and are not counted; where nobody governs the project (`any_planner`) every architect
+    and engineering manager may, so they are counted and not named."""
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
@@ -331,10 +368,16 @@ async def project_access(session: SessionDep, user: CurrentUser, project_id: int
         if project.initiative_id is not None else None
     )
     can = await project_can_edit(session, user, project)
+    governed, allowed = await planners_with_reasons(session, project)
+    people = [(u, seats) for u, seats in allowed if u.role != UserRole.admin]
     owner = (
         await session.get(Engineer, project.owner_engineer_id)
         if project.owner_engineer_id is not None
         else None
+    )
+    account = (
+        await session.get(User, owner.user_id)
+        if owner is not None and owner.user_id is not None else None
     )
     pod = await session.get(Pod, project.pod_id) if project.pod_id is not None else None
     team = (
@@ -350,8 +393,16 @@ async def project_access(session: SessionDep, user: CurrentUser, project_id: int
         initiative_id=project.initiative_id,
         initiative_name=initiative.name if initiative is not None else None,
         can_edit=can,
-        leads=await _lead_reads(session, project.initiative_id) if project.initiative_id else [],
-        owner_name=owner.name if owner is not None else None,
+        can_govern=can and await project_can_govern(session, user, project),
+        planners=await _planner_reads(session, people) if governed else [],
+        planner_count=len(people),
+        any_planner=not governed,
+        leads=[
+            lead.model_copy(update={"engineer_name": _shown(lead.engineer_name, lead.engineer_id)})
+            for lead in await _lead_reads(session, project.initiative_id)
+        ] if project.initiative_id else [],
+        owner_name=_shown(owner.name, owner.id) if owner is not None else None,
+        owner_has_login=(account is not None and account.is_active) if owner is not None else None,
         pod_name=pod.name if pod is not None else None,
         team_name=team.name if team is not None else None,
         team_id=running,
@@ -361,15 +412,26 @@ async def project_access(session: SessionDep, user: CurrentUser, project_id: int
 
 @router.patch("/{project_id}", response_model=ProjectRead)
 async def update_project(
-    session: SessionDep, user: ArchitectWriter, project_id: int, payload: ProjectUpdate
+    session: SessionDep, user: ArchitectWriter, scope: TokenScopeDep, project_id: int,
+    payload: ProjectUpdate,
 ) -> Project:
+    """The project's own record, changed by who may plan the project as it is now, in an
+    initiative or not. A new owner is a person's to name."""
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     await ensure_initiative_editable(session, user, project.initiative_id)
+    await ensure_project_editable(session, user, project_id)
     data = payload.model_dump(exclude_unset=True)
     if data.get("initiative_id") not in (None, project.initiative_id):
         await ensure_initiative_editable(session, user, data["initiative_id"])
+    new_owner = data.get("owner_engineer_id", project.owner_engineer_id)
+    owner_changes = new_owner != project.owner_engineer_id
+    if owner_changes and scope == TokenScope.agent:
+        raise human_only_refusal(
+            "Tell the user who should own the project and why; they set the owner in canopy, on "
+            "the project's page.",
+            "A project's owner may plan it, so naming one is a person's.")
     await _validate_org_refs(session, data.get("pod_id"), data.get("owner_engineer_id"))
     if "tags" in data and data["tags"] is not None:
         data["tags"] = normalize_tags(data["tags"])

@@ -176,6 +176,26 @@ describe("mirrored projects", () => {
   });
 });
 
+describe("merges and a person's own moves", () => {
+  it("names the stages a merge skipped and the checks it did not meet", () => {
+    const merged = (data: Record<string, unknown>) => eventText({ kind: "merged_ahead_of_stage", data });
+    const unmet = [{ check: "pr_approved", label: "pr_approved", message: "No approval" }];
+    expect(merged({ skipped: [], unmet, column: "Done" })).toBe(
+      "PR merged — moved to Done without what it asks for: No approval",
+    );
+    expect(merged({ skipped: ["QA", "Sign-off"], unmet: [], column: "Shipped" })).toBe(
+      "PR merged before QA, Sign-off ran — moved to Shipped",
+    );
+    expect(merged({ skipped: ["QA"] })).toBe("PR merged before QA ran — moved to done");
+  });
+
+  it("words a move past an undecided column", () => {
+    expect(
+      eventText({ kind: "moved_past_decision", data: { from: "In Review", to: "Done", stages: ["Sign-off"] } }),
+    ).toBe("Moved In Review → Done past Sign-off with no decision, by someone who handed off work on it");
+  });
+});
+
 describe("graduated autonomy", () => {
   it("words a pre-approval on the timeline", () => {
     expect(

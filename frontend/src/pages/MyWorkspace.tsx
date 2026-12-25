@@ -12,7 +12,9 @@ import { featureOn, useFeatures } from "../lib/useFeatures";
 import { PageHeader } from "../components/PageHeader";
 import { PreviewLink } from "../components/PreviewLink";
 import { Icon } from "../components/icons";
+import AvailableWork from "../components/AvailableWork";
 import DocsToApprove from "../components/DocsToApprove";
+import FeaturesWaiting, { SignoffsWaiting } from "../components/FeaturesWaiting";
 import MyDocs from "../components/MyDocs";
 
 const adrLabel = (n: number) => `ADR-${String(n).padStart(4, "0")}`;
@@ -118,7 +120,11 @@ export default function MyWorkspace() {
     queryFn: () => api.get<Workspace>("/me/workspace"),
   });
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["my-workspace"] });
+  // Approving a document can clear the feature that waited for it.
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["my-workspace"] });
+    void qc.invalidateQueries({ queryKey: ["my-features"] });
+  };
   const raiseBlocker = useMutation({
     mutationFn: (vars: { taskId: number; reason: string }) =>
       api.post(`/tasks/${vars.taskId}/blockers`, { reason: vars.reason }),
@@ -186,6 +192,14 @@ export default function MyWorkspace() {
         }
       />
 
+      {featureOn(features, "planning.lifecycle") && <FeaturesWaiting />}
+
+      {featureOn(features, "ai.work_queue") && <SignoffsWaiting count={(data.gates ?? []).length} />}
+
+      {featureOn(features, "governance.docs") && (data.docs_to_review ?? []).length > 0 && (
+        <DocsToApprove docs={data.docs_to_review ?? []} onChange={invalidate} />
+      )}
+
       {featureOn(features, "tracking.sprints") && data.my_sprints.length > 0 && (
         <MySprints sprints={data.my_sprints} />
       )}
@@ -217,6 +231,8 @@ export default function MyWorkspace() {
           </ul>
         )}
       </div>
+
+      {featureOn(features, "ai.work_queue") && <AvailableWork />}
 
       <div className="rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-2 font-semibold">
@@ -286,9 +302,6 @@ export default function MyWorkspace() {
         <DecisionList title="Decisions to review" decisions={data.stakeholder_decisions} />
       </div>
 
-      {featureOn(features, "governance.docs") && (data.docs_to_review ?? []).length > 0 && (
-        <DocsToApprove docs={data.docs_to_review ?? []} onChange={invalidate} />
-      )}
       {featureOn(features, "governance.docs") && <MyDocs />}
     </div>
   );

@@ -282,6 +282,12 @@ def _fake_jira(monkeypatch: Any) -> None:
     async def fake_update(self: Any, issue_id_or_key: str, **_: Any) -> None:
         return None
 
+    async def fake_search(self: Any, client: Any, jql: str, *_: Any, **__: Any
+                          ) -> list[dict[str, Any]]:
+        n = jql.rsplit("issue = 100", 1)[-1]
+        return [{"id": f"100{n}", "key": f"PLAT-{n}", "fields": {}}] if n.isdigit() else []
+
+    monkeypatch.setattr(JiraConnector, "_search", fake_search)
     monkeypatch.setattr(JiraConnector, "_create_issue", fake_create)
     monkeypatch.setattr(JiraConnector, "_update_issue", fake_update)
 
@@ -529,7 +535,7 @@ async def test_a_draft_task_changed_after_the_finalise_loses_the_persons_acts(
                               json={"delegate": True}, headers=s["arch"])
     assert again.status_code == 200, again.text
     assert again.json()["links"]["delegated"] == 1 and again.json()["links"]["profiles"] == 1
-    db_session.expire_all()
+    await db_session.rollback()  # a new snapshot: MySQL's would still show the task as before
     login = await db_session.get(Task, login_id)
     assert login is not None and login.delegation == "agent"
     profile = await _task_profile(db_session, login_id)

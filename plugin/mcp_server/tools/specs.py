@@ -158,7 +158,8 @@ def register(mcp, client) -> None:
         unless you give `ref`; priority is must (default), should or could. A story gets its
         task when its draft plan is finalised (add_draft_task with story_id), or name an
         existing leaf task with `task_id`. Then add its criteria with add_spec_criterion
-        (story_id). Planners only. `client_ref`: a create sent twice makes one story."""
+        (story_id). For who may plan the project. `client_ref`: a create sent twice makes one
+        story."""
         body = _given({"title": title, "as_a": as_a, "i_want": i_want, "so_that": so_that,
                        "narrative": narrative, "ref": ref, "priority": priority,
                        "task_id": task_id})
@@ -182,7 +183,7 @@ def register(mcp, client) -> None:
         """Change a story: its title, its narrative (from `as_a`/`i_want`/`so_that`, or the
         whole `narrative`), reference, priority, order, or its task (`task_id`, a leaf task of
         the spec's project; `clear_task=true` takes the task away — the task stays). Only the
-        arguments you pass change. Planners only."""
+        arguments you pass change. For who may plan the project."""
         body = _given({"title": title, "as_a": as_a, "i_want": i_want, "so_that": so_that,
                        "narrative": narrative, "ref": ref, "priority": priority,
                        "sort_order": sort_order, "task_id": task_id})
@@ -213,8 +214,8 @@ def register(mcp, client) -> None:
         give `ref`; `kind` is functional (default) or non_functional; `priority` must, should
         or could (unset: the story's); `design_ref` names where the design meets it (a
         section, a decision `D-1`). `verification` notes how it will be checked (a test, a
-        fitness function, a demo). Planners only. `client_ref`: a create sent twice makes one
-        criterion."""
+        fitness function, a demo). For who may plan the project. `client_ref`: a create sent twice makes
+        one criterion."""
         body = _given({"text": text, "verification": verification, "sort_order": sort_order,
                        "story_id": story_id, "ref": ref, "kind": kind, "priority": priority,
                        "design_ref": design_ref})

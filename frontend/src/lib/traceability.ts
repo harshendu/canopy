@@ -28,12 +28,12 @@ export const VERDICTS: Record<TraceVerdict, VerdictMeta> = {
   in_progress: {
     label: "In progress",
     tone: "bg-blue-100 text-blue-700",
-    hint: "its implementing work is still open",
+    hint: "the work that implements it, or its feature's stories, is still open",
   },
   no_linked_work: {
     label: "No linked work",
     tone: "bg-slate-100 text-slate-600",
-    hint: "no task implements it or touches what it governs yet",
+    hint: "no task implements it, touches what it governs or delivers a story of its feature yet",
   },
   pending: {
     label: "Not binding yet",
@@ -101,15 +101,18 @@ export function ledgerFacts(row: TraceLedgerRow): string[] {
   return out;
 }
 
-/** The trace's tasks split the way a reader asks: what says it implements the decision, and
- * what only touches what it governs. A task that does both is listed as implementing. */
+/** The trace's tasks split the way a reader asks: what says it implements the decision, what
+ * only touches what it governs, and what delivers a story of its feature. Each task is listed
+ * once, under the closest of the three. */
 export function splitTasks(trace: DecisionTrace): {
   implementing: TracedTask[];
   governed: TracedTask[];
+  stories: TracedTask[];
 } {
   return {
     implementing: trace.tasks.filter((t) => t.implements),
     governed: trace.tasks.filter((t) => !t.implements && t.governed),
+    stories: trace.tasks.filter((t) => !t.implements && !t.governed && t.feature),
   };
 }
 

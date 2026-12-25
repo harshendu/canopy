@@ -154,7 +154,8 @@ engine, bindings, board, switching, MCP tools and UI work for it unchanged (USER
    - `_client()` (auth + base URL) and, for what you declared: `fetch_items` (with a watermark),
      `fetch_item`/`fetch_subtree`, `list_statuses` (each status with its category
      `todo|in_progress|done|cancelled` and order), `fetch_status_changes`, `fetch_iterations`,
-     `create_item`/`update_item` (**content only — there is no status write, keep it that way**),
+     `find_in_scope` (a direct lookup of one item inside a scope; the default reads the whole
+     scope — canopy updates only an item it finds there), `create_item`/`update_item` (**content only — there is no status write, keep it that way**),
      `webhook_signature_header` (+ `verify_webhook` if the scheme isn't HMAC-SHA256 hex),
      `webhook_scope_hint`, `parse_webhook`, and `browse_url`.
    Normalize into `app/services/tracker_types.py`; never touch canopy models from the tracker.
