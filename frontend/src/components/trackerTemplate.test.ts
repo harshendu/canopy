@@ -16,6 +16,7 @@ const TRACKER: TrackerTemplate = {
   dropped: [],
   replaces: ["In Review"],
   keeps: ["Security check"],
+  removes: ["Old review"],
   notes: [],
   problems: [
     { code: "template_incomplete", message: "Choose the status for Verify, or say there is none.", slot: "qa" },
@@ -59,6 +60,7 @@ describe("a template on a tracker's statuses", () => {
     expect(html).toContain("Choose the status for Verify, or say there is none.");
     expect(html).toContain("Replaces the rules on: In Review.");
     expect(html).toContain("Keeps the rules on: Security check.");
+    expect(html).toContain("Removes the rules on Old review: Jira no longer has that status.");
     expect(html).toContain("Review will be open to anyone");
     expect(html).not.toContain("Cards that move");
     expect(html).not.toContain("WIP");

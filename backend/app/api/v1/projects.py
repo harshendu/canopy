@@ -415,19 +415,18 @@ async def update_project(
     session: SessionDep, user: ArchitectWriter, scope: TokenScopeDep, project_id: int,
     payload: ProjectUpdate,
 ) -> Project:
-    """The project's own record. Its owner and its initiative say who may plan it, so changing
-    either takes the right to plan it as it is now; a new owner is a person's to name."""
+    """The project's own record, changed by who may plan the project as it is now, in an
+    initiative or not. A new owner is a person's to name."""
     project = await session.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     await ensure_initiative_editable(session, user, project.initiative_id)
+    await ensure_project_editable(session, user, project_id)
     data = payload.model_dump(exclude_unset=True)
     if data.get("initiative_id") not in (None, project.initiative_id):
         await ensure_initiative_editable(session, user, data["initiative_id"])
     new_owner = data.get("owner_engineer_id", project.owner_engineer_id)
     owner_changes = new_owner != project.owner_engineer_id
-    if owner_changes or data.get("initiative_id", project.initiative_id) != project.initiative_id:
-        await ensure_project_editable(session, user, project_id)
     if owner_changes and scope == TokenScope.agent:
         raise human_only_refusal(
             "Tell the user who should own the project and why; they set the owner in canopy, on "

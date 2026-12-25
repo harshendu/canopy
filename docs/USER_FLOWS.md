@@ -506,9 +506,10 @@ risks, outcomes (a verdict included), code bindings and sprint changes answer `4
 planner_role_needed` at apply, naming each by its title; the review page says so before (§AA):
 exclude them or ask a planner.
 
-**Changing who owns it:** a project's owner or initiative is changed only by someone who may plan
-the project **as it is now**, and its owner only by a person (`403 human_only` for an agent
-token). Changing an engineer's login is an admin's (§A5).
+**Changing the project itself** (`PATCH /projects/{id}`: its name, pod, archiving, status note,
+owner, initiative…) takes the architect's role (or an admin's) and the right to plan it **as it is now**, in an
+initiative or not (`403 not_initiative_lead`; admins are exempt). Its owner is changed only by a
+person (`403 human_only` for an agent token). Changing an engineer's login is an admin's (§A5).
 - **UI:** `/initiatives` shows **Initiatives I own** first (for planners who own any), then every
   initiative **grouped by team** (director, manager, pods in the heading), each row with its pods
   ("spans pods" when more than one), its owners and an `owner` / `editable` / `read-only` chip.
@@ -3956,11 +3957,12 @@ advances.
   will not wait for a QA report. …`, and beside the stage its own checks in the policy editor's
   words, `Left out: …`; the API's `left_out` holds them). Build always needs a status, and the stages must follow the
   tracker's order, since work is handed on in it. The dialog lists the statuses whose rules are
-  replaced and those whose rules stay, and says where a status with no stage stands on the way.
+  replaced and those whose rules stay, names the rules it removes because the tracker no longer has
+  their status, and says where a status with no stage stands on the way.
   Applying writes policies on the tracker binding and nothing else: no column, no card, nothing
   in the tracker. **API:** `POST /projects/{id}/workflow/apply-template` with `statuses`
   (`{review: "In Review", qa: null}`; `null` = no status, a stage left out is matched) answers
-  `tracker` (`stages`, `dropped`, `replaces`, `keeps`, `notes`, `problems`, `digest`); applying
+  `tracker` (`stages`, `dropped`, `replaces`, `keeps`, `removes`, `notes`, `problems`, `digest`); applying
   (`dry_run: false`, **human-only**) sends the preview's `digest` back: `409 preview_required`
   without one, `409 preview_stale` when the statuses, the rules or the match changed since, `409
   no_tracker_statuses` before the first sync, `422 template_incomplete` / `status_unfit` /

@@ -91,6 +91,8 @@ class TrackerPlan:
     dropped: list[DroppedCheck] = field(default_factory=list)
     replaces: list[str] = field(default_factory=list)  # statuses whose stored rules go
     keeps: list[str] = field(default_factory=list)  # unmatched statuses whose rules stay
+    # stored rules on statuses the tracker no longer has: applying removes them
+    removes: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
     digest: str = ""
@@ -315,6 +317,8 @@ def plan(
              else result.keeps).append(column.name)
             if column.name.casefold() not in matched:
                 result.policies[column.name] = doc
+    here = {c.name.casefold() for c in ordered}
+    result.removes = sorted(name for name in stored if name.casefold() not in here)
     for stage in stages:
         doc = documents.get(stage.name)
         if stage.matched_by == "none" and doc is not None:

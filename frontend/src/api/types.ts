@@ -3022,6 +3022,8 @@ export interface TrackerTemplate {
   dropped: { status: string; check: string; slot: TemplateSlot }[];
   replaces: string[];
   keeps: string[];
+  /** Stored rules on statuses the tracker no longer has: applying removes them. */
+  removes?: string[];
   notes: string[];
   problems: { code: string; message: string; slot: TemplateSlot | null }[];
   digest: string;

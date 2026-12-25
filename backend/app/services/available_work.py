@@ -2,8 +2,9 @@
 to someone else, at a column whose "Who may claim" admits them.
 
 It judges each task as a claim does (`work_service.judge`), so nothing is listed that a claim
-would refuse, nothing at all while the caller holds as many claims as they may; the facts are read for a project's tasks together, never one query per task. A
-planner may claim more than this lists: only what a column's setting opens is offered.
+would refuse; the caller's own claim limit is the route's to ask (`at_claim_limit`). The facts are
+read for a project's tasks together, never one query per task. A planner may claim more than this
+lists: only what a column's setting opens is offered.
 """
 
 from __future__ import annotations
