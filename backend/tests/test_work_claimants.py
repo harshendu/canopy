@@ -275,6 +275,42 @@ async def test_applying_a_template_resets_it(client: Any, db_session: Any) -> No
     assert "In Review" in stored and set(stored.values()) == {None}
 
 
+@pytest.mark.asyncio
+async def test_the_story_template_lets_another_engineer_take_the_review_not_the_build(
+    client: Any, db_session: Any
+) -> None:
+    w = await _world(client, db_session)
+    other = Project(key="OLD", name="Older")  # a project whose policies are already stored
+    db_session.add(other)
+    await db_session.commit()
+    old = World()
+    old.hdr, old.project_id = w.hdr, int(other.id or 0)
+    await client.put(f"{API}/projects/{old.project_id}/workflow", headers=w.hdr["arch"],
+                     json={"columns": [{"name": n, "category": c} for n, c in COLUMNS]})
+    await _policies(client, old, POLICIES)
+    before = await _stored(client, old)
+    applied = await client.post(f"{API}/projects/{w.project_id}/workflow/apply-template",
+                                headers=w.hdr["arch"],
+                                json={"template": "feature-stories", "dry_run": False})
+    assert applied.status_code == 200, applied.text
+    assert await _stored(client, old) == before
+    assert {k for k, v in (await _stored(client, w)).items() if v} == {"Review", "Verify"}
+
+    async def standing(status: str) -> int:
+        made = await client.post(f"{API}/tasks", headers=w.hdr["arch"], json={
+            "project_id": w.project_id, "name": f"At {status}", "status": status,
+            "assignee_engineer_id": w.engineer["eli"]})
+        assert made.status_code == 201, made.text
+        await client.post(f"{API}/tasks/{made.json()['id']}/delegation", headers=w.hdr["arch"],
+                          json={"delegation": "agent"})
+        return int(made.json()["id"])
+
+    build = await _claim(client, w.agent["rae"], "implementer", await standing("Build"))
+    assert build.status_code == 409 and build.json()["detail"]["reasons"] == ["not_permitted"]
+    review = await _claim(client, w.agent["rae"], "reviewer", await standing("Review"))
+    assert review.status_code == 200, review.text
+
+
 # --------------------------------------------------------------------------- #
 # Admitted (C1.3)
 # --------------------------------------------------------------------------- #
