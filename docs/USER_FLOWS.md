@@ -4307,24 +4307,44 @@ claims.
   the default branch or with canopy's task merged and the branch gone, and the code known here lacks
   it, that hand-off's commit is the story's); a claim canopy can compare with the build's, by another
   session; made after the latest hand-off and after the story was last set back; and at heavy effort
-  a run of the suite (`provenance.suite`, the session's word). The suite's own finished review of a
-  build holds the story: a review made elsewhere does not pass it. One that had passed the story no
-  longer holds it once the code has changed (next).
+  a run of the suite (`provenance.suite`, the session's word). The story's code (its own branch, here
+  and origin's copy, and what its pull requests merged) must also hold nothing that this review or the
+  suite's own reads did not read; otherwise the story reads `built (canopy's review not counted)` and
+  the line says why. The suite's own finished review of a build holds the story: a review made
+  elsewhere does not pass it. One that had passed the story no longer holds it once the code has
+  changed (next).
 - **A review made by hand** in canopy (no `provenance.suite`) counts only once this session has
   read canopy's development levels of the story's task, since a story's effort may be its task's
   own: `next` prints `get_dev_profile` of the task
   (`GET /api/v1/tasks/{id}/dev-profile/effective`) for a story with such a review.
-- **A review the suite ran counts only for the code it read.** Where the story's code comes to hold
-  work that review did not read (a commit, a hand-off pulled or reset onto, spacing alone changed,
-  a conflict resolved in a merge or a merge that keeps one side), or loses work it read (a commit
-  dropped), the story reads `built (changed since its review)` and is reviewed again (`feature.py
-  review start S-n`). Verify's and Release's `every story still reviewed` then hold, and no waiver
-  passes them; `canopy_feature.py work done` prints no review of the old code for canopy; and a
-  canopy review of the new code can count, under the rules above. A rebase, a reword, a clean merge
-  of the default branch or of the story's base, and a squash or rebase merge of exactly what was
-  read change nothing. A git older than 2.38 compares commits instead, which misses spacing alone, a
-  dropped commit and a merge that keeps one side. On the one branch of a light plan, a story's review
-  holds while another's is still to come.
+- **A review, the suite's own or a counted canopy one, counts only for the code it read.** A story's
+  code is its own branch, here and origin's copy, and what its pull requests merged; a merge of
+  another branch (a follow-up, or a story stacked on it) is not its work. Where the story's code
+  comes to hold work that review did not read (a commit, a hand-off pulled or reset onto, spacing
+  alone changed, a conflict resolved in a merge or a merge that keeps one side), or loses work it
+  read (a commit dropped), the story reads `built (changed since its review)` (for a canopy review,
+  `built (canopy's review not counted)`) and is reviewed again (`feature.py review start S-n`).
+  Verify's and Release's `every story still reviewed` then hold, and no waiver passes them;
+  `canopy_feature.py work done` prints no review of the old code for canopy; and a canopy review of
+  the new code can count, under the rules above. A rebase, a reword, a clean merge of the default
+  branch or of the story's base, and a squash or rebase merge of exactly what was read change
+  nothing. A git older than 2.38 compares commits instead, which misses spacing alone, a dropped
+  commit and a merge that keeps one side. On the one branch of a light plan, a story's review holds
+  while another's is still to come. Git shows what a pull request merged through a merge commit
+  naming it or the story's branch (or, naming no number, taking in a reviewed commit as it was), or
+  a squash titled `(#n)`; what git cannot show (a rebase merge, a fast-forward, a squash without its
+  number, a hand-written message it cannot tie to the pull request) is judged on GitHub's record
+  with `feature.py review delivered S-n --pr-json <file>`. The commands that fetch the head and save
+  the record are printed.
+- **Release checks every merged pull request against its story's review.** It lists one git cannot
+  show until `review delivered` judged it covered, one that merged work the review did not read (or
+  left part of it out), and a merge commit that holds more than its pull request. Unread or left-out
+  work also leaves the story not reviewed, which no waiver passes (above). The other two pass on the
+  user's go-on, in their own words (at light they are only shown). A covered record of the story's
+  current pull request also shows the story merged.
+- **Not read:** work pushed straight to the default branch, or merged through a pull request opened
+  outside the suite and never recorded with `build pushed`. Until `review delivered` runs, a rebase
+  merge of commits this checkout never saw still reads reviewed, and release's check lists it.
 - **What it reads.** `reviewed (canopy's record, <who>)` in the story's status; under the check, one
   line per story (`Counted. The suite's own review of it was not run here.`, or `not counted:
   <reason>. <remedy>.`). A review made before the latest hand-off reads `it was made before the

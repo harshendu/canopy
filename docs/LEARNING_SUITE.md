@@ -4002,19 +4002,24 @@ by hand in canopy counts only once the session has read canopy's levels of the s
 past the build. Where an earlier claim was another person's, a claim's line and the review or QA report say so. The
 release notes name a counted canopy review.
 
-**A review counts only for the code it read** (spec section 12.1). Where the story's code comes to hold work the suite's
-own review did not read, or loses work it read (a commit, a hand-off pulled or reset onto, spacing alone changed, a
-conflict resolved in a merge or a merge that keeps one side, a later commit merged into the default branch, a commit
-dropped), the story reads built again to the checks, `status`, `next` and `advance`; Verify's and Release's `every story
-still reviewed` hold, and no waiver passes them; `work done` prints no review of the old code for canopy; and its
-records in canopy are read as a built story's, so a canopy review of the new code can count. A rebase, a reword, a clean
-merge of the default branch or of the story's base, a squash or rebase merge of exactly what was read, and the branch
-brought onto the default branch after its merge commit change nothing. After a fast-forward merge git cannot tell the
-story's commits from later ones, so once the default branch moves on and the story's branch is brought onto it, the
-review is asked again. Where the code has left the pull request, `review start` prints a local review of the branch from
-where it left the default branch; a branch that is gone is made again at the story's last commit first. A git older than
-2.38 compares commits instead (and misses spacing alone, a commit dropped and a merge that keeps one side); on the one
-branch at light, a story's review holds while another's is still to come.
+**A review counts only for the code it read** (spec section 12.1). The story's code is its branch (here and origin's
+copy) and what its pull requests merged (git's merge or squash, else GitHub's record through `review delivered`).
+`covered.py` compares what they merged with the reads path by path (`unread_code` in `feature.py` judges the branch),
+and the same check judges a counted canopy review. `review done` keeps each passed review's read (the last 20), `build
+pushed` keeps the links it replaces, merged or not, and release adds the check `every merged pull request checked
+against its story's review`. Where the story's code comes to hold work the suite's own review did not read, or loses
+work it read (a commit, a hand-off pulled or reset onto, spacing alone changed, a conflict resolved in a merge or a
+merge that keeps one side, a later commit merged into the default branch, a commit dropped), the story reads built again
+to the checks, `status`, `next` and `advance`; Verify's and Release's `every story still reviewed` hold, and no waiver
+passes them; `work done` prints no review of the old code for canopy; and its records in canopy are read as a built
+story's, so a canopy review of the new code can count. A rebase, a reword, a clean merge of the default branch or of the
+story's base, a squash or rebase merge of exactly what was read, and the branch brought onto the default branch after its
+merge commit change nothing. After a fast-forward merge git cannot tell the story's commits from later ones, so once the
+default branch moves on and the story's branch is brought onto it, the review is asked again. Where the code has left the
+pull request, `review start` prints a local review of the branch from where it left the default branch; a branch that is
+gone is made again at the story's last commit first. A git older than 2.38 compares commits instead (and misses spacing
+alone, a commit dropped and a merge that keeps one side); on the one branch at light, a story's review holds while
+another's is still to come.
 
 **Sharing, said in the session** (G-04; USER_FLOWS §LS5b). After a push to a canopy at 2.5 or later,
 `canopy_index.seen_by` says whether only the person sees the entries (and how to share them), or that they are shared;
