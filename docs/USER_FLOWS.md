@@ -4528,8 +4528,16 @@ claims.
   there is no local verdict, and a fail reads `verify: failed in canopy (<who>)`. A move's note
   adds `S-2 reviewed in canopy (<who>), not by the suite.` The release notes name a counted
   canopy review too: `reviewed in canopy (<verdict>, <who>)`.
-- **QA done elsewhere never meets Verify's checks**: they need a run of the code (recipe,
-  validation plan, health, tests), which a QA report does not carry.
+- **QA done elsewhere settles a story's own criteria** *(suite 0.40.0)*, and nothing more: where a
+  run here left one not verified, a QA report counts when it says pass, is of the story's commit,
+  came after the latest hand-off from a session distinct from every hand-off on the task, and gives
+  each must criterion a passing case with its result or a link, with no failed or unnamed case. Not
+  at heavy, and not before the story counts as reviewed. Verify's other checks still need the
+  suite's own run (recipe, validation plan, health, tests); a run's failed or partly met verdict
+  stands; the feature-wide criteria need a run. Where a report does not count, one line says why.
+- **A story merged by squash or rebase whose branch is gone** *(suite 0.40.0)* is taken over from
+  its pull request's own commit: `next` prints the fetch, and the story is built, never reviewed,
+  by that.
 
 ### LS5e. Handing a feature over in a file, and re-binding a copied folder *(suite 0.39.0)*
 canopy is the state's source; this carries only documents
@@ -4896,17 +4904,15 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   personal, there is no team knowledge home (`home_doc_id`) by sharing and no per-entry share; an
   absent owner's unshared index stays unseen, and a share shows to nobody else while its owner's
   account is off or has no part in the project.
-- Across machines (§LS5c to §LS5e; suite 0.39.0 and canopy's contract 2.5, on branches, not yet
-  merged or released): a half-done build is not taken over, nor anything with agent intake off; a
+- Across machines (§LS5c to §LS5e; suite 0.40.0 and canopy's contract 2.5): a half-done build is not taken over, nor anything with agent intake off; a
   hand-built story needs the person's `build start --adopt`; a second person can build only a task
   assigned to them or to no one (it then becomes theirs); another person's task only a project
-  planner can claim; a squash- or rebase-merged story whose branch
-  is gone is not taken over (its hand-off's commit is in no branch). Verify and QA done elsewhere
-  still leave the suite's Verify unmet; a story reviewed at heavy needs a suite-run review, and
+  planner can claim. A QA report made elsewhere settles a story's own criteria and never stands
+  for the suite's run, nor counts at heavy (§LS5d); a story reviewed at heavy needs a suite-run review, and
   `provenance.suite` is the session's word; "a separate session" is attested, not observed. An
   unplanned absence is covered only if a copy was kept (§LS5e); the knowledge store and its unsent
   rows stay on one machine; approvals, builds and reviews of a standalone feature are not handed
-  over; the run recipe is compared with the receiver's checkout, not the run's commit.
+  over; a secret written in prose, or of letters alone, passes the hand-over file's check.
 - From C5 (§16.10's "Left open"): the direct `POST /architecture/code-bindings` route has no
   project-ownership check (it predates C5); a workspace entry linking through code bindings by
   `paths` is a later addition.
@@ -5718,9 +5724,8 @@ backlog:
   there is no pick-up list; separation of duties covers gate decisions and GitHub approvals, not a
   merge or a person's move.
 - **What the learning suite does not take from another machine** (§LS7): a half-done build, a QA
-  report as Verify, a canopy review in place of the suite-run review a heavy story needs, and a
-  standalone feature's approvals, builds and reviews. Counting a canopy review and taking a story
-  over are the suite's 0.39.0 (§LS5c, §LS5d), on a branch, not yet merged or released.
+  report in place of the suite's own run, a canopy review in place of the suite-run review a heavy
+  story needs, and a standalone feature's approvals, builds and reviews.
 - **A team knowledge home or multi-writer store** (§LS7): the suite's knowledge store stays one
   person's.
 - **Sharing beyond your own project entries** (§LS7): `Global` stays personal and only the owner

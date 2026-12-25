@@ -3996,7 +3996,7 @@ made elsewhere and merged that the code known here lacks is the story's commit. 
 sign-off asked for changes after the latest hand-off (R10); the suite's own finished review holds the story (one that
 had passed it, only for the code it read: below). A later fail takes "reviewed" back once per record.
 The learn matrix and export show canopy's review verdicts and its QA reports; neither ever meets the Verify stage's
-checks. The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
+checks (since suite 0.40.0 a QA report can settle a story's own criteria: §16.24). The suite's own review call sends `criteria` to a canopy at contract 2.5 or later
 (`canopy_queue.review_args`).
 
 **What is sent and said of reviews.** A review `review done` did not pass goes to canopy as `fail` where it names a
@@ -4075,6 +4075,24 @@ automatically, canopy's CI included.
 - G-05: an unplanned absence is covered only if a copy was kept; the knowledge store and unsent rows stay on one
   machine; approvals, builds and reviews of a standalone feature are not handed over; the recipe is compared with the
   receiver's checkout, not the run's commit.
+
+### 16.24 What the high gaps left open, and the medium ones (2026-12-25)
+
+The design, with what the reviews and QA changed, is `docs/superpowers/specs/2026-12-25-gaps-follow-through-design.md`;
+the register is `docs/demo/GAPS.md`. The contract stays 2.5: canopy's new answer fields are additive, and the suite reads
+them only where they are present. canopy's plugin is 0.11.0 and the suite 0.40.0.
+
+canopy, for the suite: a refusal from any plugin tool is `{ok: false, status_code, error, what_to_do}` (a call canopy
+did not answer stays a tool error); a QA case that names only `criterion_id` keeps its `criterion_ref` too; a review's
+or QA report's `distinct` is the weakest against every hand-off on the task, `handoff_id` still the latest one's; a
+knowledge share is paused while its owner could not make it (`share_paused`); a feature's accepted decisions are binding
+in its stories' briefs.
+
+The suite, with canopy: a QA report made elsewhere settles a story's own criteria (USER_FLOWS §LS5d); a squash- or
+rebase-merged story whose branch is gone is taken over from its pull request's commit; the handshake goes again after
+`project --use`; a story's records carry its own effort; a lesson's rule carries no tag. Of §16.23's "What stays open",
+this closes the merged story of G-01, the pick-up list of G-02 (`GET /work/available`), the criteria of G-03, the lapsed
+owner of G-04 and the recipe of G-05.
 
 ## 17. Test plan
 
