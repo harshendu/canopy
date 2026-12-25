@@ -487,7 +487,9 @@ async def get_doc(
 ) -> DesignDocDetail:
     """One doc with its links, its health flags and its version log."""
     doc = await _visible(session, user, doc_id, impersonator)
-    return await doc_views.design_doc_detail(session, doc)
+    detail = await doc_views.design_doc_detail(session, doc)
+    detail.can_approve = await design_docs.may_approve(session, user, doc)
+    return detail
 
 
 @router.patch("/docs/{doc_id}", response_model=DesignDocRead)

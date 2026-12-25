@@ -21,13 +21,18 @@ from sqlmodel import col, select
 from app.api.deps import (
     ContributorWriter,
     CurrentUser,
-    PlannerWriter,
     ProposalReviewHuman,
     SessionDep,
     is_planner,
 )
 from app.core.events import publish
-from app.models.base import ProposalAction, ProposalScope, ProposalStatus, utcnow
+from app.models.base import (
+    ProposalAction,
+    ProposalEntity,
+    ProposalScope,
+    ProposalStatus,
+    utcnow,
+)
 from app.models.doc import DocReference
 from app.models.project import Initiative, Project
 from app.models.proposal import Proposal, ProposalItem
@@ -83,12 +88,40 @@ def _items_refused(issues: list[svc.ItemIssue], *, with_item_id: bool) -> HTTPEx
 
 
 async def _ensure_scope_editable(session: SessionDep, user: User, proposal: Proposal) -> None:
-    """Applying writes the proposal's scope: the same ownership check as every other planning
-    write there (403 `not_initiative_lead`)."""
+    """Reviewing, applying and rejecting are planning writes on the proposal's scope: a project's
+    by who may plan it (its owner included), an initiative's by a planner who may edit it (403
+    `not_initiative_lead`)."""
     if proposal.scope_level == ProposalScope.project:
-        await access.ensure_project_editable(session, user, proposal.scope_id)
-    else:
-        await access.ensure_initiative_editable(session, user, proposal.scope_id)
+        await access.ensure_project_planner(session, user, proposal.scope_id)
+        return
+    if not is_planner(user):  # `ensure_initiative_editable` leaves other roles to the route
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "planner_role_needed",
+            "message": "An initiative's proposal is reviewed by an architect or engineering "
+            "manager who may plan the initiative.",
+        })
+    await access.ensure_initiative_editable(session, user, proposal.scope_id)
+
+
+async def _ensure_may_apply(session: SessionDep, user: User, proposal: Proposal) -> None:
+    """An included item that writes what a project's owner may not without a planner's role — a
+    delivery rule, a task's sprint — takes that role here too (403 `planner_role_needed`)."""
+    if is_planner(user):
+        return
+    held: list[str] = []
+    for index, item in enumerate(await svc.load_items(session, proposal), start=1):
+        if item.excluded:
+            continue
+        if item.entity_type == ProposalEntity.rule:
+            held.append(f"{index} (a delivery rule)")
+        elif "sprint_id" in svc.effective_payload(item):
+            held.append(f"{index} (a task's sprint)")
+    if held:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={
+            "code": "planner_role_needed",
+            "message": f"An architect or engineering manager applies item {', '.join(held)}. "
+            "Skip it to apply the rest, or ask one of them to apply the plan.",
+        })
 
 
 def _require_open(proposal: Proposal) -> None:
@@ -343,15 +376,16 @@ async def revise_proposal(
 @router.patch("/{proposal_id}/items", response_model=ProposalDetail)
 async def review_items_bulk(
     session: SessionDep,
-    _: PlannerWriter,
+    user: ContributorWriter,
     __: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalItemsBulkPatch,
 ) -> ProposalDetail:
     """Include or exclude many items at once — "skip all the risks", "take everything".
-    `item_ids` omitted means every item. Same human-only planner gate as the per-item veto."""
+    `item_ids` omitted means every item. Same human-only gate as the per-item veto."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     items = await svc.load_items(session, proposal)
     if payload.item_ids is not None:
         wanted = set(payload.item_ids)
@@ -390,7 +424,7 @@ async def _refuse_bad_parent(
 @router.patch("/{proposal_id}/items/{item_id}", response_model=ProposalItemRead)
 async def review_item(
     session: SessionDep,
-    user: PlannerWriter,
+    user: ContributorWriter,
     __: ProposalReviewHuman,
     proposal_id: int,
     item_id: int,
@@ -404,6 +438,7 @@ async def review_item(
     override is layered on at apply time (§AA2/T17)."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     item = await session.get(ProposalItem, item_id)
     if item is None or item.proposal_id != proposal_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
@@ -463,13 +498,14 @@ async def review_item(
 
 @router.post("/{proposal_id}/apply", response_model=ProposalApplyResult)
 async def apply_proposal(
-    session: SessionDep, user: PlannerWriter, _: ProposalReviewHuman, proposal_id: int
+    session: SessionDep, user: ContributorWriter, _: ProposalReviewHuman, proposal_id: int
 ) -> ProposalApplyResult:
     """Commit every included item to canopy (all-or-nothing), then replan the affected
     projects. Human-only: an agent token cannot apply its own staged changes."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
     await _ensure_scope_editable(session, user, proposal)
+    await _ensure_may_apply(session, user, proposal)
     from app.services.learning_suite import SuiteError  # only for dev_profile items
 
     try:
@@ -511,7 +547,7 @@ async def apply_proposal(
 @router.post("/{proposal_id}/reject", response_model=ProposalRead)
 async def reject_proposal(
     session: SessionDep,
-    user: PlannerWriter,
+    user: ContributorWriter,
     _: ProposalReviewHuman,
     proposal_id: int,
     payload: ProposalRejectRequest,
@@ -520,6 +556,7 @@ async def reject_proposal(
     note and stages a better one."""
     proposal = await _get_proposal(session, proposal_id)
     _require_open(proposal)
+    await _ensure_scope_editable(session, user, proposal)
     proposal.status = ProposalStatus.rejected
     proposal.reviewed_by_user_id = user.id
     proposal.reviewed_at = utcnow()

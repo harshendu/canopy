@@ -167,6 +167,22 @@ async def _own_task(session: AsyncSession, user: User, task: Task) -> bool:
     return task.assignee_engineer_id in await access.engineer_ids_for_user(session, user)
 
 
+async def _plans(session: AsyncSession, user: User, project_id: int | None) -> bool:
+    """May this user plan the project (its owner included, whatever their role)?"""
+    project = await session.get(Project, project_id) if project_id is not None else None
+    return project is not None and await access.project_can_edit(session, user, project)
+
+
+async def _plans_home(session: AsyncSession, user: User, doc: DocReference) -> bool:
+    """May this user plan the project this doc is filed under, itself or through its task?"""
+    if doc.scope_level == DocScope.project:
+        return await _plans(session, user, doc.scope_id)
+    if doc.scope_level == DocScope.task:
+        task = await session.get(Task, doc.scope_id)
+        return task is not None and await _plans(session, user, task.project_id)
+    return False
+
+
 async def ensure_home_writable(
     session: AsyncSession, user: User, scope_level: DocScope, scope_id: int
 ) -> None:
@@ -189,7 +205,8 @@ async def ensure_home_writable(
             return
         if scope_level == DocScope.task:
             task = await session.get(Task, scope_id)
-            if task is not None and await _own_task(session, user, task):
+            if task is not None and (await _own_task(session, user, task)
+                                     or await _plans(session, user, task.project_id)):
                 return
         raise DocError(
             403,
@@ -219,7 +236,8 @@ async def ensure_doc_writable(session: AsyncSession, user: User, doc: DocReferen
         else:
             await access.ensure_task_editable(session, user, doc.scope_id)
         return
-    if role == UserRole.engineer and doc.created_by_user_id == user.id:
+    if role == UserRole.engineer and (doc.created_by_user_id == user.id
+                                      or await _plans_home(session, user, doc)):
         return
     raise DocError(
         403,
@@ -374,6 +392,8 @@ async def ensure_target_writable(
         and target.feature.owner_engineer_id is not None
         and target.feature.owner_engineer_id in await access.engineer_ids_for_user(session, user)
     ):
+        return
+    if role == UserRole.engineer and await _plans(session, user, target.project_id):
         return
     raise DocError(
         403,
@@ -1288,11 +1308,23 @@ async def request_review(
 
 async def ensure_can_approve(session: AsyncSession, user: User, doc: DocReference) -> None:
     """Approval is a planner's call on the doc's home (admins exempt); a contributor — the
-    doc's author included — cannot approve."""
+    doc's author included — cannot approve. The owner of the project it is filed under may,
+    whatever their role."""
     role = _role(user)
-    if role != UserRole.admin and role not in PLANNER_ROLES:
+    if role != UserRole.admin and role not in PLANNER_ROLES and not (
+        await _plans_home(session, user, doc)
+    ):
         raise DocError(403, "not_approver", "Only a planner on this doc's project approves it.")
     await ensure_doc_writable(session, user, doc)
+
+
+async def may_approve(session: AsyncSession, user: User, doc: DocReference) -> bool:
+    """What `ensure_can_approve` would say, for a page that shows the act."""
+    try:
+        await ensure_can_approve(session, user, doc)
+    except (DocError, HTTPException):
+        return False
+    return True
 
 
 async def approve(
@@ -1482,8 +1514,7 @@ async def docs_in_project(session: AsyncSession, project_id: int) -> list[DocRef
 
 async def docs_awaiting_approval(session: AsyncSession, user: User) -> list[DocReference]:
     """Docs in review that this user may approve (a planner on their home)."""
-    role = _role(user)
-    if role != UserRole.admin and role not in PLANNER_ROLES:
+    if _role(user) == UserRole.viewer:
         return []
     rows = (
         await session.execute(

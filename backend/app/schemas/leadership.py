@@ -83,13 +83,29 @@ class TeamMemberIn(BaseModel):
     role: TeamRole = TeamRole.manager
 
 
+class ProjectPlannerRead(BaseModel):
+    """Someone who may plan a project: a display name, never an address, and why."""
+
+    name: str
+    reasons: list[str]  # project_owner | initiative_owner | team_director
+
+
 class ProjectAccess(BaseModel):
-    """Ownership context for one project: editable by the current user, and who leads it."""
+    """Ownership context for one project: editable by the current user, who leads it and who may
+    plan it."""
 
     project_id: int
     initiative_id: int | None
     initiative_name: str | None
-    can_edit: bool
+    can_edit: bool  # may plan the project
+    # May also change what controls its work (policies, workflow, rules, who decides a gate):
+    # planning it with a planner's role, which its owner may lack (§R6).
+    can_govern: bool = False
+    # Who may plan it, admins aside; empty while `any_planner` (nobody governs the project, so
+    # every architect and engineering manager may). `planner_count` counts them either way.
+    planners: list[ProjectPlannerRead] = []
+    planner_count: int = 0
+    any_planner: bool = False
     leads: list[InitiativeLeadRead] = []  # the initiative's owners
     owner_name: str | None = None  # the project's single owner
     pod_name: str | None = None

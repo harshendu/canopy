@@ -54,7 +54,7 @@ from app.services import workflow as workflow_service
 from app.services.access import (
     ensure_project_editable,
     ensure_team_manageable,
-    project_can_edit,
+    project_can_govern,
     team_can_manage,
 )
 from app.services.workflow import TrackingError, WorkflowView
@@ -154,7 +154,7 @@ async def get_project_policy(
     can_edit = scope != TokenScope.agent and (
         # A mirrored project's statuses are its tracker's; their policies are the project's
         # planners' to set (§17).
-        (view.scope in ("project", "tracker") and await project_can_edit(session, user, project))
+        (view.scope in ("project", "tracker") and await project_can_govern(session, user, project))
         or (view.scope == "team" and view.team_id is not None
             and await team_can_manage(session, user, view.team_id))
         or (view.scope == "template" and user.role == UserRole.admin)
@@ -350,7 +350,7 @@ async def apply_team_template(
 async def _may_edit_view(session: AsyncSession, user: User, view: WorkflowView,
                          project: Project) -> bool:
     if view.scope in ("project", "tracker"):
-        return await project_can_edit(session, user, project)
+        return await project_can_govern(session, user, project)
     if view.scope == "team" and view.team_id is not None:
         return await team_can_manage(session, user, view.team_id)
     return view.scope == "template" and user.role == UserRole.admin
