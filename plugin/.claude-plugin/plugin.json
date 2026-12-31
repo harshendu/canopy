@@ -1,7 +1,7 @@
 {
   "name": "canopy",
   "displayName": "Canopy Architecture Manager",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Manage software architecture, projects, milestones, teams, a Kanban board and sprints, work-tracker sync (Jira and other trackers \u2014 or none), and Gantt scheduling from Claude \u2014 with review-first change proposals: stage updates from any source (Slack, email, meetings, trackers, GitHub, Drive) for the architect to review and commit in the canopy UI.",
   "author": {
     "name": "Canopy"
@@ -35,7 +35,7 @@
     "dashboard_url": {
       "type": "string",
       "title": "Canopy dashboard URL (optional)",
-      "description": "Base URL of the canopy web dashboard, used for review links (change proposals). In production this is usually the same origin as the API; for local dev use the Vite server, e.g. http://localhost:5173. Leave blank to fall back to the API base URL.",
+      "description": "Base URL of the canopy web dashboard, used for the links a session gives you (proposals, gates, features). In production this is usually the same origin as the API; for local dev use the Vite server, e.g. http://localhost:5173. Leave blank to fall back to the API base URL.",
       "default": ""
     },
     "api_email": {

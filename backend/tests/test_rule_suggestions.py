@@ -134,6 +134,50 @@ def test_findings_sharing_only_their_id_are_no_theme() -> None:
     assert rs.suggest(notes, suite=SUITE) == []
 
 
+def test_a_findings_question_is_no_word_of_its_lesson() -> None:
+    """From suite 0.46 a review may raise a finding that depends on an answer nobody has given,
+    and its note ends with the question and what the answer changes (`Depends on: <question>
+    Needed if <...>. Otherwise: <...>.`), as canopy has no field for them. The suite asks the
+    same question about different code, and different questions about the same slip: a theme is
+    made of what the findings say, never of what they ask. The notes are the suite's own
+    (its hub's `finding_note` with `note_tail`), and the evidence keeps them whole."""
+    question = ("Depends on: Will more than one person open this list at the same time? Needed "
+                "if two people can edit it at once. Otherwise: leave it as it is.")
+    # Three lessons with one question between them are no theme.
+    apart = [
+        _note(1, 1, f"pythonic.F-1: The cache key leaves out the currency (confirmed) {question}"),
+        _note(2, 2, "ux.F-2: The save button stays enabled during a request (confirmed) "
+              f"{question}"),
+        _note(3, 3, f"ux.F-4: An empty result shows no next step (confirmed) {question}"),
+    ]
+    assert rs.suggest(apart, suite=SUITE) == []
+    # One lesson is a theme whatever its findings ask, and is named by its own words.
+    slip = "Money is added up as a float in the exporter"
+    asked = ("Depends on: Is the total shown to a customer or only to staff? Needed if a "
+             "customer or an auditor reads the total. Otherwise: a comment that says it is "
+             f"approximate is enough. Also depends on: {question.removeprefix('Depends on: ')}")
+    same = [
+        _note(11, 11, f"pythonic.F-1: {slip} (confirmed)"),
+        _note(12, 12, f"pythonic.F-3: {slip} (unsure) {question}"),
+        _note(13, 13, f"pythonic.F-2: {slip} (from the last review, open) {asked}"),
+        _note(14, 14, f"pythonic.F-5: {slip} Depends on an answer."),
+    ]
+    [theme] = rs.suggest(same, suite=SUITE)
+    assert len(theme.notes) == 4 and theme.kind == "code"
+    assert theme.words == ["exporter", "float", "money"], theme.words
+    assert [n.text for n in theme.notes] == [n.text for n in same]
+    # A person's own sentence stays whole: only the suite's form, at a note's end, is a question.
+    for own in ("Depends on the ledger team: ask them before a release touches refunds",
+                "Depends on: the ledger team's answer (see the runbook)",
+                "Depends on: who owns the export? Needed if finance reads it. Also, the retry loop "
+                "never stops on a 500: cap it at five attempts."):
+        assert rs.lesson(own) == own
+    # The suite cuts a long question's end.
+    assert rs.lesson(f"{slip} Depends on: Who reads it? Needed if an auditor…").strip() == slip
+    # Standalone a note is read as it stands.
+    assert {len(t.notes) for t in rs.suggest(apart)} == {3}
+
+
 def test_a_process_lesson_told_about_files_and_dates_stays_process() -> None:
     """Review A7: dates, environments and paths made a process theme `code`, which would hand
     it to the suite as a proposal for one of its knowledge packs and hide it from the person

@@ -19,6 +19,13 @@ from app.models.project import Project
 from app.models.spec import CriterionEvent, SpecCriterion
 from app.models.team import Engineer
 from app.models.user import User
+from app.schemas.lifecycle import (
+    FeatureDecisionRead,
+    FeatureDocRead,
+    FeatureOutcomeRead,
+    FeaturePlanRead,
+    WaitRead,
+)
 from app.services import review_criteria, work_brief
 from tests.test_outbound import _mirrored_plan_gate, _rows
 
@@ -1053,11 +1060,53 @@ async def test_the_response_keys_the_suite_reads(client: Any, db_session: Any) -
                              headers=w.hdr["arch"])
     assert shown.status_code == 200, shown.text
     [task] = [t for t in shown.json()["tasks"] if t["id"] == w.task_id]
-    assert {"built", "reviewed", "has_handoff", "review_verdict", "has_qa_report", "category",
-            "merged_at", "pull_requests"} <= set(task)
+    assert {"id", "key", "name", "status", "category", "built", "reviewed", "has_handoff",
+            "review_verdict", "has_qa_report", "merged_at", "assignee_name",
+            "pull_requests"} <= set(task)
     assert task["has_handoff"] and task["has_qa_report"] and task["review_verdict"] == "pass"
     [pull] = task["pull_requests"]
     assert {"repo", "number", "merged", "url"} <= set(pull)
+
+    # The feature itself, as the suite's hub keeps it (`canopy_feature.keep_feature`) and shows
+    # it on its own page of a feature canopy keeps (`canopy_page.py`, from suite 0.53.0).
+    cockpit = shown.json()
+    assert {"id", "key", "number", "project_id", "project_key", "project_name", "title", "idea",
+            "for_whom", "why_now", "size", "owner_engineer_id", "owner_name", "no_outcome",
+            "outcome_id", "outcome", "epic", "epic_task_id", "stage", "state",
+            "stage_entered_at", "next_step", "waiting", "efforts", "can", "checks", "stages",
+            "waits", "profile", "docs", "specs", "decisions", "plans", "tasks"} <= set(cockpit)
+    assert "text" in cockpit["next_step"]
+    glance = {"key", "label", "status", "cls", "effort", "asked", "blocks"}
+    assert cockpit["checks"] and all(glance <= set(check) for check in cockpit["checks"])
+    for stage in cockpit["stages"]:
+        assert {"stage", "effort", "checks"} <= set(stage)
+        for check in stage["checks"]:
+            assert glance | {"waivable", "people_only", "detail", "todo"} <= set(check)
+    [spec] = cockpit["specs"]
+    assert {"id", "title", "status", "stories", "criteria"} <= set(spec)
+    assert {"id", "ref", "title", "priority", "task_id", "task_key"} <= set(spec["stories"][0])
+    assert {"id", "ref", "status", "story_id", "design_ref", "verification", "kind",
+            "priority"} <= set(spec["criteria"][0])
+    # The spec whole (`canopy_feature.keep_spec`): the suite's page takes each criterion's text,
+    # verdict and evidence from it.
+    read = await client.get(f"{API}/specs/{spec['id']}", headers=w.hdr["arch"])
+    assert read.status_code == 200, read.text
+    assert {"id", "title", "status", "problem", "context", "out_of_scope", "source_url",
+            "feature_id", "stories", "criteria"} <= set(read.json())
+    assert {"id", "ref", "title", "narrative", "priority", "task_id", "task_key",
+            "sort_order"} <= set(read.json()["stories"][0])
+    assert {"id", "ref", "text", "verification", "story_id", "kind", "priority", "design_ref",
+            "status", "evidence_url", "evidence_note",
+            "sort_order"} <= set(read.json()["criteria"][0])
+    # The lists this feature leaves empty, by the shapes their answers are made from.
+    for shape, keys in (
+        (WaitRead, {"what", "since"}),
+        (FeatureDocRead, {"id", "kind", "title", "url", "stage", "review_status"}),
+        (FeatureDecisionRead, {"id", "number", "title", "status", "reversibility"}),
+        (FeaturePlanRead, {"id", "title", "status"}),
+        (FeatureOutcomeRead, {"id", "statement", "status", "target_date", "check_at"}),
+    ):
+        assert keys <= set(shape.model_fields), shape.__name__
 
 
 async def _waive(client: Any, w: World, ref: str) -> None:

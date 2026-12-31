@@ -200,6 +200,7 @@ async def test_the_route_traces_the_feature(client: Any, db_session: Any) -> Non
     body = resp.json()
     assert "Secret steps" not in resp.text and "Expected text" not in resp.text
     assert body["connected"] is False and body["checks_shown"] is False
+    assert body["project_id"] == w["pay"]  # where its page is, for the plugin's `feature_url`
     stories = {s["ref"]: s for s in body["stories"]}
     assert {k: s["verdict"] for k, s in stories.items()} == {
         "S-1": "verified", "S-2": "failing", "S-3": "not_started"}

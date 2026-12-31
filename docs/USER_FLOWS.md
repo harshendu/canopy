@@ -3608,7 +3608,11 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   QA report on the page says how distinct its session was from the hand-offs' ("Compared with
   the implementer's hand-offs: the same person, a separate session (as the sessions say)"; "the
   same session" is
-  marked), a QA report lists its cases with the criterion each one set, **The session's claim**
+  marked), a QA report lists its cases with the criterion each one set, a finding that depends on
+  an answer (the learning suite's, from its 0.46) shows its question under it, with what the
+  answer changes, headed `Depends on an answer: a fix only if the answer calls for it` and closed
+  with `Until it is answered, the severity may be lower than the reviewer's own.`, **The
+  session's claim**
   names the claim the gate holds (the one that asked, else the one that made what is under
   review; a claim that ended for a decision reads "waiting on a person" only while its gate is
   open, else "stopped for a decision", on the task panel's claim rows too), and — connected
@@ -3898,7 +3902,12 @@ clears moves instead of making them (§AE9); **notifications** tell runners and 
   (§AA1); a person accepts it in **Reviews** — rules stay human-written
   (AGENT_EXECUTION.md §10).
   A finding's id (`f-3`, `p-2`) is no content word, so findings that share only their id never
-  make a theme.
+  make a theme. Connected, neither is what the suite writes around a finding: its verifier's word
+  and, from suite 0.46, the question a finding depends on (`Depends on: … Needed if … .
+  Otherwise: … .`), so findings that ask the same question are no theme and one slip is a theme
+  whatever its findings ask; the examples show the notes as they were written, cut at 300
+  characters as before
+  ([`LEARNING_SUITE.md`](./LEARNING_SUITE.md) §16.25).
   **Connected to the learning suite** (§LS5b), notes and findings whose text cites a rule
   already held (`[ORG:…]`: a house rule of the suite's, or one of canopy's own rules as the suite
   cites it, `[ORG:canopy.<project>.<slug>]`) are left out, and each theme has a `kind`: `code`
@@ -4901,7 +4910,8 @@ rules (the suite reads those as its `canopy.<project>` packs, §AE7).
   report each carry the suite's provenance and cite the vault decision, and the review (by a
   teammate the task is not assigned to, the Review column letting them claim it) keeps a verdict
   per criterion; `tests/test_demo_seed.py`
-  pins them. Its one handshake is suite 0.34.2's (so the card's kept-kits line stays empty), its
+  pins them. Its one handshake is the hub's (`deep-context` 0.54.0, so the briefs name its
+  commands, and the card's kept-kits line stays empty), its
   `rulebook` the link to a fictional knowledge sheet, registered as the design document "Review
   context — knowledge" (kind `knowledge`), from which the team's pushes are shared. It also pushes
   the knowledge index through its one writer, in the suite's 0.34.2 shape (item-id references,
@@ -5021,7 +5031,11 @@ under `/lifecycle`, because canopy's gates are "features" too: their admin page 
   the stage or the state; the owner or a planner; `409 epic_taken`) · `DELETE …/{ref}` (a
   planner, a person, while the feature is an idea or abandoned; otherwise `409
   feature_in_progress`: abandon it). **MCP:** `get_feature(feature, history?)`,
-  `update_feature(feature, …, clear?)`.
+  `update_feature(feature, …, clear?)`. Every tool's answer about a feature carries
+  `feature_url`, this page's link (a move's in its `feature`, a list's on each entry), so a
+  session gives the person the page to decide on; its base is the plugin's
+  `CANOPY_DASHBOARD_URL`, as a gate's and a proposal's `review_url` (the hosted MCP server gets
+  it from `PUBLIC_BASE_URL`, in `compose.prod.yml`). Plugin 0.12.0.
 - **Notes:** a key opens its own feature: the key as written first, and a key in another case
   only when one feature alone answers to it (`404 not_found` otherwise). The buttons follow
   `can`, which reads the rights on the feature's own project, never the project in the URL.

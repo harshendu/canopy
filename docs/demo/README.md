@@ -91,7 +91,8 @@ The two speak contract 2.4, 61 calls, which each repository pins against the oth
 **Read this first.** The walkthrough ran canopy and the suite as they stood before the five high gaps and the thirteen
 medium ones were worked on ([GAPS.md](./GAPS.md); three are closed only in part). The fixes need canopy with plugin
 0.11.0 and the learning suite at 0.40.0. Where a way of working below says *needs these versions*, that step was
-**not run** in this walkthrough. Everything else is what the run did, with the versions it used.
+**not run** in this walkthrough. Everything else is what the run did, with the versions it used. The scripts have been
+run again since, with plugin 0.12.0 and the suite at 0.54.0: [what differs](./driver/README.md#run-again-on-the-suites-0540).
 
 One fact decided the shape of the run. **The suite is one person's tool, and canopy is the team's.** The suite says so
 itself: "The plugin is for one person's own use" (its `README.md`, line 507); "One user is assumed"

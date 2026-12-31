@@ -5,8 +5,10 @@ what happened, and a fix to consider. The walkthrough itself fixed nothing: it r
 
 **Since the walkthrough**, the five high gaps and the thirteen medium ones have been worked on: G-03, G-05 and G-31
 are closed in part, the other fifteen closed. That needs canopy with plugin 0.11.0 (contract 2.5) and the learning suite
-at 0.40.0. The walkthrough was not run again against them; what the entries below say happened is what the old versions
-did. Each of these entries ends with what changed and what stays open. The 18 low gaps are as the walkthrough recorded
+at 0.40.0. The page was not made again for them; what the entries below say happened is what the old versions did. The
+scripts were run again on 2026-12-31 with plugin 0.12.0 and the suite at 0.54.0, which showed G-01, G-02, G-06, G-11,
+G-13 and G-36 closed ([what that run showed](./driver/README.md#run-again-on-the-suites-0540)). Each of these entries
+ends with what changed and what stays open. The 18 low gaps are as the walkthrough recorded
 them, but for part of G-34.
 
 ## How to read this

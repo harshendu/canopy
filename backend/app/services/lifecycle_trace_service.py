@@ -137,5 +137,5 @@ async def trace_for(
         reviews=reviews, decisions=decisions, connected=connected,
         checks_shown=checks is not None,
     ))
-    return {"feature_id": feature.id, "key": feature.key, "title": feature.title,
-            "stage": feature.stage, "state": feature.state, **out}
+    return {"feature_id": feature.id, "project_id": feature.project_id, "key": feature.key,
+            "title": feature.title, "stage": feature.stage, "state": feature.state, **out}

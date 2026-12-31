@@ -10,7 +10,7 @@ screenshots. They are evidence and a way to run it again, not a product feature:
 |---|---|
 | canopy's API and database (SQLite, the seeded `ecommerce` demo dataset) | Jira, GitHub and Drive: canopy's own offline demo connectors |
 | The dashboard, for every screenshot (Chromium through Playwright) | A person clicking: each person's act is the REST call the dashboard makes at that place, with that person's login |
-| canopy's plugin: its real MCP server over stdio, one per session, with that person's agent token | Claude: no model runs. What a model would write is fixed content: the PRD, the design and the code in `fixture/`, a review's findings and the validation cases' steps in `walk.py` |
+| canopy's plugin: its real MCP server over stdio, one per session, with that person's agent token | Claude: no model runs. What a model would write is fixed content: the PRD, the design, the code and what each reviewer of a story's deep review writes in `fixture/`, the validation cases' steps in `walk.py` |
 | The learning suite's hub: its real scripts and its real hooks, called as Claude Code calls them (`SessionStart`, a `PreToolUse` and a `PostToolUse` event around each MCP call the hub prints, `UserPromptSubmit` for what the person says) | Claude Code itself: the driver plays the session, makes each call the hub prints, and gives the hooks their events. The house checker's finish is its `SubagentStop` event alone |
 | git, in a small repository made for the run; the stories' tests, with pytest | The pull requests: there is no GitHub repository. A pull request's state (open, merged, approved or not, and by whom) is what the script gives canopy's `ingest_github_pull_requests` tool: nobody reviews or merges anything |
 | | The suite's Google Drive context store: a local folder (`RULEBOOK_CACHE`). Nobody's Drive is read or written |
@@ -39,8 +39,9 @@ suite routes no hook to two of them, its hook lets a third pass, and it holds th
   `pytest` added to it (`pip install pytest`): the sessions' calls go through the plugin's own MCP server, and
   the stories' tests run with the same Python.
 - The learning suite checked out beside this repository (`../learning` from the repository's root), or anywhere
-  with `LEARNING_SUITE=<path>`. It is only read. The run was made at its commit `21236e6` (every plugin at
-  0.37.0).
+  with `LEARNING_SUITE=<path>`. It is only read. The published run was made at its commit `21236e6` (every plugin
+  at 0.37.0). The scripts have since moved on with the suite and were last run at `6ee477d` (0.54.0), with canopy's
+  plugin 0.12.0: [what that run showed](#run-again-on-the-suites-0540).
 - For screenshots: Node with the `playwright` package and its Chromium. `DEMO_SHOTS=0` runs without them.
 - For `publish`: any Python 3; with Pillow installed the screenshots are saved with a 128-colour palette (a
   third of the size).
@@ -71,14 +72,14 @@ The steps' names are `walk.ALL`: 40 of them, which make up the walkthrough's eig
 
 | File | What it is |
 |---|---|
-| `walk.py` | The steps, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the variation, `AFTER` the checks made after the main run. It also holds the stood-in reviews' findings and the validation cases' steps |
+| `walk.py` | The steps, in order: who acts, the calls, and what is shown. `ALL` is the walkthrough, `VARIATION` the variation, `AFTER` the checks made after the main run. It also holds the validation cases' steps |
 | `live.py` | A session: the plugin's MCP server, the hub's scripts and hooks around each call, the transcript |
 | `api.py` | canopy's REST API as a named person (`python api.py --as=<email> METHOD /path '{json}'`) |
 | `cmcp.py` | One call of canopy's MCP server as a person's agent token, for trying a tool by hand |
 | `shot.js` | A screenshot of a dashboard page as a person |
 | `runlog.py` | The transcript as Markdown, and `publish` |
 | `go.py` | The runner |
-| `fixture/` | What the model would have written: the stories and criteria, the PRD, the design, the code and tests of both stories, the run recipe, the lessons |
+| `fixture/` | What the model would have written: the stories and criteria, the PRD, the design, the code and tests of both stories, the reviewers' files of each story's deep review (`reviews/`), the run recipe, the lessons |
 
 Every step lands in the run's `transcript.jsonl` with all of each answer; the published logs cut answers
 short and name a session's reads without their answers.
@@ -98,3 +99,25 @@ rules, on a copy of the plugin cache that it removes, so the run's own cache sta
 time `after` starts its transcript afresh (`transcript-after.jsonl` in the main run's folder), and `publish`
 renders that as [RUN-LOG-after.md](../RUN-LOG-after.md). The published checks were made on a copy of the main
 run's database all the same: canopy was started on the copy for them.
+
+## Run again on the suite's 0.54.0
+
+On 2026-12-31 the scripts were brought up to the suite's 0.54.0 and run again on a freshly seeded database with
+canopy's plugin 0.12.0: all 40 steps of the walkthrough, the 34 of the variation and the five checks went through.
+The page, the gap register, the screenshots and the run logs are still those of the published run; none was made
+again. Where the scripts now do something else than the page tells:
+
+| Act | Now | Why |
+|---|---|---|
+| 3.1 | The handshake is made again right after the repository's project is chosen, before canopy's levels are read | The hub asks for it from its 0.40.0 (it was [G-11](../GAPS.md#g-11)'s way round) |
+| 5.4, 5.9 | Each story gets the suite's own deep review, from `dossier.py start` to `finish`: its plan, the coverage of the criteria, a kit's pass, the holistic review, the check of its findings, the edit, the page. What the reviewers write is in `fixture/reviews/` | The hub takes a story's review only from a review that was made, not from a record written beside it |
+| 5.4 | S-1's review has a second finding, a must-fix that depends on an answer ("Does finance open the export in a spreadsheet?"). It holds nothing back: canopy keeps it as `major` with its question at the end of its note, and the gate page shows the question under it | The suite asks such questions from its 0.46.0 |
+| 5.8 | Yara's machine takes both stories over from canopy's records and prints the review's claim. Jakub claims the review with canopy's plugin, and gives it back | [G-01](../GAPS.md#g-01), [G-02](../GAPS.md#g-02) and [G-06](../GAPS.md#g-06) are closed |
+| 5.9 | The second story's validation report is taken at once | [G-13](../GAPS.md#g-13) is closed |
+| 7 | canopy matches the story template to Jira's statuses and shows the match; the script does not apply it | canopy refused the template on a mirrored project before its plugin 0.11.0 |
+| Checks | A lesson's rule has no tag and is in the brief of both stories | [G-36](../GAPS.md#g-36) is closed |
+
+The variation's close still needs the user's own words ([G-03](../GAPS.md#g-03)): Claire's review names no commit, and
+S-2 is at heavy, where only the suite's own review counts. Two kinds of phase of a deep review are skipped, each with
+its reason on the page: the ones that read Drive or a connector, and at heavy the blind second review, since no second
+model runs here.

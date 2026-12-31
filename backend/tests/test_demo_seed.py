@@ -11,7 +11,7 @@ from app.models.base import UserFunction, UserRole
 from app.models.leadership import LeadershipNote
 from app.models.project import Task
 from app.models.user import User
-from app.services import policy_service, seed
+from app.services import policy_service, seed, suite_vocabulary
 from app.services.links import collect_task_links
 from app.services.seed.catalog import Dataset
 
@@ -153,6 +153,7 @@ async def test_seed_learning_suite_is_connected_with_maps_and_profiles(db_sessio
     link = (await db_session.execute(select(SuiteLink))).scalars().one()
     assert link.mode == "connected" and link.enabled_by_user_id is not None
     assert link.suite_version == ds.learning_suite.suite_version
+    assert link.suite_name == suite_vocabulary.SUITE_HUB  # the briefs name its commands
     assert link.last_handshake_at is not None and link.contract_version == "2.5"
     assert not link.vocabulary_change  # one handshake: nothing to compare yet
 

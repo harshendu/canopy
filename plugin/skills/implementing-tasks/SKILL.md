@@ -24,7 +24,10 @@ make only those.
   open: don't build on either side of them without asking.
 - **History**: a previous attempt's `progress_note`, the last plan and its state, review
   `findings`, people's `notes` and `decisions` (answers to questions) — a returned task's
-  findings are what this round must fix.
+  findings are what this round must fix. One whose note ends `Depends on: <question> …`, or
+  `Depends on an answer.`, waits for an answer (the learning suite's reviews raise them): ask
+  the user, and fix it only if the answer calls for it. With nobody there, leave it and say in
+  your hand-off that it waits.
 - **Conventions**: work on `conventions.branch` (the same branch and PR as earlier attempts —
   check `history.pull_requests`), and start the PR title with `conventions.pr_title_prefix`
   (the task key) so canopy links it.

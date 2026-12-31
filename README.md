@@ -225,7 +225,7 @@ instead; see [`docs/PRODUCTION.md`](docs/PRODUCTION.md#4-connect-claude-over-mcp
 | `CANOPY_API_BASE_URL` | canopy API the tools call | `http://localhost:8000` |
 | `CANOPY_API_TOKEN` | Agent token or JWT for the API | — |
 | `CANOPY_API_EMAIL` / `CANOPY_API_PASSWORD` | Service account to log in as instead of a token (refreshes its own JWT) | — |
-| `CANOPY_DASHBOARD_URL` | Dashboard origin used in review links | API base URL |
+| `CANOPY_DASHBOARD_URL` | Dashboard origin used in the links to proposals, gates and features (the production compose file sets it to `PUBLIC_BASE_URL`) | API base URL |
 | `CANOPY_MCP_TRANSPORT` | `stdio`, `http` (streamable HTTP) or `sse` (legacy) | `stdio` |
 | `CANOPY_MCP_HOST` / `CANOPY_MCP_PORT` / `CANOPY_MCP_PATH` | Bind address and path for the network transports | `127.0.0.1` / `8765` / `/mcp` |
 | `CANOPY_MCP_AUTH_MODE` | `shared` — clients send `CANOPY_MCP_AUTH_TOKEN` and act as the server's account; `per_caller` — each client sends its own canopy agent token, validated with the API and used for its calls | `shared` |

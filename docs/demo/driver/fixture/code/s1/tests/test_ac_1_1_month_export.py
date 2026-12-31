@@ -1,3 +1,5 @@
+import pytest
+
 from exports.stock_adjustments import export_csv
 
 ADJUSTMENTS = [
@@ -15,3 +17,8 @@ def test_ac_1_1_one_row_per_adjustment_of_the_month():
 
 def test_ac_1_1_other_months_are_left_out():
     assert "2026-04-01" not in export_csv(ADJUSTMENTS, "2026-03")
+
+
+def test_ac_1_1_a_month_is_a_year_and_a_month():
+    with pytest.raises(ValueError):
+        export_csv(ADJUSTMENTS, "2026-3")

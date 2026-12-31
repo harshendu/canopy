@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { ClaimProfile, Distinctness } from "../api/types";
 import {
+  answerText,
   citationKind,
   citationsOf,
   claimProfileText,
   claimRows,
   distinctText,
   distinctWarns,
+  findingsOf,
   provenanceLines,
   provenanceOf,
   qaCaseText,
@@ -171,5 +173,104 @@ describe("a QA report's cases", () => {
       "A case · fail",
     ]);
     expect(qaCasesOf({})).toEqual([]);
+  });
+});
+
+describe("a review's findings", () => {
+  const sharing =
+    "Will more than one person open this list at the same time? Needed if two people can edit it at once. " +
+    "Otherwise: leave it as it is.";
+  const note = (text: string) => findingsOf({ findings: [{ severity: "minor", note: text }] })[0];
+
+  it("reads what was recorded, and nothing it does not know", () => {
+    expect(findingsOf({})).toEqual([]);
+    expect(findingsOf({ findings: "none" })).toEqual([]);
+    expect(
+      findingsOf({ findings: [{ severity: "major", path: "export.py", line: 4, note: "pythonic.F-1: x (confirmed)" }, 3] }),
+    ).toEqual([
+      { severity: "major", path: "export.py", note: "pythonic.F-1: x (confirmed)", waits: false, questions: [] },
+    ]);
+  });
+
+  it("takes the question a finding depends on out of its note", () => {
+    expect(note(`ux.F-2: Two saves overwrite each other (confirmed) Depends on: ${sharing}`)).toEqual({
+      severity: "minor",
+      path: null,
+      note: "ux.F-2: Two saves overwrite each other (confirmed)",
+      waits: true,
+      questions: [
+        {
+          ask: "Will more than one person open this list at the same time?",
+          neededIf: "two people can edit it at once",
+          otherwise: "leave it as it is",
+        },
+      ],
+    });
+  });
+
+  it("reads each further question, one without what its answer changes too", () => {
+    const { questions, note: text } = note(
+      `ux.F-2: x (unsure) Depends on: ${sharing} Also depends on: Who reads the total? Needed if an auditor does. ` +
+        "Otherwise: a comment is enough. Also depends on: Is it kept for a year?",
+    );
+    expect(text).toBe("ux.F-2: x (unsure)");
+    expect(questions.map((q) => q.ask)).toEqual([
+      "Will more than one person open this list at the same time?",
+      "Who reads the total?",
+      "Is it kept for a year?",
+    ]);
+    expect(questions[1]).toEqual({
+      ask: "Who reads the total?",
+      neededIf: "an auditor does",
+      otherwise: "a comment is enough",
+    });
+    expect(questions[2]).toEqual({ ask: "Is it kept for a year?", neededIf: null, otherwise: null });
+  });
+
+  it("says what an answer changes, as far as the note does", () => {
+    const said = (text: string) => answerText(note(`x Depends on: ${text}`).questions[0]);
+    expect(said(sharing)).toBe("Needed if two people can edit it at once. Otherwise: leave it as it is.");
+    // The suite cuts a long note's end.
+    expect(said("Who reads it? Needed if an auditor…")).toBe("Needed if an auditor…");
+    expect(answerText({ ask: "Is it kept?", neededIf: null, otherwise: null })).toBe("");
+  });
+
+  it("loses no word of a question, whatever its parts say", () => {
+    const parts = (text: string) => note(`x (confirmed) Depends on: ${text}`).questions[0];
+    expect(parts("Who saves? Needed if two people can. Otherwise: the last save wins. Otherwise: leave it.")).toEqual({
+      ask: "Who saves?",
+      neededIf: "two people can",
+      otherwise: "the last save wins. Otherwise: leave it",
+    });
+    expect(parts("Does it grow? Needed if it does. Otherwise: leave it as it is. Needed if the list grows.")).toEqual({
+      ask: "Does it grow?",
+      neededIf: "it does",
+      otherwise: "leave it as it is. Needed if the list grows",
+    });
+    expect(parts("Is it shown? Needed if a customer sees it. Needed if staff do. Otherwise: a comment.")).toEqual({
+      ask: "Is it shown?",
+      neededIf: "a customer sees it. Needed if staff do",
+      otherwise: "a comment",
+    });
+  });
+
+  it("says a finding waits when only that is known", () => {
+    expect(note("ux.F-2: x (from the last review, open) Depends on an answer.")).toEqual({
+      severity: "minor",
+      path: null,
+      note: "ux.F-2: x (from the last review, open)",
+      waits: true,
+      questions: [],
+    });
+  });
+
+  it("leaves a person's own words alone", () => {
+    for (const text of [
+      "Depends on: the ledger team's answer",
+      "This depends on an answer. Ask them first.",
+      "Depends on: who owns the export? Needed if finance reads it. Also, the retry loop never stops on a 500: cap it.",
+    ]) {
+      expect(note(text)).toMatchObject({ note: text, waits: false, questions: [] });
+    }
   });
 });

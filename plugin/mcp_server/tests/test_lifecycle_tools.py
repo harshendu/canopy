@@ -5,6 +5,8 @@ feature's profile, and the workspace context's lifecycle block. A fake canopy; n
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -203,3 +205,54 @@ def test_each_tool_answers_its_object_unwrapped() -> None:
             assert neither.structured_content["ok"] is False
 
     asyncio.run(check())
+
+
+def test_every_answer_about_a_feature_links_its_page_on_the_dashboard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """People decide about a feature on its page in canopy, so each answer that carries one
+    names that page (`feature_url`): a session gives the user the link in place of a path to
+    click through, and the learning suite's own page of a feature canopy keeps can link there
+    (its session pages design, 6.8, which found none)."""
+    monkeypatch.setenv("CANOPY_DASHBOARD_URL", "https://canopy.example.com/")
+    card = {"id": 7, "key": "PAY-F3", "project_id": 3, "stage": "design"}
+    page = "https://canopy.example.com/projects/3/features/PAY-F3"
+    moved = {"feature": dict(card), "event": {"id": 1}, "followed": []}
+    client = FakeClient({
+        ("POST", "/projects/3/features"): dict(card),
+        ("GET", "/lifecycle/features/PAY-F3"): dict(card),
+        ("PATCH", "/lifecycle/features/PAY-F3"): dict(card),
+        ("POST", "/lifecycle/features/PAY-F3/advance"): {**moved, "feature": dict(card)},
+        ("POST", "/lifecycle/features/PAY-F3/reopen"): {**moved, "feature": dict(card)},
+        ("POST", "/lifecycle/features/PAY-F3/state"): {**moved, "feature": dict(card)},
+        ("GET", "/projects/3/features"): {"project_id": 3, "features": [dict(card)]},
+        ("GET", "/initiatives/2/features"): {"initiative_id": 2, "features": [dict(card)]},
+        ("GET", "/lifecycle/features/PAY-F3/traceability"): {**card, "feature_id": 7, "stories": []},
+    })
+    tools = _tools(client)
+    for name, args in (("create_feature", {"project_id": 3, "title": "Faster refunds"}),
+                       ("get_feature", {"feature": "PAY-F3"}),
+                       ("get_feature_traceability", {"feature": "PAY-F3"}),
+                       ("update_feature", {"feature": "PAY-F3", "size": "s"})):
+        assert run(tools[name](**args))["feature_url"] == page, name
+    for name, args in (("advance_feature", {}), ("reopen_feature", {"target": "idea", "reason": "x"}),
+                       ("set_feature_state", {"action": "pause"})):
+        assert run(tools[name](feature="PAY-F3", **args))["feature"]["feature_url"] == page, name
+    for args in ({"project_id": 3}, {"initiative_id": 2}):
+        [listed] = run(tools["list_features"](**args))["features"]
+        assert listed["feature_url"] == page, args
+    # A refusal names no feature and gets no link.
+    refused = FakeClient({("GET", "/lifecycle/features/PAY-F9"): _status(404, "Feature not found")})
+    out = run(_tools(refused)["get_feature"](feature="PAY-F9"))
+    assert out["ok"] is False and "feature_url" not in out
+
+
+def test_the_hosted_server_links_to_the_dashboard_people_open() -> None:
+    """The production `mcp` service reaches the API at its address inside the compose network,
+    where nobody's browser goes: it is told the public one, as the API is for its own links
+    (`FRONTEND_BASE_URL`), so the links a session gives (a feature, a gate, a proposal) open."""
+    compose = (Path(__file__).resolve().parents[3] / "compose.prod.yml").read_text()
+    services = dict(re.findall(r"(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|^\w|\Z)", compose))
+    [public] = re.findall(r"(?m)^ +FRONTEND_BASE_URL: (.+)$", services["backend"])
+    assert "CANOPY_API_BASE_URL: http://backend:8000" in services["mcp"]
+    assert re.findall(r"(?m)^ +CANOPY_DASHBOARD_URL: (.+)$", services["mcp"]) == [public]

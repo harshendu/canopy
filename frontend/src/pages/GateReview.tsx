@@ -26,11 +26,13 @@ import {
 } from "../lib/execution";
 import { evidenceChecks, type EvidenceCheck } from "../lib/policy";
 import {
+  answerText,
   citationKind,
   citationsOf,
   claimProfileText,
   distinctText,
   distinctWarns,
+  findingsOf,
   provenanceLines,
   provenanceOf,
   qaCaseText,
@@ -435,9 +437,7 @@ function ArtifactPanel({
   const list = (key: string): string[] =>
     Array.isArray(d[key]) ? (d[key] as unknown[]).map((v) => String(v)) : [];
   const steps = Array.isArray(d.steps) ? (d.steps as { content?: string }[]) : [];
-  const findings = Array.isArray(d.findings)
-    ? (d.findings as { severity?: string; note?: string; path?: string }[])
-    : [];
+  const findings = findingsOf(d);
   const provenance = provenanceOf(d);
   const citations = citationsOf(d);
   const cases = artifact.kind === "qa_report" ? qaCasesOf(d) : [];
@@ -535,6 +535,19 @@ function ArtifactPanel({
             <li key={i} className="rounded bg-slate-50 px-2 py-1">
               <span className="font-medium uppercase text-slate-500">{f.severity}</span> {f.path ? `${f.path}: ` : ""}
               {f.note}
+              {f.waits && (
+                <div className="mt-1 rounded bg-amber-50 px-2 py-1 text-amber-900">
+                  <p className="font-medium">Depends on an answer: a fix only if the answer calls for it</p>
+                  {f.questions.map((q, n) => (
+                    <p key={n}>
+                      {q.ask} <span className="text-amber-800">{answerText(q)}</span>
+                    </p>
+                  ))}
+                  <p className="text-amber-800">
+                    Until it is answered, the severity may be lower than the reviewer&apos;s own.
+                  </p>
+                </div>
+              )}
             </li>
           ))}
         </ul>

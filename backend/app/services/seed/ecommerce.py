@@ -777,8 +777,8 @@ WEBHOOKS: tuple[WebhookSpec, ...] = (
 # tokenization API goes heavier still.
 LEARNING_SUITE = LearningSuiteSpec(
     enabled_by_email=_email("admin"),
-    suite_name="learning-suite",
-    suite_version="0.34.2",
+    suite_name="deep-context",  # its hub's name: a brief names the hub's commands by it
+    suite_version="0.54.0",
     vocabulary={
         "levels": ["light", "medium", "heavy"],
         "stages": ["idea", "requirements", "design", "plan", "build", "review", "verify",

@@ -78,6 +78,15 @@ Where it prints none, the work contract is unchanged (`working-the-queue`): clai
 lease, hand off with `submit_work` / `submit_review`; the suite's output is evidence for your
 hand-off (its findings, what was applied or gone against), not a replacement for it.
 
+**A finding that depends on an answer.** From suite 0.46 a review may raise a finding that only
+matters if something nobody has said is true. Until it is answered, canopy gets it lower than its
+reviewer rated it (a must-fix as `major`, a should-fix as `nit`), and its note ends with the
+question: `Depends on: <question> Needed if <…>. Otherwise: <…>.`, or with `Depends on an answer.`
+where only that is known (the review's page has the question). It is a
+question for the user, not a demand. Put it to them, fix it only if their answer calls for it,
+and say in your hand-off what they answered. With nobody there, say which findings still wait;
+never answer one yourself. The gate page shows the question under its finding.
+
 What a connected claim and its hand-offs carry (docs/LEARNING_SUITE.md §6):
 
 - `claim_work` answers `claim.profile`: the profile the claim was made under (`stage`, its
@@ -125,6 +134,15 @@ exit checks. The suite does a feature's requirements, design and plan: open the 
 (`get_dev_profile(feature=…)`) also sets each stage's effort, which decides which of its exit
 checks block.
 
+Before a feature has a design the suite has two commands for the user to type, from its 0.54:
+`/deep-context:brainstorm "<topic>"` weighs a few ways to go before anything is decided, and
+`/deep-context:prototype "<screen>"` draws a screen's variants. Neither writes to canopy: what
+the user keeps becomes the suite's feature at its idea, or where a design starts, and reaches
+canopy when that feature is linked and its records are sent. The suite can also make a page of a
+feature canopy keeps (`canopy_feature.py page --feature <KEY>`), only when the user asks to see
+it: it shows and decides nothing. What waits for a person is decided in canopy, on the feature's
+page there (`feature_url` in every answer about a feature).
+
 **Verify runs where the application runs.** `verify_on` names where (a repository's target,
 `anywhere`, `machine:<name>`, a `url`). Claim the QA role only if this machine can start the
 application there; otherwise leave the story in the Verify column for a session on the right
@@ -137,11 +155,11 @@ reviews; connected, the suite's critics review (`deep-context:change-reviewer` a
 pack, `canopy.<project>`. In canopy a rule's `rule.selector` (paths, tags, components) and
 `rule.roles` narrow where it applies; guidance reads `enforcement: "off"` (canopy never checks
 it: the pack gives it as context), an attestation's `block` and `warn` read as must and should;
-a `stale` rule still applies until a person changes it. Today the suite drops the selector and
-roles (every rule reaches the whole repository, each project of a monorepo too), clips a body to
-300 of its 800 characters, gives two keys that slug alike one item id and leaves stale rules
-out: where a rule's scope matters, check it in `list_rules` before applying the pack's item.
-Rules change in canopy, by people.
+a `stale` rule still applies until a person changes it. The pack keeps all of it: a rule's paths
+and components where the suite can see them, its roles, its whole body, and why it is stale. A
+rule canopy narrows by task tags, or by a component the suite has not mapped, comes as context
+that says so (a suite before its 0.34.2 dropped scope and roles and cut the body: there, read
+`list_rules` before applying an item). Rules change in canopy, by people.
 
 ## 3a. The knowledge index (when the suite prints a push)
 
@@ -180,21 +198,22 @@ it as printed:
   and `yours` per entry.
 - **An entry** is `{ref, kind, title, level?, state?, home_url?, adr?, components?, counts?,
   targets?}`. `ref` is the suite's id, unique in a push: an item's id (`<pack>.<item>`) for a
-  house rule (a must or should item) or a decision check (an item of kind decision: its own
-  id), `component:<pack id>` for a component's profile (`component:<name>` before suite
-  0.34.2), `lesson:<item id>` for a lesson. A one-line title (at most 300 characters, no
+  house rule (a must or should item) or a decision check (an item of kind decision: its own id),
+  `component:<pack id>` for a component's profile (`component:<name>` before suite 0.34.2),
+  `lesson:<item id>` for a lesson. The items of a topic pack (`<repo>.<component>.<topic>`) come
+  under its component, which has the one profile. A one-line title (at most 300 characters, no
   control characters; a rule's subject or its item id, never its text). `state` `active`,
   `proposed` or `retired` (the store's current items are `active`, those to verify or disputed
-  `proposed`, superseded or retired ones `retired`; never push `stale`, which canopy works out
-  on read). `home_url` is the entry's row in the suite's knowledge sheet. `adr` as `ADR-0012`,
+  `proposed`, superseded or retired ones `retired`; never push `stale`, which canopy works out on
+  read). `home_url` is the entry's row in the suite's knowledge sheet. `adr` as `ADR-0012`,
   components by name (a workspace entry by name only) or `component_ids` in the project.
   `counts`: a profile's `facts` and `lessons`, a rule's `citations` and `waivers`. A run recipe
-  carries `targets`: `{name, kind, on, service?}`, tokens only (`kind` processes, compose, url
-  or manual; `on` anywhere or `machine:<name>`); canopy takes it, though the suite sends none
-  yet. From suite 0.34.2 the suite sends a rule's `citations` and `waivers` (both, from a
-  team-wide read of its review log, or neither), `adr` on a repository's own decision checks
-  (never on Global's: canopy numbers decisions per project) and `component_ids` for a confirmed
-  pack whose component canopy lists. Nothing else: a rule's text stays in the suite.
+  carries `targets`: `{name, kind, on, service?}`, tokens only (`kind` processes, compose, url or
+  manual; `on` anywhere or `machine:<name>`); canopy takes it, though the suite sends none yet.
+  From suite 0.34.2 the suite sends a rule's `citations` and `waivers` (both, from a team-wide
+  read of its review log, or neither), `adr` on a repository's own decision checks (never on
+  Global's: canopy numbers decisions per project) and `component_ids` for a confirmed pack whose
+  component canopy lists. Nothing else: a rule's text stays in the suite.
 - **Read the answer**: `unmatched` lists components and decisions the project lacks (tell the
   user); a refusal names its code (`version_required`, `invalid_title`, `home_not_writable`,
   `not_planner`, …) with what to do; fix the push and send it again.
