@@ -249,3 +249,32 @@ async def test_a_binding_names_a_code_connection(client: Any, db_session: Any) -
     ok = await _stage(client, w, _item(component_id=w["refunds"], connection_id=github.id,
                                        path_glob="services/refunds/**"))
     assert ok.status_code == 201, ok.text
+
+
+@pytest.mark.asyncio
+async def test_a_binding_on_a_dot_folder_takes_a_plans_path_there(
+    client: Any, db_session: Any
+) -> None:
+    """A plan's path lost every leading dot and slash and the binding's glob none, so one on
+    `.github/**` never matched `.github/workflows/ci.yml`, and one on `github/**` did
+    (docs/LEARNING_SUITE.md §16.25). Both are read as a rule's paths are, `rules.relative`."""
+    from app.services import work_service
+
+    w = await _world(client, db_session)
+    actions = ArchitectureComponent(project_id=w["pay"], name="Release checks")
+    lookalike = ArchitectureComponent(project_id=w["pay"], name="GitHub client")
+    db_session.add_all([actions, lookalike])
+    await db_session.flush()
+    for component_id, glob in ((actions.id, ".github/**"), (lookalike.id, "github/**"),
+                               (w["refunds"], "services/refunds/**")):
+        db_session.add(ComponentCodeBinding(component_id=component_id, path_glob=glob))
+    await db_session.commit()
+
+    async def touched(*paths: str) -> list[int]:
+        return sorted(await work_service.components_for_paths(db_session, w["pay"], paths))
+
+    assert await touched(".github/workflows/ci.yml") == [actions.id]
+    assert await touched("./.github/workflows/ci.yml") == [actions.id]
+    assert await touched("github/client.py") == [lookalike.id]
+    assert await touched("./services/refunds/export.py") == [w["refunds"]]
+    assert await touched("/services/refunds/export.py") == [w["refunds"]]

@@ -1359,7 +1359,10 @@ FEATURE_DECISION = "a decision of its feature"
 async def components_for_paths(
     session: AsyncSession, project_id: int, paths: Sequence[str]
 ) -> list[int]:
-    """Components whose code bindings match any of `paths` (glob match on `path_glob`)."""
+    """Components whose code bindings match any of `paths` (glob match on `path_glob`), a path
+    and a glob read as a rule's are (`rules.relative`: a dot-folder keeps its dot)."""
+    from app.services import rules
+
     if not paths:
         return []
     comp_ids = (
@@ -1380,10 +1383,10 @@ async def components_for_paths(
     ).scalars().all()
     out: list[int] = []
     for binding in bindings:
-        pattern = binding.path_glob.strip()
+        pattern = rules.relative(binding.path_glob)
         prefix = pattern.split("*", 1)[0]
         for path in paths:
-            clean = path.strip().lstrip("./")
+            clean = rules.relative(path)
             if fnmatch.fnmatch(clean, pattern) or (prefix and clean.startswith(prefix)):
                 if binding.component_id not in out:
                     out.append(binding.component_id)
