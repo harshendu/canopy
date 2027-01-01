@@ -2,8 +2,9 @@
 
 > **Status: C1 to C6 are built (as built: §16.1, §16.3, §16.5, §16.7, §16.10 and §16.14, with their local runs;
 > the review of C6 and its fixes: §16.16). canopy follows the suite to 0.34.2 at contract 2.3: the review store,
-> packs and bound kits to 0.34.1 in §16.18, and 0.34.2, which answers canopy's asks 1 to 12 of the suite, in §16.19;
-> what canopy still asks of the suite is §18.**
+> packs and bound kits to 0.34.1 in §16.18, and 0.34.2, which answers canopy's asks 1 to 12 of the suite, in §16.19.
+> The contract is 2.5 since §16.22, and canopy follows the suite to 0.54.0 at it (§16.25); what canopy still asks of
+> the suite is §18.**
 > This document designs canopy's side of working with the learning suite: a
 > feature lifecycle from an idea to what was learned, development profiles (which kits review a project's or a
 > task's work, and at what effort), and a *connected mode* in which canopy holds the records, the stages and people's
@@ -4094,6 +4095,67 @@ rebase-merged story whose branch is gone is taken over from its pull request's c
 this closes the merged story of G-01, the pick-up list of G-02 (`GET /work/available`), the criteria of G-03, the lapsed
 owner of G-04 and the recipe of G-05.
 
+### 16.25 Suite 0.41 to 0.54: the contract held, and what canopy followed (2026-12-31)
+
+The suite went from 0.40.0 to 0.54.0 in six days, mostly in its own store, reviews and pages. canopy was checked
+against 0.54.0 on both sides. **The contract holds at 2.5; nothing in it changed.**
+
+| Checked | Result |
+|---|---|
+| The 61 calls the suite's contract names, against the pin (`tests/data/contract-2.5-calls.json`) | equal |
+| Every tool of canopy's plugin, against the suite's copy of them | none missing, new or changed |
+| The shared profile cases (`profile_cases.json`) | the same file |
+| The handshake's vocabulary, made by both releases' own code | the same names |
+| The suite's knowledge pushes, made again by its `live_check.py` | the bytes canopy pins for 0.34.2 and 0.36.0 |
+| The suite's own tests of the connection (`tools/canopy`) | all pass |
+| Its `live_check.py` against canopy, with a story carried between two machines | all 46 printed calls taken, none refused |
+| The walkthrough's driver, both plugins from idea to learn ([`demo/driver`](./demo/driver/README.md#run-again-on-the-suites-0540)) | all 40 steps, the 34 of its variation and its five checks, once the driver followed the suite's own changes (the handshake again after the project is chosen, a story's review really made) |
+
+What the suite changed that canopy meets, and what canopy does about it. All of it is canopy's own; none of it asks the
+suite for anything, and an older suite works as before. One thing reads differently for it: a theme's key and words no
+longer hold the verifier's word (`backoff-publish-pythonic`, once `backoff-confirm-publish`), so a lesson it proposed
+before may be offered once more under its new name.
+
+- **A finding that depends on an answer** (suite 0.46). A review may raise a finding that matters only if something
+  nobody has said is true. canopy has no field for that, so until it is answered the suite sends it lower than its
+  reviewer rated it (a must-fix as `major`, a should-fix as `nit`) and ends its note with the question: `Depends on:
+  <question> Needed if <…>. Otherwise: <…>.`, then `Also depends on: …` for each further one, or `Depends on an
+  answer.` alone. Only that whole form, or one the suite cut short with "…", is read as a question: a sentence of a
+  person's that starts alike stays what it is.
+  - *Rule suggestions* (§AE7) compared whole notes. The suite asks one question about many findings, so three lessons
+    with nothing in common but their question made a theme (`confirm-depend-edit`, a proposal for a knowledge pack),
+    and one slip whose findings asked different questions made none. Connected, a theme is now made of a finding's own
+    words (`rule_suggestions.lesson`): the question and the verifier's word are left out. The evidence still shows each
+    note as it was written (cut at 300 characters, as before). Standalone nothing changes.
+  - *The gate page* shows the question under its finding, with what the answer changes (`findingsOf`, `answerText` in
+    `lib/provenance.ts`), so whoever decides does not read it as a demand, and says that the severity may be lower than
+    the reviewer's own until it is answered.
+  - *The skills* say what to do with one: put it to the user, and fix it only if the answer calls for it
+    (`implementing-tasks`, `working-with-the-learning-suite`).
+- **A page of a feature canopy keeps** (suite 0.53). It shows the cockpit as `get_feature` answers it and decides
+  nothing. Its design wanted a link to canopy's own page, and canopy's answers named none. Every feature tool now
+  answers `feature_url` (`tools/lifecycle.py`, `with_page`; plugin 0.12.0). It is one more key: the suite's hub keeps
+  the keys it knows, so a suite that does not read it loses nothing. The keys its hub and that page do read are held by
+  `test_the_response_keys_the_suite_reads`. The hosted MCP server now gets the dashboard's public address
+  (`compose.prod.yml`): it built every such link, a gate's and a proposal's too, from the API's address inside the
+  compose network, which no browser reaches.
+- **`/deep-context:brainstorm` and `/deep-context:prototype`** (suite 0.54) come before a design. They write nothing
+  to canopy: what the user keeps becomes the suite's feature at its idea, or the start of its design. The skill names
+  them, as commands the user types.
+- **Topic packs** (`<repo>.<component>.<topic>`, suite 0.41) need nothing here. The suite files their items under
+  their component, and a reference is opaque to canopy.
+- **The skill's account of canopy's rules in the suite** still told sessions to check a rule's scope by hand, which
+  0.34.2 had ended (ask 8). It says what the pack holds now.
+- **A code binding on a dot-folder** (§18, point 9) matches a plan's paths: `components_for_paths` reads a path and a
+  glob as `rules.applies` does, with `rules.relative`. A plan that touches `.github/…` now brings the components bound
+  there and their decisions, and no longer those bound to `github/…`.
+- **The demo seed's handshake** names the hub (`deep-context`, 0.54.0). It said `learning-suite`, so the demo's briefs
+  named commands that do not exist.
+
+What stays as it was: a brief over its 24 KB budget cuts the newest review's own text last of all
+(`work_brief.fit_to_budget`), and a question stands at a note's end, so it goes first there. It is rare, and the gate
+page and `get_task_execution` keep every note whole.
+
 ## 17. Test plan
 
 | Test | What it pins | PR |
@@ -4159,6 +4221,12 @@ owner of G-04 and the recipe of G-05.
 | `test_demo_seed.py`, extended | the seed's knowledge index in the 0.34.2 shape: profiles by pack id, the rules' counts (one never cited, one often waived), the decision check's ADR by key | 0.34.2 |
 | `plugin/mcp_server/tests/test_knowledge_tools.py`, extended | the push's description names `component:<pack id>` | 0.34.2 |
 | Vitest | `provenance.test.ts` (`citationKind` reads `DR:no_raw.sql` as a rule) | 0.34.2 |
+| `test_rule_suggestions.py`, extended | findings that share only the question they depend on are no theme, one slip is a theme whatever its findings ask, the evidence keeps each note as written, and standalone nothing changes | 0.54.0 |
+| `test_review_criteria.py`, extended | the keys of a feature that the suite's hub keeps and its page of one shows | 0.54.0 |
+| `test_code_binding_proposals.py`, extended | a binding on a dot-folder takes a plan's path there, and one on its lookalike does not | 0.54.0 |
+| `plugin/mcp_server/tests/test_lifecycle_tools.py`, extended | every answer about a feature carries `feature_url`, its trace too, a refusal none; the production `mcp` service links to the dashboard's public address | 0.54.0 |
+| `test_demo_seed.py`, extended | the seed's handshake names the suite's hub, so the demo's briefs name commands that exist | 0.54.0 |
+| Vitest | `provenance.test.ts` (`findingsOf`, `answerText`: a finding, its questions and what each answer changes, no word lost, a person's own sentence left alone) | 0.54.0 |
 
 ---
 
@@ -4196,14 +4264,8 @@ Still open, on canopy's side:
    link; one from a machine with no store sends none, and the link stored last, possibly 0.34.1's catalog, stays on
    the admin card and in the brief until a handshake sends another. Letting a handshake's empty `rulebook`, or an
    admin, clear it is left until it matters.
-9. **A code binding on a dot-folder never matches a plan's path.** `work_service.components_for_paths` (the
-   components a task touches, from its plan's paths and the components' code bindings) strips every leading `.` and
-   `/` character from a path (`lstrip("./")`) and nothing from the binding's glob, as `rules.applies` did before
-   §16.19. A binding's glob is stored as `code_bindings.clean_glob` leaves it (a leading `./` and `/` gone, a
-   dot-folder's dot kept), so `./src/**` cannot reach it, but a binding on `.github/**` never matches
-   `.github/workflows/ci.yml` (the path is read as `github/workflows/ci.yml`), and one on `github/**` matches it.
-   Reading the path with `rules.relative` would end it; it changes which components a task's plan touches, so it is
-   left for its own change (found while checking `rules.applies`, §16.19).
+9. ~~**A code binding on a dot-folder never matches a plan's path.**~~ *Resolved in §16.25*: a path and a binding's
+   glob are read alike, by `rules.relative`.
 
 **Asks of the suite.** What canopy asked of the suite after the cross-check against 0.34.1 (§16.18), none of it
 canopy code. Each names the findings it answers. **Asks 1 to 12 are done in the suite's 0.34.2** (§16.19, and the
@@ -4270,6 +4332,8 @@ its second pin; each keeps its text below as it was asked. Ask 13 waits for a co
 
 Smaller, in the suite's wording: `canopy_finish.py` called code themes Inbox proposals (PV-3). *Done in 0.34.2*;
 the kit READMEs ("proposes new house facts to its Inbox") and the kit SDK's `present.py` comment still say Inbox.
+`canopy_queue.py` says "Another session of this person holds it" of any claim another session holds, a second person's
+too; canopy's claim read names the holder (`holder_name`), so it could say who (seen at 0.54.0, §16.25).
 
 **Still open with the suite after 0.34.2** (§16.19), none of it blocking:
 

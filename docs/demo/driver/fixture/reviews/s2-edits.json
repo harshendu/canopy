@@ -1,0 +1,8 @@
+{
+ "edits": 1,
+ "merge": [],
+ "distinct": [],
+ "short": {
+  "context.H-1": "A refused export leaves no line for audit, which the plan's approval asked for: log the caller and the month before raising."
+ }
+}

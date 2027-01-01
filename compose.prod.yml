@@ -89,6 +89,8 @@ services:
     build: ./plugin
     environment:
       CANOPY_API_BASE_URL: http://backend:8000
+      # The links a session gives people (a proposal, a gate, a feature) open at the public address.
+      CANOPY_DASHBOARD_URL: ${PUBLIC_BASE_URL:-http://localhost}
       CANOPY_API_TOKEN: ${CANOPY_API_TOKEN:-}
       CANOPY_API_EMAIL: ${CANOPY_API_EMAIL:-}
       CANOPY_API_PASSWORD: ${CANOPY_API_PASSWORD:-}

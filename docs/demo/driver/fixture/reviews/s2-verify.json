@@ -1,0 +1,13 @@
+{
+ "verify": 1,
+ "verdicts": [
+  {
+   "finding": "context.H-1",
+   "verdict": "confirmed",
+   "evidence": [
+    "exports/access.py:19"
+   ],
+   "reason": "The refusal is raised with no log call before it, and none is made elsewhere in the change."
+  }
+ ]
+}

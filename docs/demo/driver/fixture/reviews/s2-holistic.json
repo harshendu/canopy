@@ -1,0 +1,103 @@
+{
+ "holistic": 1,
+ "one_line": "Only an account with the finance role gets the export; anyone else is refused with 403 before a row is read.",
+ "summary": "`export_for` checks the caller's roles and then hands over to S-1's `export_csv`. A caller without the finance role gets `Forbidden`, which carries the 403, and the export is never started. Before, anyone who reached the export got the file.",
+ "intent_check": {
+  "verdict": "yes",
+  "gaps": []
+ },
+ "risk": {
+  "overall": "medium",
+  "reason": "It decides who may take the stock ledger's rows out.",
+  "dimensions": [
+   {
+    "dimension": "behaviour",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "data",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "security",
+    "level": "medium",
+    "reason": "The role check is the only guard in front of the file, and a refusal leaves no trace.",
+    "sources": [
+     "CTX:diff"
+    ]
+   },
+   {
+    "dimension": "performance",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "reliability",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "compatibility",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "operability",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   },
+   {
+    "dimension": "product",
+    "level": "low",
+    "reason": "People outside finance lose an export some of them may use today."
+   },
+   {
+    "dimension": "maintainability",
+    "level": "none",
+    "reason": "nothing in the change reaches it"
+   }
+  ]
+ },
+ "findings": [
+  {
+   "id": "H-1",
+   "severity": "fix-when-touching",
+   "title": "Log each refused export for audit, as the plan's approval asked",
+   "labels": [
+    "lens:security"
+   ],
+   "where": [
+    "exports/access.py:19"
+   ],
+   "what": "A refused export raises Forbidden and nothing else: no line says who asked for which month.",
+   "why": "The plan was approved on the condition that each refused export is logged for audit.",
+   "fix": {
+    "summary": "Log the caller and the month before raising."
+   },
+   "check": "A test that a refused export leaves one log line naming the caller and the month.",
+   "refs": [
+    "CTX:diff",
+    "CTX:intent"
+   ]
+  }
+ ],
+ "requirements": [
+  {
+   "criterion": "AC-2.1",
+   "verdict": "met",
+   "evidence": [
+    "exports/access.py:18",
+    "tests/test_ac_2_1_finance_only.py::test_ac_2_1_outside_finance_gets_403_and_nothing"
+   ]
+  }
+ ],
+ "sound": [
+  "The role is checked before the rows are read, so a refused caller costs nothing and learns nothing."
+ ],
+ "not_checked": [
+  "Where the caller's roles come from: the gateway sets them, and it is not in this change."
+ ],
+ "questions": []
+}

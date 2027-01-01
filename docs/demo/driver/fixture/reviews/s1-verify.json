@@ -1,0 +1,13 @@
+{
+ "verify": 1,
+ "verdicts": [
+  {
+   "finding": "context.H-1",
+   "verdict": "confirmed",
+   "evidence": [
+    "exports/stock_adjustments.py:27"
+   ],
+   "reason": "export_csv writes the reason as it came: =1+1 stays =1+1 in the file."
+  }
+ ]
+}

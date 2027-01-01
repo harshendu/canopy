@@ -400,7 +400,10 @@ TLS and serves the built frontend + routes `/api`+`/webhooks`→backend and `/mc
   §16.19, with the asks of the suite in §18; what 2.4 adds, the suite's run ledger's `run`, `packs`
   and `items` in an artifact's provenance, is §16.20; canopy's half of the five high gaps, which
   raised the contract to 2.5, is §16.22, and the suite's half (a second machine taking a story over,
-  a canopy review counting, a hand-over file; suite 0.39.0) is §16.23. Features are C2 (below);
+  a canopy review counting, a hand-over file; suite 0.39.0) is §16.23. What canopy followed of the suite's
+  0.41 to 0.54, still at 2.5, is §16.25: a finding that depends on an answer (its question ends the
+  note: `rule_suggestions.lesson` leaves it out of a theme, `findingsOf` shows it on the gate page)
+  and `feature_url` on every plugin answer about a feature. Features are C2 (below);
   stories are C3; the measures and a feature's traceability are C6 (as built §16.14).
 - **Feature lifecycle (idea → learn):** a **feature** (`ProductFeature`, `app/models/lifecycle.py`;
   "Feature" on screen, keyed `<PROJECT>-F<n>` with the whole project key) is the unit between a

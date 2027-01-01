@@ -3952,6 +3952,7 @@ export interface TraceSpecTask {
 
 export interface FeatureTrace {
   feature_id: number;
+  project_id: number;
   key: string;
   title: string;
   stage: LifecycleStage;

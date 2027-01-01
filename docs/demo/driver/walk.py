@@ -2,9 +2,9 @@
 
 Every act is one function: it says who acts (a person through canopy's REST API, as the dashboard does; or a Claude
 Code session through canopy's MCP server with the learning suite's hooks on), makes the calls, and logs each step to
-the run's `transcript.jsonl`. What a model would write in a real session is fixed content: the PRD, the design and
-the code come from `fixture/`, a review's findings and a validation case's steps are written here. Everything else
-is the products' own code running.
+the run's `transcript.jsonl`. What a model would write in a real session is fixed content: the PRD, the design, the
+code and what a review's reviewers find come from `fixture/`, a validation case's steps are written here. Everything
+else is the products' own code running.
 
 `ALL` is the walkthrough (docs/demo/README.md). `VARIATION` is the same feature with two changes near its end: a
 second person reviews a story with canopy's own plugin (what the suite then says of its own records: GAPS.md G-03),
@@ -60,11 +60,9 @@ def code(story: str) -> dict[str, str]:
 
 
 CODE, CODE2 = code("s1"), code("s2")
-FINDINGS_S1 = [{"id": "pythonic.F-1", "severity": "fix-when-touching", "where": ["exports/stock_adjustments.py:14"],
-                "title": "month_rows sorts the whole month in memory: stream the rows once the reader is a cursor",
-                "verified": "confirmed"}]
-FINDINGS_S2 = [{"id": "security.F-1", "severity": "fix-when-touching", "where": ["exports/access.py:18"],
-                "title": "Log each refused export for audit, as the plan's approval asked", "verified": "confirmed"}]
+# What the reviewers of a story's deep review would write, in the suite's own forms (its templates/): the holistic
+# review, each kit's pass, the finding-verifier's verdicts, the comments' edit.
+REVIEWS = FIX / "reviews"
 
 
 def live() -> Live:
@@ -296,6 +294,9 @@ def machine(run: Live, name: str) -> Live:
     if not (place / "inventory").is_dir():
         place.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "-q", str(run.repo), str(place / "inventory")], check=True)
+        # the lead's checkout stands in for GitHub: there the default branch is main, whatever the lead has checked out
+        subprocess.run(["git", "-C", str(place / "inventory"), "remote", "set-head", "origin", "main"], check=True)
+        subprocess.run(["git", "-C", str(place / "inventory"), "switch", "-q", "-C", "main", "origin/main"], check=True)
         subprocess.run(["git", "-C", str(place / "inventory"), "remote", "set-url", "origin",
                         "git@example.com:example-shop/inventory.git"], check=True)
         (place / "cache").mkdir()
@@ -403,8 +404,8 @@ def rights_kept(run: Live) -> dict[str, Any]:
 
 def act3_handshake(run: Live) -> None:
     """Amina's first session in the inventory checkout: the handshake, the repository mapped to its project (the
-    hub prints the call at the lead's word), canopy's levels. Then the way round GAPS.md G-11: the handshake made again, so
-    the session knows the lead plans the project."""
+    hub prints the call at the lead's word), then, as the hub asks from its 0.40.0, the handshake again, which brings
+    what canopy lets the lead do in that project, and canopy's levels (GAPS.md G-11)."""
     run.act = "3.1"
     run.sid, run.email = "s-amina-1", AMINA
     run.sessions.setdefault("s-amina-1", AMINA)
@@ -417,9 +418,6 @@ def act3_handshake(run: Live) -> None:
     text, failed = run.canopy("link_repository", {"project_id": PROJECT, "repo": "example-shop/inventory"})
     show("link_repository", text, 500)
     show("canopy.py project --use", run.step("project", run.script("canopy.py", "project", "--use", str(PROJECT))))
-    show("canopy.py profile", run.levels())
-    show("what the session kept of canopy's answer", rights_kept(run))
-    show("canopy.py forget", run.script("canopy.py", "forget")[1])
     show("the handshake again", run.handshake())
     show("what the session keeps now", rights_kept(run))
     run.save()
@@ -881,7 +879,8 @@ def act5_s1_code(run: Live) -> None:
     run.said("Yes, you may push each story's branch and open it as a draft pull request")
     show("feature.py build allow-push", run.feature("build", "allow-push", "--by", "Amina Diallo"), 800)
     plan_task(run, "S-1", list(CODE), [f"{T1}::test_ac_1_1_one_row_per_adjustment_of_the_month",
-                                       f"{T1}::test_ac_1_1_other_months_are_left_out"])
+                                       f"{T1}::test_ac_1_1_other_months_are_left_out",
+                                       f"{T1}::test_ac_1_1_a_month_is_a_year_and_a_month"])
     show("feature.py build start S-1", run.feature("build", "start", "S-1"), 1200)
     run.git("switch", "-c", branch_of(run, "S-1"), "main")  # the command `build start` printed
     write_files(run, CODE)
@@ -890,37 +889,132 @@ def act5_s1_code(run: Live) -> None:
     show("the story's tests", tests_run(run, run.repo, T1)[-500:])
 
 
-def review_kept(run: Live, story: str, findings: list[dict[str, Any]], criteria: list[str], verdict: int = 2) -> None:
-    """The story's review as `feature.py review done` keeps it once the deep review (protocol/review.md: the
-    model's work, with the kits and the finding-verifier) has written its folder: the record with its verdict, each
-    criterion's verdict and the page's link, the folder's review-findings.json, and the story marked reviewed at
-    the commit read. Stood in here, as the suite's own queue eval stands it in."""
-    hub = run.hub()
-    slug = run.slug.replace("/", "__")
-    with environ({"RULEBOOK_CACHE": str(run.cache), "CLAUDE_CODE_SESSION_ID": run.sid}):
-        cache = hub.suite.profile_cache(hub.rb)
-        feat = hub.load(cache, slug, run.key)
-        place = run.place / f"review-{story.lower()}"
-        place.mkdir(exist_ok=True)
-        label = hub.suite.VERDICTS[verdict]
-        (place / "review-findings.json").write_text(json.dumps(
-            {"verdict": {"label": label}, "findings": findings, "citations": [f"{run.key}:{c}" for c in criteria]}), encoding="utf-8")
-        kept = hub.kept_story(feat, story)
-        kept["review"] = {"verdict": label, "must_fix": sum(1 for f in findings if f.get("severity") == "must-fix"),
-                          "folder": str(place), "link": L["page"].replace("s-1", story.lower()), "to_verify": [],
-                          "criteria": {c: {"verdict": "met", "verify": "review"} for c in criteria}}
-        head = run.git("rev-parse", branch_of(run, story)).strip()
-        kept.update(status="reviewed", reviewed=hub.now(), reviewed_commit=head)
-        hub.history(feat, "reviewed", "review", f"{story}: {label}")
-        hub.save(cache, feat)
+def pull_request_files(run: Live, folder: Path, story: str, number: int, title: str, body: str) -> None:
+    """The pull request as GitHub would answer the reads `dossier.py start` prints, written from the story's own
+    commits: there is no GitHub repository (README.md, what is stood in)."""
+    branch = branch_of(run, story)
+    base, head = run.git("merge-base", "main", branch).strip(), run.git("rev-parse", branch).strip()
+    diff = run.git("diff", f"{base}..{head}") + "\n"
+    files = []
+    for block in (b for b in re.split(r"(?m)^(?=diff --git )", diff) if b.strip()):
+        name = re.match(r"diff --git a/(.+?) b/(.+)", block)
+        patch = block[block.index("@@"):] if "@@" in block else ""
+        lines = patch.splitlines()
+        files.append({"filename": name.group(2) if name else "", "patch": patch,
+                      "status": "added" if "new file mode" in block else "modified",
+                      "additions": sum(line.startswith("+") for line in lines),
+                      "deletions": sum(line.startswith("-") for line in lines)})
+    commits = [{"sha": sha, "author": {"login": "amina-diallo"}, "commit": {
+        "message": run.git("show", "-s", "--format=%B", sha).strip(),
+        "author": {"name": "Amina Diallo", "date": run.git("show", "-s", "--format=%cI", sha).strip()}}}
+        for sha in run.git("rev-list", "--reverse", f"{base}..{head}").split()]
+    pull = {"number": number, "title": title, "body": body, "state": "open", "draft": True,
+            "html_url": f"https://github.com/{run.slug}/pull/{number}", "user": {"login": "amina-diallo"},
+            "head": {"ref": branch, "sha": head}, "base": {"ref": "main", "sha": base, "repo": {"full_name": run.slug}},
+            "changed_files": len(files), "additions": sum(f["additions"] for f in files),
+            "deletions": sum(f["deletions"] for f in files),
+            "created_at": commits[0]["commit"]["author"]["date"], "updated_at": commits[-1]["commit"]["author"]["date"]}
+    for name, data in (("pr.json", pull), ("pr-files-1.json", files), ("pr-commits.json", commits),
+                       ("pr-comments.json", []), ("pr-reviews.json", []), ("pr-issue-comments.json", [])):
+        (folder / name).write_text(json.dumps(data), encoding="utf-8")
+    (folder / "change.diff").write_text(diff, encoding="utf-8")
 
 
-def review(run: Live, story: str, findings: list[dict[str, Any]], criteria: list[str]) -> None:
+def hub_tool(run: Live, name: str, *args: str, ok: tuple[int, ...] = (0,)) -> str:
+    """One of the hub's scripts that takes its cache as an option and no --root-dir (dossier.py, plan.py, store.py)."""
+    code, out = run.run([sys.executable, "-B", str(SCRIPTS / name), *args])
+    run.log("hub", f"{name} {' '.join(args)}", out, exit=code)
+    return run.step(f"{name} {' '.join(args[:3])}", (code, out), ok)
+
+
+BLIND_SKIP = "no second model runs in this driver"
+OFFLINE = {"known": "no knowledge store in this run", "rules": "no knowledge store in this run",
+           "crawl": "no connected systems in this run", "research": "no connected systems in this run",
+           "dossier": "no connected systems in this run"}
+
+
+def deep_review(run: Live, story: str, number: int, key: str, about: str) -> str:
+    """The story's deep review, made by the suite's own scripts from `dossier.py start` to `finish` (its
+    protocol/review.md): the pull request read, its history and the code around it, the criteria's coverage from the
+    tests' run, each kit's pass, the holistic review, the verifier's verdicts, the comments' edit, the page. The
+    reviewers' own files are fixture/reviews/ (no model runs), and the phases that read Drive or a connector are
+    skipped with their reason, which the page lists. Returns the review's id."""
+    named = story.lower().replace("-", "")
+    started = hub_tool(run, "store.py", "--cache", str(run.cache), "run", "start", "--kind", "review", "--target",
+                       f"github:{run.slug}#{number}", "--title", f"Deep review of {story}", "--root-dir", str(run.repo))
+    rid = str(json.loads(next(line for line in started.splitlines() if line.startswith("{")))["run"])
+    out = hub_tool(run, "dossier.py", "start", f"https://github.com/{run.slug}/pull/{number}", "--root-dir",
+                   str(run.repo), "--about", f"{run.key} {story}: {about}", "--feature", run.key, "--story", story,
+                   "--run", rid)
+    show("dossier.py start", out, 1200)
+    review = re.search(r"(?m)^review (\S+):", out)
+    if review is None:
+        raise StepError(f"dossier.py start named no review: {out[:600]}")
+    rev, folder = review.group(1), run.cache / "reviews" / review.group(1)
+    pull_request_files(run, folder, story, number, f"{key}: {about}", f"Part of {run.key}, story {story}.")
+    show("dossier.py change", hub_tool(run, "dossier.py", "change", rev), 700)
+
+    def closed(phase: str) -> bool:
+        kept = json.loads((folder / "review.json").read_text(encoding="utf-8"))["phases"]
+        return (kept.get(phase) or {}).get("state") in ("done", "skipped")
+
+    for phase in ("known", "rules", "history", "code", "crawl", "research", "dossier"):
+        if closed(phase):
+            continue
+        if phase == "known":
+            hub_tool(run, "dossier.py", "known", rev, "--none", OFFLINE[phase])
+        elif phase in OFFLINE:
+            hub_tool(run, "dossier.py", "skip", rev, phase, "--reason", OFFLINE[phase])
+        else:
+            hub_tool(run, "dossier.py", phase, rev)
+    results = run.place / f"tests-{named}.txt"
+    results.write_text(run.run([sys.executable, "-B", "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider"], cwd=run.repo)[1],
+                       encoding="utf-8")
+    show("feature.py coverage", run.feature("coverage", story, "--results", str(results)), 900)
+    show("dossier.py route", hub_tool(run, "dossier.py", "route", rev), 900)
+    for packet in sorted((folder / "packets").glob("*.json")):
+        if packet.stem == "index":
+            continue
+        asked = json.loads(packet.read_text(encoding="utf-8"))
+        mine = REVIEWS / f"{named}-{packet.stem}.json"
+        said = json.loads(mine.read_text(encoding="utf-8")) if mine.exists() else {"findings": [], "sound": [], "not_checked": []}
+        raised = {finding["check"] for finding in said["findings"]}
+        saved = {"cards_run": asked["cards_run"], "items": [], **said, "checks": [
+            {"card": check["card"], "id": check["id"], "rating": "finding" if check["id"] in raised else "ok"}
+            for check in asked["checks"] if check in asked["key_checks"] or check["id"] in raised]}
+        file = run.place / f"pass-{named}-{packet.stem}.json"
+        file.write_text(json.dumps(saved), encoding="utf-8")
+        code, told = run.run([sys.executable, "-B", str(SCRIPTS / "plan.py"), "save-pass", str(folder), packet.stem],
+                             stdin=file.read_text(encoding="utf-8"))
+        run.log("hub", f"plan.py save-pass {packet.stem}", told, exit=code)
+        show(f"the {packet.stem} pass", run.step("save-pass", (code, told)), 500)
+        hub_tool(run, "plan.py", "check-pass", str(folder), packet.stem)
+    hub_tool(run, "dossier.py", "kits", rev)
+    shutil.copy(REVIEWS / f"{named}-holistic.json", folder / "holistic.json")
+    show("dossier.py check-review", hub_tool(run, "dossier.py", "check-review", rev), 700)
+    if not closed("blind"):  # heavy asks for it, on another model; the page and canopy's provenance say it was skipped
+        hub_tool(run, "dossier.py", "skip", rev, "blind", "--reason", BLIND_SKIP)
+    for phase, command, check in (("edit", "edit", "check-edits"), ("verify", "verify", "check-verify")):
+        if closed(phase):
+            continue
+        show(f"dossier.py {command}", hub_tool(run, "dossier.py", command, rev), 700)
+        if closed(phase):
+            continue
+        shutil.copy(REVIEWS / f"{named}-{'edits' if phase == 'edit' else 'verify'}.json",
+                    folder / ("edits.json" if phase == "edit" else "verify.json"))
+        show(f"dossier.py {check}", hub_tool(run, "dossier.py", check, rev), 700)
+    show("dossier.py finish", hub_tool(run, "dossier.py", "finish", rev), 1800)
+    return rev
+
+
+def review(run: Live, story: str, number: int, key: str, about: str) -> None:
     """A story's review: another claim, in a second session of the same person (the suite's one-person preset)."""
     run.session("s-amina-2", AMINA)
     show("claim (reviewer)", claim(run, story, "review"), 2500)
-    show(f"feature.py review start {story}", run.feature("review", "start", story, ok=(0, 1, 2)), 3500)
-    review_kept(run, story, findings, criteria)
+    show(f"feature.py review start {story}", run.feature("review", "start", story), 3500)
+    deep_review(run, story, number, key, about)
+    show(f"feature.py review done {story}", run.feature(
+        "review", "done", story, "--page", L["page"].replace("s-1", story.lower())), 1800)
     out = work(run, "done", story=story, stage="review")
     show("work done --stage review", out, 4000)
     show("canopy's answers", "\n".join(run.go(out)), 2500)
@@ -934,7 +1028,7 @@ def review(run: Live, story: str, findings: list[dict[str, Any]], criteria: list
 
 def act5_s1_review(run: Live) -> None:
     run.act = "5.4"
-    review(run, "S-1", FINDINGS_S1, ["AC-1.1"])
+    review(run, "S-1", 101, "INVENTORY-15", "Export a month's stock adjustments as CSV")
 
 
 def verify(run: Live, story: str, proof: str, reread_feature: bool = False) -> None:
@@ -1116,9 +1210,10 @@ def verify_run(run: Live, story: str, proof: str, reread_feature: bool = False) 
 
 
 def act5_second_person(run: Live) -> None:
-    """What a second person gets. Yara (the project's owner) opens the feature with the suite on a second machine:
-    Yara can read it, and cannot work a story. Jakub (an architect of the same team, no seat on the project) asks canopy for the review with
-    its own plugin: refused. Nothing changes in canopy."""
+    """What a second person gets, on a machine of their own. Yara (the project's owner) opens the feature with the
+    suite: it takes the story over from canopy's records and prints the review's claim, which is not made here.
+    Jakub (an architect of the same team, no seat on the project) claims the review with canopy's plugin alone: the
+    column's "Who may claim" lets a contributor, and Jakub gives it back. The story is where it was after both."""
     run.act = "5.8"
     yara = machine(run, "yara")
     yara.act = run.act
@@ -1129,12 +1224,22 @@ def act5_second_person(run: Live) -> None:
         out = yara.step("start", yara.cf("start", "--feature", run.key))
         (read,) = yara.printed(out)
         show("Yara: start", yara.step("start --answer", yara.cf("start", "--feature", run.key, "--answer", yara.saved(*read)), ok=(0, 1, 2)), 2500)
-        show("Yara: next", yara.next(), 2500)
+        out = yara.next()
+        for _ in range(3):  # the stories' own records are read first, then the stories are taken over
+            if "get_task_execution" not in out:
+                break
+            yara.recorded(out)
+            out = yara.next()
+        show("Yara: next, once its reads are made", out, 2500)
         code, out = yara.cf("work", "start", "--feature", run.key, "--story", "S-2", "--stage", "review")
         yara.log("hub", "canopy_feature.py work start --story S-2 --stage review", out, code=code)
+        for _ in range(2):  # canopy's queue is read first, then the claim is printed
+            if code or "get_task_execution" not in out:
+                break
+            yara.recorded(out)
+            code, out = yara.cf("work", "start", "--feature", run.key, "--story", "S-2", "--stage", "review")
+            yara.log("hub", "canopy_feature.py work start --story S-2 --stage review", out, code=code)
         show(f"Yara: work start --story S-2 --stage review (exit {code})", out, 1500)
-        held = yara.denied("claim_work", {"task_id": task_of(run, "S-2"), "role": "reviewer"})
-        show("the hub's gate on Yara's own claim_work (canopy's plugin)", held or "let through", 1500)
         show("Yara's folder of the feature", sorted(p.name for p in yara.folder().iterdir()))
     finally:
         yara.close()
@@ -1143,7 +1248,13 @@ def act5_second_person(run: Live) -> None:
     try:
         jakub.session("s-jakub-1", JAKUB)
         show("Jakub's handshake: canopy's rights for Jakub", rights_kept(jakub))
-        show("Jakub: claim_work (reviewer), with canopy's plugin", jakub.through("claim_work", {"task_id": task_of(run, "S-2"), "role": "reviewer"}), 1200)
+        got = jakub.through("claim_work", {"task_id": task_of(run, "S-2"), "role": "reviewer"})
+        show("Jakub: claim_work (reviewer), with canopy's plugin", got, 1200)
+        claim_id = (answer_json(got).get("claim") or {}).get("id")
+        if claim_id:
+            back = jakub.through("release_work", {"claim_id": int(claim_id), "reason": "released",
+                                                  "note": "Not started: the lead's second session takes the review"})
+            show("Jakub gives it back", back, 700)
     finally:
         jakub.close()
 
@@ -1172,7 +1283,7 @@ def variation_planner_review(run: Live) -> None:
 
 def act5_s2_review(run: Live) -> None:
     run.act = "5.9"
-    review(run, "S-2", FINDINGS_S2, ["AC-2.1"])
+    review(run, "S-2", 102, "INVENTORY-16", "Only finance may export")
 
 
 def act5_s2_verify(run: Live) -> None:
@@ -1294,9 +1405,12 @@ def act7_mirrored(run: Live) -> None:
     policy = run.person(RAHUL, "GET", f"/projects/{MIRRORED}/workflow/policy", ui="Project → Execution → Agents → Pipeline")
     show("how a card flows here (Jira's statuses)", {"scope": policy.get("scope"), "roles": policy.get("roles"),
                                                      "columns": [f"{c['status']}: {c.get('worked_by') or '-'}" for c in policy["columns"]]}, 600)
-    refused = run.person(RAHUL, "POST", f"/projects/{MIRRORED}/workflow/apply-template", {"template": "feature-stories"},
-                         expect=(409,), ui="… → Start from a template…")
-    show("the story template on a mirrored project", refused.get("detail") or refused, 500)
+    found = run.person(RAHUL, "POST", f"/projects/{MIRRORED}/workflow/apply-template", {"template": "feature-stories"},
+                       ui="… → Start from a template… (the preview; it is not applied here)")
+    match = found.get("tracker") or {}
+    show("the story template matched to Jira's statuses", {
+        "applied": found.get("applied"), "stages": [(m.get("stage") or m.get("slot"), m.get("status")) for m in match.get("stages") or []],
+        "problems": [p.get("message") for p in match.get("problems") or []], "notes": match.get("notes")}, 1500)
     plans = run.person(RAHUL, "GET", f"/projects/{MIRRORED}/draft-plans")
     plan = next(p for p in plans if p["status"] == "draft")
     out = run.person(RAHUL, "POST", f"/draft-plans/{plan['id']}/finalize", {"delegate": True, "open_intake": True},
@@ -1478,10 +1592,9 @@ def after_decision_link(run: Live) -> None:
 
 
 def after_rule_reach(run: Live) -> None:
-    """GAPS.md G-36: the rule a planner applied from the suite's lesson proposal (act 6.4), and whom it reaches.
-    The suite keeps it at its next read of the project's rules. canopy puts it in no untagged task's brief, until
-    the task is tagged `lesson` or a planner clears the rule's tag. The task's tags and the rule's are put back at
-    the end."""
+    """GAPS.md G-36, closed since the published run: the rule a planner applied from the suite's lesson proposal
+    (act 6.4), and whom it reaches. The suite sends it with no tag, so canopy puts it in the brief of every task of
+    the project, and the suite keeps it at its next read of the project's rules."""
     aside(run, "9.3")
     first, second = task_of(run, "S-1"), task_of(run, "S-2")
 
@@ -1493,35 +1606,27 @@ def after_rule_reach(run: Live) -> None:
 
     rules = run.person(AMINA, "GET", "/rules", params={"scope_level": "project", "scope_id": PROJECT},
                        ui="Project → Governance → Rules", pick=reach)
-    rule = next((r for r in rules if "lesson" in ((r.get("selector") or {}).get("tags") or [])), None)
+    rule = next((r for r in rules if str(r.get("key") or "").startswith(f"{run.key.lower()}-")), None)
     if rule is None:
-        raise StepError(f"no rule of the project carries the tag `lesson`, as act 6.4 leaves one: {reach(rules)}")
-    tags = run.person(AMINA, "GET", f"/tasks/{second}").get("tags") or []
-    # what the planner was shown of the tag: the card of the proposal act 6.4 applied
+        raise StepError(f"no rule of the project comes from {run.key}'s lessons, as act 6.4 leaves one: {reach(rules)}")
+    show("the lesson's rule", reach([rule]), 600)
+    # what the planner was shown of it: the card of the proposal act 6.4 applied
     applied = next((p for p in run.person(AMINA, "GET", "/proposals") if p.get("status") == "applied"
                     and str(p.get("title") or "").startswith(f"{run.key}: delivery rules")), None)
     if applied:
         shoot(run, "06-rule-proposal-card", AMINA, f"/reviews/{applied['id']}", "--h=620")
-    # A session with the suite does not have the rule from the brief: the suite reads the project's rules itself
-    # (list_rules, when a feature opens and again after a day). The run read them before this rule existed, so here
-    # the hub's own recorder is given canopy's answer as it is now, on a copy of the plugin cache.
+    # The suite reads the project's rules itself too (list_rules, when a feature opens and again after a day). The
+    # run read them before this rule existed, so here the hub's own recorder is given canopy's answer as it is now,
+    # on a copy of the plugin cache.
     with cache_copy(run) as folder:
         (folder / "list_rules.json").write_text(run.canopy("list_rules", {"project_id": PROJECT})[0], encoding="utf-8")
         show("the suite's recorder on canopy's rules as they are now", run.step("record list_rules", run.cf(
             "record", "--feature", run.key, "--answer", str(folder / "list_rules.json"))))
-    run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief a session reads for S-2's task", pick=guidance)
-    try:
-        run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": ["lesson"]}, pick=some("key", "tags"),
-                   ui="Project → Execution → Board → the card → Tags → Save, which sends the card's other fields too")
-        run.person(AMINA, "GET", f"/tasks/{second}/brief", ui="the brief for S-2's task, now tagged", pick=guidance)
-        run.person(AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, which has no tag", pick=guidance)
-        run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": {"tags": [], "components": [], "paths": []}},
-                   ui='Project → Governance → Rules → the rule → Edit → "Only tasks tagged", cleared', pick=some("key", "selector"))
-        show("the brief of the untagged task, with the rule's tag cleared", guidance(run.person(
-            AMINA, "GET", f"/tasks/{first}/brief", ui="the brief for S-1's task, still with no tag", pick=guidance)))
-    finally:
-        run.person(AMINA, "PATCH", f"/rules/{rule['id']}", {"selector": rule["selector"]}, ui=PUT_BACK, pick=some("key", "selector"))
-        run.person(AMINA, "PATCH", f"/tasks/{second}", {"tags": tags}, ui=PUT_BACK, pick=some("key", "tags"))
+    for story, task in (("S-1", first), ("S-2", second)):
+        found = guidance(run.person(AMINA, "GET", f"/tasks/{task}/brief", ui=f"the brief a session reads for {story}'s task", pick=guidance))
+        show(f"the guidance in the brief of {story}'s task", found)
+        if rule["title"] not in found["rules"]["guidance"]:
+            raise StepError(f"{story}'s brief does not carry the lesson's rule: {found}")
 
 
 def after_outcome_check(run: Live) -> None:

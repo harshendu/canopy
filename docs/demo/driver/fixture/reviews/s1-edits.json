@@ -1,0 +1,9 @@
+{
+ "edits": 1,
+ "merge": [],
+ "distinct": [],
+ "short": {
+  "context.H-1": "A reason that starts with `=` runs as a formula when the file is opened in a spreadsheet: put a single quote in front of such a cell.",
+  "pythonic.P-1": "The whole month is sorted in memory: stream the rows once the reader is a cursor."
+ }
+}

@@ -21,7 +21,11 @@ blocks and let them decide in canopy. The skill `working-a-feature` is the runbo
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import httpx
+
+from tools.proposals import _dashboard_base
 
 FEATURE_FIELDS = ("title", "idea", "for_whom", "why_now", "size", "owner_engineer_id",
                   "outcome_id", "no_outcome", "epic_task_id", "source_kind", "source_label",
@@ -148,6 +152,20 @@ async def feature_id_for(client, feature: str | int | None) -> int | dict | None
     return int(found["id"])
 
 
+def with_page(told: dict | list) -> dict | list:
+    """An answer with each feature it carries linked to its page on the dashboard
+    (`feature_url`), where people read it and decide: a feature itself, a move's `feature`, a
+    list's `features`."""
+    if isinstance(told, dict) and told.get("ok") is not False:
+        listed = told.get("features")
+        for feature in (told, told.get("feature"), *(listed if isinstance(listed, list) else [])):
+            if (isinstance(feature, dict) and feature.get("key")
+                    and feature.get("project_id") is not None):
+                feature["feature_url"] = (f"{_dashboard_base()}/projects/{feature['project_id']}"
+                                          f"/features/{quote(str(feature['key']), safe='')}")
+    return told
+
+
 def _waivers(waive: dict | None) -> list[dict]:
     return [{"check": str(check), "reason": str(reason)}
             for check, reason in (waive or {}).items()]
@@ -162,7 +180,7 @@ METRICS_HINTS: dict[str, str] = {
 
 def register(mcp, client) -> None:
     async def _call(coro) -> dict | list:
-        return await answer(coro)
+        return with_page(await answer(coro))
 
     @mcp.tool
     async def create_feature(
@@ -187,7 +205,8 @@ def register(mcp, client) -> None:
         to say on purpose that it serves none. The owner defaults to the user. When the idea
         came from a thread, a meeting or a document, say so in `source_kind` / `source_label`
         / `source_url`. Ideas you only *inferred* from signals go through propose_changes (a
-        `feature` item) for a person to accept instead. Answers the feature's cockpit.
+        `feature` item) for a person to accept instead. Answers the feature's cockpit, with
+        `feature_url`, its page on the dashboard: give the user that link.
         `client_ref` (yours, e.g. `acme/pay:idea-7`) makes a create sent twice one feature:
         the second answers the first with `existing: true`."""
         body = {"title": title, "idea": idea, "for_whom": for_whom, "why_now": why_now,
@@ -206,8 +225,9 @@ def register(mcp, client) -> None:
     ) -> dict:
         """The lifecycle board of a project (or the strip of an initiative's projects): each
         feature's key, stage and state, its checks at a glance (passing, failing, blocking),
-        the oldest wait on a person (`waiting`), its stories' progress and the next step.
-        Closed and abandoned features only with include_closed=true."""
+        the oldest wait on a person (`waiting`), its stories' progress, the next step and its
+        page on the dashboard (`feature_url`). Closed and abandoned features only with
+        include_closed=true."""
         if project_id is not None:
             return await _call(client.get(f"/projects/{project_id}/features",
                                           params={"include_closed": include_closed}))
@@ -222,7 +242,8 @@ def register(mcp, client) -> None:
         stage's exit checks with their status, detail, `todo` and evidence; the idea, the
         outcome, its documents, specs, decisions, plans and tasks (stories); what waits on a
         person (`waits`); the profile and efforts (connected); `next_step` in words to act on;
-        and `can`, what you may do. history=true adds every move: who made it (`actor`;
+        `can`, what you may do; and `feature_url`, its page on the dashboard, to give the user
+        when a person decides. history=true adds every move: who made it (`actor`;
         `actor_kind` agent is a session acting for the person, its waivers included), when,
         why, and what was waived."""
         cockpit = await _call(client.get(f"/lifecycle/features/{feature}"))

@@ -1,0 +1,27 @@
+{
+ "findings": [
+  {
+   "path": "exports/stock_adjustments.py",
+   "lines": [
+    17,
+    18
+   ],
+   "symbol": "month_rows",
+   "check": "J-RES-2",
+   "concern": "reliability",
+   "card": "resources",
+   "level": "fix-when-touching",
+   "what": "The whole month is sorted in memory before the first row is written.",
+   "why": "10,000 rows are fine; a year's export would hold every row at once.",
+   "fix": "Stream the rows once the reader is a cursor that gives them in order.",
+   "refs": [
+    "CTX:diff"
+   ],
+   "extra": false
+  }
+ ],
+ "sound": [
+  "The writer is given one line ending, so the file is the same on every machine."
+ ],
+ "not_checked": []
+}

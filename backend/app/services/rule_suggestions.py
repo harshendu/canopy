@@ -14,8 +14,11 @@ lessons a review teaches about code. A note or finding whose text cites a rule w
 is left out: the rule is already held, whether it is a house rule of the suite's
 (`[ORG:pay.web.clickable-roles]`) or canopy's own rule as the suite cites it
 (`[ORG:canopy.<project>.<slug>]`). Only the text counts: a suite finding is left out when its
-note carries the reference. Each theme is classed `code` — at least half its notes name one of
-the suite's kits or lenses in the suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`,
+note carries the reference. A theme is made of what the findings say, never of what the suite
+writes around it in a note: its verifier's word, and for a finding that depends on an answer
+(suite 0.46) the question with what its answer changes (`lesson`); the evidence keeps each note
+as it was written. Each theme is classed `code` — at least half its notes name one of the
+suite's kits or lenses in the suite's own form (`pythonic.security`, `kit:ux`, `lens:copy`,
 `ux-first-principles`, or a kit's finding id `pythonic.F-3` / `frontend.P-2`) — or `process`.
 A path, a date or a list of environments never makes a theme code (`dev/staging/prod`,
 `12/03/2026`, a finding's file): a lesson about process is often told about a file. When
@@ -61,6 +64,14 @@ _SUITE_NAME = re.compile(r"(?:kit|lens):\s*([a-z0-9_-]+)|\b([a-z0-9_-]+)\.([a-z0
 _FINDING_ID = re.compile(r"[fp]-\d+")
 # Reviewers whose findings carry an id like a kit's, but which are not kits.
 _NOT_KITS = frozenset({"context", "holistic", "blind"})
+# What the suite writes around a finding's lesson in its note, `<id> [ORG:<rule>]: <title> <tail>`
+# (its hub's `finding_note` and `note_tail`): the verifier's word, or how an earlier review's
+# finding stands; and for a finding that depends on an answer, its question at the note's end.
+_SUITE_MARK = re.compile(r"\((?:confirmed|unsure|unverified|from the last review, [a-z ]+)\)")
+_QUESTION_START, _QUESTION_UNSAID = "Depends on: ", "Depends on an answer."
+# What the answer changes, in the suite's whole form or as it cuts a long one: without it, a
+# sentence that starts alike is a person's own.
+_QUESTION_CHANGES = re.compile(r" Needed if (?:.*\. Otherwise: |.*…$)", re.S)
 
 
 @dataclass(frozen=True)
@@ -136,6 +147,17 @@ def words(text: str) -> frozenset[str]:
                      if w not in _STOP and not _FINDING_ID.fullmatch(w))
 
 
+def lesson(text: str) -> str:
+    """A suite finding's own words: its note without the suite's mark and without the question it
+    depends on. The suite asks one question about many findings and many about one lesson, so the
+    question's words would join what is apart and part what is alike."""
+    text = text.rstrip()
+    start = text.rfind(_QUESTION_START)
+    if start >= 0 and _QUESTION_CHANGES.search(text, start):
+        text = text[:start].rstrip()
+    return _SUITE_MARK.sub(" ", text.removesuffix(_QUESTION_UNSAID))
+
+
 def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
@@ -144,29 +166,27 @@ def slug(parts: Iterable[str]) -> str:
     return "-".join(parts)[:60].strip("-") or "recurring-note"
 
 
-def themes(notes: Sequence[NoteRow]) -> list[Theme]:
+def themes(notes: Sequence[NoteRow], *, connected: bool = False) -> list[Theme]:
     """Group notes whose content words overlap (greedy, oldest first, against each theme's
-    first note) — small, explainable, deterministic."""
-    groups: list[tuple[frozenset[str], list[NoteRow]]] = []
+    first note) — small, explainable, deterministic. Connected, a note's words are its lesson's
+    (`lesson`)."""
+    groups: list[tuple[frozenset[str], list[tuple[NoteRow, frozenset[str]]]]] = []
     for note in sorted(notes, key=lambda n: (n.at, n.source_id)):
-        bag = words(note.text)
+        bag = words(lesson(note.text) if connected else note.text)
         if len(bag) < 2:
             continue
         for anchor, members in groups:
             if _jaccard(anchor, bag) >= SIMILARITY:
-                members.append(note)
+                members.append((note, bag))
                 break
         else:
-            groups.append((bag, [note]))
+            groups.append((bag, [(note, bag)]))
     out: list[Theme] = []
     for anchor, members in groups:
-        counts: dict[str, int] = {}
-        for note in members:
-            for w in words(note.text):
-                counts[w] = counts.get(w, 0) + 1
+        counts = Counter(w for _, bag in members for w in bag)
         common = [w for w, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
                   if w in anchor][:3]
-        out.append(Theme(key=slug(common), words=common, notes=members))
+        out.append(Theme(key=slug(common), words=common, notes=[note for note, _ in members]))
     return out
 
 
@@ -218,7 +238,7 @@ def suggest(
     if suite is not None:
         notes = [note for note in notes if not cites_house_rule(note)]
     out: list[Theme] = []
-    for theme in themes(notes):
+    for theme in themes(notes, connected=suite is not None):
         if len(theme.notes) < MIN_OCCURRENCES or len(theme.tasks) < MIN_TASKS:
             continue
         top = set(theme.words)

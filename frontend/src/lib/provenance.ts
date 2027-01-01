@@ -236,3 +236,76 @@ export function qaCaseText(c: QACase): string {
   if (c.criterionId == null) return head;
   return c.result === "skipped" ? `${head} — leaves its criterion as it was` : `${head} — sets its criterion`;
 }
+
+export interface FindingQuestion {
+  ask: string;
+  /** What makes the fix needed, and what holds otherwise; null where the note says only the question. */
+  neededIf: string | null;
+  otherwise: string | null;
+}
+
+export interface Finding {
+  severity: string;
+  path: string | null;
+  /** What the reviewer says, without the question it depends on. */
+  note: string;
+  /** Whether it matters only if something nobody has said yet is true. */
+  waits: boolean;
+  questions: FindingQuestion[];
+}
+
+const NEEDS = " Needed if ";
+const ELSE = ". Otherwise: ";
+const UNSAID = "Depends on an answer.";
+
+/** What stands before the first `mark` and all that follows it, null where it is not there. */
+function cutAt(text: string, mark: string): [string, string | null] {
+  const at = text.indexOf(mark);
+  return at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + mark.length)];
+}
+
+/** The suite's whole form says both what makes the fix needed and what holds otherwise, or was cut short ("…"). */
+function isQuestion(text: string): boolean {
+  const changes = cutAt(text, NEEDS)[1];
+  return changes !== null && (changes.includes(ELSE) || changes.endsWith("…"));
+}
+
+function questionOf(text: string): FindingQuestion {
+  const [ask, changes] = cutAt(text.trim(), NEEDS);
+  if (changes === null) return { ask, neededIf: null, otherwise: null };
+  const [neededIf, otherwise] = cutAt(changes, ELSE);
+  return { ask, neededIf: neededIf.replace(/\.$/, ""), otherwise: otherwise?.replace(/\.$/, "") ?? null };
+}
+
+/**
+ * A review's findings. From suite 0.46 one may depend on an answer nobody has given, and its
+ * note ends with the question, as canopy has no field for it: `Depends on: <question> Needed if
+ * <...>. Otherwise: <...>.`, then `Also depends on: ...` for each further one, or `Depends on an
+ * answer.` alone. Anything else is the note as it was written.
+ */
+export function findingsOf(data: Record<string, unknown>): Finding[] {
+  if (!Array.isArray(data.findings)) return [];
+  return data.findings.filter(isRecord).map((f) => {
+    const said = typeof f.note === "string" ? f.note.trim() : "";
+    const start = said.lastIndexOf("Depends on: ");
+    const asked = start >= 0 && isQuestion(said.slice(start));
+    const waits = asked || said.endsWith(UNSAID);
+    return {
+      severity: typeof f.severity === "string" ? f.severity : "",
+      path: typeof f.path === "string" && f.path ? f.path : null,
+      note: (asked ? said.slice(0, start) : waits ? said.slice(0, -UNSAID.length) : said).trim(),
+      waits,
+      questions: asked
+        ? said.slice(start + "Depends on: ".length).split(" Also depends on: ").map(questionOf)
+        : [],
+    };
+  });
+}
+
+/** "Needed if two people can edit it at once. Otherwise: leave it as it is." — '' when the note
+ *  does not say. */
+export function answerText(q: FindingQuestion): string {
+  const parts = [q.neededIf && `Needed if ${q.neededIf}`, q.otherwise && `Otherwise: ${q.otherwise}`];
+  // The suite cuts a long note's end with "…", which needs no full stop.
+  return parts.filter(Boolean).map((part) => (`${part}`.endsWith("…") ? part : `${part}.`)).join(" ");
+}

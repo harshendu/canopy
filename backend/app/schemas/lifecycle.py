@@ -688,6 +688,7 @@ class FeatureTrace(BaseModel):
     (connected) decision checks. Verdicts are computed on each read."""
 
     feature_id: int
+    project_id: int
     key: str
     title: str
     stage: str
